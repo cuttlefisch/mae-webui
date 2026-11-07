@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutantes del Worker de mae-org y sus módulos (src/mae-org/): cada uno quita un mecanismo y alguna
+prueba (unitaria o de navegador) tiene que caer.
+
+ADR-0013: una prueba que no cae cuando se rompe su mecanismo no prueba nada. Cada mutante se aplica
+a una copia del repositorio (con node_modules enlazado) y se corren las pruebas unitarias (Vitest) y
+las de navegador (Playwright, Chromium y Firefox), cada copia en su propio puerto.
+
+Un mutante cuenta como muerto solo si alguna prueba *falla* (lo dicen los informes JSON). Si una
+suite no llega a correr (el servidor no arranca, la configuración falla, no hay informe), es un
+ERROR, no una muerte: un puerto ocupado no puede pasar por una prueba que cae. Antes de mutar se
+comprueba que la copia sin mutar pasa entera.
+
+Sale con 1 si algún mutante sobrevive, si hay un ERROR o si un fragmento ya no está (el código
+cambió y la lista de mutantes también tiene que cambiar).
+
+Uso, desde la raíz: python3 pruebas/mutar_mae_org.py [nombre-de-mutante ...]
+Tarda unos segundos por mutante. TMPDIR decide dónde van las copias.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# nombre: (fichero, fragmento original, sustituto)
+M = {
+    # carga y huella
+    "huella sin comprobar": ("src/mae-org/cargar.ts",
+        "if (huella !== WASM_SHA256) {", "if (false) {"),
+    "huella fijada distinta": ("src/mae-org/huella.ts",
+        '"4656bc4f', '"0656bc4f'),
+    "instancia los bytes de quien llama": ("src/mae-org/cargar.ts",
+        "return instantiate(copia);", "return instantiate(bytes);"),
+    "el Worker instancia sin comprobar": ("src/mae-org/worker.ts",
+        "return cargarMaeOrg(await r.arrayBuffer());",
+        "return (await import(\"mae-org\")).instantiate(await r.arrayBuffer());"),
+    "el Worker no reintenta tras un fallo": ("src/mae-org/worker.ts",
+        "if (!(e instanceof HuellaIncorrecta)) maeOrg = undefined;", "void HuellaIncorrecta;"),
+    "el Worker reintenta una huella incorrecta": ("src/mae-org/worker.ts",
+        "if (!(e instanceof HuellaIncorrecta)) maeOrg = undefined;", "maeOrg = undefined;"),
+    "anclas por título": ("src/mae-org/componer.ts",
+        "resolver: { targets: entrada.enlaces },",
+        'resolver: { targets: entrada.enlaces },\n    render: { headline_ids: "slug" },'),
+    # posiciones
+    "límite de 1 byte": ("src/mae-org/posiciones.ts",
+        "punto < 0x80 ? 1", "punto <= 0x80 ? 1"),
+    "límite de 2 bytes": ("src/mae-org/posiciones.ts",
+        "punto < 0x800 ? 2", "punto <= 0x800 ? 2"),
+    "límite de 3 bytes": ("src/mae-org/posiciones.ts",
+        "punto < 0x10000 ? 3", "punto <= 0x10000 ? 3"),
+    "4 bytes contados como 3": ("src/mae-org/posiciones.ts",
+        ": punto < 0x10000 ? 3 : 4;", ": 3;"),
+    "devuelve el byte": ("src/mae-org/posiciones.ts",
+        "if (valor === byte) return unidades[medio] ?? 0;", "if (valor === byte) return byte;"),
+    "no rechaza bytes a medias": ("src/mae-org/posiciones.ts",
+        "    throw new RangeError(", "    return byte;\n    throw new RangeError("),
+    # composición
+    "sin mapa de enlaces": ("src/mae-org/componer.ts",
+        "resolver: { targets: entrada.enlaces },", "resolver: { targets: {} },"),
+    "el Worker compone con otras entradas": ("src/mae-org/worker.ts",
+        "resultado: componer(m, p.entrada)", "resultado: componer(m, { ...p.entrada, enlaces: {} })"),
+    # resaltado
+    "resaltado en bytes": ("src/mae-org/resaltado.ts",
+        "decoraciones.push({ desde: aUtf16(span.start), hasta: aUtf16(span.end), clase });",
+        "decoraciones.push({ desde: span.start, hasta: span.end, clase });"),
+    "sin notas al pie": ("src/mae-org/resaltado.ts",
+        'for (const nota of semantics.footnotes) poner(nota.span, "org-nota");', ""),
+    "sin transclusiones": ("src/mae-org/resaltado.ts",
+        'for (const t of semantics.transclusions) poner(t.span, "org-transclusion");', ""),
+    "sin no exportado": ("src/mae-org/resaltado.ts",
+        'for (const r of semantics.unrendered) poner(r.span, "org-no-exportado");', ""),
+    "sin avisos": ("src/mae-org/resaltado.ts",
+        "for (const d of semantics.diagnostics) poner(d.span, `org-aviso org-aviso-${d.kind}`);", ""),
+    "tramos vacíos": ("src/mae-org/resaltado.ts",
+        "if (span.end > span.start) {", "if (span.end >= span.start) {"),
+    "sin ordenar": ("src/mae-org/resaltado.ts",
+        "  decoraciones.sort(", "  void decoraciones.sort;\n  [].sort("),
+    "a igual inicio, el corto primero": ("src/mae-org/resaltado.ts",
+        "a.desde - b.desde || b.hasta - a.hasta ||", "a.desde - b.desde || a.hasta - b.hasta ||"),
+    "a igual tramo, sin orden de clase": ("src/mae-org/resaltado.ts",
+        "|| a.clase.localeCompare(b.clase)", "|| 0"),
+    # Worker y cliente
+    "el Worker oculta los errores": ("src/mae-org/worker.ts",
+        "      ok: false,\n", "      ok: true,\n      resultado: [],\n"),
+    "identificador repetido": ("src/mae-org/cliente.ts",
+        "const id = this.siguiente++;", "const id = 1;"),
+    "respuestas por orden de llegada": ("src/mae-org/cliente.ts",
+        "const p = this.pendientes.get(r.id);",
+        "const p = this.pendientes.values().next().value;\n"
+        "      if (p) this.pendientes.delete([...this.pendientes.keys()][0] ?? 0);"),
+    "un fallo del Worker no rechaza": ("src/mae-org/cliente.ts",
+        "this.morir(new Error(`el Worker de mae-org falló: ${evento.message}`));", "void evento;"),
+    "terminar no rechaza": ("src/mae-org/cliente.ts",
+        'this.morir(new Error("el Worker de mae-org se terminó"));', ""),
+    "muerto sigue enviando": ("src/mae-org/cliente.ts",
+        "if (this.muerto) return Promise.reject(this.muerto);", ""),
+    "un envío fallido queda pendiente": ("src/mae-org/cliente.ts",
+        "        this.pendientes.delete(id);\n", ""),
+}
+
+
+def ficheros():
+    salida = subprocess.run(
+        ["git", "-C", RAIZ, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        check=True, capture_output=True).stdout
+    rutas = [r.decode() for r in salida.split(b"\0") if r]
+    return [r for r in rutas if os.path.lexists(os.path.join(RAIZ, r))]
+
+
+def puerto_libre():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def copia():
+    d = tempfile.mkdtemp(prefix="mutante-", dir=os.environ.get("TMPDIR"))
+    for rel in ficheros():
+        destino = os.path.join(d, rel)
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        shutil.copy2(os.path.join(RAIZ, rel), destino)
+    os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
+    return d
+
+
+def leer_json(ruta):
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def correr(d):
+    """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr)."""
+    entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()))
+    caidas, errores = [], []
+
+    salida = os.path.join(d, "vitest.json")
+    subprocess.run(["npx", "vitest", "run", "--reporter=json", f"--outputFile={salida}"],
+                   cwd=d, env=entorno, capture_output=True, text=True, timeout=600)
+    v = leer_json(salida)
+    if v is None or v.get("numTotalTests", 0) == 0:
+        errores.append("unidad")
+    elif v.get("numFailedTests", 0) > 0:
+        caidas.append("unidad")
+    elif not v.get("success", False):
+        errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
+
+    salida = os.path.join(d, "playwright.json")
+    subprocess.run(["npx", "playwright", "test", "--reporter=json"],
+                   cwd=d, env=dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida),
+                   capture_output=True, text=True, timeout=600)
+    p = leer_json(salida)
+    if p is None or p.get("errors"):
+        errores.append("navegador")  # p. ej., el servidor web no arrancó
+    else:
+        estad = p.get("stats", {})
+        # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"). Con la máquina
+        # muy cargada eso puede matar un mutante por lentitud y no por su aserción: si un resultado
+        # parece raro, repite ese mutante a solas.
+        if estad.get("unexpected", 0) > 0:
+            caidas.append("navegador")
+        elif estad.get("expected", 0) == 0:
+            errores.append("navegador")
+    return caidas, errores
+
+
+def main(argv):
+    elegidos = argv or list(M)
+    d = copia()
+    caidas, errores = correr(d)
+    shutil.rmtree(d)
+    if caidas or errores:
+        print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): no se puede mutar",
+              flush=True)
+        return 1
+    print("sin mutar: todo pasa", flush=True)
+    malos = []
+    for nombre in elegidos:
+        fichero, a, b = M[nombre]
+        d = copia()
+        ruta = os.path.join(d, fichero)
+        texto = open(ruta, encoding="utf-8").read()
+        if texto.count(a) != 1:
+            print(f"FRAGMENTO no único o ausente: {nombre}", flush=True)
+            malos.append(nombre)
+            shutil.rmtree(d)
+            continue
+        open(ruta, "w", encoding="utf-8").write(texto.replace(a, b))
+        caidas, errores = correr(d)
+        if errores:
+            estado = "ERROR"
+            malos.append(nombre)
+        elif caidas:
+            estado = "MUERTO"
+        else:
+            estado = "VIVO"
+            malos.append(nombre)
+        detalle = f"caen {', '.join(caidas) or 'ninguna'}"
+        if errores:
+            detalle += f"; no corren {', '.join(errores)}"
+        print(f"{estado:6} {nombre}: {detalle}", flush=True)
+        shutil.rmtree(d)
+    print("vivos o con error:", malos, flush=True)
+    return 1 if malos else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
