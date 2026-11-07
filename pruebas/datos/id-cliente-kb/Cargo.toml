@@ -1,0 +1,8 @@
+[package]
+name = "vectores"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+mae-sync = { path = "../../../.cache/mae-daemon/fuente/shared/sync" }
+[patch.crates-io]
+yrs = { git = "https://github.com/cuttlefisch/y-crdt", rev = "40a08982b4e95fe8d06c84e4df5a5713eca11c25" }

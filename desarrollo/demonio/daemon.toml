@@ -1,0 +1,11 @@
+# Configuración de mae-daemon en el entorno de desarrollo. Modo `key` con mTLS y nada más: ni
+# `none`, que no autentica, ni `psk` o KeyAuth sin TLS, que no cifran (ADR-0004, enmienda). El puerto
+# solo se publica en 127.0.0.1 (desarrollo/compose.yml).
+[collab]
+bind = "0.0.0.0:9473"
+
+[collab.auth]
+mode = "key"
+tls = true
+identity_dir = "/datos/identidad"
+authorized_keys = "/datos/identidad/authorized_keys"
