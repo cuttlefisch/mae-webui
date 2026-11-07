@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Resaltado provisional a partir de la operación `semantics` de mae-org, hasta que llegue la
-// operación `syntax` (mae-org-v0.2.0). `semantics` solo da posiciones de lo que
-// tiene significado para la KB: enlaces, notas al pie, nodos con :ID:, diagnósticos y regiones que
-// no se exportan. Encabezados, marcado y bloques en general esperan a `syntax`. No se completa con
-// expresiones regulares propias: sería un segundo analizador (ADR-0003).
+// Resaltado del documento entero con la operación `syntax` de mae-org (mae-org-v0.2.0): cada nodo
+// y cada símbolo estructural del análisis, con su tipo, menos el texto llano, los espacios y los
+// finales de línea. El tipo da la clase CSS; nada de expresiones regulares propias (ADR-0003).
+//
+// El reanálisis por sección (`syntaxSection`) llegará más adelante, con el flujo de cambios del
+// editor: aquí se resalta siempre el texto entero.
+//
+// Para el estilo: un tramo HEADLINE cubre el encabezado con todo su subárbol, y los de los objetos
+// (BOLD, LINK…) incluyen el espacio que los sigue, como en org-element. El encabezado se pinta con
+// org-stars, org-headline-title y compañía, no con org-headline.
 import type { MaeOrg } from "mae-org";
 import { conversorUtf8aUtf16 } from "./posiciones";
 
@@ -15,22 +20,33 @@ export interface Decoracion {
   clase: string;
 }
 
+/** La clase CSS de un tipo de mae-org: "HEADLINE_TITLE" da "org-headline-title". */
+export function claseDe(tipo: string): string {
+  return `org-${tipo.toLowerCase().replaceAll("_", "-")}`;
+}
+
 export function resaltar(maeOrg: MaeOrg, texto: string): Decoracion[] {
-  const { semantics } = maeOrg.semantics({ text: texto });
+  const { kinds, spans } = maeOrg.syntax({ text: texto });
+  if (spans.length % 3 !== 0) {
+    throw new Error(`syntax devolvió ${String(spans.length)} números: no son tríos`);
+  }
+  const clases = kinds.map(claseDe);
   const aUtf16 = conversorUtf8aUtf16(texto);
   const decoraciones: Decoracion[] = [];
-  const poner = (span: { start: number; end: number }, clase: string): void => {
-    if (span.end > span.start) {
-      decoraciones.push({ desde: aUtf16(span.start), hasta: aUtf16(span.end), clase });
+  for (let i = 0; i < spans.length; i += 3) {
+    const [tipo, inicio, fin] = [spans[i] ?? -1, spans[i + 1] ?? 0, spans[i + 2] ?? 0];
+    const clase = clases[tipo];
+    if (clase === undefined) {
+      throw new Error(`syntax devolvió un tipo fuera de kinds: ${String(tipo)}`);
     }
-  };
-  for (const enlace of semantics.links) poner(enlace.span, `org-enlace org-enlace-${enlace.kind}`);
-  for (const nota of semantics.footnotes) poner(nota.span, "org-nota");
-  for (const t of semantics.transclusions) poner(t.span, "org-transclusion");
-  for (const r of semantics.unrendered) poner(r.span, "org-no-exportado");
-  for (const d of semantics.diagnostics) poner(d.span, `org-aviso org-aviso-${d.kind}`);
-  decoraciones.sort(
-    (a, b) => a.desde - b.desde || b.hasta - a.hasta || a.clase.localeCompare(b.clase),
-  );
+    if (fin < inicio) {
+      throw new Error(`syntax devolvió un tramo al revés: ${String(inicio)}-${String(fin)}`);
+    }
+    if (fin > inicio) decoraciones.push({ desde: aUtf16(inicio), hasta: aUtf16(fin), clase });
+  }
+  // mae-org da el orden del documento (el padre antes que sus hijos). Se ordena igual por si acaso:
+  // por inicio y, a igual inicio, el más largo primero. sort es estable: a igual tramo queda el orden
+  // de mae-org, que anida bien.
+  decoraciones.sort((a, b) => a.desde - b.desde || b.hasta - a.hasta);
   return decoraciones;
 }

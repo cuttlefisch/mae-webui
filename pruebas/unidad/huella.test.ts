@@ -17,7 +17,7 @@ describe("huella de mae-org", () => {
 
   it("carga el WASM fijado", async () => {
     const m = await cargarMaeOrg(bytesWasm());
-    expect(m.version().api).toBe("0.1.0");
+    expect(m.version().api).toBe("0.2.0");
   });
 
   it("rechaza un WASM con un byte cambiado", async () => {
@@ -32,6 +32,6 @@ describe("huella de mae-org", () => {
     // Mientras se calcula la huella (asíncrono), quien llamó cambia su búfer.
     bytes.fill(0, 0, 64);
     const m = await carga;
-    expect(m.version().api).toBe("0.1.0");
+    expect(m.version().api).toBe("0.2.0");
   });
 });

@@ -17,8 +17,8 @@ test("el resaltado del Worker es el de Node, en unidades UTF-16 del navegador", 
     (t: string) => (globalThis as unknown as { pruebas: Pruebas }).pruebas.cliente.resaltar(t),
     texto,
   );
-  const enlace = ds.find((d) => d.clase.startsWith("org-enlace"));
-  expect(enlace && texto.slice(enlace.desde, enlace.hasta)).toBe("[[id:x][desc]]");
+  const destino = ds.find((d) => d.clase === "org-link-path");
+  expect(destino && texto.slice(destino.desde, destino.hasta)).toBe("id:x");
   for (let semilla = 1; semilla <= 15; semilla++) {
     const t = documentoSintetico(semilla).texto;
     const enNavegador = await page.evaluate(

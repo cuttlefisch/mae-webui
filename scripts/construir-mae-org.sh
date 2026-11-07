@@ -11,8 +11,8 @@
 # - El WASM va en el repositorio para que el editor, el lector y las pruebas no necesiten compilar
 #   Rust. Que esos bytes salen de la etiqueta fijada se comprueba aquí, construyéndolos otra vez.
 # - La compilación es reproducible para un rustc dado (ADR-112 de MAE): se fija la imagen oficial de
-#   Rust por digest, y la huella tiene que coincidir con la fijada (ver vendor/mae-org/fijado.env:
-#   la del mensaje de la etiqueta sale de otra rustc).
+#   Rust por digest, y la huella tiene que coincidir con la fijada, que es la canónica del mensaje de
+#   la etiqueta (ver vendor/mae-org/PROCEDENCIA.org).
 # - Se comprueba que la etiqueta apunta al commit fijado: una etiqueta movida no pasa.
 #
 # La fuente se clona de MAE_FUENTE_URL, el repositorio de MAE, sin credenciales. La compilación
