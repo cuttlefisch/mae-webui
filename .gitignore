@@ -1,2 +1,4 @@
 # Python.
 __pycache__/
+# Directorio de trabajo de scripts/construir-mae-org.sh (código y compilación de mae-org).
+.cache/
