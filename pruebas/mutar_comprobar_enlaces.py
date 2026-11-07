@@ -74,7 +74,7 @@ for nombre, (a, b) in M.items():
     estado = "MUERTO" if r.returncode != 0 else "VIVO"
     if estado == "VIVO": vivos.append(nombre)
     fallidas = [l for l in r.stderr.splitlines() if l.startswith(("FAIL:", "ERROR:"))]
-    print(f"{estado:6} {nombre}: {len(fallidas)} prueba(s) caen")
+    print(f"{estado:6} {nombre}: {len(fallidas)} prueba(s) caen", flush=True)
     shutil.rmtree(d)
 print("vivos:", vivos)
 sys.exit(1 if vivos else 0)
