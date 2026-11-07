@@ -1,108 +1,103 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { MaeOrg, SemanticsResult } from "mae-org";
+import type { MaeOrg, SyntaxResult } from "mae-org";
 import { describe, expect, it } from "vitest";
-import { resaltar } from "../../src/mae-org/resaltado";
+import { claseDe, resaltar } from "../../src/mae-org/resaltado";
 import { documentoSintetico } from "../comun/sinteticos";
 import { maeOrg } from "./maeorg";
 
-describe("resaltado provisional (semantics)", () => {
-  it("las posiciones son UTF-16: con caracteres de 4 bytes delante, el tramo es el del enlace", () => {
+describe("resaltado con syntax (mae-org real)", () => {
+  it("las posiciones son UTF-16: con caracteres de 4 bytes delante, el tramo es el del destino", () => {
     const texto = "𝄞😀 ñ € [[id:x][desc]] fin\n";
-    const enlaces = resaltar(maeOrg, texto).filter((d) => d.clase.startsWith("org-enlace"));
-    expect(enlaces).toHaveLength(1);
-    const [d] = enlaces;
-    expect(d && texto.slice(d.desde, d.hasta)).toBe("[[id:x][desc]]");
+    const destinos = resaltar(maeOrg, texto).filter((d) => d.clase === "org-link-path");
+    expect(destinos).toHaveLength(1);
+    const [d] = destinos;
+    expect(d && texto.slice(d.desde, d.hasta)).toBe("id:x");
   });
 
-  it("marca notas al pie y diagnósticos, y sale ordenado", () => {
-    for (let semilla = 1; semilla <= 20; semilla++) {
+  it("un documento pequeño, entero: tipo, clase, tramo y orden (el padre antes que sus hijos)", () => {
+    const texto = "* TODO Título :etq:\n𝄞 *negrita* [[id:x][d]]\n";
+    const cuerpo = "𝄞 *negrita* [[id:x][d]]\n";
+    expect(resaltar(maeOrg, texto).map((d) => [texto.slice(d.desde, d.hasta), d.clase])).toEqual([
+      [texto, "org-headline"],
+      ["*", "org-stars"],
+      ["TODO", "org-todo-keyword"],
+      ["Título", "org-headline-title"],
+      [":etq:", "org-tags"],
+      [cuerpo, "org-section"],
+      [cuerpo, "org-paragraph"],
+      ["*negrita* ", "org-bold"],
+      ["*", "org-markup"],
+      ["*", "org-markup"],
+      ["[[id:x][d]]", "org-link"],
+      ["[[", "org-markup"],
+      ["id:x", "org-link-path"],
+      ["][", "org-markup"],
+      ["]]", "org-markup"],
+    ]);
+  });
+
+  it("en los documentos sintéticos: ordenado, sin tramos vacíos y dentro del texto", () => {
+    for (let semilla = 1; semilla <= 30; semilla++) {
       const { texto } = documentoSintetico(semilla);
       const ds = resaltar(maeOrg, texto);
+      expect(ds.length).toBeGreaterThan(0);
       for (let i = 1; i < ds.length; i++) {
         const [a, b] = [ds[i - 1], ds[i]];
-        expect(a && b && a.desde <= b.desde).toBe(true);
+        expect(a && b && (a.desde < b.desde || (a.desde === b.desde && a.hasta >= b.hasta))).toBe(
+          true,
+        );
       }
       for (const d of ds) {
         expect(d.desde).toBeLessThan(d.hasta);
         expect(d.hasta).toBeLessThanOrEqual(texto.length);
       }
     }
-    const conNota = resaltar(maeOrg, "Texto[fn:1].\n\n[fn:1] nota\n");
-    expect(conNota.some((d) => d.clase === "org-nota")).toBe(true);
   });
 
-  it("con mae-org real: transclusión y regiones no exportadas (:noexport:, bloque comment)", () => {
-    const tr = "#+transclude: [[id:abc]]\n\nTexto\n";
-    expect(resaltar(maeOrg, tr).map((d) => d.clase)).toContain("org-transclusion");
-    const noexp = "* Público\nA\n* Privado :noexport:\nB\n#+begin_comment\nnada\n#+end_comment\n";
-    const ds = resaltar(maeOrg, noexp).filter((d) => d.clase === "org-no-exportado");
-    expect(ds.map((d) => noexp.slice(d.desde, d.hasta).split("\n")[0])).toEqual([
-      "* Privado :noexport:",
-    ]);
+  it("resalta lo que semantics no daba: encabezados sin :ID:, marcado y bloques", () => {
+    const texto = "* Sin id\n/cursiva/\n#+begin_src sh\necho\n#+end_src\n";
+    const clases = new Set(resaltar(maeOrg, texto).map((d) => d.clase));
+    for (const c of ["org-headline", "org-italic", "org-src-block"]) expect(clases).toContain(c);
   });
 });
 
-/** Un mae-org de mentira que devuelve la semántica que la prueba le da. */
-function falso(semantics: Partial<SemanticsResult["semantics"]>): MaeOrg {
-  const vacia: SemanticsResult["semantics"] = {
-    file_tags: [],
-    nodes: [],
-    links: [],
-    transclusions: [],
-    diagnostics: [],
-    unrendered: [],
-    footnotes: [],
-  };
-  return {
-    semantics: () => ({
-      semantics: { ...vacia, ...semantics },
-      diagnostics: [],
-      line_ending: "lf",
-    }),
-  } as unknown as MaeOrg;
+/** Un mae-org de mentira que devuelve los tramos que la prueba le da. */
+function falso(kinds: string[], spans: number[]): MaeOrg {
+  const r: Pick<SyntaxResult, "kinds" | "spans"> = { kinds, spans };
+  return { syntax: () => r } as unknown as MaeOrg;
 }
 
-const span = (start: number, end: number) => ({ start, end });
-
-describe("resaltado: de cada fuente de semantics a su clase (con un mae-org de mentira)", () => {
+describe("resaltado: de los tramos de syntax a decoraciones (con un mae-org de mentira)", () => {
   const texto = "0123456789abcdef";
 
-  it("enlaces, notas, transclusiones, no exportado y avisos, cada uno con su clase", () => {
-    const m = falso({
-      links: [{ kind: "kb", span: span(0, 2) } as SemanticsResult["semantics"]["links"][number]],
-      footnotes: [{ label: "1", span: span(2, 3) }],
-      transclusions: [{ from: null, member: "x", role: "r", args: null, span: span(3, 4) }],
-      unrendered: [{ span: span(4, 5), element: "headline", region: "r" }],
-      diagnostics: [{ kind: "rara", span: span(5, 6) }],
-    });
-    expect(resaltar(m, texto)).toEqual([
-      { desde: 0, hasta: 2, clase: "org-enlace org-enlace-kb" },
-      { desde: 2, hasta: 3, clase: "org-nota" },
-      { desde: 3, hasta: 4, clase: "org-transclusion" },
-      { desde: 4, hasta: 5, clase: "org-no-exportado" },
-      { desde: 5, hasta: 6, clase: "org-aviso org-aviso-rara" },
+  it("la clase sale del tipo: en minúsculas y con guiones", () => {
+    expect(claseDe("HEADLINE_TITLE")).toBe("org-headline-title");
+    expect(claseDe("BOLD")).toBe("org-bold");
+    expect(resaltar(falso(["A_B", "C"], [1, 0, 2, 0, 2, 3]), texto)).toEqual([
+      { desde: 0, hasta: 2, clase: "org-c" },
+      { desde: 2, hasta: 3, clase: "org-a-b" },
     ]);
   });
 
   it("descarta los tramos vacíos", () => {
-    const m = falso({ diagnostics: [{ kind: "vacio", span: span(3, 3) }] });
-    expect(resaltar(m, texto)).toEqual([]);
+    expect(resaltar(falso(["X"], [0, 3, 3]), texto)).toEqual([]);
   });
 
-  it("orden: por inicio; a igual inicio, el más largo primero; a igual tramo, por clase", () => {
-    const m = falso({
-      unrendered: [{ span: span(1, 3), element: "e", region: "r" }],
-      diagnostics: [
-        { kind: "b", span: span(1, 3) },
-        { kind: "a", span: span(1, 5) },
-        { kind: "c", span: span(0, 1) },
-      ],
-    });
-    expect(resaltar(m, texto).map((d) => [d.desde, d.hasta, d.clase])).toEqual([
-      [0, 1, "org-aviso org-aviso-c"],
-      [1, 5, "org-aviso org-aviso-a"],
-      [1, 3, "org-aviso org-aviso-b"],
-      [1, 3, "org-no-exportado"],
+  it("orden: por inicio; a igual inicio, el más largo primero; a igual tramo, el de mae-org", () => {
+    // Desordenado a propósito; SECTION y PARAGRAPH tienen el mismo tramo y llegan en ese orden.
+    const kinds = ["SECTION", "PARAGRAPH", "A", "Z"];
+    const spans = [2, 1, 3, 0, 1, 5, 3, 0, 1, 1, 1, 5];
+    expect(resaltar(falso(kinds, spans), texto).map((d) => [d.desde, d.hasta, d.clase])).toEqual([
+      [0, 1, "org-z"],
+      [1, 5, "org-section"],
+      [1, 5, "org-paragraph"],
+      [1, 3, "org-a"],
     ]);
+  });
+
+  it("una respuesta mal formada es un error, no un resaltado a medias", () => {
+    expect(() => resaltar(falso(["X"], [0, 1, 2, 0]), texto)).toThrow(/tríos/);
+    expect(() => resaltar(falso(["X"], [1, 1, 2]), texto)).toThrow(/fuera de kinds/);
+    expect(() => resaltar(falso(["X"], [0, 3, 2]), texto)).toThrow(/al revés/);
   });
 });
