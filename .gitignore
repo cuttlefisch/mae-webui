@@ -2,3 +2,7 @@
 __pycache__/
 # Directorio de trabajo de scripts/construir-mae-org.sh (código y compilación de mae-org).
 .cache/
+# Node y Playwright.
+node_modules/
+test-results/
+playwright-report/
