@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Mutantes de scripts/comprobar-enlaces.py: cada uno quita un mecanismo y alguna prueba tiene que caer.
 
 ADR-0013: una prueba que no cae cuando se rompe su mecanismo no prueba nada. Cada entrada de M

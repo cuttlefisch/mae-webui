@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Construye mae-org (WASM) desde la fuente de MAE, en la versión fijada en vendor/mae-org/fijado.env,
 # y lo compara byte a byte con lo que el repositorio lleva en vendor/mae-org/.
 #

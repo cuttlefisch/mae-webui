@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Pruebas de scripts/comprobar-enlaces.py.
 
 Cada prueba monta un repositorio git desechable con lo justo para un caso y ejecuta el script como

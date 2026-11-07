@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Comprueba que los enlaces de los documentos org de este repositorio llevan a algún sitio.
 
 En org, un enlace roto no avisa: se pinta como texto y solo falla cuando alguien lo sigue, quizá
