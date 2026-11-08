@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { cargarMaeOrg, HuellaIncorrecta } from "../../src/mae-org/cargar";
 import { WASM_SHA256 } from "../../src/mae-org/huella";
+import { MaeOrg } from "mae-org";
 import { bytesWasm } from "./bytes";
+
+// La versión de la API de la etiqueta fijada (mae-org-vX.Y.Z en fijado.env).
+const API = (/^ETIQUETA=mae-org-v([0-9.]+)$/m.exec(
+  readFileSync(new URL("../../vendor/mae-org/fijado.env", import.meta.url), "utf8"),
+) ?? [])[1];
 
 describe("huella de mae-org", () => {
   it("la constante del editor es la de vendor/mae-org/fijado.env", () => {
@@ -17,7 +23,7 @@ describe("huella de mae-org", () => {
 
   it("carga el WASM fijado", async () => {
     const m = await cargarMaeOrg(bytesWasm());
-    expect(m.version().api).toBe("0.2.0");
+    expect(m.version().api).toBe(API);
   });
 
   it("rechaza un WASM con un byte cambiado", async () => {
@@ -32,6 +38,16 @@ describe("huella de mae-org", () => {
     // Mientras se calcula la huella (asíncrono), quien llamó cambia su búfer.
     bytes.fill(0, 0, 64);
     const m = await carga;
-    expect(m.version().api).toBe("0.2.0");
+    expect(m.version().api).toBe(API);
+  });
+
+  it("desde v0.3.0 el módulo no responde sin semilla: por eso solo se instancia con el cargador", async () => {
+    // El cargador (vendor/mae-org/mae-org.mjs) llama a mae_org_seed con 128 bits de
+    // crypto.getRandomValues en cada instancia; uno hecho a mano, sin semilla, no sirve.
+    const modulo = new WebAssembly.Module(bytesWasm());
+    const sinSemilla = new MaeOrg(new WebAssembly.Instance(modulo, {}), modulo);
+    expect(() => sinSemilla.syntax({ text: "* Hola\n" })).toThrow(/not seeded/);
+    const m = await cargarMaeOrg(bytesWasm());
+    expect(m.syntax({ text: "* Hola\n" }).kinds).toContain("HEADLINE");
   });
 });

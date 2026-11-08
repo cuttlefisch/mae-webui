@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { MaeOrg, SyntaxResult } from "mae-org";
 import { describe, expect, it } from "vitest";
-import { claseDe, resaltar } from "../../src/mae-org/resaltado";
+import { claseDe, enOrden, resaltar, type Decoracion } from "../../src/mae-org/resaltado";
 import { documentoSintetico } from "../comun/sinteticos";
 import { maeOrg } from "./maeorg";
 
@@ -93,6 +93,15 @@ describe("resaltado: de los tramos de syntax a decoraciones (con un mae-org de m
       [1, 5, "org-paragraph"],
       [1, 3, "org-a"],
     ]);
+  });
+
+  it("enOrden: por inicio y, a igual inicio, del más largo al más corto (iguales, en su orden)", () => {
+    const d = (desde: number, hasta: number): Decoracion => ({ desde, hasta, clase: "x" });
+    expect(enOrden([])).toBe(true);
+    expect(enOrden([d(0, 5), d(0, 3), d(0, 3), d(1, 2), d(4, 9)])).toBe(true);
+    expect(enOrden([d(1, 2), d(0, 5)])).toBe(false);
+    // A igual inicio, el más corto antes: un hijo antes que su padre.
+    expect(enOrden([d(0, 3), d(0, 5)])).toBe(false);
   });
 
   it("una respuesta mal formada es un error, no un resaltado a medias", () => {
