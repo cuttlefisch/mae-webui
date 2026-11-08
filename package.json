@@ -13,12 +13,14 @@
     "test": "vitest run",
     "test:navegador": "playwright test",
     "test:entorno": "MAE_WEB_ENTORNO=1 vitest run",
+    "test:navegador:entorno": "MAE_WEB_ENTORNO=1 playwright test",
     "check": "npm run typecheck && npm run lint && npm run format && npm run test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.0",
     "@types/node": "26.6.6",
+    "@types/ws": "8.18.2",
     "eslint": "10.14.0",
     "fast-check": "4.10.2",
     "globals": "17.14.0",
@@ -26,7 +28,8 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",
     "vite": "8.3.6",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "ws": "8.22.1"
   },
   "dependencies": {
     "yjs": "13.6.32"
