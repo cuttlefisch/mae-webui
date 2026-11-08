@@ -36,6 +36,8 @@ interface Sesion {
   huella: string;
   numero: number;
   unida: boolean;
+  /** No le llega nada repartido (ensordecer) hasta su siguiente kb/join. */
+  sorda: boolean;
   /** Los tipos de evento que recibe (kb/join añade sync_update; notifications/subscribe añade). */
   tipos: Set<string>;
   /** Los documentos a los que está suscrita (por traerlos, escribirlos o mandar presencia en ellos). */
@@ -145,6 +147,14 @@ export class DemonioFalso {
     return cuerpo.toJSON();
   }
 
+  /**
+   * Las sesiones de una huella dejan de recibir lo que se reparte (cambios de otros, de la colección y
+   * de los nodos), hasta que cada una vuelva a unirse (kb/join): un aviso que no llega.
+   */
+  ensordecer(huella: string): void {
+    for (const s of this.sesiones) if (s.huella === huella) s.sorda = true;
+  }
+
   /** Corta todas las sesiones de una huella (como si cayera la red). */
   cortar(huella: string): void {
     for (const s of this.sesiones) if (s.huella === huella) s.cerrar("cortada");
@@ -158,7 +168,7 @@ export class DemonioFalso {
     for (const otra of this.sesiones) {
       // La colección, a quien se unió; un nodo, a quien está suscrito a él (ver kb/join).
       const suscrita = nombre.startsWith("kbc:") ? otra.unida : otra.docs.has(nombre);
-      if (otra !== menos && suscrita && otra.tipos.has("sync_update")) {
+      if (otra !== menos && suscrita && !otra.sorda && otra.tipos.has("sync_update")) {
         otra.recibir({
           jsonrpc: "2.0",
           method: "notifications/sync_update",
@@ -182,6 +192,7 @@ export class DemonioFalso {
       huella,
       numero,
       unida: false,
+      sorda: false,
       tipos: new Set(),
       docs: new Set(),
       abierta: true,
@@ -248,6 +259,7 @@ export class DemonioFalso {
           return;
         }
         s.unida = true;
+        s.sorda = false;
         s.tipos.add("sync_update");
         // Como MAE: unirse suscribe a cada nodo que la colección tiene ahora (no a los de después).
         for (const id of (

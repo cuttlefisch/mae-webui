@@ -762,7 +762,7 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     d.ponerMiembro(HB, "editor");
     await hasta(() => traidas() === antes + 1);
     // Mientras espera el reintento, otro escribe y b no lo recibe: llega con el estado.
-    for (const s of d.sesiones) if (s.huella === HB) s.unida = false;
+    d.ensordecer(HB);
     escribir(na, 0, "otro ");
     await hasta(() => d.texto("n2") === "otro dos");
     await hasta(() => d.texto("n2") === "otro dos mío" && !nodo.hayPendiente);
@@ -834,7 +834,7 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     const { p } = montar(d, HB);
     const nodo = await p.abrirNodo("n1");
     // La época cambia sin que el aviso llegue antes que el cambio (se corta el reparto a b).
-    for (const s of d.sesiones) if (s.huella === HB) s.unida = false;
+    d.ensordecer(HB);
     d.ponerMiembro(HB, "editor", "777");
     escribir(nodo, 0, "x");
     // La colección lo explica (otra época): se reautoriza y llega, sin parar el nodo.
@@ -1135,7 +1135,7 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     const { p } = montar(d, HB);
     const nodo = await p.abrirNodo("n1");
     // Sin aviso de la colección (no le llega): lo descubre al mirar tras el rechazo.
-    for (const s of d.sesiones) if (s.huella === HB) s.unida = false;
+    d.ensordecer(HB);
     d.quitarMiembro(HB);
     d.rechazarUpdates = "not a member";
     escribir(nodo, 0, "x");
