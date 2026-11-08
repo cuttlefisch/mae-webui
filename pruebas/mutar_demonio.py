@@ -397,6 +397,75 @@ M = {
         'ws.close(4003, "solo mensajes de texto");', 'ws.close(1003, "solo mensajes de texto");'),
     "la conexión avisa dos veces": ("src/editor/conexion.ts",
         "      if (cerrada) return;\n      cerrada = true;\n", ""),
+    # editor: pestañas y SharedWorker
+    "el despacho no reparte a las pestañas": ("src/editor/despacho.ts",
+        "    return [...this.pestanas].filter((q) => q.nodos.get(id)?.nodo === nodo);", "    return [];"),
+    "abrir no suscribe el nodo": ("src/editor/despacho.ts",
+        "      this.suscribir(id, nodo);\n", ""),
+    "el modo no llega a las pestañas": ("src/editor/despacho.ts",
+        '      for (const q of this.conNodo(id, nodo)) this.enviar(q, { t: "modo", nodo: id, modo });\n', ""),
+    "un cambio que no vale no recarga": ("src/editor/despacho.ts",
+        '      this.enviar(p, { t: "rechazado", nodo: id, motivo: "invalido", mensaje });\n      this.recargar(p, id, nodo);\n',
+        '      this.enviar(p, { t: "rechazado", nodo: id, motivo: "invalido", mensaje });\n'),
+    "lo rechazado por el modo se recarga": ("src/editor/despacho.ts",
+        "      if (e instanceof NodoSoloLectura || e instanceof NodoBloqueado) {", "      if (false) {"),
+    "una pestaña rechazada sigue atendida": ("src/editor/despacho.ts",
+        '    if (p.rechazada !== undefined && m.t !== "adios") {', "    if (false) {"),
+    "un nodo cerrado mientras se abre se da": ("src/editor/despacho.ts",
+        "      if (!p.abriendo.delete(id) || !this.pestanas.has(p)) return;", "      p.abriendo.delete(id);"),
+    "el registro sin tope": ("src/editor/despacho.ts",
+        "    if (a.version - a.versionMinima > this.maxCambios) a.recortar(a.version - this.maxCambios);\n", ""),
+    "el mismo clientID tras recargar": ("src/editor/pestana.ts",
+        "clientID: `${this.idPestana}.${String(this.inicios++)}`", "clientID: this.idPestana"),
+    "recargar no libera el envío": ("src/editor/pestana.ts",
+        "        const perdidos = sendableUpdates(lienzo.state).length;\n        this.enVuelo = false;\n",
+        "        const perdidos = sendableUpdates(lienzo.state).length;\n"),
+    "un rechazo no libera el envío": ("src/editor/pestana.ts",
+        "        // detrás llega \"recargar\", que lo dice.\n        this.enVuelo = false;\n",
+        "        // detrás llega \"recargar\", que lo dice.\n"),
+    "el modo no reenvía lo guardado": ("src/editor/pestana.ts",
+        "        if (!this.bloqueado) this.trasCambio();\n", ""),
+    "cualquier cambio libera el envío": ("src/editor/pestana.ts",
+        "          if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;", "          this.enVuelo = false;"),
+    "recargar no avisa de lo perdido": ("src/editor/pestana.ts",
+        "        if (perdidos > 0) {", "        if (false) {"),
+    "lo que llega antes de ligar se pierde": ("src/editor/pestana.ts",
+        "      this.antesDeLigar.push(m);\n      return;", "      return;"),
+    "abrir dos veces a la vez se deja": ("src/editor/pestana.ts",
+        "    if (this.esperando.has(id) || this.nodos.has(id)) {", "    if (false) {"),
+    "un mensaje que no cuadra atasca la pestaña": ("src/editor/pestana.ts",
+        "          nodo?.pedirRecarga();\n", ""),
+    "el despacho no recorta": ("src/editor/despacho.ts",
+        "      nodo.autoridad.recortar(minima);\n", ""),
+    "el despacho recorta hasta la pestaña más adelantada": ("src/editor/despacho.ts",
+        "    const minima = Math.min(...versiones);", "    const minima = Math.max(...versiones);"),
+    "otra configuración vale": ("src/editor/despacho.ts",
+        "          this.config.editor !== config.editor ||\n          this.config.kb !== config.kb ||\n          this.config.url !== config.url",
+        "          false"),
+    "la pestaña parte por \\r": ("src/editor/pestana.ts",
+        '        EditorState.lineSeparator.of("\\n"),\n', ""),
+    "la pestaña manda varias veces en vuelo": ("src/editor/pestana.ts",
+        "    if (!s || this.enVuelo || this.bloqueado) return;", "    if (!s || this.bloqueado) return;"),
+    "la pestaña aplica cambios con un hueco": ("src/editor/pestana.ts",
+        "        if (m.desde > sinc) {", "        if (false) {"),
+    "la pestaña no dice lo que vio": ("src/editor/pestana.ts",
+        '          this.enviar({ t: "visto", nodo: this.id, version: getSyncedVersion(lienzo.state) });\n', ""),
+    "recargar no reinicia la pestaña": ("src/editor/pestana.ts",
+        "        lienzo.setState(this.estadoInicial(m.texto, m.version));\n", ""),
+    "el modo no deja la pestaña de solo lectura": ("src/editor/pestana.ts",
+        "          effects: this.soloLectura.reconfigure(EditorState.readOnly.of(this.bloqueado)),\n", ""),
+    "la vista no manda lo escrito": ("src/editor/vista.ts",
+        "      if (trs.some((tr) => tr.docChanged)) nodo.trasCambio();", "      void trs;"),
+    "el resaltado no sigue lo escrito": ("src/editor/resaltado-cm.ts",
+        "        this.poner(aDecoraciones(decos).map(c));", "        this.poner(aDecoraciones(decos));"),
+    "el resaltado no acumula lo escrito": ("src/editor/resaltado-cm.ts",
+        "    if (this.desdeLaPeticion) this.desdeLaPeticion = this.desdeLaPeticion.compose(cambios);\n", ""),
+    "el resaltado pide varias a la vez": ("src/editor/resaltado-cm.ts",
+        "    if (this.pidiendo || !this.sucio || !this.vivo) return;", "    if (!this.sucio || !this.vivo) return;"),
+    "el resaltado destruido sigue poniendo": ("src/editor/resaltado-cm.ts",
+        "        if (!this.vivo || !c) return;", "        if (!c) return;"),
+    "la vista no pasa sus cambios al resaltado": ("src/editor/resaltado-cm.ts",
+        "        this.control.actualizar(u.docChanged, u.changes);", "        void u;"),
     # siembra
     "semilla sin editor-b": ("desarrollo/semilla.ts",
         '    member: huellaEditor("editor-b"),', '    member: huellaEditor("editor-c"),'),
@@ -413,9 +482,11 @@ def copia():
 def correr(d):
     """(suites con pruebas que fallan, suites que no llegaron a correr).
 
-    Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1) y la del entorno,
-    la cara (el demonio de verdad, plazos largos), solo corre si las unitarias no lo mataron. Sin
-    esto, un mutante que cuelga pruebas esperaba el plazo de cada una, y el de las del entorno.
+    Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1) y
+    las caras van detrás, solo si las de antes no mataron al mutante: las unitarias, las del entorno
+    (el demonio de verdad, plazos largos) y las de navegador contra el entorno (el editor en Chromium y
+    Firefox, lo único que ve vista.ts y la página). Sin esto, un mutante que cuelga pruebas esperaba el
+    plazo de cada una.
     """
     caidas, errores = [], []
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
@@ -423,15 +494,32 @@ def correr(d):
         if not base.ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
                               f"--outputFile={salida}"], d, dict(os.environ, **extra), 300):
             errores.append(f"{suite} (colgada)")
-            break
+            return caidas, errores
         v = base.leer_json(salida)
         if v is None or v.get("numTotalTests", 0) == 0:
             errores.append(suite)
         elif v.get("numFailedTests", 0) > 0:
             caidas.append(suite)
-            break
+            return caidas, errores
         elif not v.get("success", False):
             errores.append(suite)
+    if errores:
+        return caidas, errores
+    salida = os.path.join(d, "playwright.json")
+    entorno = dict(os.environ, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
+                   PLAYWRIGHT_JSON_OUTPUT_NAME=salida)
+    if not base.ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
+                         entorno, 600):
+        errores.append("navegador (colgada)")
+        return caidas, errores
+    p = base.leer_json(salida)
+    estad = (p or {}).get("stats", {})
+    if estad.get("unexpected", 0) > 0:
+        caidas.append("navegador")
+    elif p is None or p.get("errors"):
+        errores.append("navegador")
+    elif estad.get("expected", 0) == 0:
+        errores.append("navegador")
     return caidas, errores
 
 

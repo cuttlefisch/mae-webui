@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La vista de CodeMirror de un nodo en una pestaña: liga el controlador de la pestaña (pestana.ts)
+// con una EditorView, con historial (deshacer) y el mapa de teclas de siempre, y el resaltado de
+// mae-org. Las decoraciones son solo de vista.
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import type { EditorState } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+import type { NodoEnPestana } from "./pestana.ts";
+import { resaltado, type Resaltador } from "./resaltado-cm.ts";
+
+/** Lo que se añade al estado de un nodo en la vista (se da al abrir, ClientePestana.abrir). */
+export function extensionesDeVista(resaltar: Resaltador) {
+  return [
+    history(),
+    keymap.of([...defaultKeymap, ...historyKeymap]),
+    EditorView.lineWrapping,
+    resaltado(resaltar),
+  ];
+}
+
+export function crearVista(
+  padre: HTMLElement,
+  nodo: NodoEnPestana,
+  estado: EditorState,
+): EditorView {
+  const vista = new EditorView({
+    state: estado,
+    parent: padre,
+    // Tras cada cambio del texto (los de la pestaña; los que llegan no dejan nada que mandar),
+    // manda lo que falte al SharedWorker.
+    dispatchTransactions: (trs, v) => {
+      v.update(trs);
+      if (trs.some((tr) => tr.docChanged)) nodo.trasCambio();
+    },
+  });
+  nodo.ligar(vista);
+  return vista;
+}

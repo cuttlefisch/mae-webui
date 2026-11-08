@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El editor en un navegador de verdad (Chromium y Firefox), contra el demonio del entorno
+// por el puente: la página abre un nodo con el resaltado de mae-org; dos pestañas del
+// mismo navegador (un solo SharedWorker) escriben a la vez y convergen con el demonio, y dos
+// navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual. Con el
+// entorno en marcha: npm run test:navegador:entorno.
+import { randomBytes } from "node:crypto";
+import { expect as expectBase, test, type Page } from "@playwright/test";
+
+// Contra el demonio de verdad, una conexión nueva puede tardar segundos (vite.config.ts): 30 s de
+// plazo en cada espera, para que un fallo sea de la prueba y no del reloj.
+const expect = expectBase.configure({ timeout: 30_000 });
+test.setTimeout(120_000);
+import * as Y from "yjs";
+import { abrirComo, huellaEditor, puertoVite, type Editor } from "../../../desarrollo/entorno.ts";
+import { arrancarPuente, origenesDeVite, type Puente } from "../../../desarrollo/puente.ts";
+import {
+  aplicarBase64,
+  cuerpoDe,
+  docColeccion,
+  docNodo,
+  estadoBase64,
+  idClienteKb,
+} from "../../../src/demonio/kb.ts";
+
+let puente: Puente;
+const kb = `pagina-${randomBytes(4).toString("hex")}`;
+const NODOS = [
+  { id: "n1", titulo: "Uno", cuerpo: "* Título uno\nTexto con *negrita*.\n", creado: "0" },
+  { id: "n2", titulo: "Dos", cuerpo: "* Dos\n", creado: "0" },
+  { id: "n3", titulo: "Tres", cuerpo: "* Tres\n", creado: "0" },
+  // Un documento con fin de línea \r\n y un \r suelto, como los que vienen de MAE.
+  { id: "n4", titulo: "Cuatro", cuerpo: "* Cuatro\r\nUno \r dos 𝄞\r\n", creado: "0" },
+];
+
+test.beforeAll(async () => {
+  puente = await arrancarPuente({
+    puerto: 0,
+    origenes: origenesDeVite(puertoVite()),
+    abrir: abrirComo,
+    identidad: huellaEditor,
+  });
+  // Cada proyecto (Chromium, Firefox) en su KB, por si corren a la vez.
+});
+
+test.afterAll(async () => {
+  await puente.cerrar();
+});
+
+async function crearKb(nombre: string): Promise<void> {
+  const a = await abrirComo("editor-a");
+  try {
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    await a.pedir("kb/share", {
+      kb_id: nombre,
+      name: nombre,
+      creator: "editor-a",
+      collection_state: estadoBase64(docColeccion(nombre, "editor-a", NODOS, id)),
+      nodes: NODOS.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+    });
+    await a.pedir("kb/add_member", {
+      kb_id: nombre,
+      member: huellaEditor("editor-b"),
+      role: "editor",
+      label: "editor-b",
+    });
+  } finally {
+    a.cerrar();
+  }
+}
+
+async function enElDemonio(nombre: string, nodo: string): Promise<string> {
+  const c = await abrirComo("editor-a");
+  try {
+    const r = (await c.pedir("kb/node_fetch", { kb_id: nombre, node_id: nodo })) as {
+      state: string;
+    };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    return cuerpoDe(doc);
+  } finally {
+    c.cerrar();
+  }
+}
+
+async function abrir(page: Page, editor: Editor, nombre: string, nodo: string): Promise<void> {
+  await page.goto(
+    `/src/editor/editor.html?editor=${editor}&kb=${nombre}&nodo=${nodo}&puente=${String(puente.puerto)}`,
+  );
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+}
+
+/** El texto del editor de la página (del estado de CodeMirror, no del DOM). */
+const textoDe = (page: Page) =>
+  page.evaluate(() => {
+    const g = globalThis as unknown as {
+      editor: {
+        vista: {
+          state: { doc: { sliceString(a: number, b: number, s: string): string; length: number } };
+        };
+      };
+    };
+    const d = g.editor.vista.state.doc;
+    return d.sliceString(0, d.length, "\n");
+  });
+
+/** Escribe al final del documento, como quien teclea. */
+async function escribirAlFinal(page: Page, texto: string): Promise<void> {
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(texto);
+}
+
+test("abre un nodo con el resaltado de mae-org", async ({ page }, info) => {
+  const nombre = `${kb}-${info.project.name}-e1`;
+  await crearKb(nombre);
+  await abrir(page, "editor-a", nombre, "n1");
+  await expect(page.locator(".cm-content")).toContainText("Título uno");
+  await expect(page.locator(".cm-content .org-headline-title").first()).toBeVisible();
+  await expect(page.locator(".cm-content .org-bold").first()).toHaveText(/negrita/);
+});
+
+test("el resaltado sigue lo que se escribe", async ({ page }, info) => {
+  const nombre = `${kb}-${info.project.name}-sigue`;
+  await crearKb(nombre);
+  await abrir(page, "editor-a", nombre, "n1");
+  await expect(page.locator(".cm-content .org-bold").first()).toHaveText(/negrita/);
+  await escribirAlFinal(page, "Y ahora *nuevo* también.");
+  await expect(page.locator(".cm-content .org-bold", { hasText: "nuevo" })).toHaveCount(1);
+});
+
+test("dos pestañas del mismo navegador escriben a la vez y convergen con el demonio", async ({
+  context,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-pestanas`;
+  await crearKb(nombre);
+  const [p1, p2] = [await context.newPage(), await context.newPage()];
+  await abrir(p1, "editor-a", nombre, "n2");
+  await abrir(p2, "editor-a", nombre, "n2");
+  await Promise.all([escribirAlFinal(p1, "de la uno. "), escribirAlFinal(p2, "de la dos. ")]);
+  await expect
+    .poll(async () => {
+      const [a, b, d] = [await textoDe(p1), await textoDe(p2), await enElDemonio(nombre, "n2")];
+      return a === b && b === d && d.includes("de la uno. ") && d.includes("de la dos. ");
+    })
+    .toBe(true);
+});
+
+test("dos navegadores, editor-a y editor-b, escriben a la vez y convergen", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-navegadores`;
+  await crearKb(nombre);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n3");
+    await abrir(pb, "editor-b", nombre, "n3");
+    await Promise.all([escribirAlFinal(pa, "A escribe. "), escribirAlFinal(pb, "B escribe. ")]);
+    await expect
+      .poll(async () => {
+        const [a, b, d] = [await textoDe(pa), await textoDe(pb), await enElDemonio(nombre, "n3")];
+        return a === b && b === d && d.includes("A escribe. ") && d.includes("B escribe. ");
+      })
+      .toBe(true);
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});
+
+test("lo que se escribe o se pega llega tal cual, y los \\r que había siguen", async ({
+  page,
+  context,
+  browserName,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-e3`;
+  await crearKb(nombre);
+  await abrir(page, "editor-a", nombre, "n4");
+  // Teclear: el navegador convierte un \r tecleado en salto de línea antes de que CodeMirror lo vea,
+  // y ninguna tecla escribe un \r suelto; lo que importa es que los \r que ya había no cambien.
+  await escribirAlFinal(page, "más 𝄞 ");
+  // Escribir dentro de la línea que lleva un \r suelto: el \r sigue donde estaba.
+  await page.evaluate(() => {
+    const g = globalThis as unknown as {
+      editor: { vista: { state: { doc: { toString(): string } }; dispatch(s: unknown): void } };
+    };
+    const pos = g.editor.vista.state.doc.toString().indexOf("Uno ") + 4;
+    g.editor.vista.dispatch({ selection: { anchor: pos } });
+  });
+  await page.keyboard.insertText("Y");
+  // Pegar, con el portapapeles de verdad: CodeMirror lee lo pegado con el separador "\n", y el \r
+  // se queda.
+  if (browserName === "chromium") {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
+  await page.evaluate(() => navigator.clipboard.writeText("p\r\nq\r"));
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("ControlOrMeta+V");
+  // Comparado como JSON: así un "\r" de más o de menos se ve en la diferencia.
+  const esperado = JSON.stringify("* Cuatro\r\nUno Y\r dos 𝄞\r\nmás 𝄞 p\r\nq\r");
+  await expect.poll(async () => JSON.stringify(await enElDemonio(nombre, "n4"))).toBe(esperado);
+  expect(JSON.stringify(await textoDe(page))).toBe(esperado);
+});

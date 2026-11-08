@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lo que se dicen las pestañas y el SharedWorker (ADR-0004): un MessagePort por pestaña. Los cambios
+// viajan como ChangeSet.toJSON (se pueden clonar), con el clientID de collab de la pestaña que los hizo.
+
+/** Un cambio de collab, serializable: ChangeSet.toJSON y quién lo hizo. */
+export interface CambioSerial {
+  changes: unknown;
+  clientID: string;
+}
+
+/** Cómo está un nodo para las pestañas. */
+export interface ModoNodo {
+  soloLectura: boolean;
+  /** Si el nodo dejó de escribir: por qué (MotivoBloqueo) y el mensaje. */
+  parado?: { motivo: string; mensaje: string };
+}
+
+export type DePestana =
+  /** El primer mensaje de cada pestaña: con qué editor, KB y puente trabaja el SharedWorker. */
+  | { t: "hola"; editor: string; kb: string; url: string }
+  | { t: "abrir"; nodo: string }
+  | { t: "empujar"; nodo: string; version: number; cambios: CambioSerial[] }
+  /** Pide los cambios desde `version` (le falta alguno). */
+  | { t: "traer"; nodo: string; version: number }
+  /** Ya tiene hasta `version` (para que el SharedWorker pueda olvidar lo anterior). */
+  | { t: "visto"; nodo: string; version: number }
+  | { t: "cerrar"; nodo: string }
+  | { t: "adios" };
+
+export type DeTrabajador =
+  | { t: "estado"; estado: string; detalle?: string }
+  | { t: "abierto"; nodo: string; texto: string; version: number; modo: ModoNodo }
+  | { t: "no-abierto"; nodo: string; mensaje: string }
+  /** Cambios aceptados, en orden, desde la versión `desde`. */
+  | { t: "cambios"; nodo: string; desde: number; cambios: CambioSerial[] }
+  /** La pestaña está tan atrás que no se la puede poner al día cambio a cambio: texto nuevo. */
+  | { t: "recargar"; nodo: string; texto: string; version: number }
+  | { t: "modo"; nodo: string; modo: ModoNodo }
+  /**
+   * Un empujón que no se aceptó (un fallo, no un conflicto: esos se rebasan). "modo": el nodo es de
+   * solo lectura o está parado (la pestaña guarda lo suyo y espera al modo). "invalido": no se podrá
+   * aceptar nunca (detrás llega "recargar", y lo no enviado se pierde: la pestaña lo dice).
+   */
+  | { t: "rechazado"; nodo: string; motivo: "modo" | "invalido"; mensaje: string };

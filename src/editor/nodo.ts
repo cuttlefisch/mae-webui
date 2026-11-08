@@ -59,6 +59,7 @@ export class NodoCompartido {
   private bloqueo: NodoBloqueado | undefined;
   private readonly oyentes = new Set<(nuevos: readonly CambioAceptado[]) => void>();
   private readonly alBloquear = new Set<(e: NodoBloqueado) => void>();
+  private readonly oyentesModo = new Set<() => void>();
 
   /** `estado`: el estado del nodo (v1, base64) tal como lo da kb/node_fetch. */
   constructor(estado: string, idCliente: number) {
@@ -99,7 +100,25 @@ export class NodoCompartido {
 
   /** Quien edita pasa a lector, o vuelve a poder escribir. Sigue recibiendo cambios. */
   ponerSoloLectura(lector: boolean): void {
+    if (lector === this.lector) return;
     this.lector = lector;
+    this.avisarModo();
+  }
+
+  /** Cuando cambia el modo del nodo: pasa a solo lectura o deja de estarlo, o se para. */
+  alCambiarModo(oyente: () => void): () => void {
+    this.oyentesModo.add(oyente);
+    return () => this.oyentesModo.delete(oyente);
+  }
+
+  private avisarModo(): void {
+    for (const o of this.oyentesModo) {
+      try {
+        o();
+      } catch (e) {
+        console.error("un oyente del modo de un nodo falló:", e);
+      }
+    }
   }
 
   /**
@@ -237,6 +256,7 @@ export class NodoCompartido {
     this.bloqueo = e;
     for (const o of this.alBloquear) o(e);
     this.alBloquear.clear();
+    this.avisarModo();
   }
 
   /** A cada oyente, aparte: uno que falla no deja sin aviso a los demás (su error se informa). */
