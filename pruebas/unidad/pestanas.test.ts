@@ -5,6 +5,7 @@
 import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { Despachador, type TiemposPresencia } from "../../src/editor/despacho.ts";
 import {
   cursoresDe,
@@ -896,5 +897,78 @@ describe("los cursores de los demás en el estado", () => {
     expect(cursoresDe(st).find((c) => c.quien === 2)).toMatchObject({ anchor: 9, head: 9 });
     st = st.update({ effects: quitarPresencia.of(1) }).state;
     expect(cursoresDe(st).map((c) => c.quien)).toEqual([2]);
+  });
+});
+
+describe("el índice (la lista de nodos de la KB)", () => {
+  it("llega con los títulos de la colección y se pone al día: un nodo nuevo, otro título, uno quitado", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    expect(vistos[0]).toEqual([
+      { id: "n1", titulo: "n1" },
+      { id: "n2", titulo: "n2" },
+    ]);
+    const manifiesto = d.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>;
+    manifiesto.set("n1", "Uno");
+    await hasta(() => vistos.at(-1)?.find((n) => n.id === "n1")?.titulo === "Uno");
+    d.añadirNodo("n3");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n3") === true);
+    d.quitarNodo("n2");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === false);
+    // Una pestaña que lo pide después lo tiene enseguida, ya al día.
+    const otra = pestaña();
+    let suyo: { id: string; titulo: string }[] | undefined;
+    otra.alIndice = (nodos) => (suyo = nodos);
+    otra.pedirIndice();
+    await hasta(() => suyo !== undefined);
+    expect(suyo?.map((n) => n.id).sort()).toEqual(["n1", "n3"]);
+  });
+
+  it("solo a quien lo pidió, y no cada vez que cambia algo de la colección que no son los nodos", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const [conIndice, sinIndice] = [pestaña(), pestaña()];
+    let a = 0;
+    let b = 0;
+    conIndice.alIndice = () => a++;
+    sinIndice.alIndice = () => b++;
+    conIndice.pedirIndice();
+    await hasta(() => a === 1);
+    // Un cambio de rol de otro (la colección cambia, los nodos no) y después un título: cuando llega
+    // el título, el cambio de rol ya pasó (van en orden), y no tuvo que mandar nada.
+    d.ponerMiembro("SHA256:otra", "viewer");
+    (d.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set("n1", "Uno");
+    await hasta(() => a >= 2);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(a).toBe(2);
+    expect(b).toBe(0);
+  });
+
+  it("si la sesión termina, la lista ya no se da", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = pestaña();
+    let estado = "";
+    t.alCambiarEstado = (e) => (estado = e.estado);
+    let vistas = 0;
+    t.alIndice = () => vistas++;
+    t.pedirIndice();
+    await hasta(() => vistas === 1);
+    d.quitarMiembro(HB);
+    await hasta(() => estado === "bloqueado");
+    const tarde = pestaña();
+    let tardias = 0;
+    tarde.alIndice = () => tardias++;
+    let estadoTarde = "";
+    tarde.alCambiarEstado = (e) => (estadoTarde = e.estado);
+    tarde.pedirIndice();
+    await hasta(() => estadoTarde === "bloqueado");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(tardias).toBe(0);
   });
 });
