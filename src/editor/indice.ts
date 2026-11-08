@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El índice: /src/editor/indice.html?editor=editor-a&kb=demo (y &puente=9474 si el
+// puente no está en su puerto). Lista los nodos de la KB (de la colección viva, por el mismo
+// SharedWorker que el editor) y abre cada uno en el editor. Se pone al día solo: un nodo que se
+// añade o se quita aparece o desaparece.
+import { enlaceEditor, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { ClientePestana } from "./pestana.ts";
+
+const parametros = leerParametros(location.search);
+const { editor, kb, url } = parametros;
+
+const elEstado = document.getElementById("estado") as HTMLElement;
+const elLista = document.getElementById("nodos") as HTMLUListElement;
+const elAviso = document.getElementById("aviso") as HTMLElement;
+(document.getElementById("kb") as HTMLElement).textContent = `${kb} (${editor})`;
+
+const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
+  type: "module",
+  name: nombreTrabajador(parametros),
+});
+const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
+cliente.alCambiarEstado = (e) => {
+  elEstado.dataset["estado"] = e.estado;
+  elEstado.textContent = e.detalle ? `${e.estado}: ${e.detalle}` : e.estado;
+  // La sesión terminó (ya no es miembro, otro con su identidad…): la lista ya no vale.
+  if (e.estado === "bloqueado" || e.estado === "cerrado") {
+    elLista.replaceChildren();
+    elAviso.textContent = "la lista ya no vale: mira el estado";
+  }
+};
+cliente.alIndice = (nodos) => {
+  // Por título, y a igual título por identificador: siempre en el mismo orden.
+  const orden = [...nodos].sort(
+    (a, b) => a.titulo.localeCompare(b.titulo) || a.id.localeCompare(b.id),
+  );
+  // Solo texto (textContent): un título nunca se lee como marcado.
+  elLista.replaceChildren(
+    ...orden.map((n) => {
+      const li = document.createElement("li");
+      li.dataset["nodo"] = n.id;
+      const a = document.createElement("a");
+      a.href = enlaceEditor(parametros, n.id);
+      // Aislado (bdi): un título con texto de derecha a izquierda no descoloca lo de al lado.
+      const titulo = document.createElement("bdi");
+      titulo.textContent = n.titulo;
+      a.append(titulo);
+      const id = document.createElement("code");
+      id.textContent = n.id;
+      li.append(a, " ", id);
+      return li;
+    }),
+  );
+  elAviso.textContent = orden.length === 0 ? "esta KB no tiene nodos" : "";
+  document.body.dataset["listo"] = "1";
+};
+cliente.pedirIndice();
+addEventListener("pagehide", (e: PageTransitionEvent) => {
+  if (!e.persisted) cliente.adios();
+});

@@ -32,6 +32,8 @@ export type DePestana =
   | { t: "cursor"; nodo: string; version: number; anchor: number; head: number }
   /** La página no se ve (otra pestaña, minimizada, en la caché de ida y vuelta): su cursor, fuera. */
   | { t: "oculta" }
+  /** Quiere la lista de nodos de la KB (el índice), ahora y cada vez que cambie. */
+  | { t: "indice" }
   | { t: "adios" };
 
 export type DeTrabajador =
@@ -64,4 +66,6 @@ export type DeTrabajador =
       head: number;
     }
   /** Ese otro ya no está (pasó un rato sin decir nada, o se fue). */
-  | { t: "presencia-fuera"; nodo: string; quien: number };
+  | { t: "presencia-fuera"; nodo: string; quien: number }
+  /** Los nodos de la KB, con su título (a quien pidió el índice). */
+  | { t: "indice"; nodos: { id: string; titulo: string }[] };

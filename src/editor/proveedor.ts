@@ -4,8 +4,9 @@
 // SharedWorker; no sabe de pestañas ni de CodeMirror.
 //
 // - Se une a la KB con kb/join, que es lo que suscribe la sesión a los cambios de otros. La
-//   presencia pide además awareness_update con notifications/subscribe, que *sustituye* la
-//   lista de tipos: siempre con sync_update en la misma petición, o dejaría de llegar lo de otros.
+//   presencia pide además awareness_update con notifications/subscribe, siempre con
+//   sync_update en la misma petición: hasta MAE 0.14.137 subscribe *sustituía* la lista, y sin él
+//   dejaría de llegar lo de otros (desde #867 añade; pedirlo igual no cuesta nada).
 // - El documento de colección de la KB (kbc:<kb>) es estado vivo: llega con kb/join y después con
 //   cada sync_update. De él salen los nodos que existen, el rol y la época de esta identidad.
 //   Lo que cambia ahí (un nodo quitado, un cambio de rol, dejar de ser miembro) se trata cuando
@@ -84,9 +85,17 @@ const MAX_INTENTOS_ABRIR = 6;
 /** Los roles que pueden escribir (los demás, como "viewer", solo leen). */
 const ROLES_QUE_ESCRIBEN = new Set(["owner", "editor"]);
 
+/** Un nodo de la KB tal como lo lista la colección: su identificador y su título. */
+export interface NodoDeLaKb {
+  id: string;
+  titulo: string;
+}
+
 /** Lo que dice la colección: los nodos de la KB y, si es miembro, el rol y la época de `huella`. */
 export interface Coleccion {
   nodos: ReadonlySet<string>;
+  /** Los nodos con su título (el de "nodes"; si no es texto, el identificador). */
+  lista: readonly NodoDeLaKb[];
   miembro: { rol: string; epoca: bigint } | undefined;
 }
 
@@ -103,8 +112,17 @@ export function leerColeccion(doc: Y.Doc, huella: string): Coleccion {
         : undefined;
   const rol = campo("role");
   const epoca = campo("epoch");
+  const lista =
+    nodos instanceof Y.Map
+      ? [...nodos.entries()].map(([id, t]: [string, unknown]) => ({
+          id,
+          // Un título que no es texto, o solo espacios, no se vería: el identificador.
+          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,
+        }))
+      : [];
   return {
-    nodos: new Set(nodos instanceof Y.Map ? [...nodos.keys()] : []),
+    nodos: new Set(lista.map((n) => n.id)),
+    lista,
     miembro:
       typeof rol === "string" && typeof epoca === "string" && /^[0-9]+$/.test(epoca)
         ? { rol, epoca: BigInt(epoca) }
@@ -157,6 +175,8 @@ export class ProveedorMae {
   private esperando: { ok: () => void; mal: (e: Error) => void }[] = [];
   private readonly oyentesPresencia = new Set<(nodo: string, p: PresenciaMae) => void>();
   private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
+  private readonly oyentesNodos = new Set<(nodos: readonly NodoDeLaKb[]) => void>();
+  private ultimaLista: readonly NodoDeLaKb[] | undefined;
 
   constructor(op: OpcionesProveedor) {
     this.op = {
@@ -234,6 +254,22 @@ export class ProveedorMae {
         console.error("un oyente de nodo listo falló:", e);
       }
     }
+  }
+
+  /**
+   * Los nodos de la KB (de la colección viva), cada vez que cambian; y, si ya se conocen, enseguida.
+   * Para el índice de la página.
+   */
+  alCambiarNodos(oyente: (nodos: readonly NodoDeLaKb[]) => void): () => void {
+    this.oyentesNodos.add(oyente);
+    if (this.ultimaLista) {
+      try {
+        oyente(this.ultimaLista);
+      } catch (e) {
+        console.error("un oyente de los nodos falló:", e);
+      }
+    }
+    return () => this.oyentesNodos.delete(oyente);
   }
 
   /** Cuando llega el cursor de otro en un nodo de la KB. */
@@ -393,7 +429,8 @@ export class ProveedorMae {
    */
   private revisarColeccion(): void {
     if (this.huella === undefined || this.terminado) return;
-    const { nodos, miembro } = leerColeccion(this.coleccion, this.huella);
+    const { nodos, miembro, lista } = leerColeccion(this.coleccion, this.huella);
+    this.avisarNodos(lista);
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
       return;
@@ -412,6 +449,28 @@ export class ProveedorMae {
     this.estadoTrasCambio();
     // Lo que haya que reautorizar con la época nueva (mandar lo empieza, si se puede ya).
     for (const [id, nodo] of this.nodos) if (nodo.porReautorizar) this.mandar(id);
+  }
+
+  /** A cada oyente de los nodos, solo si la lista cambió. */
+  private avisarNodos(lista: readonly NodoDeLaKb[]): void {
+    const antes = this.ultimaLista;
+    if (
+      antes?.length === lista.length &&
+      antes.every((n, i) => {
+        const o = lista[i];
+        return o !== undefined && n.id === o.id && n.titulo === o.titulo;
+      })
+    ) {
+      return;
+    }
+    this.ultimaLista = lista;
+    for (const o of this.oyentesNodos) {
+      try {
+        o(lista);
+      } catch (e) {
+        console.error("un oyente de los nodos falló:", e);
+      }
+    }
   }
 
   private aplicarColeccion(estadoBase64: string): void {
