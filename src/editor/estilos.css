@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* El editor. Las clases org-* las pone el resaltado (mae-org, `syntax`). */
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+header {
+  display: flex;
+  gap: 1em;
+  padding: 0.4em 1em;
+  border-bottom: 1px solid #ccc;
+  font-size: 0.9em;
+}
+#estado[data-estado="en-linea"] {
+  color: #2a7a2a;
+}
+#estado[data-estado="sincronizando"] {
+  color: #8a6d00;
+}
+#estado[data-estado="sin-conexion"],
+#estado[data-estado="bloqueado"] {
+  color: #b00020;
+}
+#modo:not(:empty) {
+  color: #b00020;
+}
+#editor .cm-editor {
+  height: calc(100vh - 2.5em);
+}
+#editor .cm-content {
+  font-family: ui-monospace, monospace;
+}
+.org-headline-title {
+  font-weight: bold;
+}
+.org-stars,
+.org-todo-keyword {
+  color: #8a3ffc;
+}
+.org-tags {
+  color: #6f6f6f;
+}
+.org-bold {
+  font-weight: bold;
+}
+.org-italic {
+  font-style: italic;
+}
+.org-code {
+  font-family: ui-monospace, monospace;
+  background: #f2f2f2;
+}
+.org-link {
+  color: #0f62fe;
+  text-decoration: underline;
+}
+.org-property-drawer,
+.org-hash-plus,
+.org-block-begin,
+.org-block-end {
+  color: #6f6f6f;
+}
+.org-block-content {
+  background: #f7f7f7;
+}
+.org-bullet {
+  color: #8a3ffc;
+}

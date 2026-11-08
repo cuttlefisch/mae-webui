@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Una pestaña frente al SharedWorker (ADR-0004): sin Y.Doc; un EditorState de CodeMirror con collab
+// por nodo abierto. Empuja sus cambios con la versión sobre la que los hizo y aplica, en orden, los
+// que el SharedWorker acepta (los suyos también). Sin DOM: la vista de verdad (vista.ts) y las pruebas
+// le dan un "lienzo" con el estado.
+import {
+  collab,
+  getClientID,
+  getSyncedVersion,
+  receiveUpdates,
+  sendableUpdates,
+} from "@codemirror/collab";
+import {
+  ChangeSet,
+  Compartment,
+  EditorState,
+  type Extension,
+  type TransactionSpec,
+} from "@codemirror/state";
+import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
+
+/** Lo que se usa del puerto de la pestaña (un MessagePort). */
+export interface PuertoPestana {
+  postMessage(m: DePestana): void;
+  addEventListener(tipo: "message", f: (e: { data: unknown }) => void): void;
+  start(): void;
+}
+
+/** Donde vive el estado: una EditorView, o uno en memoria en las pruebas. */
+export interface Lienzo {
+  readonly state: EditorState;
+  dispatch(...specs: TransactionSpec[]): void;
+  setState(estado: EditorState): void;
+}
+
+export class NodoEnPestana {
+  readonly id: string;
+  private readonly enviar: (m: DePestana) => void;
+  private readonly idPestana: string;
+  private readonly extra: readonly Extension[];
+  private readonly soloLectura = new Compartment();
+  private lienzo: Lienzo | undefined;
+  /** Lo que llega antes de tener lienzo (entre "abierto" y ligar): se aplica al ligar. */
+  private readonly antesDeLigar: DeTrabajador[] = [];
+  private enVuelo = false;
+  /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
+  private inicios = 0;
+  modo: ModoNodo = { soloLectura: false };
+  /** Para la vista: el modo cambió o hubo que recargar. */
+  alCambiarModo: (m: ModoNodo) => void = () => undefined;
+  /** Para la vista: algo que quien edita tiene que saber (lo suyo sin enviar se perdió). */
+  alAviso: (mensaje: string) => void = () => undefined;
+
+  constructor(
+    id: string,
+    enviar: (m: DePestana) => void,
+    idPestana: string,
+    extra: readonly Extension[],
+  ) {
+    this.id = id;
+    this.enviar = enviar;
+    this.idPestana = idPestana;
+    this.extra = extra;
+  }
+
+  /**
+   * El estado con que empieza (o vuelve a empezar, al recargar) el nodo en esta pestaña. Cada vez con
+   * otro clientID de collab: collab reconoce lo suyo por el clientID y la posición, y un cambio viejo
+   * de esta pestaña aceptado tras recargar se tomaría por la confirmación de uno nuevo.
+   */
+  estadoInicial(texto: string, version: number): EditorState {
+    return EditorState.create({
+      doc: texto,
+      extensions: [
+        // Solo "\n" separa líneas: un "\r" es un carácter más y se guarda tal cual.
+        EditorState.lineSeparator.of("\n"),
+        collab({ startVersion: version, clientID: `${this.idPestana}.${String(this.inicios++)}` }),
+        this.soloLectura.of(EditorState.readOnly.of(this.bloqueado)),
+        ...this.extra,
+      ],
+    });
+  }
+
+  private get bloqueado(): boolean {
+    return this.modo.soloLectura || this.modo.parado !== undefined;
+  }
+
+  ligar(lienzo: Lienzo): void {
+    this.lienzo = lienzo;
+    for (const m of this.antesDeLigar.splice(0)) this.recibir(m);
+  }
+
+  get estado(): EditorState | undefined {
+    return this.lienzo?.state;
+  }
+
+  /**
+   * Tras cada cambio local (la vista lo llama): manda lo que falte. Uno en vuelo a la vez: el
+   * siguiente sale cuando llega la confirmación del anterior (lo suyo, en "cambios"), o si se rechaza.
+   */
+  trasCambio(): void {
+    const s = this.lienzo?.state;
+    if (!s || this.enVuelo || this.bloqueado) return;
+    const enviables = sendableUpdates(s);
+    if (enviables.length === 0) return;
+    this.enVuelo = true;
+    this.enviar({
+      t: "empujar",
+      nodo: this.id,
+      version: getSyncedVersion(s),
+      cambios: enviables.map((u) => ({
+        changes: u.changes.toJSON() as unknown,
+        clientID: u.clientID,
+      })),
+    });
+  }
+
+  /** Pide al SharedWorker el texto entero otra vez (algo no cuadra). */
+  pedirRecarga(): void {
+    this.enviar({ t: "traer", nodo: this.id, version: -1 });
+  }
+
+  recibir(m: DeTrabajador): void {
+    const lienzo = this.lienzo;
+    if (!lienzo) {
+      this.antesDeLigar.push(m);
+      return;
+    }
+    switch (m.t) {
+      case "cambios": {
+        const sinc = getSyncedVersion(lienzo.state);
+        if (m.desde > sinc) {
+          // Falta algo entre lo que tiene y lo que llega: que se lo manden desde lo que tiene.
+          this.enviar({ t: "traer", nodo: this.id, version: sinc });
+          return;
+        }
+        const nuevos = m.cambios.slice(sinc - m.desde);
+        if (nuevos.length > 0) {
+          const mio = getClientID(lienzo.state);
+          lienzo.dispatch(receiveUpdates(lienzo.state, nuevos.map(deSerial)));
+          this.enviar({ t: "visto", nodo: this.id, version: getSyncedVersion(lienzo.state) });
+          // Lo suyo aceptado: puede salir lo siguiente.
+          if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
+        }
+        this.trasCambio();
+        return;
+      }
+      case "recargar": {
+        const perdidos = sendableUpdates(lienzo.state).length;
+        this.enVuelo = false;
+        lienzo.setState(this.estadoInicial(m.texto, m.version));
+        this.alCambiarModo(this.modo);
+        if (perdidos > 0) {
+          this.alAviso(
+            `el texto se volvió a cargar: ${String(perdidos)} cambio(s) sin aceptar se perdieron`,
+          );
+        }
+        return;
+      }
+      case "modo":
+        this.modo = m.modo;
+        lienzo.dispatch({
+          effects: this.soloLectura.reconfigure(EditorState.readOnly.of(this.bloqueado)),
+        });
+        this.alCambiarModo(this.modo);
+        if (!this.bloqueado) this.trasCambio();
+        return;
+      case "rechazado":
+        // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido":
+        // detrás llega "recargar", que lo dice.
+        this.enVuelo = false;
+        return;
+      default:
+        return;
+    }
+  }
+
+  get clientID(): string | undefined {
+    return this.lienzo ? getClientID(this.lienzo.state) : undefined;
+  }
+}
+
+function deSerial(c: CambioSerial): { changes: ChangeSet; clientID: string } {
+  return { changes: ChangeSet.fromJSON(c.changes), clientID: c.clientID };
+}
+
+export class ClientePestana {
+  private readonly puerto: PuertoPestana;
+  private readonly nodos = new Map<string, NodoEnPestana>();
+  private readonly esperando = new Map<
+    string,
+    { ok: (r: { texto: string; version: number; modo: ModoNodo }) => void; mal: (e: Error) => void }
+  >();
+  readonly idPestana: string;
+  estado: { estado: string; detalle?: string } = { estado: "conectando" };
+  alCambiarEstado: (e: { estado: string; detalle?: string }) => void = () => undefined;
+
+  constructor(
+    puerto: PuertoPestana,
+    config: { editor: string; kb: string; url: string },
+    idPestana = `p-${Math.random().toString(36).slice(2, 10)}`,
+  ) {
+    this.puerto = puerto;
+    this.idPestana = idPestana;
+    puerto.addEventListener("message", (e) => {
+      const m = e.data as DeTrabajador;
+      try {
+        this.recibir(m);
+      } catch (error) {
+        // Algo que no se pudo aplicar (un cambio que no cuadra con el texto): mejor el texto entero
+        // otra vez que una pestaña que ya no coincide con nadie.
+        console.error("la pestaña no pudo aplicar un mensaje:", error);
+        if ("nodo" in m) {
+          const nodo = this.nodos.get(m.nodo);
+          nodo?.alAviso(`algo no cuadró y se vuelve a cargar el texto: ${String(error)}`);
+          nodo?.pedirRecarga();
+        }
+      }
+    });
+    puerto.start();
+    puerto.postMessage({ t: "hola", ...config });
+  }
+
+  private recibir(m: DeTrabajador): void {
+    if (m.t === "estado") {
+      this.estado = {
+        estado: m.estado,
+        ...(m.detalle === undefined ? {} : { detalle: m.detalle }),
+      };
+      this.alCambiarEstado(this.estado);
+      return;
+    }
+    if (m.t === "abierto" || m.t === "no-abierto") {
+      const w = this.esperando.get(m.nodo);
+      this.esperando.delete(m.nodo);
+      if (m.t === "abierto") w?.ok({ texto: m.texto, version: m.version, modo: m.modo });
+      else w?.mal(new Error(m.mensaje));
+      return;
+    }
+    this.nodos.get(m.nodo)?.recibir(m);
+  }
+
+  /**
+   * Abre un nodo: lo pide al SharedWorker y devuelve su controlador con el estado inicial, para que
+   * la vista lo pinte (o la prueba lo guarde) y lo ligue con `ligar`.
+   */
+  async abrir(
+    id: string,
+    extra: readonly Extension[] = [],
+  ): Promise<{ nodo: NodoEnPestana; estado: EditorState }> {
+    if (this.esperando.has(id) || this.nodos.has(id)) {
+      throw new Error(`el nodo ${id} ya está abierto (o abriéndose) en esta pestaña`);
+    }
+    const r = await new Promise<{ texto: string; version: number; modo: ModoNodo }>((ok, mal) => {
+      this.esperando.set(id, { ok, mal });
+      this.puerto.postMessage({ t: "abrir", nodo: id });
+    });
+    const nodo = new NodoEnPestana(
+      id,
+      (m) => {
+        this.puerto.postMessage(m);
+      },
+      this.idPestana,
+      extra,
+    );
+    nodo.modo = r.modo;
+    this.nodos.set(id, nodo);
+    return { nodo, estado: nodo.estadoInicial(r.texto, r.version) };
+  }
+
+  cerrar(id: string): void {
+    this.nodos.delete(id);
+    this.puerto.postMessage({ t: "cerrar", nodo: id });
+  }
+
+  adios(): void {
+    this.puerto.postMessage({ t: "adios" });
+  }
+}
