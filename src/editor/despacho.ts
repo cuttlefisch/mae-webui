@@ -86,7 +86,7 @@ export class Despachador {
   /** Por nodo, el último cursor de este navegador (de la pestaña con el foco), en su versión. */
   private readonly cursores = new Map<
     string,
-    { pestana: Pestana; version: number; anchor: number; head: number }
+    { pestana: Pestana; nodo: NodoCompartido; version: number; anchor: number; head: number }
   >();
   private readonly ultimoAviso = new Map<string, number>();
   private readonly avisoPendiente = new Map<string, ReturnType<typeof setTimeout>>();
@@ -324,7 +324,7 @@ export class Despachador {
     if (!abierto) return;
     const a = abierto.nodo.autoridad;
     if (aAhora(a, version, anchor) === undefined || aAhora(a, version, head) === undefined) return;
-    this.cursores.set(id, { pestana: p, version, anchor, head });
+    this.cursores.set(id, { pestana: p, nodo: abierto.nodo, version, anchor, head });
     this.programarAviso(id);
     this.repetidor ??= setInterval(() => {
       for (const n of this.cursores.keys()) this.avisar(n);
@@ -358,12 +358,14 @@ export class Despachador {
     );
   }
 
-  /** Manda a MAE el cursor de un nodo, llevado al texto de ahora. */
+  /**
+   * Manda a MAE el cursor de un nodo, llevado al texto de ahora. Deja de salir cuando la pestaña cierra
+   * el nodo o se despide (olvidarCursor).
+   */
   private avisar(id: string): void {
     const c = this.cursores.get(id);
-    const abierto = c?.pestana.nodos.get(id);
-    if (!c || !abierto || !this.proveedor || !this.config) return;
-    const a = abierto.nodo.autoridad;
+    if (!c || !this.proveedor || !this.config) return;
+    const a = c.nodo.autoridad;
     const anchor = aAhora(a, c.version, c.anchor);
     const head = aAhora(a, c.version, c.head);
     if (anchor === undefined || head === undefined) return;
