@@ -21,8 +21,10 @@ export class ClienteMaeOrg {
   private siguiente = 1;
   private readonly pendientes = new Map<number, Pendiente>();
   private muerto: Error | undefined;
+  private readonly worker: PuertoWorker;
 
-  constructor(private readonly worker: PuertoWorker) {
+  constructor(worker: PuertoWorker) {
+    this.worker = worker;
     worker.addEventListener("message", (evento: MessageEvent<Respuesta>) => {
       const r = evento.data;
       const p = this.pendientes.get(r.id);

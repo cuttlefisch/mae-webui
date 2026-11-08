@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Siembra la KB nativa de prueba: editor-a la comparte con nodos sintéticos y hace editor a
+// editor-b. Si la KB ya existe no la vuelve a compartir, pero sí vuelve a dar el rol (por si una
+// siembra anterior se cortó entre las dos cosas). Los documentos se escriben con el identificador de
+// cliente de editor-a (época 0): son de editor-a, como si los hubiera escrito ella.
+import { documentoSintetico } from "../pruebas/comun/sinteticos.ts";
+import { ErrorDemonio } from "../src/demonio/conexion.ts";
+import { docColeccion, docNodo, estadoBase64, idClienteKb } from "../src/demonio/kb.ts";
+import { abrirComo, huellaEditor, KB_DEMO } from "./entorno.ts";
+
+const NODOS = 12;
+
+const a = await abrirComo("editor-a");
+try {
+  try {
+    await a.pedir("kb/join", { kb_id: KB_DEMO });
+    console.log(`la KB ${KB_DEMO} ya existe: no se siembra`);
+  } catch (e) {
+    if (!(e instanceof ErrorDemonio && /not found/.test(e.message))) throw e;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const nodos = Array.from({ length: NODOS }, (_, i) => ({
+      id: `n${String(i + 1).padStart(2, "0")}`,
+      titulo: `Documento ${String(i + 1)}`,
+      // Sin sustitutos sueltos: en UTF-8 no existen, y Yjs los guardaría como U+FFFD.
+      cuerpo: documentoSintetico(i + 1).texto.toWellFormed(),
+      creado: "0",
+    }));
+    const coleccion = docColeccion(
+      "Demo",
+      "editor-a",
+      nodos.map((n) => ({ id: n.id, titulo: n.titulo })),
+      id,
+    );
+    const estados = nodos.map((n) => {
+      const doc = docNodo(n, id);
+      return { id: n.id, state: estadoBase64(doc) };
+    });
+    await a.pedir("kb/share", {
+      kb_id: KB_DEMO,
+      name: "Demo",
+      creator: "editor-a",
+      collection_state: estadoBase64(coleccion),
+      nodes: estados,
+    });
+    console.log(`KB ${KB_DEMO} sembrada: ${String(NODOS)} nodos`);
+  }
+  // Mismo rol otra vez: la época no cambia (MAE solo la cambia al cambiar el rol).
+  await a.pedir("kb/add_member", {
+    kb_id: KB_DEMO,
+    member: huellaEditor("editor-b"),
+    role: "editor",
+    label: "editor-b",
+  });
+  console.log("editor-b es editor");
+} finally {
+  a.cerrar();
+}

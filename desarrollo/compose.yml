@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Entorno de desarrollo: mae-daemon en modo key con mTLS. Nunca en producción. Se maneja
+# con scripts/entorno.sh, que compila la imagen, genera las identidades y siembra la KB.
+services:
+  demonio:
+    image: ${MAE_WEB_IMAGEN_DEMONIO:?usa scripts/entorno.sh}
+    volumes:
+      - ../.cache/entorno/identidades/autorizadas.txt:/identidades/autorizadas.txt:ro,Z
+      - ../.cache/entorno/publico:/publico:Z
+      - demonio:/datos
+    ports:
+      # Solo en el bucle local de la máquina.
+      - "127.0.0.1:${MAE_WEB_PUERTO_DEMONIO:-9473}:9473"
+    mem_limit: 2g
+    read_only: true
+    tmpfs:
+      - /run/mae
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    healthcheck:
+      # El socket local responde; que el puerto de colaboración acepta la mTLS lo comprueba la
+      # siembra al conectar.
+      test:
+        - CMD
+        - mae-daemon
+        - --config
+        - /etc/mae-web/daemon.toml
+        - --socket
+        - /run/mae/kb.sock
+        - ping
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  demonio:

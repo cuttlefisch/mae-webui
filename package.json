@@ -12,6 +12,7 @@
     "format": "prettier . --check",
     "test": "vitest run",
     "test:navegador": "playwright test",
+    "test:entorno": "MAE_WEB_ENTORNO=1 vitest run",
     "check": "npm run typecheck && npm run lint && npm run format && npm run test"
   },
   "devDependencies": {
@@ -26,5 +27,8 @@
     "typescript-eslint": "8.72.1",
     "vite": "8.3.6",
     "vitest": "5.1.0"
+  },
+  "dependencies": {
+    "yjs": "13.6.32"
   }
 }

@@ -1,0 +1,33 @@
+{
+  "_procedencia": "derive_kb_client_id de MAE (shared/sync/src/kb/mod.rs) en el commit 12de4942, ejecutado con pruebas/datos/id-cliente-kb/ (ver su README.org). Cada vector: [huella, época (u64 en texto), identificador].",
+  "vectores": [
+    ["SHA256\u003aHR7WM6PnUs4iyan+vhNS7DrFjgu1dqPxdh859j3JcxI", "0", 1484184048751610],
+    ["SHA256\u003aHR7WM6PnUs4iyan+vhNS7DrFjgu1dqPxdh859j3JcxI", "1", 14175840574979],
+    ["SHA256\u003aHR7WM6PnUs4iyan+vhNS7DrFjgu1dqPxdh859j3JcxI", "2", 7551366887139627],
+    ["SHA256\u003aHR7WM6PnUs4iyan+vhNS7DrFjgu1dqPxdh859j3JcxI", "255", 4451392302380389],
+    ["SHA256\u003aHR7WM6PnUs4iyan+vhNS7DrFjgu1dqPxdh859j3JcxI", "81985529216486895", 7110406864184075],
+    [
+      "SHA256\u003aHR7WM6PnUs4iyan+vhNS7DrFjgu1dqPxdh859j3JcxI",
+      "18446744073709551615",
+      7747945633830404
+    ],
+    ["SHA256:bob", "0", 8149515735860829],
+    ["SHA256:bob", "1", 612324689293685],
+    ["SHA256:bob", "2", 2082332897470830],
+    ["SHA256:bob", "255", 4940773802001139],
+    ["SHA256:bob", "81985529216486895", 407624959998699],
+    ["SHA256:bob", "18446744073709551615", 1869160387249620],
+    ["", "0", 2243219141835907],
+    ["", "1", 3713227350010858],
+    ["", "2", 8310401980221746],
+    ["", "255", 6387711104100250],
+    ["", "81985529216486895", 3165714218622442],
+    ["", "18446744073709551615", 5940163052276826],
+    ["SHA256:ñ€😀", "0", 2224373434541934],
+    ["SHA256:ñ€😀", "1", 3694381642717783],
+    ["SHA256:ñ€😀", "2", 8291556272929117],
+    ["SHA256:ñ€😀", "255", 2360332620913857],
+    ["SHA256:ñ€😀", "81985529216486895", 1591804472710249],
+    ["SHA256:ñ€😀", "18446744073709551615", 6846550172091324]
+  ]
+}

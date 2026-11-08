@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lo común de las herramientas del entorno de desarrollo: dónde viven las identidades
+// desechables y cómo se abre una sesión con el demonio como uno de los editores. Todo en
+// .cache/entorno/, fuera del repositorio.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ConexionDemonio } from "../src/demonio/conexion.ts";
+import { huella } from "../src/demonio/identidad.ts";
+
+export const RAIZ = fileURLToPath(new URL("..", import.meta.url));
+/** Otro con MAE_WEB_DIR_ENTORNO (lo usan las pruebas de desarrollo/identidades.ts). */
+export const DIR_ENTORNO = process.env["MAE_WEB_DIR_ENTORNO"] ?? join(RAIZ, ".cache", "entorno");
+export const DIR_IDENTIDADES = join(DIR_ENTORNO, "identidades");
+export const DIR_PUBLICO = join(DIR_ENTORNO, "publico");
+
+/**
+ * Los editores del entorno: una identidad desechable por editor (ADR-0004, enmienda). editor-a es el
+ * propietario de la KB de prueba, editor-b es editor y editor-c está autorizado en el demonio pero no
+ * es miembro (para las pruebas de acceso).
+ */
+export const EDITORES = ["editor-a", "editor-b", "editor-c"] as const;
+export type Editor = (typeof EDITORES)[number];
+
+/** La KB sembrada. Otra con MAE_WEB_KB_DEMO (la usan los mutantes de la siembra). */
+export const KB_DEMO = process.env["MAE_WEB_KB_DEMO"] ?? "demo";
+
+export function puertoDemonio(): number {
+  return Number(process.env["MAE_WEB_PUERTO_DEMONIO"] ?? "9473");
+}
+
+/** La huella de una línea de clave pública de MAE ("mae-ed25519 <base64 de 32 bytes> [etiqueta]"). */
+export function huellaDeLinea(linea: string): string {
+  const [algoritmo, clave] = linea.trim().split(/\s+/);
+  if (algoritmo !== "mae-ed25519" || clave === undefined || !/^[A-Za-z0-9+/]{43}=$/.test(clave)) {
+    throw new Error("no es una línea mae-ed25519 con una clave de 32 bytes");
+  }
+  return huella(Buffer.from(clave, "base64"));
+}
+
+/** La huella del demonio, de la clave pública que deja al arrancar (desarrollo/demonio/arrancar.sh). */
+export function huellaDemonio(): string {
+  return huellaDeLinea(readFileSync(join(DIR_PUBLICO, "demonio.pub"), "utf8"));
+}
+
+export function huellaEditor(editor: Editor): string {
+  return readFileSync(join(DIR_IDENTIDADES, `${editor}.huella`), "utf8").trim();
+}
+
+export function abrirComo(editor: Editor): Promise<ConexionDemonio> {
+  return ConexionDemonio.abrir({
+    host: "127.0.0.1",
+    puerto: puertoDemonio(),
+    clave: readFileSync(join(DIR_IDENTIDADES, `${editor}.key`), "utf8"),
+    certificado: readFileSync(join(DIR_IDENTIDADES, `${editor}.crt`), "utf8"),
+    huellaDemonio: huellaDemonio(),
+  });
+}

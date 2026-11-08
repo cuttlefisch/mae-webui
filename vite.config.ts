@@ -13,5 +13,12 @@ export default defineConfig({
   resolve: { alias: { "mae-org": maeOrg } },
   worker: { format: "es" },
   server: { host: "127.0.0.1", port: puerto, strictPort: true },
-  test: { include: ["pruebas/unidad/**/*.test.ts"] },
+  // Las pruebas de pruebas/entorno/ necesitan el entorno de desarrollo en marcha: solo con
+  // `npm run test:entorno`.
+  test: {
+    include:
+      process.env["MAE_WEB_ENTORNO"] === "1"
+        ? ["pruebas/entorno/**/*.test.ts"]
+        : ["pruebas/unidad/**/*.test.ts"],
+  },
 });
