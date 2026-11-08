@@ -100,7 +100,12 @@ function insertar(doc: Y.Doc, pos: number, texto: string): string {
 }
 
 beforeAll(async () => {
-  puente = await arrancarPuente({ puerto: 0, origenes: origenesDeVite(5179), abrir: abrirComo });
+  puente = await arrancarPuente({
+    puerto: 0,
+    origenes: origenesDeVite(5179),
+    abrir: abrirComo,
+    identidad: huellaEditor,
+  });
   // La KB de esta ejecución, creada por la conexión directa (como la siembra).
   const a = await abrirComo("editor-a");
   try {

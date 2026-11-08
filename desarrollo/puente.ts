@@ -30,6 +30,8 @@ export interface OpcionesPuente {
   origenes: readonly string[];
   /** Abre una sesión con el demonio como `editor`. */
   abrir: (editor: Editor) => Promise<SesionDemonio>;
+  /** La huella ("SHA256:…") de la clave de `editor`: la da el método local puente/identidad. */
+  identidad: (editor: Editor) => string;
 }
 
 export interface Puente {
@@ -128,7 +130,18 @@ export function leerMensaje(
  * navegador mande antes de tener sesión espera en orden (hasta MAX_ESPERA bytes). No se pausa el
  * WebSocket para esperar: en pausa no leería el cierre del navegador.
  */
-function atender(ws: WebSocket, abrir: Promise<SesionDemonio>): void {
+/**
+ * El único método que el puente contesta él mismo, sin pasarlo al demonio: la huella de la sesión. El
+ * navegador la necesita para su identificador de cliente y no tiene la clave; MAE no tiene un
+ * método que diga a una sesión quién es. Fuera del desarrollo no existe.
+ */
+export const METODO_IDENTIDAD = "puente/identidad";
+
+function atender(
+  ws: WebSocket,
+  abrir: Promise<SesionDemonio>,
+  identidad: { editor: Editor; huella: string },
+): void {
   const espera: Record<string, unknown>[] = [];
   let bytesEnEspera = 0;
   let sesion: SesionDemonio | undefined;
@@ -155,6 +168,12 @@ function atender(ws: WebSocket, abrir: Promise<SesionDemonio>): void {
     const leido = leerMensaje(datos, binario);
     if ("codigo" in leido) {
       cerrarWs(ws, leido.codigo, leido.motivo);
+      return;
+    }
+    if (leido.mensaje["method"] === METODO_IDENTIDAD) {
+      ws.send(
+        JSON.stringify({ jsonrpc: "2.0", id: leido.mensaje["id"] ?? null, result: identidad }),
+      );
       return;
     }
     if (sesion) {
@@ -224,7 +243,7 @@ export function arrancarPuente(op: OpcionesPuente): Promise<Puente> {
     const editor = d.editor;
     wss.handleUpgrade(req, socket, cabeza, (ws) => {
       const sesion = Promise.resolve().then(() => op.abrir(editor));
-      atender(ws, sesion);
+      atender(ws, sesion, { editor, huella: op.identidad(editor) });
     });
   });
 

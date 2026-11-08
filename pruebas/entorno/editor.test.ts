@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El núcleo del editor contra el demonio de verdad, por el puente: dos editores (editor-a con
+// dos pestañas, editor-b con una), cada uno con su proveedor MAE, escriben a la vez y convergen entre
+// ellos y con lo que tiene el demonio; un "\r" y un carácter astral llegan tal cual; y
+// editor-b pierde la conexión, sigue escribiendo y converge al volver. Con `npm run test:entorno`.
+import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
+import { EditorState } from "@codemirror/state";
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import {
+  cuerpoDe,
+  docColeccion,
+  docNodo,
+  estadoBase64,
+  idClienteKb,
+  aplicarBase64,
+} from "../../src/demonio/kb.ts";
+import { conexionWebSocket } from "../../src/editor/conexion.ts";
+import type { NodoCompartido } from "../../src/editor/nodo.ts";
+import { ProveedorMae } from "../../src/editor/proveedor.ts";
+import * as Y from "yjs";
+import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
+import { arrancarPuente, origenesDeVite, type Puente } from "../../desarrollo/puente.ts";
+
+const kb = `editor-${randomBytes(4).toString("hex")}`;
+const INICIAL = "* Título\r\nCuerpo con 𝄞 y ñ.\n";
+let puente: Puente;
+const proveedores: ProveedorMae[] = [];
+/** Los WebSocket de cada editor, para poder cortarlos. */
+const sockets = new Map<Editor, WebSocket[]>();
+
+const porEditor = new Map<Editor, ProveedorMae[]>();
+
+/**
+ * Cierra los proveedores abiertos de un editor. Dos proveedores de la misma identidad con el mismo
+ * nodo abierto son dos escritores con un identificador: en un navegador hay uno solo.
+ */
+function cerrarDe(editor: Editor): void {
+  for (const p of porEditor.get(editor) ?? []) p.cerrar();
+  porEditor.set(editor, []);
+}
+
+function proveedor(editor: Editor): ProveedorMae {
+  const p = new ProveedorMae({
+    kb,
+    conectar: () =>
+      conexionWebSocket(() => {
+        const ws = new WebSocket(`ws://127.0.0.1:${String(puente.puerto)}/${editor}`, {
+          headers: { Origin: "http://127.0.0.1:5179" },
+        });
+        sockets.set(editor, [...(sockets.get(editor) ?? []), ws]);
+        return ws;
+      }),
+    espera: () => 100,
+  });
+  proveedores.push(p);
+  porEditor.set(editor, [...(porEditor.get(editor) ?? []), p]);
+  return p;
+}
+
+/** Una pestaña: CodeMirror con collab, contra el nodo del SharedWorker de su navegador. */
+class Pestaña {
+  estado: EditorState;
+  private readonly nodo: NodoCompartido;
+  constructor(nodo: NodoCompartido, id: string) {
+    this.nodo = nodo;
+    this.estado = EditorState.create({
+      doc: nodo.autoridad.texto,
+      extensions: [
+        collab({ startVersion: nodo.autoridad.version, clientID: id }),
+        EditorState.lineSeparator.of("\n"),
+      ],
+    });
+  }
+  escribir(pos: number, texto: string) {
+    const p = Math.min(pos, this.estado.doc.length);
+    this.estado = this.estado.update({ changes: { from: p, insert: texto } }).state;
+  }
+  sincronizar() {
+    const enviables = sendableUpdates(this.estado);
+    if (enviables.length > 0) this.nodo.empujar(getSyncedVersion(this.estado), enviables);
+    this.estado = receiveUpdates(
+      this.estado,
+      this.nodo.autoridad.desde(getSyncedVersion(this.estado)),
+    ).state;
+  }
+  get texto() {
+    return this.estado.doc.sliceString(0, this.estado.doc.length, "\n");
+  }
+}
+
+async function hasta(cond: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
+  const fin = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > fin) throw new Error("no llegó a tiempo");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** Lo que tiene el demonio, leído por una sesión nueva de editor-a. */
+async function enElDemonio(): Promise<string> {
+  const c = await abrirComo("editor-a");
+  try {
+    const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: "n1" })) as { state: string };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    return cuerpoDe(doc);
+  } finally {
+    c.cerrar();
+  }
+}
+
+beforeAll(async () => {
+  puente = await arrancarPuente({
+    puerto: 0,
+    origenes: origenesDeVite(5179),
+    abrir: abrirComo,
+    identidad: huellaEditor,
+  });
+  const a = await abrirComo("editor-a");
+  try {
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const nodos = [
+      { id: "n1", titulo: "Uno", cuerpo: INICIAL, creado: "0" },
+      { id: "n2", titulo: "Dos", cuerpo: "dos", creado: "0" },
+      { id: "n3", titulo: "Tres", cuerpo: "tres", creado: "0" },
+    ];
+    await a.pedir("kb/share", {
+      kb_id: kb,
+      name: kb,
+      creator: "editor-a",
+      collection_state: estadoBase64(docColeccion(kb, "editor-a", nodos, id)),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+    });
+    await a.pedir("kb/add_member", {
+      kb_id: kb,
+      member: huellaEditor("editor-b"),
+      role: "editor",
+      label: "editor-b",
+    });
+  } finally {
+    a.cerrar();
+  }
+});
+
+afterAll(async () => {
+  for (const p of proveedores) p.cerrar();
+  await puente.cerrar();
+});
+
+describe("el núcleo del editor contra el demonio de verdad", () => {
+  let na: NodoCompartido;
+  let nb: NodoCompartido;
+  let pestañas: Pestaña[];
+
+  it("cada proveedor abre el nodo con el identificador de su editor (huella del puente, época de la KB)", async () => {
+    na = await proveedor("editor-a").abrirNodo("n1");
+    nb = await proveedor("editor-b").abrirNodo("n1");
+    expect(na.idCliente).toBe(idClienteKb(huellaEditor("editor-a"), 0n));
+    expect(nb.idCliente).toBe(idClienteKb(huellaEditor("editor-b"), 0n));
+    expect(na.autoridad.texto).toBe(INICIAL);
+    pestañas = [new Pestaña(na, "a1"), new Pestaña(na, "a2"), new Pestaña(nb, "b1")];
+  });
+
+  it("dos editores y tres pestañas escribiendo a la vez convergen, y el demonio tiene ese texto", async () => {
+    const trozos = ["x", "\r", "𝄞", "ñ", "\r\n", "- "];
+    let semilla = 7;
+    const azar = (n: number) => {
+      semilla = (semilla * 1103515245 + 12345) % 2 ** 31;
+      return semilla % n;
+    };
+    let escrito = 0;
+    for (let ronda = 0; ronda < 30; ronda++) {
+      const t = pestañas[azar(3)] as Pestaña;
+      // Las posiciones, entre caracteres (como las de CodeMirror): nunca dentro de 𝄞.
+      let pos = azar(t.texto.length + 1);
+      const c = t.texto.charCodeAt(pos - 1);
+      if (c >= 0xd800 && c <= 0xdbff) pos++;
+      const trozo = trozos[azar(trozos.length)] ?? "x";
+      t.escribir(pos, trozo);
+      escrito += trozo.length;
+      if (azar(3) === 0) (pestañas[azar(3)] as Pestaña).sincronizar();
+      if (azar(5) === 0) await new Promise((r) => setTimeout(r, 10));
+    }
+    // Las pestañas se ponen al día después de leer el demonio (mientras se lee, puede llegar algo).
+    await hasta(async () => {
+      const demonio = await enElDemonio();
+      for (const t of pestañas) t.sincronizar();
+      return (
+        na.autoridad.texto === nb.autoridad.texto &&
+        !na.hayPendiente &&
+        !nb.hayPendiente &&
+        demonio === na.autoridad.texto &&
+        pestañas.every((t) => t.texto === demonio)
+      );
+    });
+    for (const t of pestañas) expect(t.texto).toBe(na.autoridad.texto);
+    // Solo hubo inserciones: tiene que estar todo, ni una unidad de más ni de menos.
+    expect(na.autoridad.texto.length).toBe(INICIAL.length + escrito);
+    expect(na.bloqueado).toBeUndefined();
+    expect(nb.bloqueado).toBeUndefined();
+  });
+
+  it("editor-b pierde la conexión, sigue escribiendo, y al volver todo converge", async () => {
+    for (const ws of sockets.get("editor-b") ?? []) ws.terminate();
+    const [a1, , b1] = pestañas as [Pestaña, Pestaña, Pestaña];
+    b1.escribir(0, "[sin red\r] ");
+    b1.sincronizar();
+    a1.escribir(a1.texto.length, " [mientras]");
+    a1.sincronizar();
+    await hasta(async () => {
+      const demonio = await enElDemonio();
+      for (const t of pestañas) t.sincronizar();
+      return (
+        demonio.includes("[sin red\r] ") &&
+        demonio.includes(" [mientras]") &&
+        na.autoridad.texto === demonio &&
+        nb.autoridad.texto === demonio &&
+        pestañas.every((t) => t.texto === demonio)
+      );
+    });
+    for (const t of pestañas) expect(t.texto).toBe(na.autoridad.texto);
+    expect((sockets.get("editor-b") ?? []).length).toBeGreaterThan(1);
+  });
+
+  it("editor-c, autorizada en el demonio pero no miembro de la KB: abrir rechaza, y no reintenta", async () => {
+    const p = proveedor("editor-c");
+    await expect(p.abrirNodo("n1")).rejects.toThrow(/no es miembro/);
+    expect(p.estado).toBe("bloqueado");
+    await new Promise((r) => setTimeout(r, 300));
+    expect((sockets.get("editor-c") ?? []).length).toBe(1);
+  });
+
+  it("la dueña quita un nodo que editor-b tiene abierto: se para solo ese, con su texto; el otro sigue", async () => {
+    cerrarDe("editor-b");
+    const b = proveedor("editor-b");
+    const n2 = await b.abrirNodo("n2");
+    const n3 = await b.abrirNodo("n3");
+    const a = await abrirComo("editor-a");
+    try {
+      await a.pedir("kb/collection_node_remove", { kb_id: kb, node_id: "n2" });
+    } finally {
+      a.cerrar();
+    }
+    await hasta(() => n2.bloqueado?.motivo === "retirado");
+    expect(n2.autoridad.texto).toBe("dos");
+    // El otro nodo sigue escribiendo y llega al demonio.
+    const t3 = new Pestaña(n3, "b3");
+    t3.escribir(0, "sigue: ");
+    t3.sincronizar();
+    await hasta(async () => {
+      const c = await abrirComo("editor-a");
+      try {
+        const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: "n3" })) as {
+          state: string;
+        };
+        const doc = new Y.Doc();
+        aplicarBase64(doc, r.state);
+        return cuerpoDe(doc) === "sigue: tres";
+      } finally {
+        c.cerrar();
+      }
+    });
+    expect(b.estado).toBe("en-linea");
+  });
+
+  it("editor-b pasa a lectora y vuelve a editora: lee mientras tanto, y escribe con la época nueva (la valla la acepta)", async () => {
+    cerrarDe("editor-b");
+    const b = proveedor("editor-b");
+    const n3 = await b.abrirNodo("n3");
+    const rol = async (role: string) => {
+      const a = await abrirComo("editor-a");
+      try {
+        await a.pedir("kb/add_member", {
+          kb_id: kb,
+          member: huellaEditor("editor-b"),
+          role,
+          label: "editor-b",
+        });
+      } finally {
+        a.cerrar();
+      }
+    };
+    const idAntes = n3.idCliente;
+    await rol("viewer");
+    await hasta(() => n3.soloLectura);
+    await rol("editor");
+    await hasta(() => !n3.soloLectura && n3.idCliente !== idAntes);
+    const t = new Pestaña(n3, "b3x");
+    t.escribir(0, "época nueva: ");
+    t.sincronizar();
+    await hasta(async () => {
+      const c = await abrirComo("editor-a");
+      try {
+        const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: "n3" })) as {
+          state: string;
+        };
+        const doc = new Y.Doc();
+        aplicarBase64(doc, r.state);
+        return cuerpoDe(doc).startsWith("época nueva: ");
+      } finally {
+        c.cerrar();
+      }
+    });
+    expect(n3.bloqueado).toBeUndefined();
+    expect(b.estado).toBe("en-linea");
+  });
+});

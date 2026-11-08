@@ -22,6 +22,7 @@ Tarda unos segundos por mutante. TMPDIR decide dónde van las copias.
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -140,6 +141,21 @@ def leer_json(ruta):
         return None
 
 
+def ejecutar(args, cwd, env, plazo):
+    """Corre una suite y espera. Si pasa el plazo, mata el grupo entero de procesos (npx, node y lo
+    que hayan lanzado) y devuelve False: un mutante que cuelga una suite es un ERROR, no una muerte ni
+    un corredor que se cae."""
+    p = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        p.wait(timeout=plazo)
+        return True
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        return False
+
+
 def correr(d):
     """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
 
@@ -150,9 +166,10 @@ def correr(d):
     caidas, errores = [], []
 
     salida = os.path.join(d, "vitest.json")
-    subprocess.run(["npx", "vitest", "run", "--bail=1", "--reporter=json",
-                    f"--outputFile={salida}"],
-                   cwd=d, env=entorno, capture_output=True, text=True, timeout=600)
+    if not ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
+                     f"--outputFile={salida}"], d, entorno, 300):
+        errores.append("unidad (colgada)")
+        return caidas, errores
     v = leer_json(salida)
     if v is None or v.get("numTotalTests", 0) == 0:
         errores.append("unidad")
@@ -163,9 +180,10 @@ def correr(d):
         errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
 
     salida = os.path.join(d, "playwright.json")
-    subprocess.run(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"],
-                   cwd=d, env=dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida),
-                   capture_output=True, text=True, timeout=600)
+    if not ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
+                    dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida), 600):
+        errores.append("navegador (colgada)")
+        return caidas, errores
     p = leer_json(salida)
     estad = (p or {}).get("stats", {})
     # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"). Con la máquina

@@ -5,7 +5,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
-import { abrirComo, puertoVite } from "../../../desarrollo/entorno.ts";
+import { abrirComo, huellaEditor, puertoVite } from "../../../desarrollo/entorno.ts";
 import { arrancarPuente, origenesDeVite, type Puente } from "../../../desarrollo/puente.ts";
 
 let puente: Puente;
@@ -14,6 +14,7 @@ test.beforeAll(async () => {
     puerto: 0,
     origenes: origenesDeVite(puertoVite()),
     abrir: abrirComo,
+    identidad: huellaEditor,
   });
 });
 test.afterAll(async () => {
@@ -68,7 +69,12 @@ test("una página de otro origen de la misma máquina no abre el WebSocket", asy
     await page.goto(`${origen}/`);
     // Control: desde esta misma página, un puente que sí admite su origen contesta. Así, el "error"
     // de abajo lo pone la lista de orígenes del puente y no el navegador.
-    const admite = await arrancarPuente({ puerto: 0, origenes: [origen], abrir: abrirComo });
+    const admite = await arrancarPuente({
+      puerto: 0,
+      origenes: [origen],
+      abrir: abrirComo,
+      identidad: huellaEditor,
+    });
     try {
       expect(JSON.parse(await ping(page, "editor-a", admite))).toMatchObject({ result: "pong" });
     } finally {

@@ -73,6 +73,7 @@ async function montar(abrir?: (editor: Editor) => Promise<SesionDemonio>) {
         sesiones.push(s);
         return Promise.resolve(s);
       }),
+    identidad: (editor) => `SHA256:huella-de-${editor}`,
   });
   return { puerto: puente.puerto, sesiones, pedidos };
 }
@@ -332,6 +333,34 @@ describe("el sobre pasa tal cual", () => {
     };
     s.emitir(aviso);
     expect(await llega).toEqual(aviso);
+  });
+
+  it("puente/identidad lo contesta el puente, con la huella del editor de la ruta, sin pasarlo al demonio", async () => {
+    let soltar: ((s: SesionDemonio) => void) | undefined;
+    const s = new SesionFalsa();
+    const { puerto } = await montar(
+      () =>
+        new Promise((r) => {
+          soltar = r;
+        }),
+    );
+    const ws = conectar(puerto, "/editor-b");
+    expect(await saludo(ws)).toBe("abierto");
+    // Antes de tener sesión con el demonio, también.
+    const llega = siguiente(ws);
+    ws.send(JSON.stringify({ jsonrpc: "2.0", id: "yo", method: "puente/identidad" }));
+    expect(await llega).toEqual({
+      jsonrpc: "2.0",
+      id: "yo",
+      result: { editor: "editor-b", huella: "SHA256:huella-de-editor-b" },
+    });
+    await hasta(() => soltar !== undefined);
+    soltar?.(s);
+    const otra = siguiente(ws);
+    ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "puente/identidad" }));
+    expect(await otra).toMatchObject({ id: 2, result: { editor: "editor-b" } });
+    await leidoPorElPuente(ws);
+    expect(s.enviados).toEqual([]);
   });
 
   it("lo que llega antes de tener la sesión espera, en orden", async () => {

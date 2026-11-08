@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Un mae-daemon de mentira, en memoria, para probar el proveedor del editor sin red. Lo que hace, como
+// el de verdad (comprobado contra él en pruebas/entorno/ y con sondas, 2026-11-08):
+// - puente/identidad, kb/join (a quien no es miembro: {status: "pending"}), kb/node_fetch y
+//   kb/node_update (los dos sin exigir kb/join antes);
+// - un documento de colección (kbc:<kb>) con "nodes" (id → título) y "member_roles" (huella →
+//   {role, label, epoch}, la época como texto); cada cambio en él se reparte como sync_update a las
+//   sesiones unidas, y un cambio de rol da una época nueva;
+// - kb/node_fetch de un nodo que no está en "nodes": "node '…' is not in KB '…'" (el mismo error que
+//   cuando MAE no puede cargar la colección: con fallarFetch se hace pasar por eso); kb/node_update,
+//   en cambio, no mira "nodes": acepta escribir en un nodo quitado (ADR-105 D6 de MAE);
+// - quien vuelve a ser miembro tras salir recibe una época nueva;
+// - la valla de época (cada operación nueva con el identificador derivado de la huella y la época de
+//   quien la manda) y "role 'viewer' may not Edit";
+// - sync_update a las demás sesiones unidas, nunca de vuelta a quien manda.
+// Con ganchos para retrasar, cortar y rechazar.
+import * as Y from "yjs";
+import { aBase64, deBase64 } from "../../src/comun/base64.ts";
+import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
+import type { Conexion } from "../../src/editor/proveedor.ts";
+
+type Mensaje = Record<string, unknown>;
+
+interface Sesion {
+  huella: string;
+  unida: boolean;
+  recibir: (m: Mensaje) => void;
+  cerrar: (motivo: string) => void;
+  abierta: boolean;
+}
+
+export class DemonioFalso {
+  readonly kb: string;
+  readonly nodos = new Map<string, Y.Doc>();
+  readonly coleccion = new Y.Doc();
+  readonly sesiones = new Set<Sesion>();
+  /** Si está, kb/node_fetch espera a esta promesa antes de contestar (con el estado de antes). */
+  retenerFetch: Promise<void> | undefined;
+  /** Si está, kb/join espera a esta promesa antes de contestar. */
+  retenerJoin: Promise<void> | undefined;
+  /** Si está, la respuesta a kb/node_update (ya aplicado) espera a esta promesa. */
+  retenerRespuestaUpdate: Promise<void> | undefined;
+  /** Si está, kb/node_update falla con este mensaje. */
+  rechazarUpdates: string | undefined;
+  /** Si está, rechazarUpdates vale solo para tantos kb/node_update más. */
+  rechazarUpdatesVeces: number | undefined;
+  /** Si es true, kb/node_update se aplica pero la respuesta no llega (la conexión se corta). */
+  perderRespuestaUpdate = false;
+  /**
+   * Nodo → cuántas peticiones más sobre él (kb/node_fetch o kb/node_update) fallan aunque exista: como
+   * cuando MAE no puede cargar la colección (require_node_in_kb se cierra con el mismo error).
+   */
+  readonly fallarFetch = new Map<string, number>();
+  readonly updates: { huella: string; nodo: string; bytes: number }[] = [];
+  /** Cada petición recibida: de qué huella, por qué conexión (1, 2, …) y qué método. */
+  readonly peticiones: { huella: string; conexion: number; metodo: string }[] = [];
+  /** Cuántas conexiones se han abierto. */
+  conexiones = 0;
+  /** Cuántos kb/join más fallan con un error de MAE (como "failed to read collection"). */
+  fallarJoin = 0;
+  private readonly quitados = new Set<string>();
+
+  constructor(kb: string, nodos: Record<string, string>, creadora: string) {
+    this.kb = kb;
+    const raiz = this.coleccion.getMap("collection");
+    const manifiesto = new Y.Map<unknown>();
+    this.coleccion.transact(() => {
+      raiz.set("nodes", manifiesto);
+      raiz.set("member_roles", new Y.Map<unknown>());
+    });
+    for (const [id, cuerpo] of Object.entries(nodos)) {
+      this.nodos.set(id, docNodo({ id, titulo: id, cuerpo, creado: "0" }, 1));
+      manifiesto.set(id, id);
+    }
+    this.roles().set(creadora, { role: "owner", label: "creadora", epoch: "0" });
+    // Lo que cambie desde aquí se reparte a las sesiones unidas, como en MAE.
+    this.coleccion.on("update", (u: Uint8Array) => {
+      this.repartir(`kbc:${this.kb}`, u, undefined);
+    });
+  }
+
+  private roles(): Y.Map<unknown> {
+    return this.coleccion.getMap("collection").get("member_roles") as Y.Map<unknown>;
+  }
+
+  miembro(huella: string): { role: string; epoch: string } | undefined {
+    return this.roles().get(huella) as { role: string; epoch: string } | undefined;
+  }
+
+  /** Da (o cambia) el rol de un miembro. Como en MAE, un rol distinto trae una época nueva. */
+  ponerMiembro(huella: string, role: string, epoch?: string): void {
+    const antes = this.miembro(huella);
+    const nueva =
+      epoch ??
+      (antes === undefined
+        ? this.quitados.has(huella)
+          ? String(9_000_000_000_000_000_000n + BigInt(this.quitados.size))
+          : "0"
+        : antes.role === role
+          ? antes.epoch
+          : String(BigInt(antes.epoch) + 1000003n));
+    this.roles().set(huella, { role, label: huella, epoch: nueva });
+  }
+
+  quitarMiembro(huella: string): void {
+    this.roles().delete(huella);
+    this.quitados.add(huella);
+  }
+
+  /** Vuelve a poner un nodo (que ya existía) en la colección. */
+  añadirNodo(id: string): void {
+    (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, id);
+  }
+
+  /** Manda un mensaje cualquiera a las sesiones de una huella. */
+  inyectar(huella: string, m: Mensaje): void {
+    for (const s of this.sesiones) if (s.huella === huella) s.recibir(m);
+  }
+
+  quitarNodo(id: string): void {
+    (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).delete(id);
+  }
+
+  texto(nodo: string): string {
+    const doc = this.nodos.get(nodo);
+    const cuerpo = doc?.getMap("node").get("body");
+    if (!(cuerpo instanceof Y.Text)) throw new Error(`sin nodo ${nodo}`);
+    return cuerpo.toJSON();
+  }
+
+  /** Corta todas las sesiones de una huella (como si cayera la red). */
+  cortar(huella: string): void {
+    for (const s of this.sesiones) if (s.huella === huella) s.cerrar("cortada");
+  }
+
+  private enLaColeccion(id: string): boolean {
+    return (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).has(id);
+  }
+
+  private repartir(nombre: string, update: Uint8Array, menos: Sesion | undefined): void {
+    for (const otra of this.sesiones) {
+      if (otra !== menos && otra.unida) {
+        otra.recibir({
+          jsonrpc: "2.0",
+          method: "notifications/sync_update",
+          params: {
+            event: {
+              type: "sync_update",
+              data: { buffer_name: nombre, update_base64: aBase64(update) },
+            },
+          },
+        });
+      }
+    }
+  }
+
+  /** Una conexión nueva, de una sesión con la clave de `huella`. */
+  conectar(huella: string): Promise<Conexion> {
+    const numero = ++this.conexiones;
+    const oyentes: ((m: Mensaje) => void)[] = [];
+    const alCerrar: ((motivo: string) => void)[] = [];
+    const s: Sesion = {
+      huella,
+      unida: false,
+      abierta: true,
+      // Las respuestas llegan en otra vuelta del bucle de eventos, como por la red (con microtareas,
+      // un bucle de peticiones no soltaría nunca el hilo y ni los plazos de las pruebas saltarían).
+      recibir: (m) => {
+        setTimeout(() => {
+          if (s.abierta) for (const o of oyentes) o(m);
+        }, 0);
+      },
+      cerrar: (motivo) => {
+        if (!s.abierta) return;
+        s.abierta = false;
+        this.sesiones.delete(s);
+        setTimeout(() => {
+          for (const o of alCerrar.splice(0)) o(motivo);
+        }, 0);
+      },
+    };
+    this.sesiones.add(s);
+    return Promise.resolve({
+      enviar: (m) => {
+        if (!s.abierta) return;
+        this.peticiones.push({ huella, conexion: numero, metodo: String(m["method"]) });
+        void this.atender(s, m);
+      },
+      alRecibir: (o) => oyentes.push(o),
+      alCerrar: (o) => {
+        if (s.abierta) alCerrar.push(o);
+        else o("cerrada");
+      },
+      cerrar: () => {
+        s.cerrar("cerrada por el cliente");
+      },
+    });
+  }
+
+  private async atender(s: Sesion, m: Mensaje): Promise<void> {
+    const id = m["id"];
+    const p = (m["params"] ?? {}) as Record<string, unknown>;
+    const ok = (result: unknown) => {
+      s.recibir({ jsonrpc: "2.0", id, result });
+    };
+    const mal = (message: string) => {
+      s.recibir({ jsonrpc: "2.0", id, error: { code: -32603, message } });
+    };
+    switch (m["method"]) {
+      case "puente/identidad":
+        ok({ editor: "falso", huella: s.huella });
+        return;
+      case "kb/join": {
+        if (this.retenerJoin) await this.retenerJoin;
+        if (this.fallarJoin > 0) {
+          this.fallarJoin--;
+          mal(`kb not found or failed to read collection: ${this.kb}`);
+          return;
+        }
+        if (p["kb_id"] !== this.kb) {
+          mal(`KB '${String(p["kb_id"])}' not found`);
+          return;
+        }
+        if (!this.miembro(s.huella)) {
+          ok({ kb_id: this.kb, status: "pending" });
+          return;
+        }
+        s.unida = true;
+        ok({
+          kb_id: this.kb,
+          collection_state: estadoBase64(this.coleccion),
+          nodes: [...this.nodos.keys()].map((n) => ({ id: n })),
+        });
+        return;
+      }
+      case "kb/node_fetch": {
+        const nodo = String(p["node_id"]);
+        const doc = this.nodos.get(nodo);
+        if (!this.miembro(s.huella)) {
+          mal("not a member");
+          return;
+        }
+        const fallos = this.fallarFetch.get(nodo) ?? 0;
+        if (!doc || !this.enLaColeccion(nodo) || fallos > 0) {
+          if (fallos > 0) this.fallarFetch.set(nodo, fallos - 1);
+          mal(`node '${nodo}' is not in KB '${this.kb}'`);
+          return;
+        }
+        const estado = estadoBase64(doc);
+        if (this.retenerFetch) await this.retenerFetch;
+        ok({ state: estado });
+        return;
+      }
+      case "kb/node_update": {
+        const nodo = String(p["node_id"]);
+        const doc = this.nodos.get(nodo);
+        const miembro = this.miembro(s.huella);
+        if (!doc || !miembro) {
+          mal("not a member");
+          return;
+        }
+        // Como MAE: no mira si el nodo sigue en "nodes" (escribir en uno quitado se acepta).
+        const fallosU = this.fallarFetch.get(nodo) ?? 0;
+        if (fallosU > 0) {
+          this.fallarFetch.set(nodo, fallosU - 1);
+          mal(`node '${nodo}' is not in KB '${this.kb}'`);
+          return;
+        }
+        if (miembro.role === "viewer") {
+          mal(`role 'viewer' may not Edit KB '${this.kb}'`);
+          return;
+        }
+        if (this.rechazarUpdates) {
+          const motivo = this.rechazarUpdates;
+          if (this.rechazarUpdatesVeces !== undefined && --this.rechazarUpdatesVeces <= 0) {
+            this.rechazarUpdates = undefined;
+            this.rechazarUpdatesVeces = undefined;
+          }
+          mal(motivo);
+          return;
+        }
+        const update = deBase64(String(p["update"]));
+        // La valla de época: las operaciones nuevas, con el identificador derivado.
+        const esperado = idClienteKb(s.huella, BigInt(miembro.epoch));
+        const vector = Y.decodeStateVector(Y.encodeStateVector(doc));
+        for (const st of Y.decodeUpdate(update).structs) {
+          const nuevo = st.id.clock + st.length > (vector.get(st.id.client) ?? 0);
+          if (nuevo && st.id.client !== esperado) {
+            mal(`rebase required: client ${String(st.id.client)}`);
+            return;
+          }
+        }
+        Y.applyUpdate(doc, update);
+        this.updates.push({ huella: s.huella, nodo, bytes: update.length });
+        this.repartir(`kbn:${this.kb}:${nodo}`, update, s);
+        if (this.perderRespuestaUpdate) {
+          this.perderRespuestaUpdate = false;
+          s.cerrar("cortada antes de contestar");
+          return;
+        }
+        if (this.retenerRespuestaUpdate) await this.retenerRespuestaUpdate;
+        ok({ applied: true });
+        return;
+      }
+      default:
+        mal(`method not found: ${String(m["method"])}`);
+    }
+  }
+}
