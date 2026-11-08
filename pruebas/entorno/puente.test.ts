@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El puente de desarrollo contra el demonio de verdad: lo que mandaría una página de Vite por
 // WebSocket llega al demonio como el editor de la ruta, y la convergencia sale igual que con la conexión directa.
-// Se corre con `npm run test:entorno` (scripts/entorno.sh arrancar antes).
+// Se corre con `npm run test:entorno` (con su propio demonio: scripts/entorno.sh pruebas).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";

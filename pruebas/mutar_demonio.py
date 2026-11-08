@@ -2,8 +2,9 @@
 """Mutantes del cliente de mae-daemon (src/demonio/), del puente (desarrollo/puente.ts), del núcleo
 del editor (src/editor/) y de la siembra: cada uno quita un mecanismo y alguna prueba tiene que caer (ADR-0013).
 
-Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demonio de verdad), así
-que el entorno tiene que estar en marcha: scripts/entorno.sh arrancar. Las copias enlazan
+Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demonio de verdad), con un
+demonio de usar y tirar para toda la ejecución (scripts/entorno.sh pruebas, que se llama solo): hace
+falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo. Las copias enlazan
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
 mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR.
 
@@ -612,6 +613,11 @@ def guardar_registros(d, nombre):
 
 
 def main(argv):
+    # Un demonio nuevo para toda la ejecución: el de desarrollo guarda todas las KB de prueba y se
+    # vuelve lento, y con él las esperas de las pruebas dejan de ser fiables.
+    if os.environ.get("MAE_WEB_DEMONIO_EFIMERO") != "1":
+        os.execv(os.path.join(RAIZ, "scripts", "entorno.sh"),
+                 ["entorno.sh", "pruebas", sys.executable, os.path.abspath(__file__), *argv])
     elegidos = argv or list(M)
     d = copia()
     caidas, errores = correr(d)
@@ -619,8 +625,8 @@ def main(argv):
         print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
     shutil.rmtree(d)
     if caidas or errores:
-        print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está el entorno "
-              "en marcha (scripts/entorno.sh arrancar)?", flush=True)
+        print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está construida "
+              "la imagen del demonio (scripts/entorno.sh construir)?", flush=True)
         return 1
     print("sin mutar: todo pasa", flush=True)
     malos = []

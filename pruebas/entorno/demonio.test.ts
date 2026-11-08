@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pruebas contra el entorno de desarrollo en marcha (scripts/entorno.sh arrancar): el demonio de
-// verdad, en el commit fijado, en modo key con mTLS. Se corren con `npm run test:entorno`. Cada
+// Pruebas contra el demonio de verdad, en el commit fijado, en modo key con mTLS: el de usar y tirar
+// de `npm run test:entorno` (scripts/entorno.sh pruebas). Cada
 // ejecución crea su propia KB, de editor-a, con editor-b de editor.
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

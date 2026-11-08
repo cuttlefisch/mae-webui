@@ -10,6 +10,10 @@
 #   scripts/entorno.sh estado      # contenedores y huellas
 #   scripts/entorno.sh parar       # para el demonio; los datos quedan
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
+#   scripts/entorno.sh pruebas ORDEN [ARGS…]
+#                                  # ORDEN contra un demonio de usar y tirar (datos en memoria, un
+#                                  # puerto libre, KB sembrada), que se quita al terminar, falle o no:
+#                                  # cada ejecución de las pruebas empieza de cero
 #
 # Variables:
 #   MAE_FUENTE_URL          URL del repositorio de MAE (para construir). Sin
@@ -102,6 +106,89 @@ estado)
         for (const ed of e.EDITORES) console.log(ed, e.huellaEditor(ed));
     })'
     ;;
+pruebas)
+    shift
+    if [ $# -eq 0 ]; then
+        echo "uso: $0 pruebas ORDEN [ARGS…]" >&2
+        exit 2
+    fi
+    if ! docker image inspect "$imagen" >/dev/null 2>&1; then
+        echo "no está la imagen $imagen: primero scripts/entorno.sh construir" >&2
+        exit 1
+    fi
+    node "$raiz/desarrollo/identidades.ts"
+    # Lo que dejó una ejecución que no pudo limpiar (la mataron con SIGKILL): la que ya no vive. Las
+    # que siguen vivas (otra ejecución a la vez) no se tocan.
+    for viejo in "$raiz"/.cache/pruebas-demonio/*/; do
+        [ -f "$viejo/pid" ] || continue
+        if ! kill -0 "$(cat "$viejo/pid")" 2>/dev/null; then
+            docker compose -p "$proyecto-pruebas-$(basename "$viejo")" -f "$raiz/desarrollo/compose.yml" \
+                down -v --remove-orphans >/dev/null 2>&1 || true
+            rm -rf "$viejo"
+        fi
+    done
+    id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+    # Sin identificador, el directorio de abajo sería el de todos (y limpiar() lo borraría).
+    case "$id" in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+        *) echo "no se pudo sacar un identificador al azar" >&2; exit 1 ;;
+    esac
+    efimero="$proyecto-pruebas-$id"
+    dir="$raiz/.cache/pruebas-demonio/$id"
+    mkdir -p "$dir/publico"
+    echo "$$" > "$dir/pid"
+    MAE_WEB_DIR_PUBLICO="$dir/publico"
+    export MAE_WEB_DIR_PUBLICO
+    pruebas() {
+        docker compose -p "$efimero" -f "$raiz/desarrollo/compose.yml" \
+            -f "$raiz/desarrollo/compose.pruebas.yml" "$@"
+    }
+    # Se quita al salir, también si algo falla o se interrumpe (los datos están en memoria: con el
+    # contenedor se van).
+    # shellcheck disable=SC2317  # la llama trap
+    limpiar() {
+        pruebas down -v --remove-orphans >/dev/null 2>&1 || true
+        rm -rf "$dir"
+    }
+    trap limpiar EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # Un puerto libre ahora puede no estarlo al arrancar (otro lo toma entre medias): entonces el
+    # arranque falla y se prueba con otro, unas pocas veces.
+    intento=1
+    while :; do
+        # Uno libre entre 9500 y 9999, no uno que dé el sistema: Docker sin privilegios no
+        # reenvía los puertos del rango efímero (32768 en adelante), que es de donde salen esos.
+        MAE_WEB_PUERTO_DEMONIO=$(node -e '
+            const net = require("node:net");
+            const probar = (n) => {
+              if (n === 0) process.exit(1);
+              const p = 9500 + Math.floor(Math.random() * 500);
+              const s = net.createServer();
+              s.once("error", () => probar(n - 1));
+              s.listen(p, "127.0.0.1", () => { console.log(p); s.close(); });
+            };
+            probar(50);')
+        export MAE_WEB_PUERTO_DEMONIO
+        if pruebas up -d --wait; then break; fi
+        if [ "$intento" -ge 3 ]; then
+            pruebas logs --tail 20 demonio >&2
+            echo "el demonio de las pruebas no arrancó (mira su registro, arriba)" >&2
+            exit 1
+        fi
+        pruebas down -v --remove-orphans >/dev/null 2>&1 || true
+        intento=$((intento + 1))
+    done
+    MAE_WEB_DEMONIO_EFIMERO=1
+    export MAE_WEB_DEMONIO_EFIMERO
+    node "$raiz/desarrollo/semilla.ts"
+    # Sin exec: la limpieza tiene que correr al terminar. El código de salida es el de ORDEN.
+    set +e
+    "$@"
+    codigo=$?
+    set -e
+    exit "$codigo"
+    ;;
 parar)
     compose down
     ;;
@@ -109,7 +196,7 @@ borrar)
     compose down -v
     ;;
 *)
-    echo "uso: $0 construir|arrancar|puente|estado|parar|borrar" >&2
+    echo "uso: $0 construir|arrancar|puente|estado|pruebas|parar|borrar" >&2
     exit 2
     ;;
 esac

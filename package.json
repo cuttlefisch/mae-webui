@@ -12,8 +12,8 @@
     "format": "prettier . --check",
     "test": "vitest run",
     "test:navegador": "playwright test",
-    "test:entorno": "MAE_WEB_ENTORNO=1 vitest run",
-    "test:navegador:entorno": "MAE_WEB_ENTORNO=1 playwright test",
+    "test:entorno": "scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run",
+    "test:navegador:entorno": "scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test",
     "check": "npm run typecheck && npm run lint && npm run format && npm run test"
   },
   "devDependencies": {
