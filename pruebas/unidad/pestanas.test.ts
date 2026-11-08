@@ -6,7 +6,12 @@ import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
 import { Despachador, type TiemposPresencia } from "../../src/editor/despacho.ts";
-import { cursoresDe } from "../../src/editor/presencia-cm.ts";
+import {
+  cursoresDe,
+  ponerPresencia,
+  presencias,
+  quitarPresencia,
+} from "../../src/editor/presencia-cm.ts";
 import type { DePestana } from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
@@ -497,12 +502,13 @@ describe("presencia", () => {
   it("a lo más un aviso por `minimo`, y el último cursor es el que queda", async () => {
     const { d, ta, tb } = await dos({ minimo: 200, repetir: 60_000, caducidad: 60_000 });
     const antes = avisos(d, HB);
+    // Cinco movimientos en 100 ms (uno cada 20): con 200 de mínimo, a lo más dos avisos.
     for (let i = 0; i <= 4; i++) {
       tb.lienzo.dispatch({ selection: { anchor: i } });
       tb.nodo.trasCursor();
+      await new Promise((r) => setTimeout(r, 20));
     }
     await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
-    await new Promise((r) => setTimeout(r, 300));
     expect(avisos(d, HB) - antes).toBeLessThanOrEqual(2);
   });
 
@@ -567,6 +573,25 @@ describe("presencia", () => {
     await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
   });
 
+  it("el cursor de una pestaña atrasada se lleva al texto de ahora del SharedWorker", async () => {
+    const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
+    const d = demonio();
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const tb = await abrir(b.pestaña(), "n1");
+    const a = navegador(d, "editor-a", undefined, tiempos).espiada();
+    const ta = await abrir(a.cliente, "n1");
+    // A no ve aún lo que escribe B (su SharedWorker sí).
+    a.espia.retenerEntrada = true;
+    escribir(tb, 0, "ZZ");
+    await hasta(() => d.texto("n1") === "ZZuno\r\n");
+    await new Promise((r) => setTimeout(r, 30));
+    // El cursor de A, tras "un" en su texto (sin "ZZ"): para B, tras "ZZun".
+    ta.lienzo.dispatch({ selection: { anchor: 2 } });
+    ta.nodo.trasCursor();
+    await hasta(() => cursoresDe(tb.lienzo.state)[0]?.head === 4);
+    a.espia.soltar();
+  });
+
   it("una pestaña que abre el nodo después ve a los que ya estaban", async () => {
     const { a, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
     tb.lienzo.dispatch({ selection: { anchor: 2, head: 4 } });
@@ -594,5 +619,23 @@ describe("presencia", () => {
     expect(cursores()).toBe(1);
     t.nodo.trasCursor(true);
     expect(cursores()).toBe(2);
+  });
+});
+
+describe("los cursores de los demás en el estado", () => {
+  it("se mueven con lo que se escribe, se ponen dentro del texto y se quitan", () => {
+    let st = EditorState.create({ doc: "uno dos", extensions: [presencias] });
+    st = st.update({
+      effects: ponerPresencia.of({ quien: 1, nombre: "b", anchor: 4, head: 7 }),
+    }).state;
+    st = st.update({ changes: { from: 0, insert: "QQ" } }).state;
+    expect(cursoresDe(st)).toEqual([{ quien: 1, nombre: "b", anchor: 6, head: 9 }]);
+    // Uno fuera del texto queda en su final.
+    st = st.update({
+      effects: ponerPresencia.of({ quien: 2, nombre: "c", anchor: 99, head: 99 }),
+    }).state;
+    expect(cursoresDe(st).find((c) => c.quien === 2)).toMatchObject({ anchor: 9, head: 9 });
+    st = st.update({ effects: quitarPresencia.of(1) }).state;
+    expect(cursoresDe(st).map((c) => c.quien)).toEqual([2]);
   });
 });
