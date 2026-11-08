@@ -242,9 +242,9 @@ describe("el demonio del entorno (key + mTLS)", () => {
     expect(recibidos).toContain("sync_update");
   });
 
-  it("tras kb/join, un notifications/subscribe sin sync_update lo quita", async () => {
-    // kb/join añade sync_update solo en el difusor, no en los tipos de la sesión; el siguiente
-    // notifications/subscribe pone en el difusor los tipos de la sesión y sync_update se pierde.
+  it("tras kb/join, un notifications/subscribe sin sync_update ya no lo quita (MAE #867)", async () => {
+    // Hasta MAE 0.14.137, notifications/subscribe sustituía la lista de tipos y sync_update se
+    // perdía; desde #867 añade. Un miembro unido recibe los cambios de los nodos de la KB.
     const a = await como("editor-a");
     const b = await como("editor-b");
     await a.pedir("kb/join", { kb_id: kb });
@@ -264,6 +264,6 @@ describe("el demonio del entorno (key + mTLS)", () => {
     recibidos.length = 0;
     await b.pedir("notifications/subscribe", { types: ["awareness_update"] });
     await escribir("5");
-    expect(recibidos).not.toContain("sync_update");
+    expect(recibidos).toContain("sync_update");
   });
 });

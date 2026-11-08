@@ -16,8 +16,8 @@
 // - la presencia (sonda del 2026-11-08): cada sesión empieza sin tipos de evento; kb/join le
 //   da sync_update; notifications/subscribe *añade* a la lista (desde MAE #867, 0.14.137; antes la
 //   sustituía, y sin sync_update en ella dejaba de llegar lo de otros). Los cambios de un
-//   documento solo llegan a las sesiones suscritas a él (la colección, por kb/join; un nodo, por
-//   traerlo, escribirlo o mandar presencia en él). sync/awareness (una
+//   documento llegan a las sesiones unidas a su KB (kb/join) o suscritas a él (por traerlo,
+//   escribirlo o mandar presencia en él). sync/awareness (una
 //   notificación) llega como
 //   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
@@ -154,7 +154,8 @@ export class DemonioFalso {
 
   private repartir(nombre: string, update: Uint8Array, menos: Sesion | undefined): void {
     for (const otra of this.sesiones) {
-      const suscrita = nombre.startsWith("kbc:") ? otra.unida : otra.docs.has(nombre);
+      // Unida a la KB (kb/join: la colección y sus nodos) o suscrita a ese documento.
+      const suscrita = otra.unida || otra.docs.has(nombre);
       if (otra !== menos && suscrita && otra.tipos.has("sync_update")) {
         otra.recibir({
           jsonrpc: "2.0",
