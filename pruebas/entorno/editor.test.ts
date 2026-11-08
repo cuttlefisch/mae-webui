@@ -18,6 +18,7 @@ import {
 } from "../../src/demonio/kb.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
+import type { PresenciaMae } from "../../src/editor/presencia.ts";
 import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import * as Y from "yjs";
 import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
@@ -362,5 +363,42 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     expect(n3.idCliente).not.toBe(idAntes);
     expect(n3.hayPendiente).toBe(false);
     expect(b.estado).toBe("en-linea");
+  });
+
+  it("la presencia va de un editor al otro por el puente y el demonio, con la etiqueta de verdad, y sync_update sigue llegando", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const a = proveedor("editor-a");
+    const b = proveedor("editor-b");
+    const na = await a.abrirNodo("n1");
+    const nb = await b.abrirNodo("n1");
+    const enA: { nodo: string; p: PresenciaMae }[] = [];
+    const enB: unknown[] = [];
+    a.alPresencia((nodo, p) => enA.push({ nodo, p }));
+    b.alPresencia((nodo, p) => enB.push({ nodo, p }));
+    b.enviarPresencia("n1", "me-lo-invento", { fila: 1, columna: 3 }, [
+      { fila: 1, columna: 0 },
+      { fila: 1, columna: 3 },
+    ]);
+    await hasta(() => enA.length > 0);
+    // MAE pone la etiqueta de la identidad, no el nombre que diga el cliente.
+    expect(enA[0]).toMatchObject({
+      nodo: "n1",
+      p: {
+        nombre: "editor-b",
+        cursor: { fila: 1, columna: 3 },
+        seleccion: [
+          { fila: 1, columna: 0 },
+          { fila: 1, columna: 3 },
+        ],
+      },
+    });
+    // Nunca de vuelta a quien la manda.
+    expect(enB).toEqual([]);
+    // Pedir awareness_update no quitó sync_update: lo que escribe B le llega a A.
+    const t = new Pestaña(nb, "b-presencia");
+    t.escribir(0, "[con presencia] ");
+    t.sincronizar();
+    await hasta(() => na.autoridad.texto.startsWith("[con presencia] "));
   });
 });

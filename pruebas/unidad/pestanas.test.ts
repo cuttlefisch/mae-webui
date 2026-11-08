@@ -523,7 +523,7 @@ describe("presencia", () => {
     expect(avisos(d, HB) - tras).toBeLessThanOrEqual(1);
   });
 
-  it("lo de la pestaña aún sin aceptar no descoloca su cursor para los demás", async () => {
+  it("lo de la pestaña aún sin aceptar no descoloca su cursor para los demás: espera a que se acepte", async () => {
     const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
     const d = demonio();
     const ta = await abrir(navegador(d, "editor-a", undefined, tiempos).pestaña(), "n1");
@@ -534,11 +534,13 @@ describe("presencia", () => {
     escribir(tb, 0, "XYZ");
     await hasta(() => texto(ta) === "XYZuno\r\n");
     expect(sendableUpdates(tb.lienzo.state)).toHaveLength(1);
-    // Su cursor, tras "XYZun" en su texto: para A, el mismo sitio.
+    // Su cursor, tras "XYZun" en su texto: espera a que se acepte lo suyo, y entonces, para A, el
+    // mismo sitio.
     tb.lienzo.dispatch({ selection: { anchor: 5 } });
     tb.nodo.trasCursor(true);
-    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 5);
+    expect(b.espia.enviados.filter((m) => m.t === "cursor")).toEqual([]);
     b.espia.soltar();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 5);
   });
 
   it("el cursor que llega se lleva por encima de lo de esta pestaña aún sin aceptar", async () => {
@@ -550,6 +552,19 @@ describe("presencia", () => {
     // En el texto de B, tras "un"; en el de A, que lleva "QQ" delante, tras "QQun".
     await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
     expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(4);
+  });
+
+  it("quien escribe en su cursor lo deja detrás de lo escrito, también para los demás", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 3 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 3);
+    // Como la vista: el cambio con el cursor detrás, y después el aviso.
+    tb.lienzo.dispatch({ changes: { from: 3, insert: "¡" }, selection: { anchor: 4 } });
+    tb.nodo.trasCambio();
+    tb.nodo.trasCursor();
+    await hasta(() => texto(ta) === "uno¡\r\n");
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
   });
 
   it("una pestaña que abre el nodo después ve a los que ya estaban", async () => {

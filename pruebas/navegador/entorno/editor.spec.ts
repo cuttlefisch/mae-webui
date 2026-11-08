@@ -240,3 +240,46 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
   expect(await textoDe(page)).toBe("* Dos\n [sin red]");
 });
+
+test("cada editor ve el cursor y la selección del otro, con su nombre", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-presencia`;
+  await crearKb(nombre);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n1");
+    await abrir(pb, "editor-b", nombre, "n1");
+    // B se pone al principio y selecciona tres caracteres.
+    await pb.locator(".cm-content").click();
+    await pb.keyboard.press("ControlOrMeta+Home");
+    for (let i = 0; i < 3; i++) await pb.keyboard.press("Shift+ArrowRight");
+    // A ve su cursor, con la etiqueta de su identidad, y lo que tiene seleccionado.
+    const cursor = pa.locator('.cm-presencia-cursor[data-nombre="editor-b"]');
+    await expect(cursor).toHaveCount(1);
+    // La selección puede quedar en varios trozos (el resaltado parte el texto): juntos, "* T".
+    await expect
+      .poll(async () => (await pa.locator(".cm-presencia-seleccion").allTextContents()).join(""))
+      .toBe("* T");
+    // Y B no ve el suyo.
+    await expect(pb.locator(".cm-presencia-cursor")).toHaveCount(0);
+    // B escribe: su cursor sigue donde escribe, también para A (el texto de antes de él, en A).
+    await pb.keyboard.press("ArrowRight");
+    await pb.keyboard.insertText("¡");
+    const antesDelCursor = () =>
+      pa.evaluate(() => {
+        const el = document.querySelector('.cm-presencia-cursor[data-nombre="editor-b"]');
+        const contenido = document.querySelector(".cm-content");
+        if (!el || !contenido) return undefined;
+        const r = document.createRange();
+        r.setStart(contenido, 0);
+        r.setEndBefore(el);
+        return r.toString();
+      });
+    await expect.poll(antesDelCursor).toBe("* T¡");
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});

@@ -46,6 +46,8 @@ export class NodoEnPestana {
   private enVuelo = false;
   /** El último cursor que se mandó (para no mandar el mismo otra vez). */
   private ultimoCursor = "";
+  /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
+  private cursorPendiente: { forzar: boolean } | undefined;
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
@@ -121,26 +123,26 @@ export class NodoEnPestana {
 
   /**
    * Dónde está el cursor (la vista lo llama si cambia con el foco, o al ganarlo): al SharedWorker, en
-   * posiciones del texto confirmado (sin lo suyo aún sin aceptar), con su versión. El mismo de antes
-   * no sale otra vez, salvo con `forzar` (al ganar el foco: entretanto pudo mandar otra pestaña).
+   * posiciones del texto confirmado, con su versión. Con algo de la pestaña aún sin aceptar, espera a
+   * que se acepte (lo hace el SharedWorker, enseguida): llevar el cursor hacia atrás por encima de lo
+   * suyo y luego hacia delante lo dejaría *antes* de lo que acaba de escribir (en el punto de una
+   * inserción, antes y después son la misma posición). El mismo de antes no sale otra vez, salvo con
+   * `forzar` (al ganar el foco: entretanto pudo mandar otra pestaña).
    */
   trasCursor(forzar = false): void {
     const s = this.lienzo?.state;
     if (!s) return;
-    const atras = sinConfirmar(s);
+    if (sendableUpdates(s).length > 0) {
+      this.cursorPendiente = { forzar: forzar || (this.cursorPendiente?.forzar ?? false) };
+      return;
+    }
+    this.cursorPendiente = undefined;
     const { anchor, head } = s.selection.main;
     const version = getSyncedVersion(s);
-    const m = {
-      t: "cursor" as const,
-      nodo: this.id,
-      version,
-      anchor: atras ? atras.invertedDesc.mapPos(anchor) : anchor,
-      head: atras ? atras.invertedDesc.mapPos(head) : head,
-    };
-    const clave = `${String(version)}:${String(m.anchor)}:${String(m.head)}`;
+    const clave = `${String(version)}:${String(anchor)}:${String(head)}`;
     if (clave === this.ultimoCursor && !forzar) return;
     this.ultimoCursor = clave;
-    this.enviar(m);
+    this.enviar({ t: "cursor", nodo: this.id, version, anchor, head });
   }
 
   /** Pide al SharedWorker el texto entero otra vez (algo no cuadra). */
@@ -171,11 +173,14 @@ export class NodoEnPestana {
           if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
         }
         this.trasCambio();
+        // Un cursor que esperaba a que se aceptara lo suyo.
+        if (this.cursorPendiente) this.trasCursor(this.cursorPendiente.forzar);
         return;
       }
       case "recargar": {
         const perdidos = sendableUpdates(lienzo.state).length;
         this.enVuelo = false;
+        this.cursorPendiente = undefined;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
         this.alCambiarModo(this.modo);
         if (perdidos > 0) {
