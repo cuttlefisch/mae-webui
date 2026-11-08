@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Resaltado del documento entero con la operación `syntax` de mae-org (mae-org-v0.2.0): cada nodo
+// Resaltado del documento entero con la operación `syntax` de mae-org (mae-org-v0.3.0): cada nodo
 // y cada símbolo estructural del análisis, con su tipo, menos el texto llano, los espacios y los
 // finales de línea. El tipo da la clase CSS; nada de expresiones regulares propias (ADR-0003).
 //
@@ -44,9 +44,21 @@ export function resaltar(maeOrg: MaeOrg, texto: string): Decoracion[] {
     }
     if (fin > inicio) decoraciones.push({ desde: aUtf16(inicio), hasta: aUtf16(fin), clase });
   }
-  // mae-org da el orden del documento (el padre antes que sus hijos). Se ordena igual por si acaso:
-  // por inicio y, a igual inicio, el más largo primero. sort es estable: a igual tramo queda el orden
-  // de mae-org, que anida bien.
-  decoraciones.sort((a, b) => a.desde - b.desde || b.hasta - a.hasta);
+  // mae-org da el orden del documento (por inicio; a igual inicio, el padre antes que sus hijos), y
+  // MAE lo fija con una prueba (2026-11-08). Se comprueba en una pasada y solo si no se cumple se
+  // ordena: por inicio y, a igual inicio, el más largo primero (sort es estable: a igual tramo queda
+  // el orden de mae-org, que anida bien).
+  if (!enOrden(decoraciones)) decoraciones.sort((a, b) => a.desde - b.desde || b.hasta - a.hasta);
   return decoraciones;
+}
+
+/** Si las decoraciones van por inicio y, a igual inicio, de la más larga a la más corta. */
+export function enOrden(decoraciones: readonly Decoracion[]): boolean {
+  for (let i = 1; i < decoraciones.length; i++) {
+    const a = decoraciones[i - 1];
+    const b = decoraciones[i];
+    if (!a || !b) continue;
+    if (b.desde < a.desde || (b.desde === a.desde && b.hasta > a.hasta)) return false;
+  }
+  return true;
 }
