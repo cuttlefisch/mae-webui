@@ -9,7 +9,10 @@
 //   y lo dice, en vez de mandar operaciones que la valla de época rechazaría.
 // - La autoridad y el Y.Text tienen que tener siempre el mismo texto: se comprueba tras cada cambio y,
 //   si no, el nodo se bloquea (un fallo nuestro, no algo que arreglar por las bravas).
+// - Si cambia la época con cambios sin mandar, esos cambios se reautorizan con el identificador nuevo
+//   (ver reautorizar): no se pierden ni se para el nodo.
 import type { Update } from "@codemirror/collab";
+import { ChangeSet } from "@codemirror/state";
 import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
 import { aplicarBase64 } from "../demonio/kb.ts";
@@ -23,14 +26,13 @@ export const ORIGEN_REMOTO = Symbol("mae");
  * Por qué un nodo deja de escribir, que decide hasta dónde llega (el proveedor):
  * - "identidad": otro escribe con esta misma identidad: afecta a toda la sesión.
  * - "retirado": el nodo ya no está en la KB (lo dice la colección): solo este nodo.
- * - "epoca": cambió la época con cambios sin mandar de la anterior: solo este nodo (se reaplican después).
  * - "rechazado": MAE rechazó un cambio por algo que la colección no explica: solo este nodo.
  * - "incoherente", "remoto-invalido": un fallo nuestro o un cambio que no se puede aplicar.
  * - "detenido": lo pidió el proveedor (no puede seguir).
  * En todos los casos el texto de las pestañas (con lo no enviado) sigue en la autoridad.
  */
 export type MotivoBloqueo =
-  "identidad" | "retirado" | "epoca" | "rechazado" | "incoherente" | "remoto-invalido" | "detenido";
+  "identidad" | "retirado" | "rechazado" | "incoherente" | "remoto-invalido" | "detenido";
 
 export class NodoBloqueado extends Error {
   override name = "NodoBloqueado";
@@ -49,12 +51,24 @@ export class NodoSoloLectura extends Error {
 /** El tamaño máximo de un cambio que acepta MAE (DEFAULT_MAX_UPDATE_SIZE, doc_store.rs). */
 export const MAX_UPDATE_MAE = 4 * 1024 * 1024;
 
+function cuerpoDe(doc: Y.Doc): Y.Text {
+  const cuerpo = doc.getMap("node").get("body");
+  if (!(cuerpo instanceof Y.Text)) throw new TypeError("el nodo no tiene un cuerpo Y.Text");
+  return cuerpo;
+}
+
+const textoDeError = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 export class NodoCompartido {
-  readonly doc: Y.Doc;
+  private documento: Y.Doc;
   readonly autoridad: Autoridad;
   private id: number;
+  /** La época cambió con cambios sin mandar: el identificador nuevo, hasta reautorizarlos. */
+  private idPorPoner: number | undefined;
+  /** Lo que llegó de MAE desde entonces (para reautorizar sobre todo lo que ya se tiene de otros). */
+  private readonly remotosDesdeLaEpoca: Uint8Array[] = [];
   private lector = false;
-  private readonly cuerpo: Y.Text;
+  private cuerpo: Y.Text;
   private readonly pendientes: Uint8Array[] = [];
   private bloqueo: NodoBloqueado | undefined;
   private readonly oyentes = new Set<(nuevos: readonly CambioAceptado[]) => void>();
@@ -63,23 +77,32 @@ export class NodoCompartido {
 
   /** `estado`: el estado del nodo (v1, base64) tal como lo da kb/node_fetch. */
   constructor(estado: string, idCliente: number) {
-    this.doc = new Y.Doc();
-    aplicarBase64(this.doc, estado);
+    this.documento = new Y.Doc();
+    aplicarBase64(this.documento, estado);
     // Después de cargar.
-    this.doc.clientID = idCliente;
+    this.documento.clientID = idCliente;
     this.id = idCliente;
-    const cuerpo = this.doc.getMap("node").get("body");
-    if (!(cuerpo instanceof Y.Text)) throw new TypeError("el nodo no tiene un cuerpo Y.Text");
-    this.cuerpo = cuerpo;
-    this.autoridad = new Autoridad(cuerpo.toJSON());
+    this.cuerpo = cuerpoDe(this.documento);
+    this.autoridad = new Autoridad(this.cuerpo.toJSON());
+    this.ligar(this.documento);
+  }
 
-    this.doc.on("update", (update: Uint8Array, origen: unknown) => {
-      if (origen === ORIGEN_LOCAL) this.pendientes.push(update);
+  /** El Y.Doc del nodo. Tras reautorizar es otro. */
+  get doc(): Y.Doc {
+    return this.documento;
+  }
+
+  /** Los oyentes de un Y.Doc: solo hacen algo mientras es el del nodo. */
+  private ligar(doc: Y.Doc): void {
+    doc.on("update", (update: Uint8Array, origen: unknown) => {
+      if (doc === this.documento && origen === ORIGEN_LOCAL) this.pendientes.push(update);
     });
     // Solo cambia por aplicarRemoto: si algo falla aquí, Yjs lo relanza desde applyUpdate y
     // aplicarRemoto bloquea el nodo.
-    this.cuerpo.observe((evento) => {
-      if (evento.transaction.origin === ORIGEN_LOCAL || this.bloqueo) return;
+    cuerpoDe(doc).observe((evento) => {
+      if (doc !== this.documento || evento.transaction.origin === ORIGEN_LOCAL || this.bloqueo) {
+        return;
+      }
       this.autoridad.externo(deltaAChangeSet(evento.delta, this.autoridad.longitud));
       this.avisar(this.autoridad.desde(this.autoridad.version - 1));
     });
@@ -122,23 +145,112 @@ export class NodoCompartido {
   }
 
   /**
-   * La época cambió: lo que se escriba desde ahora sale con el identificador nuevo. Con cambios sin
-   * mandar de la época anterior no se puede (la valla los rechazaría): el nodo se para hasta que la
-   * reautorización los reaplique como operaciones nuevas.
+   * La época cambió: lo que se escriba desde ahora sale con el identificador nuevo. Si hay cambios sin
+   * mandar de la anterior, la valla los rechazaría: quedan por reautorizar (reautorizar, con el estado
+   * del servidor), y hasta entonces no sale nada de este nodo. Lo que se siga escribiendo mientras
+   * tanto se reautoriza con ellos.
    */
   cambiarIdCliente(nuevo: number): void {
-    if (nuevo === this.id) return;
-    if (this.pendientes.length > 0) {
+    if (this.pendientes.length > 0 && nuevo !== this.id) {
+      this.idPorPoner = nuevo;
+      return;
+    }
+    this.documento.clientID = nuevo;
+    this.id = nuevo;
+    this.idPorPoner = undefined;
+    this.remotosDesdeLaEpoca.length = 0;
+  }
+
+  /** Hay cambios sin mandar de una época anterior: hay que reautorizarlos antes de mandar nada. */
+  get porReautorizar(): boolean {
+    return this.idPorPoner !== undefined;
+  }
+
+  /**
+   * Reaplica lo no enviado con el identificador de la época nueva. `estado` es el del servidor,
+   * traído después de ver la época nueva (kb/node_fetch, v1 base64).
+   *
+   * 1. `estado` llega al Y.Doc de ahora como cualquier cambio de MAE: lo que escribieron otros llega a
+   *    las pestañas.
+   * 2. Lo no enviado se aplica sobre una copia de lo que ya tiene MAE (`estado` y lo que llegó
+   *    después), y se mira qué le hace al texto. Yjs lo une con lo de los demás como a cualquier
+   *    edición concurrente (nada se sobrescribe), y lo que MAE ya tenía (una respuesta que se perdió)
+   *    no hace nada. MAE no puede aceptar más tarde un cambio de la época anterior (la valla lo
+   *    rechaza): lo que no está en `estado` no llegará nunca.
+   * 3. Ese cambio del texto se escribe, como operaciones nuevas con el identificador nuevo, en un
+   *    Y.Doc nuevo cargado con lo que tiene MAE (el identificador, después de cargar). Es lo
+   *    nuevo pendiente.
+   *
+   * El texto no cambia (se comprueba): las pestañas no notan nada.
+   */
+  reautorizar(estado: string): void {
+    const nuevo = this.idPorPoner;
+    if (nuevo === undefined) {
+      this.aplicarRemoto(estado);
+      return;
+    }
+    if (this.bloqueo) return;
+    let actual: Uint8Array;
+    try {
+      actual = deBase64(estado);
+    } catch (e) {
       this.bloquear(
         new NodoBloqueado(
-          "epoca",
-          "la época cambió con cambios sin mandar: hay que reaplicarlos con la nueva",
+          "remoto-invalido",
+          `el estado de MAE no se pudo leer: ${textoDeError(e)}`,
         ),
       );
       return;
     }
-    this.doc.clientID = nuevo;
+    if (!this.aplicar(actual)) return;
+    const servidor = [actual, ...this.remotosDesdeLaEpoca];
+    if (this.pendientes.length === 0) {
+      // Lo que quedaba ya se confirmó mientras tanto.
+      this.cambiarIdCliente(nuevo);
+      return;
+    }
+    let cambios: ChangeSet;
+    let nuevoDoc: Y.Doc;
+    try {
+      const copia = new Y.Doc();
+      for (const u of servidor) Y.applyUpdate(copia, u, ORIGEN_REMOTO);
+      const cuerpoCopia = cuerpoDe(copia);
+      let acumulado = ChangeSet.empty(cuerpoCopia.length);
+      cuerpoCopia.observe((evento) => {
+        acumulado = acumulado.compose(deltaAChangeSet(evento.delta, acumulado.newLength));
+      });
+      for (const u of this.pendientes) Y.applyUpdate(copia, u, ORIGEN_REMOTO);
+      cambios = acumulado;
+      copia.destroy();
+      nuevoDoc = new Y.Doc();
+      for (const u of servidor) Y.applyUpdate(nuevoDoc, u, ORIGEN_REMOTO);
+      nuevoDoc.clientID = nuevo;
+    } catch (e) {
+      this.bloquear(
+        new NodoBloqueado("incoherente", `no se pudo reaplicar lo no enviado: ${textoDeError(e)}`),
+      );
+      return;
+    }
+    const viejo = this.documento;
+    this.documento = nuevoDoc;
+    this.cuerpo = cuerpoDe(nuevoDoc);
+    this.ligar(nuevoDoc);
+    this.pendientes.length = 0;
     this.id = nuevo;
+    this.idPorPoner = undefined;
+    this.remotosDesdeLaEpoca.length = 0;
+    viejo.destroy();
+    try {
+      nuevoDoc.transact(() => {
+        aplicarAYText(this.cuerpo, cambios);
+      }, ORIGEN_LOCAL);
+    } catch (e) {
+      this.bloquear(
+        new NodoBloqueado("incoherente", `no se pudo reaplicar lo no enviado: ${textoDeError(e)}`),
+      );
+      return;
+    }
+    this.comprobar();
   }
 
   /** Si hay cambios de las pestañas sin confirmar por MAE. */
@@ -158,14 +270,14 @@ export class NodoCompartido {
     const nuevos = this.autoridad.empujar(version, cambios);
     if (nuevos.length === 0) return nuevos;
     try {
-      this.doc.transact(() => {
+      this.documento.transact(() => {
         for (const c of nuevos) aplicarAYText(this.cuerpo, c.changes);
       }, ORIGEN_LOCAL);
     } catch (e) {
       // La autoridad ya los aceptó: si el Y.Doc no puede, los dos ya no coinciden.
       const bloqueo = new NodoBloqueado(
         "incoherente",
-        `el texto de las pestañas y el del Y.Doc no coinciden: ${e instanceof Error ? e.message : String(e)}`,
+        `el texto de las pestañas y el del Y.Doc no coinciden: ${textoDeError(e)}`,
       );
       this.bloquear(bloqueo);
       throw bloqueo;
@@ -178,18 +290,37 @@ export class NodoCompartido {
   /** Un cambio que llega de MAE (sync_update, o el estado al reconectar), en v1 base64. */
   aplicarRemoto(updateBase64: string): void {
     if (this.bloqueo) return;
+    let update: Uint8Array;
     try {
-      Y.applyUpdate(this.doc, deBase64(updateBase64), ORIGEN_REMOTO);
+      update = deBase64(updateBase64);
     } catch (e) {
       this.bloquear(
         new NodoBloqueado(
           "remoto-invalido",
-          `un cambio de MAE no se pudo aplicar: ${e instanceof Error ? e.message : String(e)}`,
+          `un cambio de MAE no se pudo aplicar: ${textoDeError(e)}`,
         ),
       );
       return;
     }
+    if (this.idPorPoner !== undefined) this.remotosDesdeLaEpoca.push(update);
+    this.aplicar(update);
+  }
+
+  /** Si sigue sin bloquear después. */
+  private aplicar(update: Uint8Array): boolean {
+    try {
+      Y.applyUpdate(this.documento, update, ORIGEN_REMOTO);
+    } catch (e) {
+      this.bloquear(
+        new NodoBloqueado(
+          "remoto-invalido",
+          `un cambio de MAE no se pudo aplicar: ${textoDeError(e)}`,
+        ),
+      );
+      return false;
+    }
     this.comprobar();
+    return this.bloqueo === undefined;
   }
 
   /**
@@ -198,6 +329,8 @@ export class NodoCompartido {
    * nunca: el nodo se para (con el texto en las pestañas) en vez de reintentarlo para siempre.
    */
   pendiente(maxBytes = 1024 * 1024): { update: Uint8Array; cuantos: number } | undefined {
+    // Con la época anterior: la valla lo rechazaría.
+    if (this.idPorPoner !== undefined) return undefined;
     const primero = this.pendientes[0];
     if (primero === undefined) return undefined;
     if (primero.length > MAX_UPDATE_MAE) {
@@ -222,6 +355,11 @@ export class NodoCompartido {
   /** MAE confirmó los `cuantos` primeros cambios pendientes. */
   confirmar(cuantos: number): void {
     this.pendientes.splice(0, cuantos);
+    // Lo que quedaba de la época anterior (un lote en vuelo al cambiar) se aceptó: ya no hay nada
+    // que reautorizar.
+    if (this.pendientes.length === 0 && this.idPorPoner !== undefined) {
+      this.cambiarIdCliente(this.idPorPoner);
+    }
   }
 
   alCambiar(oyente: (nuevos: readonly CambioAceptado[]) => void): () => void {
@@ -235,7 +373,7 @@ export class NodoCompartido {
   }
 
   private comprobar(): void {
-    if (this.doc.clientID !== this.id) {
+    if (this.documento.clientID !== this.id) {
       this.bloquear(
         new NodoBloqueado(
           "identidad",
