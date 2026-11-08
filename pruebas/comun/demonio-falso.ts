@@ -14,8 +14,11 @@
 //   quien la manda) y "role 'viewer' may not Edit";
 // - sync_update a las demás sesiones unidas, nunca de vuelta a quien manda;
 // - la presencia (sonda del 2026-11-08): cada sesión empieza sin tipos de evento; kb/join le
-//   da sync_update; notifications/subscribe *sustituye* la lista (sin sync_update en ella, deja de
-//   llegar lo de otros). sync/awareness (una notificación) llega como
+//   da sync_update; notifications/subscribe *añade* a la lista (desde MAE #867, 0.14.137; antes la
+//   sustituía, y sin sync_update en ella dejaba de llegar lo de otros). Los cambios de un
+//   documento solo llegan a las sesiones suscritas a él (la colección, por kb/join; un nodo, por
+//   traerlo, escribirlo o mandar presencia en él). sync/awareness (una
+//   notificación) llega como
 //   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
 //   etiqueta de su identidad en vez del nombre que diga, nunca de vuelta a quien la manda.
@@ -31,7 +34,7 @@ interface Sesion {
   huella: string;
   numero: number;
   unida: boolean;
-  /** Los tipos de evento que recibe (kb/join añade sync_update; notifications/subscribe sustituye). */
+  /** Los tipos de evento que recibe (kb/join añade sync_update; notifications/subscribe añade). */
   tipos: Set<string>;
   /** Los documentos a los que está suscrita (por traerlos, escribirlos o mandar presencia en ellos). */
   docs: Set<string>;
@@ -151,7 +154,8 @@ export class DemonioFalso {
 
   private repartir(nombre: string, update: Uint8Array, menos: Sesion | undefined): void {
     for (const otra of this.sesiones) {
-      if (otra !== menos && otra.unida && otra.tipos.has("sync_update")) {
+      const suscrita = nombre.startsWith("kbc:") ? otra.unida : otra.docs.has(nombre);
+      if (otra !== menos && suscrita && otra.tipos.has("sync_update")) {
         otra.recibir({
           jsonrpc: "2.0",
           method: "notifications/sync_update",
@@ -251,7 +255,7 @@ export class DemonioFalso {
       }
       case "notifications/subscribe": {
         const tipos = p["types"];
-        s.tipos = new Set(Array.isArray(tipos) ? tipos.map(String) : []);
+        for (const t of Array.isArray(tipos) ? tipos.map(String) : []) s.tipos.add(t);
         ok(null);
         return;
       }
