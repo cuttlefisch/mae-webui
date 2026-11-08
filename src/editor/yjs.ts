@@ -43,7 +43,10 @@ export function deltaAChangeSet(delta: DeltaTexto, longitudAntes: number): Chang
  * Aplica un ChangeSet a un Y.Text (dentro de la transacción de quien llama). De atrás adelante, para
  * que las posiciones del texto de antes sigan valiendo.
  */
-export function aplicarAYText(texto: Y.Text, changes: ChangeSet): void {
+function tramosDe(
+  texto: Y.Text,
+  changes: ChangeSet,
+): { desde: number; hasta: number; insertar: string }[] {
   if (changes.length !== texto.length) {
     throw new RangeError(
       `un cambio para un texto de ${String(changes.length)} sobre uno de ${String(texto.length)}`,
@@ -53,10 +56,50 @@ export function aplicarAYText(texto: Y.Text, changes: ChangeSet): void {
   changes.iterChanges((desde, hasta, _desdeB, _hastaB, insertado) => {
     tramos.push({ desde, hasta, insertar: insertado.sliceString(0, insertado.length, "\n") });
   });
+  return tramos;
+}
+
+export function aplicarAYText(texto: Y.Text, changes: ChangeSet): void {
+  const tramos = tramosDe(texto, changes);
   for (let i = tramos.length - 1; i >= 0; i--) {
     const t = tramos[i];
     if (t === undefined) continue;
     if (t.hasta > t.desde) texto.delete(t.desde, t.hasta - t.desde);
     if (t.insertar.length > 0) texto.insert(t.desde, t.insertar);
+  }
+}
+
+/**
+ * Como aplicarAYText, pero en partes: cada borrado, y cada trozo de hasta `maxUnidades` unidades UTF-16
+ * de lo que se inserta, en su propia transacción (`enTransaccion`), para que ningún cambio de Yjs pase
+ * de un tamaño. Nunca parte un par sustituto.
+ */
+export function aplicarAYTextPorPartes(
+  texto: Y.Text,
+  changes: ChangeSet,
+  maxUnidades: number,
+  enTransaccion: (f: () => void) => void,
+): void {
+  if (!(maxUnidades >= 2)) throw new RangeError("maxUnidades tiene que ser al menos 2");
+  const tramos = tramosDe(texto, changes);
+  for (let i = tramos.length - 1; i >= 0; i--) {
+    const t = tramos[i];
+    if (t === undefined) continue;
+    if (t.hasta > t.desde) {
+      enTransaccion(() => {
+        texto.delete(t.desde, t.hasta - t.desde);
+      });
+    }
+    for (let desde = 0; desde < t.insertar.length;) {
+      let hasta = Math.min(desde + maxUnidades, t.insertar.length);
+      const ultima = t.insertar.charCodeAt(hasta - 1);
+      if (hasta < t.insertar.length && ultima >= 0xd800 && ultima <= 0xdbff) hasta--;
+      const trozo = t.insertar.slice(desde, hasta);
+      const pos = t.desde + desde;
+      enTransaccion(() => {
+        texto.insert(pos, trozo);
+      });
+      desde = hasta;
+    }
   }
 }

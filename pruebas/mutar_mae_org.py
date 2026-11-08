@@ -156,12 +156,18 @@ def leer_json(ruta):
         return None
 
 
-def ejecutar(args, cwd, env, plazo):
+def ejecutar(args, cwd, env, plazo, registro=None):
     """Corre una suite y espera. Si pasa el plazo, mata el grupo entero de procesos (npx, node y lo
     que hayan lanzado) y devuelve False: un mutante que cuelga una suite es un ERROR, no una muerte ni
-    un corredor que se cae."""
-    p = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+    un corredor que se cae. Con `registro`, lo que escribe la suite queda en ese fichero (para saber,
+    si se cuelga o no corre, dónde)."""
+    salida = open(registro, "w", encoding="utf-8") if registro else subprocess.DEVNULL
+    try:
+        p = subprocess.Popen(args, cwd=cwd, env=env, stdout=salida, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    finally:
+        if registro:
+            salida.close()
     try:
         p.wait(timeout=plazo)
         return True

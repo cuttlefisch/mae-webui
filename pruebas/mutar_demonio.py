@@ -250,15 +250,19 @@ M = {
         "      cambios.push({ from: pos, insert: op.insert });\n",
         "      cambios.push({ from: pos, insert: op.insert });\n      pos += op.insert.length;\n"),
     "aplicar a Y.Text de delante atrás": ("src/editor/yjs.ts",
-        "for (let i = tramos.length - 1; i >= 0; i--) {", "for (let i = 0; i < tramos.length; i++) {"),
+        "  const tramos = tramosDe(texto, changes);\n  for (let i = tramos.length - 1; i >= 0; i--) {\n    const t = tramos[i];\n    if (t === undefined) continue;\n    if (t.hasta > t.desde) texto.delete(",
+        "  const tramos = tramosDe(texto, changes);\n  for (let i = 0; i < tramos.length; i++) {\n    const t = tramos[i];\n    if (t === undefined) continue;\n    if (t.hasta > t.desde) texto.delete("),
+    "en partes de delante atrás": ("src/editor/yjs.ts",
+        "  for (let i = tramos.length - 1; i >= 0; i--) {\n    const t = tramos[i];\n    if (t === undefined) continue;\n    if (t.hasta > t.desde) {",
+        "  for (let i = 0; i < tramos.length; i++) {\n    const t = tramos[i];\n    if (t === undefined) continue;\n    if (t.hasta > t.desde) {"),
     "aplicar a Y.Text de otra longitud": ("src/editor/yjs.ts",
         "  if (changes.length !== texto.length) {", "  if (false) {"),
     # editor: nodo
     "identificador antes de cargar": ("src/editor/nodo.ts",
-        "    aplicarBase64(this.doc, estado);\n    // Después de cargar.\n    this.doc.clientID = idCliente;",
-        "    this.doc.clientID = idCliente;\n    aplicarBase64(this.doc, estado);"),
+        "    aplicarBase64(this.documento, estado);\n    // Después de cargar.\n    this.documento.clientID = idCliente;",
+        "    this.documento.clientID = idCliente;\n    aplicarBase64(this.documento, estado);"),
     "sin vigilar el identificador": ("src/editor/nodo.ts",
-        "    if (this.doc.clientID !== this.id) {", "    if (false) {"),
+        "    if (this.documento.clientID !== this.id) {", "    if (false) {"),
     "sin comparar los textos": ("src/editor/nodo.ts",
         "    if (this.cuerpo.toJSON() !== this.autoridad.texto) {", "    if (false) {"),
     "lo remoto también queda pendiente": ("src/editor/nodo.ts",
@@ -268,8 +272,8 @@ M = {
     "un fallo al aplicar no bloquea": ("src/editor/nodo.ts",
         "      this.bloquear(bloqueo);\n      throw bloqueo;", "      throw bloqueo;"),
     "aplicarRemoto deja salir el error": ("src/editor/nodo.ts",
-        "      Y.applyUpdate(this.doc, deBase64(updateBase64), ORIGEN_REMOTO);\n    } catch (e) {\n",
-        "      Y.applyUpdate(this.doc, deBase64(updateBase64), ORIGEN_REMOTO);\n    } catch (e) {\n      throw e;\n"),
+        "      Y.applyUpdate(this.documento, update, ORIGEN_REMOTO);\n    } catch (e) {\n",
+        "      Y.applyUpdate(this.documento, update, ORIGEN_REMOTO);\n    } catch (e) {\n      throw e;\n"),
     "un oyente roto corta a los demás": ("src/editor/nodo.ts",
         "      try {\n        o(nuevos);\n      } catch (e) {\n        console.error(\"un oyente de un nodo falló:\", e);\n      }",
         "      o(nuevos);"),
@@ -277,10 +281,49 @@ M = {
         "    this.pendientes.splice(0, cuantos);\n", ""),
     "un lector escribe": ("src/editor/nodo.ts",
         '    if (this.lector) throw new NodoSoloLectura("solo lectura: este editor ya no puede escribir");\n', ""),
-    "otra época con cambios sin mandar sigue": ("src/editor/nodo.ts",
-        "    if (this.pendientes.length > 0) {\n      this.bloquear(", "    if (false) {\n      this.bloquear("),
+    # Reautorizar lo no enviado tras un cambio de época
+    "otra época manda lo no enviado tal cual": ("src/editor/nodo.ts",
+        "    if (this.pendientes.length > 0 && nuevo !== this.id) {", "    if (false) {"),
+    "reautorizar sin lo llegado desde la época": ("src/editor/nodo.ts",
+        "    const servidor = [actual, ...this.remotosDesdeLaEpoca];", "    const servidor = [actual];"),
+    "lo llegado desde la época no se guarda": ("src/editor/nodo.ts",
+        "    if (this.idPorPoner !== undefined) this.remotosDesdeLaEpoca.push(update);\n", ""),
+    "reautorizar no trae lo de otros a las pestañas": ("src/editor/nodo.ts",
+        "    if (!this.aplicar(actual)) return;", "    if (this.bloqueo) return;"),
+    "reautorizar sin lo pendiente": ("src/editor/nodo.ts",
+        "      for (const u of this.pendientes) Y.applyUpdate(copia, u, ORIGEN_REMOTO);\n", ""),
+    "reautorizar con otro identificador": ("src/editor/nodo.ts",
+        "      nuevoDoc.clientID = nuevo;\n", ""),
+    "reautorizar deja lo viejo pendiente": ("src/editor/nodo.ts",
+        "    this.pendientes.length = 0;\n    this.id = nuevo;", "    this.id = nuevo;"),
+    "lo pendiente sale con la época anterior": ("src/editor/nodo.ts",
+        "    if (this.idPorPoner !== undefined) return undefined;\n", ""),
+    "reautorizar en un solo cambio": ("src/editor/nodo.ts",
+        "MAX_UNIDADES_REAUTORIZAR, (f)", "Infinity, (f)"),
+    "en partes parte un par sustituto": ("src/editor/yjs.ts",
+        "      if (hasta < t.insertar.length && ultima >= 0xd800 && ultima <= 0xdbff) hasta--;\n", ""),
+    "en partes sin tope": ("src/editor/yjs.ts",
+        "      let hasta = Math.min(desde + maxUnidades, t.insertar.length);",
+        "      let hasta = t.insertar.length;"),
+    "se reautoriza sobre un estado de antes de la época": ("src/editor/nodo.ts",
+        "    if (nuevo === undefined || pedidoCon !== nuevo) {", "    if (nuevo === undefined) {"),
+    "lotes sin el tope de MAE": ("src/editor/nodo.ts",
+        "    const tope = Math.min(maxBytes, MAX_UPDATE_MAE);", "    const tope = maxBytes;"),
+    "la época se lee al llegar el estado": ("src/editor/proveedor.ts",
+        "      nodo.reautorizar(r.state, epoca);", "      nodo.reautorizar(r.state, nodo.epocaPorReautorizar);"),
+    "una respuesta sin estado lanza": ("src/editor/proveedor.ts",
+        'if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");',
+        'if (typeof r!.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");'),
+    "el reintento se olvida antes de reautorizar": ("src/editor/proveedor.ts",
+        "      nodo.reautorizar(r.state, epoca);\n      this.alDia.add(id);",
+        "      this.reintentos.delete(id);\n      nodo.reautorizar(r.state, epoca);\n      this.alDia.add(id);"),
+    "un lector con cambios sin mandar dice en línea": ("src/editor/proveedor.ts",
+        "filter((n) => n.hayPendiente && !n.bloqueado);", "filter((n) => n.hayPendiente && !n.bloqueado && !n.soloLectura);"),
+    "confirmar no pasa a la época nueva": ("src/editor/nodo.ts",
+        "    if (this.pendientes.length === 0 && this.idPorPoner !== undefined) {\n      this.cambiarIdCliente(this.idPorPoner);\n    }\n",
+        ""),
     "lotes sin límite": ("src/editor/nodo.ts",
-        "      if (bytes + u.length > maxBytes) break;\n", ""),
+        "      if (bytes + u.length > tope) break;\n", ""),
     "un cambio demasiado grande se reintenta": ("src/editor/nodo.ts",
         "    if (primero.length > MAX_UPDATE_MAE) {", "    if (false) {"),
     # editor: proveedor
@@ -325,13 +368,29 @@ M = {
         "      const t = setTimeout(() => {\n        void this.esperarListo()",
         "      const t = setTimeout(() => {\n        return;\n        void this.esperarListo()"),
     "al volver no trae lo de otros": ("src/editor/proveedor.ts",
-        "      nodo.aplicarRemoto(r.state);\n      this.alDia.add(id);", "      this.alDia.add(id);"),
+        "      nodo.reautorizar(r.state, epoca);\n      this.alDia.add(id);", "      this.alDia.add(id);"),
+    "al volver no reautoriza": ("src/editor/proveedor.ts",
+        "      nodo.reautorizar(r.state, epoca);\n      this.alDia.add(id);",
+        "      nodo.aplicarRemoto(r.state);\n      this.alDia.add(id);"),
+    "la época no reautoriza al llegar": ("src/editor/proveedor.ts",
+        "    for (const [id, nodo] of this.nodos) if (nodo.porReautorizar) this.mandar(id);\n", ""),
+    "manda sin reautorizar": ("src/editor/proveedor.ts",
+        "    if (nodo.porReautorizar) {\n      this.reautorizar(nodoId);\n      return;\n    }\n", ""),
+    "un lector manda lo que tenía": ("src/editor/proveedor.ts",
+        "    if (nodo.soloLectura) return;\n", ""),
+    "reautorizar mientras se reintenta traerlo": ("src/editor/proveedor.ts",
+        "    if (this.reintentos.has(nodoId)) return;\n", ""),
+    "reautorizar no ocupa el nodo": ("src/editor/proveedor.ts",
+        "    if (this.reintentos.has(nodoId)) return;\n    this.enVuelo.add(nodoId);\n",
+        "    if (this.reintentos.has(nodoId)) return;\n"),
+    "un rechazo con otra época para el nodo": ("src/editor/proveedor.ts",
+        "    if (!nodo || nodo.bloqueado || nodo.porReautorizar) return;", "    if (!nodo || nodo.bloqueado) return;"),
     "manda sin haber traído el nodo": ("src/editor/proveedor.ts",
         "      !this.alDia.has(nodoId) ||\n", ""),
     "varios cambios en vuelo a la vez": ("src/editor/proveedor.ts",
-        "      this.enVuelo.has(nodoId) ||\n      nodo.bloqueado\n", "      nodo.bloqueado\n"),
-    "manda un nodo parado": ("src/editor/proveedor.ts",
-        "      this.enVuelo.has(nodoId) ||\n      nodo.bloqueado\n", "      this.enVuelo.has(nodoId)\n"),
+        "      this.enVuelo.has(nodoId)\n    ) {", "      false\n    ) {"),
+    "un nodo parado da lo que tenía": ("src/editor/nodo.ts",
+        "    if (this.bloqueo) return undefined;\n    if (this.idPorPoner", "    if (this.idPorPoner"),
     "un nodo quitado mientras se abre se abre": ("src/editor/proveedor.ts",
         "        if (estaba && !this.estaEnLaColeccion(id)) {", "        if (false) {"),
     "abrir se reintenta para siempre": ("src/editor/proveedor.ts",
@@ -339,7 +398,7 @@ M = {
     "abrir siendo lector no pone solo lectura": ("src/editor/proveedor.ts",
         "        nodo.ponerSoloLectura(this.lector);\n        this.nodos.set(id, nodo);", "        this.nodos.set(id, nodo);"),
     "un nodo parado se queda en el proveedor": ("src/editor/proveedor.ts",
-        "    if (e.motivo !== \"epoca\" && e.motivo !== \"detenido\" && this.nodos.get(id) === nodo) {",
+        "    if (e.motivo !== \"detenido\" && this.nodos.get(id) === nodo) {",
         "    if (false) {"),
     "un error de MAE en el saludo termina": ("src/editor/proveedor.ts",
         "      if (e instanceof ErrorMae) {\n        this.perdida(c, e.message);", "      if (false) {\n        this.perdida(c, e.message);"),
@@ -492,7 +551,8 @@ def correr(d):
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
         salida = os.path.join(d, f"vitest-{suite}.json")
         if not base.ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
-                              f"--outputFile={salida}"], d, dict(os.environ, **extra), 300):
+                              "--reporter=verbose", f"--outputFile.json={salida}"], d,
+                             dict(os.environ, **extra), 300, os.path.join(d, f"{suite}.log")):
             errores.append(f"{suite} (colgada)")
             return caidas, errores
         v = base.leer_json(salida)
@@ -508,8 +568,8 @@ def correr(d):
     salida = os.path.join(d, "playwright.json")
     entorno = dict(os.environ, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
                    PLAYWRIGHT_JSON_OUTPUT_NAME=salida)
-    if not base.ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
-                         entorno, 600):
+    if not base.ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json,list"],
+                         d, entorno, 600, os.path.join(d, "navegador.log")):
         errores.append("navegador (colgada)")
         return caidas, errores
     p = base.leer_json(salida)
@@ -538,10 +598,25 @@ def correr_semilla(d):
         del os.environ["MAE_WEB_KB_DEMO"]
 
 
+REGISTROS = os.path.join(RAIZ, ".cache", "mutantes-registros")
+
+
+def guardar_registros(d, nombre):
+    """Lo que escribieron las suites de una copia que se colgó o no corrió: en .cache, para ver dónde."""
+    destino = os.path.join(REGISTROS, nombre.replace("/", "_").replace(" ", "_"))
+    os.makedirs(destino, exist_ok=True)
+    for f in os.listdir(d):
+        if f.endswith(".log"):
+            shutil.copy2(os.path.join(d, f), destino)
+    return destino
+
+
 def main(argv):
     elegidos = argv or list(M)
     d = copia()
     caidas, errores = correr(d)
+    if caidas or errores:
+        print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
     shutil.rmtree(d)
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está el entorno "
@@ -574,7 +649,7 @@ def main(argv):
             malos.append(nombre)
         detalle = f"caen {', '.join(caidas) or 'ninguna'}"
         if errores:
-            detalle += f"; no corren {', '.join(errores)}"
+            detalle += f"; no corren {', '.join(errores)}; registros: {guardar_registros(d, nombre)}"
         print(f"{estado:6} {nombre}: {detalle}", flush=True)
         shutil.rmtree(d)
     print("vivos o con error:", malos, flush=True)

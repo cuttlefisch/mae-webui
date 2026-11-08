@@ -16,6 +16,9 @@
 //   para el proveedor entero.
 // - Al volver no se manda nada hasta terminar el saludo y traer el estado de cada nodo (lo que otros
 //   escribieron mientras tanto). Reenviar lo que el demonio ya tenía no estropea nada (Yjs).
+// - Si cambia la época con cambios sin mandar (un cambio de rol, sin conexión o no), se trae el
+//   estado del nodo y se reautorizan con el identificador nuevo (NodoCompartido.reautorizar)
+//   antes de mandarlos.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { idClienteKb } from "../demonio/kb.ts";
@@ -183,10 +186,9 @@ export class ProveedorMae {
       this.retenidos.set(id, []);
       const estaba = this.estaEnLaColeccion(id);
       try {
-        const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as {
-          state?: unknown;
-        };
-        if (typeof r.state !== "string") throw new Error("kb/node_fetch sin estado");
+        const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as
+          { state?: unknown } | null | undefined;
+        if (typeof r?.state !== "string") throw new Error("kb/node_fetch sin estado");
         // Lo quitaron mientras se traía (el aviso llegó antes que el estado): MAE seguiría aceptando
         // lo que se escriba en él, en un documento que ya no es de la KB.
         if (estaba && !this.estaEnLaColeccion(id)) {
@@ -249,7 +251,7 @@ export class ProveedorMae {
 
   private ponerEstado(e: EstadoProveedor, detalle?: string): void {
     if (this.estadoActual === "bloqueado" || this.estadoActual === "cerrado") return;
-    if (e === this.estadoActual && detalle === undefined) return;
+    if (e === this.estadoActual && detalle === this.ultimoDetalle) return;
     this.estadoActual = e;
     this.ultimoDetalle = detalle;
     for (const o of this.oyentesEstado) this.llamar(o);
@@ -257,10 +259,15 @@ export class ProveedorMae {
 
   private estadoTrasCambio(): void {
     if (!this.listo || this.terminado) return;
-    const falta = [...this.nodos.values()].some(
-      (n) => n.hayPendiente && !n.bloqueado && !n.soloLectura,
-    );
-    this.ponerEstado(falta ? "sincronizando" : "en-linea");
+    const falta = [...this.nodos.values()].filter((n) => n.hayPendiente && !n.bloqueado);
+    if (falta.length === 0) this.ponerEstado("en-linea");
+    // Un lector guarda lo que tenía sin mandar (sale al volver a editor): no está al día, y se dice.
+    else if (falta.every((n) => n.soloLectura)) {
+      this.ponerEstado(
+        "sincronizando",
+        "solo lectura: hay cambios sin mandar, que saldrán al volver a poder escribir",
+      );
+    } else this.ponerEstado("sincronizando");
   }
 
   /** Corta la conexión, rechaza lo pendiente y lo que espera, y para la reconexión. */
@@ -294,15 +301,14 @@ export class ProveedorMae {
 
   /**
    * Un nodo se paró. Por la identidad, es de toda la sesión. Si es solo de él, deja el
-   * proveedor (las pestañas siguen teniendo su texto) y abrirlo otra vez lo trae de nuevo; salvo si es
-   * por la época, que se queda para que la reautorización reaplique lo no enviado.
+   * proveedor (las pestañas siguen teniendo su texto) y abrirlo otra vez lo trae de nuevo.
    */
   private nodoBloqueado(id: string, nodo: NodoCompartido, e: NodoBloqueado): void {
     if (e.motivo === "identidad") {
       this.terminar(e.message);
       return;
     }
-    if (e.motivo !== "epoca" && e.motivo !== "detenido" && this.nodos.get(id) === nodo) {
+    if (e.motivo !== "detenido" && this.nodos.get(id) === nodo) {
       this.nodos.delete(id);
       this.alDia.delete(id);
       clearTimeout(this.reintentos.get(id)?.t);
@@ -334,6 +340,8 @@ export class ProveedorMae {
       nodo.cambiarIdCliente(this.idCliente);
     }
     this.estadoTrasCambio();
+    // Lo que haya que reautorizar con la época nueva (mandar lo empieza, si se puede ya).
+    for (const [id, nodo] of this.nodos) if (nodo.porReautorizar) this.mandar(id);
   }
 
   private aplicarColeccion(estadoBase64: string): void {
@@ -421,13 +429,19 @@ export class ProveedorMae {
   private async traerOtraVez(id: string): Promise<void> {
     const nodo = this.nodos.get(id);
     if (!nodo || nodo.bloqueado) return;
+    // Lo no enviado solo se reautoriza sobre un estado pedido después de ver la época nueva (ver
+    // NodoCompartido.reautorizar); si no, el nodo lo aplica como cualquier cambio, y quien llamó
+    // (mandar) lo trae otra vez.
+    const epoca = nodo.epocaPorReautorizar;
     try {
-      const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as {
-        state?: unknown;
-      };
-      if (typeof r.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
-      nodo.aplicarRemoto(r.state);
+      const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as
+        { state?: unknown } | null | undefined;
+      // Una respuesta sin estado, como un error de MAE: se reintenta con espera.
+      if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
+      nodo.reautorizar(r.state, epoca);
       this.alDia.add(id);
+      // El reintento se olvida después de reautorizar: mientras, lo que avise el nodo (mandar) ve que
+      // se está reintentando y no lo trae otra vez.
       this.reintentos.delete(id);
     } catch (e) {
       if (!(e instanceof ErrorMae)) throw e;
@@ -525,18 +539,23 @@ export class ProveedorMae {
     this.estadoTrasCambio();
     const nodo = this.nodos.get(nodoId);
     if (
+      // Un nodo parado deja el proveedor (nodoBloqueado), y no da nada que mandar.
       !nodo ||
       this.terminado ||
       // Solo un nodo traído en esta conexión: uno cuyo kb/node_fetch falló (MAE no pudo cargar la
       // colección) fallaría igual al escribir, y se pararía por algo pasajero.
       !this.alDia.has(nodoId) ||
-      this.enVuelo.has(nodoId) ||
-      nodo.bloqueado
+      this.enVuelo.has(nodoId)
     ) {
-      // Un lector no tiene nada que mandar: no acepta cambios, y lo que tuviera sin mandar de antes
-      // se queda en el nodo parado por la época (un cambio de rol siempre trae época nueva).
       return;
     }
+    if (nodo.porReautorizar) {
+      this.reautorizar(nodoId);
+      return;
+    }
+    // Un lector no puede escribir: lo que tenga sin mandar (de cuando era editor) espera, y se
+    // reautoriza con la época que traiga volver a editor (un cambio de rol siempre la cambia).
+    if (nodo.soloLectura) return;
     const p = nodo.pendiente(this.op.maxBytesUpdate);
     if (!p) return;
     this.enVuelo.add(nodoId);
@@ -566,6 +585,22 @@ export class ProveedorMae {
   }
 
   /**
+   * Trae el estado del nodo para reautorizar lo no enviado con la época nueva. Mientras, el nodo está
+   * ocupado (enVuelo): no sale nada más. Si MAE no lo da, traerOtraVez lo reintenta (y entonces manda).
+   */
+  private reautorizar(nodoId: string): void {
+    // Ya se está reintentando traerlo.
+    if (this.reintentos.has(nodoId)) return;
+    this.enVuelo.add(nodoId);
+    void this.traerOtraVez(nodoId)
+      .catch(() => undefined)
+      .finally(() => {
+        this.enVuelo.delete(nodoId);
+        this.mandar(nodoId);
+      });
+  }
+
+  /**
    * MAE rechazó un cambio de un nodo. Primero se mira la colección al día (kb/join la trae): un cambio
    * de rol o de época, o el nodo quitado, lo explican y ya se tratan. Si no lo explica nada, se para
    * ese nodo (solo él) en vez de reenviarlo con cada tecla.
@@ -589,8 +624,9 @@ export class ProveedorMae {
       return;
     }
     const nodo = this.nodos.get(nodoId);
-    // Si la colección lo explica (quitado, otra época, sesión terminada), el nodo ya está parado.
-    if (!nodo || nodo.bloqueado) return;
+    // Si la colección lo explica, ya se trata: quitado o sesión terminada (el nodo ya está parado), u
+    // otra época (lo no enviado se reautoriza).
+    if (!nodo || nodo.bloqueado || nodo.porReautorizar) return;
     nodo.detener("rechazado", `MAE rechazó un cambio: ${mensaje}`);
   }
 }

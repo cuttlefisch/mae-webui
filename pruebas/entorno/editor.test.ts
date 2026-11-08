@@ -32,6 +32,9 @@ const sockets = new Map<Editor, WebSocket[]>();
 
 const porEditor = new Map<Editor, ProveedorMae[]>();
 
+/** Mientras esté, los proveedores no abren conexiones nuevas (esperan a que se cumpla). */
+let sinRed: Promise<void> | undefined;
+
 /**
  * Cierra los proveedores abiertos de un editor. Dos proveedores de la misma identidad con el mismo
  * nodo abierto son dos escritores con un identificador: en un navegador hay uno solo.
@@ -44,14 +47,16 @@ function cerrarDe(editor: Editor): void {
 function proveedor(editor: Editor): ProveedorMae {
   const p = new ProveedorMae({
     kb,
-    conectar: () =>
-      conexionWebSocket(() => {
+    conectar: async () => {
+      await sinRed;
+      return conexionWebSocket(() => {
         const ws = new WebSocket(`ws://127.0.0.1:${String(puente.puerto)}/${editor}`, {
           headers: { Origin: "http://127.0.0.1:5179" },
         });
         sockets.set(editor, [...(sockets.get(editor) ?? []), ws]);
         return ws;
-      }),
+      });
+    },
     espera: () => 100,
   });
   proveedores.push(p);
@@ -99,10 +104,10 @@ async function hasta(cond: () => boolean | Promise<boolean>, ms = 15_000): Promi
 }
 
 /** Lo que tiene el demonio, leído por una sesión nueva de editor-a. */
-async function enElDemonio(): Promise<string> {
+async function enElDemonio(nodo = "n1"): Promise<string> {
   const c = await abrirComo("editor-a");
   try {
-    const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: "n1" })) as { state: string };
+    const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: nodo })) as { state: string };
     const doc = new Y.Doc();
     aplicarBase64(doc, r.state);
     return cuerpoDe(doc);
@@ -304,6 +309,58 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
       }
     });
     expect(n3.bloqueado).toBeUndefined();
+    expect(b.estado).toBe("en-linea");
+  });
+
+  it("editor-b escribe sin conexión y su rol cambia mientras: al volver, lo no enviado pasa la valla con la época nueva", async () => {
+    cerrarDe("editor-b");
+    const b = proveedor("editor-b");
+    const n3 = await b.abrirNodo("n3");
+    const na3 = await proveedor("editor-a").abrirNodo("n3");
+    const idAntes = n3.idCliente;
+    // Sin red: editor-b no puede volver hasta que se diga.
+    let volver: () => void = () => undefined;
+    sinRed = new Promise((r) => (volver = r));
+    try {
+      for (const ws of sockets.get("editor-b") ?? []) ws.terminate();
+      await hasta(() => b.estado === "sin-conexion");
+      const tb = new Pestaña(n3, "b3e5");
+      tb.escribir(tb.texto.length, " [sin red, otra época]");
+      tb.sincronizar();
+      // Mientras, la dueña cambia su rol (dos épocas nuevas) y escribe en el mismo nodo.
+      for (const role of ["viewer", "editor"]) {
+        const a = await abrirComo("editor-a");
+        try {
+          await a.pedir("kb/add_member", {
+            kb_id: kb,
+            member: huellaEditor("editor-b"),
+            role,
+            label: "editor-b",
+          });
+        } finally {
+          a.cerrar();
+        }
+      }
+      const ta = new Pestaña(na3, "a3e5");
+      ta.escribir(0, "[la dueña] ");
+      ta.sincronizar();
+      await hasta(async () => (await enElDemonio("n3")).startsWith("[la dueña] "));
+    } finally {
+      sinRed = undefined;
+      volver();
+    }
+    await hasta(async () => {
+      const d = await enElDemonio("n3");
+      return (
+        d.startsWith("[la dueña] ") &&
+        d.endsWith(" [sin red, otra época]") &&
+        n3.autoridad.texto === d &&
+        na3.autoridad.texto === d
+      );
+    });
+    expect(n3.bloqueado).toBeUndefined();
+    expect(n3.idCliente).not.toBe(idAntes);
+    expect(n3.hayPendiente).toBe(false);
     expect(b.estado).toBe("en-linea");
   });
 });

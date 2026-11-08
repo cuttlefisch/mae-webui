@@ -191,8 +191,9 @@ describe("pestañas y SharedWorker", () => {
     nodo?.autoridad.recortar(nodo.autoridad.version);
     t1.lienzo.setState(t1.nodo.estadoInicial("dos", 0));
     escribir(t1, 0, "z");
-    await hasta(() => texto(t1) === "cbados");
-    expect(d.texto("n2")).toBe("cbados");
+    // La pestaña recarga del SharedWorker, que puede ir por delante del demonio: se espera a los dos.
+    // Si la "z" hubiera salido, lo vería la escritura de después ("ycbados").
+    await hasta(() => texto(t1) === "cbados" && d.texto("n2") === "cbados");
     // Y tras recargar, lo que escribe sale.
     escribir(t1, 0, "y");
     await hasta(() => d.texto("n2") === "ycbados");
@@ -209,9 +210,11 @@ describe("pestañas y SharedWorker", () => {
     d.ponerMiembro(HB, "editor");
     await hasta(() => !t.lienzo.state.readOnly);
     escribir(t, 0, "otra vez ");
-    await hasta(() => d.texto("n1") === "otra vez uno\r\n");
+    // El demonio lo aplica antes de contestar: en línea, cuando llega la respuesta.
+    await hasta(
+      () => d.texto("n1") === "otra vez uno\r\n" && proveedores[0]?.estado === "en-linea",
+    );
     expect(modos).toEqual([true, false]);
-    expect(proveedores[0]?.estado).toBe("en-linea");
   });
 
   it("un nodo quitado se para en la pestaña, con su texto; la pestaña queda de solo lectura", async () => {
