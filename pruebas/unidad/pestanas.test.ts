@@ -209,9 +209,11 @@ describe("pestañas y SharedWorker", () => {
     d.ponerMiembro(HB, "editor");
     await hasta(() => !t.lienzo.state.readOnly);
     escribir(t, 0, "otra vez ");
-    await hasta(() => d.texto("n1") === "otra vez uno\r\n");
+    // El demonio lo aplica antes de contestar: en línea, cuando llega la respuesta.
+    await hasta(
+      () => d.texto("n1") === "otra vez uno\r\n" && proveedores[0]?.estado === "en-linea",
+    );
     expect(modos).toEqual([true, false]);
-    expect(proveedores[0]?.estado).toBe("en-linea");
   });
 
   it("un nodo quitado se para en la pestaña, con su texto; la pestaña queda de solo lectura", async () => {

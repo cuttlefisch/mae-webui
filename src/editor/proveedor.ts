@@ -186,10 +186,9 @@ export class ProveedorMae {
       this.retenidos.set(id, []);
       const estaba = this.estaEnLaColeccion(id);
       try {
-        const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as {
-          state?: unknown;
-        };
-        if (typeof r.state !== "string") throw new Error("kb/node_fetch sin estado");
+        const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as
+          { state?: unknown } | null | undefined;
+        if (typeof r?.state !== "string") throw new Error("kb/node_fetch sin estado");
         // Lo quitaron mientras se traía (el aviso llegó antes que el estado): MAE seguiría aceptando
         // lo que se escriba en él, en un documento que ya no es de la KB.
         if (estaba && !this.estaEnLaColeccion(id)) {
