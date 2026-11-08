@@ -983,15 +983,28 @@ describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
     const avisos: string[] = [];
     t.nodo.alAviso = (m) => avisos.push(m);
     const otra = await abrir(pestaña(), "n2");
-    // "dos" (3 bytes) más 10: 13, por encima del tope.
+    // "dos" (3 bytes) más 10: 13, por encima del tope. El cursor, al final de lo escrito.
+    t.lienzo.dispatch({ selection: { anchor: 3 } });
     escribir(t, 3, "0123456789");
     await hasta(() => texto(t) === "dos" && avisos.length > 0);
     expect(avisos.at(-1)).toMatch(/pasaría de 10 bytes/);
+    // Sigue donde estaba (dentro del texto), no al principio.
+    expect(t.lienzo.state.selection.main.head).toBe(3);
     expect(texto(otra)).toBe("dos");
     expect(d.texto("n2")).toBe("dos");
     expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toEqual([]);
     // Y lo que cabe, sí.
     escribir(t, 3, "1234567");
     await hasta(() => d.texto("n2") === "dos1234567");
+  });
+
+  it("escribiendo deprisa cerca del tope, lo que cabe se queda (cambio a cambio, como MAE)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 5 });
+    const t = await abrir(pestaña(), "n2");
+    // Tres teclas seguidas: la primera sale sola, las otras dos juntas en el siguiente empujón; de
+    // esas, "2" cabe (5 bytes) y "3" no.
+    for (const c of ["1", "2", "3"]) escribir(t, t.lienzo.state.doc.length, c);
+    await hasta(() => d.texto("n2") === "dos12" && texto(t) === "dos12");
   });
 });

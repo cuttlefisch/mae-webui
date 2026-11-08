@@ -17,6 +17,8 @@ import {
   TopeDelNodo,
 } from "../../src/editor/autoridad.ts";
 import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "../../src/editor/yjs.ts";
+import { docNodo, estadoBase64 } from "../../src/demonio/kb.ts";
+import { NodoCompartido, TOPE_CUERPO_NODO } from "../../src/editor/nodo.ts";
 
 const TROZOS = ["a", "ñ", "𝄞", "\r\n", "\n", "\r", "* ", "xyz", "é"];
 const trozo = fc.constantFrom(...TROZOS);
@@ -362,20 +364,84 @@ describe("Y.Text y CodeMirror", () => {
   });
 });
 
+/** Como textoAlAzar, con sustitutos sueltos también (TextEncoder los cuenta como U+FFFD, 3). */
+const conSueltos = fc
+  .array(fc.constantFrom(...TROZOS, "\ud800", "\udc00", "\ud83d\n\ude00"))
+  .map((t) => t.join(""));
+
 describe("el tope del cuerpo (ADR-109 D6 de MAE)", () => {
   const cambio1 = (desde: number, insertar: string, largo: number, hasta = desde) => ({
     changes: ChangeSet.of({ from: desde, to: hasta, insert: insertar }, largo, "\n"),
     clientID: "t",
   });
 
-  it("lo que lo agranda por encima se rechaza entero, y la autoridad no cambia", () => {
+  it("cambio a cambio, como MAE: los de delante que caben se aceptan; desde el que lo pasaría, ninguno", () => {
     const a = new Autoridad("ab");
-    expect(() => a.empujar(0, [cambio1(2, "c", 2), cambio1(3, "dddd", 3)], 5)).toThrow(TopeDelNodo);
-    expect(a.texto).toBe("ab");
-    expect(a.version).toBe(0);
+    let error: unknown;
+    try {
+      a.empujar(0, [cambio1(2, "c", 2), cambio1(3, "dddd", 3), cambio1(7, "e", 7)], 5);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(TopeDelNodo);
+    expect((error as TopeDelNodo).aceptados).toHaveLength(1);
+    expect(a.texto).toBe("abc");
+    expect(a.version).toBe(1);
+    // Ninguno: la autoridad no cambia.
+    expect(() => a.empujar(1, [cambio1(3, "dddd", 3)], 5)).toThrow(TopeDelNodo);
+    expect(a.texto).toBe("abc");
+    expect(a.version).toBe(1);
     // Justo en el tope, sí.
-    a.empujar(0, [cambio1(2, "cde", 2)], 5);
+    a.empujar(1, [cambio1(3, "de", 3)], 5);
     expect(a.texto).toBe("abcde");
+  });
+
+  it("un empujón atrasado se mide contra el texto de ahora, no contra aquel sobre el que se hizo", () => {
+    const a = new Autoridad("abcd");
+    // Otra pestaña (con más tope) lo deja en 6 bytes; el tope ahora es 5: ya pasa.
+    a.empujar(0, [{ ...cambio1(4, "XY", 4), clientID: "otra" }], 6);
+    // Un empujón sobre la versión 0 que cambia una letra por otra: con lo de la otra, 6 bytes, igual
+    // que ahora: se acepta. Contra su base (4 bytes) parecería que crece, y se rechazaría.
+    a.empujar(0, [cambio1(0, "e", 4, 1)], 5);
+    expect(a.texto).toBe("ebcdXY");
+    // Uno que de verdad crece (8 > 6), no.
+    expect(() => a.empujar(0, [{ ...cambio1(0, "zz", 4), clientID: "tercera" }], 5)).toThrow(
+      TopeDelNodo,
+    );
+    expect(a.texto).toBe("ebcdXY");
+  });
+
+  it("el tope por omisión es 1 MiB (el de MAE): justo 1 048 576 bytes caben, uno más no", () => {
+    expect(TOPE_CUERPO_NODO).toBe(1_048_576);
+    const n = new NodoCompartido(
+      estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "", creado: "0" }, 1)),
+      7,
+    );
+    const empujar = (texto: string) =>
+      n.empujar(n.autoridad.version, [cambio1(n.autoridad.longitud, texto, n.autoridad.longitud)]);
+    empujar("x".repeat(1_048_575));
+    empujar("y");
+    expect(n.autoridad.longitud).toBe(1_048_576);
+    expect(() => empujar("z")).toThrow(TopeDelNodo);
+    expect(n.autoridad.longitud).toBe(1_048_576);
+    // Igual de grande (cambiar uno por otro), sí.
+    n.empujar(n.autoridad.version, [cambio1(0, "w", n.autoridad.longitud, 1)]);
+    expect(n.autoridad.texto.startsWith("w")).toBe(true);
+  });
+
+  it("la cuenta sigue los cambios de MAE y lo borrado (se lleva al día, no se cuenta otra vez)", () => {
+    const a = new Autoridad("abcd");
+    // Ya contado (4 bytes) al empujar con tope.
+    a.empujar(0, [cambio1(4, "e", 4)], 6);
+    // MAE añade dos: 7 bytes, por encima del tope; nada que empujar puede crecer.
+    a.externo(ChangeSet.of({ from: 0, insert: "XY" }, 5, "\n"));
+    expect(() => a.empujar(a.version, [{ ...cambio1(7, "z", 7), clientID: "u" }], 6)).toThrow(
+      TopeDelNodo,
+    );
+    // Se borran tres (4 bytes) y se añade uno: 5, cabe.
+    a.empujar(a.version, [{ ...cambio1(0, "", 7, 3), clientID: "v" }], 6);
+    a.empujar(a.version, [{ ...cambio1(4, "w", 4), clientID: "x" }], 6);
+    expect(a.texto).toBe("bcdew");
   });
 
   it("cuenta bytes de UTF-8, no unidades: un € son 3", () => {
@@ -405,7 +471,7 @@ describe("el tope del cuerpo (ADR-109 D6 de MAE)", () => {
 
   it("los bytes son los de TextEncoder sobre el texto con \\n", () => {
     fc.assert(
-      fc.property(textoAlAzar, (t) => {
+      fc.property(conSueltos, (t) => {
         expect(bytesUtf8(textoDe(t))).toBe(new TextEncoder().encode(t).length);
         return true;
       }),

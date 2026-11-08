@@ -16,7 +16,7 @@ import { ChangeSet } from "@codemirror/state";
 import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
 import { aplicarBase64 } from "../demonio/kb.ts";
-import { Autoridad, type CambioAceptado } from "./autoridad.ts";
+import { Autoridad, type CambioAceptado, TopeDelNodo } from "./autoridad.ts";
 import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "./yjs.ts";
 
 export const ORIGEN_LOCAL = Symbol("pestañas");
@@ -297,8 +297,21 @@ export class NodoCompartido {
   empujar(version: number, cambios: readonly Update[]): readonly CambioAceptado[] {
     if (this.bloqueo) throw this.bloqueo;
     if (this.lector) throw new NodoSoloLectura("solo lectura: este editor ya no puede escribir");
-    const nuevos = this.autoridad.empujar(version, cambios, this.topeBytes);
-    if (nuevos.length === 0) return nuevos;
+    // Si algún cambio pasaría del tope, los de delante que caben ya están en la autoridad: se llevan
+    // al Y.Doc y a las pestañas como siempre, y después se avisa del tope.
+    let nuevos: readonly CambioAceptado[];
+    let tope: TopeDelNodo | undefined;
+    try {
+      nuevos = this.autoridad.empujar(version, cambios, this.topeBytes);
+    } catch (e) {
+      if (!(e instanceof TopeDelNodo)) throw e;
+      nuevos = e.aceptados;
+      tope = e;
+    }
+    if (nuevos.length === 0) {
+      if (tope) throw tope;
+      return nuevos;
+    }
     try {
       this.documento.transact(() => {
         for (const c of nuevos) aplicarAYText(this.cuerpo, c.changes);
@@ -314,6 +327,7 @@ export class NodoCompartido {
     }
     this.comprobar();
     this.avisar(nuevos);
+    if (tope) throw tope;
     return nuevos;
   }
 

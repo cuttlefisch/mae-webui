@@ -196,7 +196,16 @@ export class NodoEnPestana {
         const perdidos = sendableUpdates(lienzo.state).length;
         this.enVuelo = false;
         this.cursorPendiente = undefined;
+        // El cursor se queda donde estaba (dentro del texto nuevo) y a la vista: un empujón rechazado
+        // (el tope) no debe mandar a quien escribe al principio del documento. (El deshacer empieza
+        // de cero: es otro estado.)
+        const { anchor, head } = lienzo.state.selection.main;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
+        const largo = lienzo.state.doc.length;
+        lienzo.dispatch({
+          selection: { anchor: Math.min(anchor, largo), head: Math.min(head, largo) },
+          scrollIntoView: true,
+        });
         this.alCambiarModo(this.modo);
         // El cursor vuelve al principio: si la pestaña es la activa y ya había mandado el suyo, el
         // nuevo (si no, los demás seguirían viendo el de antes).
