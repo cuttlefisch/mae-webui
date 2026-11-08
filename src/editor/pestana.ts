@@ -18,6 +18,7 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
+import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
 /** Lo que se usa del puerto de la pestaña (un MessagePort). */
 export interface PuertoPestana {
@@ -43,6 +44,8 @@ export class NodoEnPestana {
   /** Lo que llega antes de tener lienzo (entre "abierto" y ligar): se aplica al ligar. */
   private readonly antesDeLigar: DeTrabajador[] = [];
   private enVuelo = false;
+  /** El último cursor que se mandó (para no mandar el mismo otra vez). */
+  private ultimoCursor = "";
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
@@ -76,6 +79,7 @@ export class NodoEnPestana {
         EditorState.lineSeparator.of("\n"),
         collab({ startVersion: version, clientID: `${this.idPestana}.${String(this.inicios++)}` }),
         this.soloLectura.of(EditorState.readOnly.of(this.bloqueado)),
+        presencias,
         ...this.extra,
       ],
     });
@@ -113,6 +117,30 @@ export class NodoEnPestana {
         clientID: u.clientID,
       })),
     });
+  }
+
+  /**
+   * Dónde está el cursor (la vista lo llama si cambia con el foco, o al ganarlo): al SharedWorker, en
+   * posiciones del texto confirmado (sin lo suyo aún sin aceptar), con su versión. El mismo de antes
+   * no sale otra vez, salvo con `forzar` (al ganar el foco: entretanto pudo mandar otra pestaña).
+   */
+  trasCursor(forzar = false): void {
+    const s = this.lienzo?.state;
+    if (!s) return;
+    const atras = sinConfirmar(s);
+    const { anchor, head } = s.selection.main;
+    const version = getSyncedVersion(s);
+    const m = {
+      t: "cursor" as const,
+      nodo: this.id,
+      version,
+      anchor: atras ? atras.invertedDesc.mapPos(anchor) : anchor,
+      head: atras ? atras.invertedDesc.mapPos(head) : head,
+    };
+    const clave = `${String(version)}:${String(m.anchor)}:${String(m.head)}`;
+    if (clave === this.ultimoCursor && !forzar) return;
+    this.ultimoCursor = clave;
+    this.enviar(m);
   }
 
   /** Pide al SharedWorker el texto entero otra vez (algo no cuadra). */
@@ -165,6 +193,25 @@ export class NodoEnPestana {
         this.alCambiarModo(this.modo);
         if (!this.bloqueado) this.trasCambio();
         return;
+      case "presencia": {
+        // En posiciones del texto de esa versión: si la pestaña no está en ella, se deja pasar (llega
+        // otro enseguida). Si está, se llevan por encima de lo suyo sin aceptar.
+        if (getSyncedVersion(lienzo.state) !== m.version) return;
+        const adelante = sinConfirmar(lienzo.state);
+        const llevar = (p: number) => (adelante ? adelante.mapPos(p) : p);
+        lienzo.dispatch({
+          effects: ponerPresencia.of({
+            quien: m.quien,
+            nombre: m.nombre,
+            anchor: llevar(m.anchor),
+            head: llevar(m.head),
+          }),
+        });
+        return;
+      }
+      case "presencia-fuera":
+        lienzo.dispatch({ effects: quitarPresencia.of(m.quien) });
+        return;
       case "rechazado":
         // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido":
         // detrás llega "recargar", que lo dice.
@@ -178,6 +225,14 @@ export class NodoEnPestana {
   get clientID(): string | undefined {
     return this.lienzo ? getClientID(this.lienzo.state) : undefined;
   }
+}
+
+/** Lo de la pestaña aún sin aceptar, como un solo cambio (del texto confirmado al de la pestaña). */
+function sinConfirmar(s: EditorState): ChangeSet | undefined {
+  const pendientes = sendableUpdates(s);
+  let c: ChangeSet | undefined;
+  for (const u of pendientes) c = c ? c.compose(u.changes) : u.changes;
+  return c;
 }
 
 function deSerial(c: CambioSerial): { changes: ChangeSet; clientID: string } {

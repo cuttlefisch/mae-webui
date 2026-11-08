@@ -529,6 +529,8 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     expect(metodos(d, 2)).toEqual([
       "puente/identidad",
       "kb/join",
+      // La presencia, con sync_update en la misma lista.
+      "notifications/subscribe",
       "kb/node_fetch",
       "kb/node_update",
     ]);

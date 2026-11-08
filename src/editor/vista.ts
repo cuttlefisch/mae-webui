@@ -31,8 +31,16 @@ export function crearVista(
     dispatchTransactions: (trs, v) => {
       v.update(trs);
       if (trs.some((tr) => tr.docChanged)) nodo.trasCambio();
+      // El cursor, a los demás (presencia): solo el de la pestaña con el foco.
+      if (v.hasFocus && trs.some((tr) => tr.selection !== undefined || tr.docChanged)) {
+        nodo.trasCursor();
+      }
     },
   });
   nodo.ligar(vista);
+  // Al ganar el foco, aunque el cursor no se haya movido: entretanto pudo mandar otra pestaña.
+  vista.contentDOM.addEventListener("focus", () => {
+    nodo.trasCursor(true);
+  });
   return vista;
 }

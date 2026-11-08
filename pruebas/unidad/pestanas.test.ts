@@ -2,10 +2,11 @@
 // Las pestañas y el SharedWorker por dentro (src/editor/pestana.ts, src/editor/despacho.ts), con
 // MessageChannel de verdad, el proveedor de verdad y el demonio de mentira: varias pestañas de un
 // navegador sobre el mismo nodo, sin Y.Doc en ninguna.
-import { getSyncedVersion } from "@codemirror/collab";
+import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
-import { Despachador } from "../../src/editor/despacho.ts";
+import { Despachador, type TiemposPresencia } from "../../src/editor/despacho.ts";
+import { cursoresDe } from "../../src/editor/presencia-cm.ts";
 import type { DePestana } from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
@@ -58,6 +59,8 @@ afterEach(() => {
 class PuertoEspia implements PuertoPestana {
   readonly enviados: DePestana[] = [];
   retener = false;
+  /** Solo lo que le llega: lo que manda sale (una pestaña que manda pero aún no ve la respuesta). */
+  retenerEntrada = false;
   private readonly retenidos: DePestana[] = [];
   private readonly entrantes: { data: unknown }[] = [];
   private oyente: ((e: { data: unknown }) => void) | undefined;
@@ -72,13 +75,14 @@ class PuertoEspia implements PuertoPestana {
   }
   soltar(): void {
     this.retener = false;
+    this.retenerEntrada = false;
     for (const m of this.retenidos.splice(0)) this.puerto.postMessage(m);
     for (const e of this.entrantes.splice(0)) this.oyente?.(e);
   }
   addEventListener(tipo: "message", f: (e: { data: unknown }) => void): void {
     this.oyente = f;
     this.puerto.addEventListener(tipo, (e) => {
-      if (this.retener) this.entrantes.push({ data: e.data });
+      if (this.retener || this.retenerEntrada) this.entrantes.push({ data: e.data });
       else f(e);
     });
   }
@@ -87,16 +91,25 @@ class PuertoEspia implements PuertoPestana {
   }
 }
 
-function navegador(d: DemonioFalso, editor = "editor-b", maxCambios?: number) {
-  const despacho = new Despachador((c) => {
-    const p = new ProveedorMae({
-      kb: c.kb,
-      conectar: () => d.conectar(HUELLAS[c.editor] ?? "SHA256:nadie"),
-      espera: () => 5,
-    });
-    proveedores.push(p);
-    return p;
-  }, maxCambios);
+function navegador(
+  d: DemonioFalso,
+  editor = "editor-b",
+  maxCambios?: number,
+  tiempos?: Partial<TiemposPresencia>,
+) {
+  const despacho = new Despachador(
+    (c) => {
+      const p = new ProveedorMae({
+        kb: c.kb,
+        conectar: () => d.conectar(HUELLAS[c.editor] ?? "SHA256:nadie"),
+        espera: () => 5,
+      });
+      proveedores.push(p);
+      return p;
+    },
+    maxCambios,
+    tiempos,
+  );
   const pestaña = (config = { editor, kb: d.kb, url: "ws://falso" }) => {
     const canal = new MessageChannel();
     canales.push(canal);
@@ -450,5 +463,121 @@ describe("pestañas y SharedWorker", () => {
     d.retenerRespuestaUpdate = undefined;
     soltar();
     await hasta(() => d.texto("n2") === "t dosabc");
+  });
+});
+
+describe("presencia", () => {
+  const avisos = (d: DemonioFalso, huella: string) =>
+    d.peticiones.filter((x) => x.huella === huella && x.metodo === "sync/awareness").length;
+
+  /** Dos personas (dos navegadores) en n1. */
+  async function dos(tiempos: Partial<TiemposPresencia>) {
+    const d = demonio();
+    const a = navegador(d, "editor-a", undefined, tiempos);
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const ca = a.pestaña();
+    const cb = b.pestaña();
+    const ta = await abrir(ca, "n1");
+    const tb = await abrir(cb, "n1");
+    return { d, a, b, ca, cb, ta, tb };
+  }
+
+  it("el cursor de la pestaña con el foco llega a la otra persona con su nombre y su selección, y se va si deja de llegar", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 300 });
+    tb.lienzo.dispatch({ selection: { anchor: 1, head: 3 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    expect(cursoresDe(ta.lienzo.state)[0]).toMatchObject({ nombre: HB, anchor: 1, head: 3 });
+    // Nada de lo suyo en su propia pestaña.
+    expect(cursoresDe(tb.lienzo.state)).toEqual([]);
+    // Sin noticias, se va.
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 0, 2000);
+  });
+
+  it("a lo más un aviso por `minimo`, y el último cursor es el que queda", async () => {
+    const { d, ta, tb } = await dos({ minimo: 200, repetir: 60_000, caducidad: 60_000 });
+    const antes = avisos(d, HB);
+    for (let i = 0; i <= 4; i++) {
+      tb.lienzo.dispatch({ selection: { anchor: i } });
+      tb.nodo.trasCursor();
+    }
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(avisos(d, HB) - antes).toBeLessThanOrEqual(2);
+  });
+
+  it("se repite aunque no se mueva; al cerrar el nodo deja de repetirse y los demás lo quitan", async () => {
+    const { d, cb, ta, tb } = await dos({ minimo: 10, repetir: 60, caducidad: 400 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = avisos(d, HB);
+    await hasta(() => avisos(d, HB) >= antes + 3);
+    // Sigue ahí aunque haya pasado más que la caducidad: las repeticiones lo mantienen.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(cursoresDe(ta.lienzo.state)).toHaveLength(1);
+    // La pestaña cierra el nodo: no se repite más, y en A caduca.
+    cb.cerrar("n1");
+    const tras = avisos(d, HB);
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 0, 2000);
+    expect(avisos(d, HB) - tras).toBeLessThanOrEqual(1);
+  });
+
+  it("lo de la pestaña aún sin aceptar no descoloca su cursor para los demás", async () => {
+    const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
+    const d = demonio();
+    const ta = await abrir(navegador(d, "editor-a", undefined, tiempos).pestaña(), "n1");
+    const b = navegador(d, "editor-b", undefined, tiempos).espiada();
+    const tb = await abrir(b.cliente, "n1");
+    // B escribe al principio; su empujón sale, pero no ve la respuesta: en su pestaña, sin aceptar.
+    b.espia.retenerEntrada = true;
+    escribir(tb, 0, "XYZ");
+    await hasta(() => texto(ta) === "XYZuno\r\n");
+    expect(sendableUpdates(tb.lienzo.state)).toHaveLength(1);
+    // Su cursor, tras "XYZun" en su texto: para A, el mismo sitio.
+    tb.lienzo.dispatch({ selection: { anchor: 5 } });
+    tb.nodo.trasCursor(true);
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 5);
+    b.espia.soltar();
+  });
+
+  it("el cursor que llega se lleva por encima de lo de esta pestaña aún sin aceptar", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    // A escribe al principio sin mandarlo todavía.
+    ta.lienzo.dispatch({ changes: { from: 0, insert: "QQ" } });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    // En el texto de B, tras "un"; en el de A, que lleva "QQ" delante, tras "QQun".
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(4);
+  });
+
+  it("una pestaña que abre el nodo después ve a los que ya estaban", async () => {
+    const { a, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2, head: 4 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const otra = await abrir(a.pestaña(), "n1");
+    await hasta(() => cursoresDe(otra.lienzo.state).length === 1);
+    expect(cursoresDe(otra.lienzo.state)[0]).toMatchObject({ nombre: HB, anchor: 2, head: 4 });
+  });
+
+  it("una presencia de otra versión que la de la pestaña se deja pasar; el mismo cursor no sale dos veces salvo al ganar el foco", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const { cliente, espia, canal } = espiada();
+    const t = await abrir(cliente, "n1");
+    const version = getSyncedVersion(t.lienzo.state);
+    const presencia = { t: "presencia", nodo: "n1", quien: 9, nombre: "x", anchor: 1, head: 1 };
+    canal.port1.postMessage({ ...presencia, version: version + 1 });
+    canal.port1.postMessage({ ...presencia, quien: 10, version });
+    await hasta(() => cursoresDe(t.lienzo.state).length > 0);
+    expect(cursoresDe(t.lienzo.state).map((c) => c.quien)).toEqual([10]);
+    const cursores = () => espia.enviados.filter((m) => m.t === "cursor").length;
+    t.nodo.trasCursor();
+    t.nodo.trasCursor();
+    expect(cursores()).toBe(1);
+    t.nodo.trasCursor(true);
+    expect(cursores()).toBe(2);
   });
 });

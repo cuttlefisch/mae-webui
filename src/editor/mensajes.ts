@@ -25,6 +25,11 @@ export type DePestana =
   /** Ya tiene hasta `version` (para que el SharedWorker pueda olvidar lo anterior). */
   | { t: "visto"; nodo: string; version: number }
   | { t: "cerrar"; nodo: string }
+  /**
+   * Dónde está el cursor de quien edita (presencia): posiciones del texto de la `version` que
+   * la pestaña tiene confirmada (sin lo suyo aún sin aceptar). Solo la pestaña con el foco.
+   */
+  | { t: "cursor"; nodo: string; version: number; anchor: number; head: number }
   | { t: "adios" };
 
 export type DeTrabajador =
@@ -41,4 +46,19 @@ export type DeTrabajador =
    * solo lectura o está parado (la pestaña guarda lo suyo y espera al modo). "invalido": no se podrá
    * aceptar nunca (detrás llega "recargar", y lo no enviado se pierde: la pestaña lo dice).
    */
-  | { t: "rechazado"; nodo: string; motivo: "modo" | "invalido"; mensaje: string };
+  | { t: "rechazado"; nodo: string; motivo: "modo" | "invalido"; mensaje: string }
+  /**
+   * El cursor de otro (`quien`: su sesión del demonio), en posiciones del texto de la `version` del
+   * nodo en el SharedWorker. Una pestaña que no está en esa versión lo deja pasar: llegará otro.
+   */
+  | {
+      t: "presencia";
+      nodo: string;
+      quien: number;
+      nombre: string;
+      version: number;
+      anchor: number;
+      head: number;
+    }
+  /** Ese otro ya no está (pasó un rato sin decir nada, o se fue). */
+  | { t: "presencia-fuera"; nodo: string; quien: number };
