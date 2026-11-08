@@ -1011,4 +1011,33 @@ describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
     for (const c of ["1", "2", "3"]) escribir(t, t.lienzo.state.doc.length, c);
     await hasta(() => d.texto("n2") === "dos12" && texto(t) === "dos12");
   });
+
+  it("con lo que cabía aceptado y el resto rechazado, la pestaña no vuelve a mandar lo rechazado", async () => {
+    const d = demonio();
+    const b = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 5 }).espiada();
+    const t = await abrir(b.cliente, "n2");
+    // Tres teclas en un solo empujón: "1" y "2" caben (5 bytes), "3" no.
+    for (const c of ["1", "2", "3"]) {
+      t.lienzo.dispatch({ changes: { from: t.lienzo.state.doc.length, insert: c } });
+    }
+    t.nodo.trasCambio();
+    await hasta(() => d.texto("n2") === "dos12" && texto(t) === "dos12");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(b.espia.enviados.filter((m) => m.t === "empujar")).toHaveLength(1);
+    // El rechazo y la recarga llegan antes que los cambios de lo aceptado.
+    const tipos = b.espia.recibidos.map((m) => (m as { t: string }).t);
+    expect(tipos.indexOf("rechazado")).toBeLessThan(tipos.lastIndexOf("cambios"));
+  });
+
+  it("al recargar por el tope, el cursor vuelve a donde estaba antes de lo rechazado, nunca entre las mitades de un carácter", async () => {
+    const d = new DemonioFalso("kb1", { n1: "😀abc" }, HA);
+    d.ponerMiembro(HB, "editor");
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 7 });
+    const t = await abrir(pestaña(), "n1");
+    // Como al teclear: la Z al principio, el cursor detrás (8 bytes: no cabe).
+    t.lienzo.dispatch({ changes: { from: 0, insert: "Z" }, selection: { anchor: 1 } });
+    t.nodo.trasCambio();
+    await hasta(() => texto(t) === "😀abc" && sendableUpdates(t.lienzo.state).length === 0);
+    expect(t.lienzo.state.selection.main.head).toBe(0);
+  });
 });

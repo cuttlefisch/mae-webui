@@ -401,9 +401,13 @@ export class Despachador {
         return;
       }
       // Agrandaría el nodo por encima de su tope: no se aceptará; texto de nuevo, diciendo por qué.
+      // Lo que cabía ya está aceptado: primero se rechaza y se recarga esta pestaña (con eso dentro),
+      // y después se anuncia a todos (y a MAE). Así esta pestaña nunca ve confirmado lo suyo antes
+      // del rechazo, y no vuelve a mandar lo rechazado.
       if (e instanceof TopeDelNodo) {
         this.enviar(p, { t: "rechazado", nodo: id, motivo: "tope", mensaje });
         this.recargar(p, id, nodo);
+        nodo.anunciar(e.aceptados);
         return;
       }
       // Cualquier otra cosa (sobre un texto que ya se olvidó, un cambio que parte un carácter, uno

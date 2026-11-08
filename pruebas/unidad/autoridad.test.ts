@@ -444,6 +444,15 @@ describe("el tope del cuerpo (ADR-109 D6 de MAE)", () => {
     expect(a.texto).toBe("bcdew");
   });
 
+  it("lo borrado cuenta sus bytes, no sus unidades: quitar un € deja sitio para 3", () => {
+    const a = new Autoridad("€€a");
+    // 7 bytes, ya contados.
+    a.empujar(0, [cambio1(3, "", 3)], 7);
+    // Quitar un € (3 bytes) y poner "xyz" (3): 7, cabe.
+    a.empujar(1, [{ ...cambio1(0, "xyz", 3, 1), clientID: "u" }], 7);
+    expect(a.texto).toBe("xyz€a");
+  });
+
   it("cuenta bytes de UTF-8, no unidades: un € son 3", () => {
     const a = new Autoridad("");
     expect(() => a.empujar(0, [cambio1(0, "€€", 0)], 5)).toThrow(TopeDelNodo);

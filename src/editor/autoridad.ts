@@ -190,10 +190,11 @@ export class Autoridad {
     let tope: TopeDelNodo | undefined;
     for (const c of rebasados) {
       const siguiente = c.changes.apply(parcial);
-      if (topeBytes > 0 && (bytes !== undefined || siguiente.length * 3 > topeBytes)) {
+      // Una vez contados, los bytes se llevan al día con cada cambio, haya tope o no.
+      if (bytes !== undefined || (topeBytes > 0 && siguiente.length * 3 > topeBytes)) {
         bytes ??= bytesUtf8(parcial);
         const despues = bytes + deltaBytes(parcial, c.changes);
-        if (despues > topeBytes && despues > bytes) {
+        if (topeBytes > 0 && despues > topeBytes && despues > bytes) {
           tope = new TopeDelNodo(despues, topeBytes, nuevos);
           break;
         }
@@ -214,8 +215,9 @@ export class Autoridad {
     if (parteUnCaracter(this.actual, changes)) {
       throw new RangeError("el cambio externo parte un carácter (un par sustituto)");
     }
-    if (this.bytes !== undefined) this.bytes += deltaBytes(this.actual, changes);
+    const delta = this.bytes === undefined ? 0 : deltaBytes(this.actual, changes);
     this.actual = changes.apply(this.actual);
+    if (this.bytes !== undefined) this.bytes += delta;
     this.aceptados.push({ changes, clientID: ID_EXTERNO });
   }
 

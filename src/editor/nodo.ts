@@ -298,7 +298,9 @@ export class NodoCompartido {
     if (this.bloqueo) throw this.bloqueo;
     if (this.lector) throw new NodoSoloLectura("solo lectura: este editor ya no puede escribir");
     // Si algún cambio pasaría del tope, los de delante que caben ya están en la autoridad: se llevan
-    // al Y.Doc y a las pestañas como siempre, y después se avisa del tope.
+    // al Y.Doc, pero no se anuncian: quien llama (el SharedWorker) primero rechaza y recarga la
+    // pestaña que empujó, y después los anuncia (anunciar). Si no, la pestaña vería confirmados los
+    // suyos antes del rechazo y volvería a mandar lo rechazado.
     let nuevos: readonly CambioAceptado[];
     let tope: TopeDelNodo | undefined;
     try {
@@ -326,9 +328,14 @@ export class NodoCompartido {
       throw bloqueo;
     }
     this.comprobar();
-    this.avisar(nuevos);
     if (tope) throw tope;
+    this.avisar(nuevos);
     return nuevos;
+  }
+
+  /** Anuncia cambios ya aceptados que empujar no anunció (los de delante de un TopeDelNodo). */
+  anunciar(nuevos: readonly CambioAceptado[]): void {
+    if (nuevos.length > 0) this.avisar(nuevos);
   }
 
   /** Un cambio que llega de MAE (sync_update, o el estado al reconectar), en v1 base64. */

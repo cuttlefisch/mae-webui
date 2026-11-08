@@ -192,11 +192,21 @@ export class NodoEnPestana {
         // (el tope) no debe mandar a quien escribe al principio del documento. (El deshacer empieza
         // de cero: es otro estado.) No hace falta decírselo a los demás: el cursor que tienen es el
         // del texto confirmado (con algo sin aceptar no sale), y el SharedWorker lo mueve con él.
+        // Se lleva hacia atrás por encima de lo suyo sin aceptar (que se pierde), se ajusta al texto
+        // nuevo y nunca queda entre las dos mitades de un par sustituto.
+        const atras = sinConfirmar(lienzo.state);
         const { anchor, head } = lienzo.state.selection.main;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
-        const largo = lienzo.state.doc.length;
+        const doc = lienzo.state.doc;
+        const poner = (pos: number) => {
+          const p = Math.min(atras ? atras.invertedDesc.mapPos(pos, -1) : pos, doc.length);
+          const par = p > 0 && p < doc.length ? doc.sliceString(p - 1, p + 1) : "";
+          const alta = par.charCodeAt(0);
+          const baja = par.charCodeAt(1);
+          return alta >= 0xd800 && alta <= 0xdbff && baja >= 0xdc00 && baja <= 0xdfff ? p - 1 : p;
+        };
         lienzo.dispatch({
-          selection: { anchor: Math.min(anchor, largo), head: Math.min(head, largo) },
+          selection: { anchor: poner(anchor), head: poner(head) },
           scrollIntoView: true,
         });
         this.alCambiarModo(this.modo);
