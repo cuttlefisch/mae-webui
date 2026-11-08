@@ -13,8 +13,10 @@ MAE_WEB_ENTORNO=1 (en la integración continua, que no tiene Docker, se saltan).
 
 import hashlib
 import os
+import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -37,6 +39,26 @@ def restos():
 
 
 VACIO = {"contenedores": [], "volumenes": [], "redes": [], "dirs": []}
+
+
+def en_marcha(*orden):
+    """Lanza `pruebas ORDEN` en su propio grupo de procesos y espera a que su demonio esté."""
+    antes = set(restos()["contenedores"])
+    p = subprocess.Popen([SCRIPT, "pruebas", *orden], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    fin = time.monotonic() + 120
+    while True:
+        nuevos = set(restos()["contenedores"]) - antes
+        if nuevos:
+            # Y que ya corre ORDEN (sembrado y todo): su hijo es ORDEN.
+            hijos = subprocess.run(["ps", "--ppid", str(p.pid), "-o", "comm="],
+                                   capture_output=True, text=True).stdout.split()
+            if orden[0] in hijos:
+                return p, nuevos.pop()
+        if time.monotonic() > fin or p.poll() is not None:
+            p.kill()
+            raise AssertionError("el demonio de las pruebas no arrancó")
+        time.sleep(0.3)
 
 
 def pruebas(*orden, **kw):
@@ -67,6 +89,51 @@ class EntornoPruebas(unittest.TestCase):
         self.assertIn("KB demo sembrada: 12 nodos", r.stdout)
         puerto = int(r.stdout.split("PUERTO ")[1].split()[0])
         self.assertTrue(9500 <= puerto <= 9999, puerto)
+        self.assertEqual(restos(), VACIO)
+
+    def test_otra_ejecucion_a_la_vez_no_quita_un_demonio_vivo_y_term_limpia(self):
+        a, contenedor = en_marcha("sleep", "300")
+        try:
+            r = pruebas("true")
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertIn(contenedor, restos()["contenedores"])
+        finally:
+            os.killpg(a.pid, signal.SIGTERM)
+            codigo = a.wait(timeout=120)
+        self.assertEqual(codigo, 143)
+        self.assertEqual(restos(), VACIO)
+
+    def test_ctrl_c_limpia_y_sale_con_130(self):
+        a, _ = en_marcha("sleep", "300")
+        os.killpg(a.pid, signal.SIGINT)
+        self.assertEqual(a.wait(timeout=120), 130)
+        self.assertEqual(restos(), VACIO)
+
+    def test_un_directorio_sin_pid_de_hace_rato_se_quita_y_un_enlace_nunca_se_sigue(self):
+        os.makedirs(DIRS, exist_ok=True)
+        # Una ejecución cortada al crear su directorio, hace dos minutos: sin pid.
+        cortado = os.path.join(DIRS, "0badc0de")
+        os.makedirs(os.path.join(cortado, "publico"))
+        viejo = time.time() - 120
+        os.utime(cortado, (viejo, viejo))
+        # Un enlace con nombre de identificador a un directorio de fuera con un pid muerto: rm -rf
+        # "enlace/" borraría lo de dentro del destino.
+        fuera = tempfile.mkdtemp(dir=os.path.join(RAIZ, ".cache"))
+        try:
+            with open(os.path.join(fuera, "pid"), "w") as f:
+                f.write("999999999\n")
+            with open(os.path.join(fuera, "testigo"), "w") as f:
+                f.write("no se toca\n")
+            enlace = os.path.join(DIRS, "deadbeef")
+            os.symlink(fuera, enlace)
+            r = pruebas("true")
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertFalse(os.path.exists(cortado))
+            self.assertTrue(os.path.exists(os.path.join(fuera, "testigo")))
+            self.assertTrue(os.path.exists(os.path.join(fuera, "pid")))
+            os.unlink(enlace)
+        finally:
+            shutil.rmtree(fuera)
         self.assertEqual(restos(), VACIO)
 
     def test_lo_que_deja_una_ejecucion_matada_lo_quita_la_siguiente(self):

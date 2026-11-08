@@ -3,9 +3,14 @@
 // en local antes de cada cambio (docs/contribuir.org).
 import { defineConfig, devices } from "@playwright/test";
 
-// Las pruebas de pruebas/navegador/entorno/ necesitan el entorno de desarrollo en marcha:
-// solo con `npm run test:navegador:entorno`.
+// Las pruebas de pruebas/navegador/entorno/ van contra el demonio de verdad, solo contra uno
+// de usar y tirar: con `npm run test:navegador:entorno` (scripts/entorno.sh pruebas).
 const entorno = process.env["MAE_WEB_ENTORNO"] === "1";
+if (entorno && process.env["MAE_WEB_DEMONIO_EFIMERO"] !== "1") {
+  throw new Error(
+    "las pruebas del entorno van con `npm run test:navegador:entorno` (scripts/entorno.sh pruebas)",
+  );
+}
 const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
 
 export default defineConfig({

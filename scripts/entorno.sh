@@ -117,14 +117,28 @@ pruebas)
         exit 1
     fi
     node "$raiz/desarrollo/identidades.ts"
-    # Lo que dejó una ejecución que no pudo limpiar (la mataron con SIGKILL): la que ya no vive. Las
-    # que siguen vivas (otra ejecución a la vez) no se tocan.
-    for viejo in "$raiz"/.cache/pruebas-demonio/*/; do
-        [ -f "$viejo/pid" ] || continue
-        if ! kill -0 "$(cat "$viejo/pid")" 2>/dev/null; then
-            docker compose -p "$proyecto-pruebas-$(basename "$viejo")" -f "$raiz/desarrollo/compose.yml" \
-                down -v --remove-orphans >/dev/null 2>&1 || true
+    # Lo que dejó una ejecución que no pudo limpiar (la mataron con SIGKILL, o Docker falló al
+    # quitarlo): la que ya no vive. Las que siguen vivas (otra ejecución a la vez) no se tocan. Un
+    # directorio sin pid (cortada justo al crearlo, o a medio limpiar) cuenta como dejado al minuto.
+    for viejo in "$raiz"/.cache/pruebas-demonio/*; do
+        # Solo directorios de verdad con nombre de identificador: un enlace no (rm -rf seguiría su
+        # destino), ni nada que no haya creado esto.
+        if [ -L "$viejo" ] || [ ! -d "$viejo" ]; then continue; fi
+        case "$(basename "$viejo")" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *) continue ;;
+        esac
+        if [ -f "$viejo/pid" ]; then
+            if kill -0 "$(cat "$viejo/pid")" 2>/dev/null; then continue; fi
+        elif [ -z "$(find "$viejo" -maxdepth 0 -mmin +1)" ]; then
+            continue
+        fi
+        # El directorio solo se borra si el demonio se pudo quitar: si no, queda para la siguiente.
+        if docker compose -p "$proyecto-pruebas-$(basename "$viejo")" -f "$raiz/desarrollo/compose.yml" \
+            down -v --remove-orphans >/dev/null 2>&1; then
             rm -rf "$viejo"
+        else
+            echo "aviso: no se pudo quitar el demonio de pruebas $(basename "$viejo"); se reintentará" >&2
         fi
     done
     id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
@@ -135,8 +149,11 @@ pruebas)
     esac
     efimero="$proyecto-pruebas-$id"
     dir="$raiz/.cache/pruebas-demonio/$id"
-    mkdir -p "$dir/publico"
+    mkdir -p "$raiz/.cache/pruebas-demonio"
+    # Sin -p: si el directorio ya existe (el mismo identificador), falla en vez de compartirlo.
+    mkdir "$dir"
     echo "$$" > "$dir/pid"
+    mkdir "$dir/publico"
     MAE_WEB_DIR_PUBLICO="$dir/publico"
     export MAE_WEB_DIR_PUBLICO
     pruebas() {
@@ -147,14 +164,21 @@ pruebas)
     # contenedor se van).
     # shellcheck disable=SC2317  # la llama trap
     limpiar() {
-        pruebas down -v --remove-orphans >/dev/null 2>&1 || true
-        rm -rf "$dir"
+        # El directorio (y su pid) solo se borra si el demonio se pudo quitar: si no, la siguiente
+        # ejecución lo ve como dejado y lo intenta otra vez.
+        if pruebas down -v --remove-orphans >/dev/null 2>&1; then
+            rm -rf "$dir"
+        else
+            echo "aviso: no se pudo quitar el demonio de pruebas $id; se reintentará" >&2
+        fi
     }
     trap limpiar EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    # Un puerto libre ahora puede no estarlo al arrancar (otro lo toma entre medias): entonces el
-    # arranque falla y se prueba con otro, unas pocas veces.
+    # Un puerto libre ahora puede no estarlo al arrancar. Si lo tomó otro contenedor, el arranque
+    # falla y se prueba con otro, unas pocas veces. Si lo tomó otro proceso, Docker no lo ve: la
+    # siembra le habla y falla, porque no tiene la huella fijada del demonio (falla, nunca habla con
+    # otro como si fuera el demonio).
     intento=1
     while :; do
         # Uno libre entre 9500 y 9999, no uno que dé el sistema: Docker sin privilegios no

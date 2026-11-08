@@ -2,14 +2,15 @@
 """Mutantes del cliente de mae-daemon (src/demonio/), del puente (desarrollo/puente.ts), del núcleo
 del editor (src/editor/) y de la siembra: cada uno quita un mecanismo y alguna prueba tiene que caer (ADR-0013).
 
-Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demonio de verdad), con un
-demonio de usar y tirar para toda la ejecución (scripts/entorno.sh pruebas, que se llama solo): hace
-falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo. Las copias enlazan
+Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demonio de verdad), cada
+suite del entorno y del navegador con un demonio de usar y tirar nuevo (scripts/entorno.sh pruebas):
+hace falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo. Las copias enlazan
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
 mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR.
 
 Uso, desde la raíz: python3 pruebas/mutar_demonio.py [nombre-de-mutante ...]
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -539,7 +540,35 @@ def copia():
     return d
 
 
+def demonio(d, orden):
+    """`orden`, en la copia `d`, con un demonio de usar y tirar nuevo (scripts/entorno.sh pruebas)."""
+    return [os.path.join(d, "scripts", "entorno.sh"), "pruebas", *orden]
+
+
+def quitar_demonios(d):
+    """Quita los demonios de usar y tirar de la copia `d` que sigan ahí: los de una suite colgada (el
+    corredor mata su grupo de procesos con SIGKILL y el envoltorio no puede limpiar) se quedarían, y
+    el directorio que los recordaría se va con la copia."""
+    prefijo = "mae-web-" + hashlib.sha256(os.path.normpath(d).encode()).hexdigest()[:8] + "-pruebas-"
+    for tipo, formato in (("ps -a", "{{.Names}}"), ("network ls", "{{.Name}}"),
+                          ("volume ls", "{{.Name}}")):
+        r = subprocess.run(["docker", *tipo.split(), "--format", formato], capture_output=True,
+                           text=True, check=True)
+        nombres = [n for n in r.stdout.split() if n.startswith(prefijo)]
+        if nombres:
+            quitar = {"ps -a": ["rm", "-f"], "network ls": ["network", "rm"],
+                      "volume ls": ["volume", "rm"]}[tipo]
+            subprocess.run(["docker", *quitar, *nombres], capture_output=True, check=True)
+
+
 def correr(d):
+    try:
+        return correr_suites(d)
+    finally:
+        quitar_demonios(d)
+
+
+def correr_suites(d):
     """(suites con pruebas que fallan, suites que no llegaron a correr).
 
     Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1) y
@@ -551,9 +580,12 @@ def correr(d):
     caidas, errores = [], []
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
         salida = os.path.join(d, f"vitest-{suite}.json")
-        if not base.ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
-                              "--reporter=verbose", f"--outputFile.json={salida}"], d,
-                             dict(os.environ, **extra), 300, os.path.join(d, f"{suite}.log")):
+        orden = ["npx", "vitest", "run", "--bail=1", "--reporter=json", "--reporter=verbose",
+                 f"--outputFile.json={salida}"]
+        if suite == "entorno":
+            orden = demonio(d, orden)
+        if not base.ejecutar(orden, d, dict(os.environ, **extra), 300,
+                             os.path.join(d, f"{suite}.log")):
             errores.append(f"{suite} (colgada)")
             return caidas, errores
         v = base.leer_json(salida)
@@ -569,7 +601,8 @@ def correr(d):
     salida = os.path.join(d, "playwright.json")
     entorno = dict(os.environ, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
                    PLAYWRIGHT_JSON_OUTPUT_NAME=salida)
-    if not base.ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json,list"],
+    if not base.ejecutar(demonio(d, ["npx", "playwright", "test", "--max-failures=1",
+                                     "--reporter=json,list"]),
                          d, entorno, 600, os.path.join(d, "navegador.log")):
         errores.append("navegador (colgada)")
         return caidas, errores
@@ -582,21 +615,6 @@ def correr(d):
     elif estad.get("expected", 0) == 0:
         errores.append("navegador")
     return caidas, errores
-
-
-def correr_semilla(d):
-    """La siembra solo actúa si la KB no existe: un mutante de la siembra siembra una KB nueva y
-    las pruebas del entorno miran esa (MAE_WEB_KB_DEMO)."""
-    kb = "demo-mutante-" + os.urandom(4).hex()
-    os.environ["MAE_WEB_KB_DEMO"] = kb
-    try:
-        r = subprocess.run(["node", "desarrollo/semilla.ts"], cwd=d, capture_output=True,
-                           text=True, timeout=120)
-        if r.returncode != 0:
-            return [], ["siembra"]
-        return correr(d)
-    finally:
-        del os.environ["MAE_WEB_KB_DEMO"]
 
 
 REGISTROS = os.path.join(RAIZ, ".cache", "mutantes-registros")
@@ -613,11 +631,6 @@ def guardar_registros(d, nombre):
 
 
 def main(argv):
-    # Un demonio nuevo para toda la ejecución: el de desarrollo guarda todas las KB de prueba y se
-    # vuelve lento, y con él las esperas de las pruebas dejan de ser fiables.
-    if os.environ.get("MAE_WEB_DEMONIO_EFIMERO") != "1":
-        os.execv(os.path.join(RAIZ, "scripts", "entorno.sh"),
-                 ["entorno.sh", "pruebas", sys.executable, os.path.abspath(__file__), *argv])
     elegidos = argv or list(M)
     d = copia()
     caidas, errores = correr(d)
@@ -641,10 +654,9 @@ def main(argv):
             shutil.rmtree(d)
             continue
         open(ruta, "w", encoding="utf-8").write(texto.replace(a, b))
-        if fichero == "desarrollo/semilla.ts":
-            caidas, errores = correr_semilla(d)
-        else:
-            caidas, errores = correr(d)
+        # Un mutante de la siembra también va por aquí: cada demonio de usar y tirar lo siembra el
+        # envoltorio con la desarrollo/semilla.ts de la copia, la mutada.
+        caidas, errores = correr(d)
         if errores:
             estado = "ERROR"
             malos.append(nombre)

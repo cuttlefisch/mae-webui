@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El puente de desarrollo desde un navegador de verdad, contra el demonio del entorno: una
 // página de Vite habla con el demonio; una página de otro origen, aunque sea de la misma máquina, no
-// llega a abrir el WebSocket. Con el entorno en marcha: npm run test:navegador:entorno.
+// llega a abrir el WebSocket. Con npm run test:navegador:entorno (con su propio demonio).
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";

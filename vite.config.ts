@@ -9,6 +9,15 @@ import { defineConfig } from "vitest/config";
 const puerto = Number(process.env["MAE_WEB_PUERTO"] ?? "5179");
 const maeOrg = fileURLToPath(new URL("./vendor/mae-org/mae-org.mjs", import.meta.url));
 
+// Las pruebas contra el demonio de verdad, solo contra uno de usar y tirar (scripts/entorno.sh
+// pruebas, que pone MAE_WEB_DEMONIO_EFIMERO): el de desarrollo guarda todas las KB de prueba y se
+// vuelve lento, y las esperas de las pruebas dejarían de ser fiables.
+if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIMERO"] !== "1") {
+  throw new Error(
+    "las pruebas del entorno van con `npm run test:entorno` (scripts/entorno.sh pruebas)",
+  );
+}
+
 export default defineConfig({
   resolve: { alias: { "mae-org": maeOrg } },
   worker: { format: "es" },
@@ -16,8 +25,9 @@ export default defineConfig({
   // Las pruebas de pruebas/entorno/ van contra el demonio de verdad: solo con
   // `npm run test:entorno`, que arranca uno de usar y tirar.
   // Contra el demonio de verdad, con las pruebas en paralelo, un saludo TLS o una petición pueden
-  // tardar segundos (medido: 4,7 s un saludo, 2 s un ping): los 5 s de omisión dan fallos que no
-  // son de la prueba, y un mutante "muerto" por un plazo no prueba nada.
+  // tardar segundos (medido contra el de desarrollo cargado de KB: 4,7 s un saludo, 2 s un ping):
+  // los 5 s de omisión darían fallos que no son de la prueba, y un mutante "muerto" por un plazo no
+  // prueba nada. Los 60 s son un tope contra cuelgues, no lo que se espera que tarde.
   test: {
     include:
       process.env["MAE_WEB_ENTORNO"] === "1"
