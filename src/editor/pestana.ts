@@ -186,8 +186,8 @@ export class NodoEnPestana {
           if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
         }
         this.trasCambio();
-        // Un cursor que esperaba a que se aceptara lo suyo (solo si sigue activa: ver sinFoco).
-        if (this.cursorPendiente && this.activa) this.trasCursor(this.cursorPendiente.forzar);
+        // Un cursor que esperaba a que se aceptara lo suyo (sinFoco lo quita si deja de estar activa).
+        if (this.cursorPendiente) this.trasCursor(this.cursorPendiente.forzar);
         return;
       }
       case "recargar": {
