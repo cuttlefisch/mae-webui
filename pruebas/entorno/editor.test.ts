@@ -268,7 +268,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
         c.cerrar();
       }
     });
-    expect(b.estado).toBe("en-linea");
+    // El demonio aplica antes de contestar: en línea, cuando llega su respuesta.
+    await hasta(() => b.estado === "en-linea");
   });
 
   it("editor-b pasa a lectora y vuelve a editora: lee mientras tanto, y escribe con la época nueva (la valla la acepta)", async () => {
@@ -310,7 +311,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
       }
     });
     expect(n3.bloqueado).toBeUndefined();
-    expect(b.estado).toBe("en-linea");
+    // El demonio aplica antes de contestar: en línea, cuando llega su respuesta.
+    await hasta(() => b.estado === "en-linea");
   });
 
   it("editor-b escribe sin conexión y su rol cambia mientras: al volver, lo no enviado pasa la valla con la época nueva", async () => {
@@ -361,8 +363,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     });
     expect(n3.bloqueado).toBeUndefined();
     expect(n3.idCliente).not.toBe(idAntes);
-    expect(n3.hayPendiente).toBe(false);
-    expect(b.estado).toBe("en-linea");
+    // El demonio aplica antes de contestar: sin nada pendiente y en línea, cuando llega su respuesta.
+    await hasta(() => !n3.hayPendiente && b.estado === "en-linea");
   });
 
   it("la presencia va de un editor al otro por el puente y el demonio, con la etiqueta de verdad, y sync_update sigue llegando", async () => {
