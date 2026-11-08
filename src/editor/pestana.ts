@@ -48,6 +48,12 @@ export class NodoEnPestana {
   private ultimoCursor = "";
   /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
   private cursorPendiente: { forzar: boolean } | undefined;
+  /**
+   * Si es la pestaña activa (la última con el foco que no se ha ocultado ni lo ha perdido): solo esa
+   * manda su cursor cuando no lo pide la vista (el que esperaba, o tras recargar). Si no, le quitaría
+   * el cursor del navegador (uno) a la que de verdad se está usando.
+   */
+  private activa = true;
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
@@ -132,6 +138,7 @@ export class NodoEnPestana {
   trasCursor(forzar = false): void {
     const s = this.lienzo?.state;
     if (!s) return;
+    this.activa = true;
     if (sendableUpdates(s).length > 0) {
       this.cursorPendiente = { forzar: forzar || (this.cursorPendiente?.forzar ?? false) };
       return;
@@ -143,6 +150,12 @@ export class NodoEnPestana {
     if (clave === this.ultimoCursor && !forzar) return;
     this.ultimoCursor = clave;
     this.enviar({ t: "cursor", nodo: this.id, version, anchor, head });
+  }
+
+  /** La pestaña pierde el foco o deja de verse: un cursor que esperaba ya no sale. */
+  sinFoco(): void {
+    this.activa = false;
+    this.cursorPendiente = undefined;
   }
 
   /** Pide al SharedWorker el texto entero otra vez (algo no cuadra). */
@@ -173,8 +186,8 @@ export class NodoEnPestana {
           if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
         }
         this.trasCambio();
-        // Un cursor que esperaba a que se aceptara lo suyo.
-        if (this.cursorPendiente) this.trasCursor(this.cursorPendiente.forzar);
+        // Un cursor que esperaba a que se aceptara lo suyo (solo si sigue activa: ver sinFoco).
+        if (this.cursorPendiente && this.activa) this.trasCursor(this.cursorPendiente.forzar);
         return;
       }
       case "recargar": {
@@ -183,6 +196,9 @@ export class NodoEnPestana {
         this.cursorPendiente = undefined;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
         this.alCambiarModo(this.modo);
+        // El cursor vuelve al principio: si la pestaña es la activa y ya había mandado el suyo, el
+        // nuevo (si no, los demás seguirían viendo el de antes).
+        if (this.activa && this.ultimoCursor !== "") this.trasCursor(true);
         if (perdidos > 0) {
           this.alAviso(
             `el texto se volvió a cargar: ${String(perdidos)} cambio(s) sin aceptar se perdieron`,
@@ -336,6 +352,7 @@ export class ClientePestana {
 
   /** La página no se ve: su cursor deja de anunciarse (vuelve al ganar el foco). */
   oculta(): void {
+    for (const n of this.nodos.values()) n.sinFoco();
     this.puerto.postMessage({ t: "oculta" });
   }
 

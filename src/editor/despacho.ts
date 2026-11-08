@@ -30,6 +30,38 @@ export interface TiemposPresencia {
 
 const TIEMPOS: TiemposPresencia = { minimo: 50, repetir: 10_000, caducidad: 30_000 };
 
+/**
+ * Lo que dijo otro, puesto en el texto de un nodo cuando llegó, y movido con lo aceptado desde
+ * entonces (ver suscribir): no depende de versiones que se olvidan.
+ */
+interface Llegada {
+  id: string;
+  p: PresenciaMae;
+  en: { nodo: NodoCompartido; anchor: number; head: number } | undefined;
+}
+
+interface Presente {
+  p: PresenciaMae;
+  /** Dónde está, en el texto de ahora de `nodo` (se mueve con lo aceptado: ver suscribir). */
+  en: { nodo: NodoCompartido; anchor: number; head: number } | undefined;
+  fin: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * La fila y columna de MAE de otro, en posiciones de un texto. Con selección, el ancla es el extremo
+ * que no es el cursor (MAE da la selección ordenada y el cursor aparte).
+ */
+function posicionar(texto: string, p: PresenciaMae): { anchor: number; head: number } {
+  const head = dePosicionMae(texto, p.cursor);
+  let anchor = head;
+  if (p.seleccion) {
+    const desde = dePosicionMae(texto, p.seleccion[0]);
+    const hasta = dePosicionMae(texto, p.seleccion[1]);
+    anchor = head === desde ? hasta : desde;
+  }
+  return { anchor, head };
+}
+
 /** Una posición de la versión `version` llevada a la de ahora; si ya no se puede, nada. */
 function aAhora(a: Autoridad, version: number, pos: number): number | undefined {
   if (version < a.versionMinima || version > a.version) return undefined;
@@ -96,17 +128,20 @@ export class Despachador {
   /** El cursor no salió porque MAE aún no tenía todo lo del nodo: sale cuando lo tenga. */
   private esperandoAlDia = false;
   private repetidor: ReturnType<typeof setInterval> | undefined;
-  /** Por nodo, los demás que se ven en él: su sesión → lo último que dijeron y cuándo se van. */
-  private readonly presentes = new Map<
-    string,
-    Map<number, { p: PresenciaMae; fin: ReturnType<typeof setTimeout> }>
-  >();
-  /** Lo que llega de cada otro (nodo y sesión), a lo más una vez por `minimo`: lo último gana. */
+  /**
+   * Por nodo, los demás que se ven en él: su sesión → lo último que dijeron, en posiciones del texto
+   * de ahora de `nodo` (se mueven con cada cambio aceptado, como el cursor propio), y cuándo se van.
+   */
+  private readonly presentes = new Map<string, Map<number, Presente>>();
+  /**
+   * Lo que llega de cada otro (nodo y sesión), a lo más una vez por `minimo`: lo último gana. Ya en
+   * posiciones, que se mueven con lo aceptado mientras espera.
+   */
   private readonly entrantes = new Map<
     string,
     {
       ultima: number;
-      pendiente: { id: string; p: PresenciaMae } | undefined;
+      pendiente: Llegada | undefined;
       t: ReturnType<typeof setTimeout> | undefined;
     }
   >();
@@ -166,6 +201,12 @@ export class Despachador {
             // conexión, en su siguiente aviso).
             if (estado === "sin-conexion" || estado === "bloqueado" || estado === "cerrado") {
               this.quitarPresentes();
+            }
+            // De vuelta (otra sesión con MAE): el cursor de este navegador, otra vez, sin esperar a
+            // la repetición.
+            if (estado === "en-linea" && this.miCursor) {
+              this.ultimoEnviado = "";
+              this.programarAviso();
             }
             this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
             for (const q of this.pestanas) {
@@ -250,8 +291,8 @@ export class Despachador {
         modo: modoDe(nodo),
       });
       // Los que ya estaban en el nodo.
-      for (const { p: otro } of this.presentes.get(id)?.values() ?? []) {
-        this.enviar(p, this.mensajePresencia(id, nodo, otro));
+      for (const presente of this.presentes.get(id)?.values() ?? []) {
+        this.enviar(p, this.mensajePresencia(id, nodo, presente));
       }
     } catch (e) {
       p.abriendo.delete(id);
@@ -283,11 +324,20 @@ export class Despachador {
     // El cursor de este navegador se mueve con lo que se acepta, para que no dependa de versiones
     // que se olvidan; y si esperaba a que MAE lo tuviera todo, sale.
     nodo.alCambiar((nuevos) => {
-      const c = this.miCursor;
-      if (c?.nodo !== nodo) return;
-      for (const n of nuevos) {
-        c.anchor = n.changes.mapPos(c.anchor);
-        c.head = n.changes.mapPos(c.head);
+      const posiciones: { anchor: number; head: number }[] = [];
+      if (this.miCursor?.nodo === nodo) posiciones.push(this.miCursor);
+      for (const presente of this.presentes.get(id)?.values() ?? []) {
+        if (presente.en?.nodo === nodo) posiciones.push(presente.en);
+      }
+      for (const e of this.entrantes.values()) {
+        if (e.pendiente?.id === id && e.pendiente.en?.nodo === nodo)
+          posiciones.push(e.pendiente.en);
+      }
+      for (const c of posiciones) {
+        for (const n of nuevos) {
+          c.anchor = n.changes.mapPos(c.anchor);
+          c.head = n.changes.mapPos(c.head);
+        }
       }
     });
     nodo.alQuedarAlDia(() => {
@@ -357,8 +407,8 @@ export class Despachador {
       version: nodo.autoridad.version,
     });
     // Recargar empieza el estado de cero: los cursores de los demás, otra vez.
-    for (const { p: otro } of this.presentes.get(id)?.values() ?? []) {
-      this.enviar(p, this.mensajePresencia(id, nodo, otro));
+    for (const presente of this.presentes.get(id)?.values() ?? []) {
+      this.enviar(p, this.mensajePresencia(id, nodo, presente));
     }
   }
 
@@ -424,6 +474,7 @@ export class Despachador {
           ];
     const clave = JSON.stringify([c.id, cursor, seleccion]);
     if (!repetir && clave === this.ultimoEnviado) return;
+    // Sin conexión lista no sale; al volver (en-linea), se olvida lo mandado y sale otra vez.
     this.proveedor.enviarPresencia(c.id, this.config.editor, cursor, seleccion);
     this.ultimoEnviado = clave;
     this.ultimoAviso = Date.now();
@@ -435,6 +486,14 @@ export class Despachador {
    * de llegar.
    */
   private presenciaDeOtro(id: string, p: PresenciaMae): void {
+    // Se pone en el texto de ahora en cuanto llega: su fila y columna son de este texto, no del que
+    // haya cuando salga.
+    const nodo = this.nodoAbierto(id);
+    const llegada: Llegada = {
+      id,
+      p,
+      en: nodo ? { nodo, ...posicionar(nodo.autoridad.texto, p) } : undefined,
+    };
     const clave = `${id}\u0000${String(p.cliente)}`;
     const e = this.entrantes.get(clave) ?? {
       ultima: -Infinity,
@@ -444,25 +503,33 @@ export class Despachador {
     this.entrantes.set(clave, e);
     const espera = e.ultima + this.tiempos.minimo - Date.now();
     if (espera <= 0 && !e.t) {
-      this.ponerPresencia(id, p);
+      this.ponerPresencia(llegada);
       e.ultima = Date.now();
       return;
     }
-    e.pendiente = { id, p };
+    e.pendiente = llegada;
     e.t ??= setTimeout(
       () => {
         e.t = undefined;
         const pendiente = e.pendiente;
         e.pendiente = undefined;
         if (!pendiente) return;
-        this.ponerPresencia(pendiente.id, pendiente.p);
+        this.ponerPresencia(pendiente);
         e.ultima = Date.now();
       },
       Math.max(0, espera),
     );
   }
 
-  private ponerPresencia(id: string, p: PresenciaMae): void {
+  private nodoAbierto(id: string): NodoCompartido | undefined {
+    for (const q of this.pestanas) {
+      const abierto = q.nodos.get(id);
+      if (abierto) return abierto.nodo;
+    }
+    return undefined;
+  }
+
+  private ponerPresencia({ id, p, en }: Llegada): void {
     let enNodo = this.presentes.get(id);
     if (!enNodo) {
       enNodo = new Map();
@@ -472,10 +539,11 @@ export class Despachador {
     const fin = setTimeout(() => {
       this.quitarPresente(id, p.cliente);
     }, this.tiempos.caducidad);
-    enNodo.set(p.cliente, { p, fin });
+    const presente: Presente = { p, en, fin };
+    enNodo.set(p.cliente, presente);
     for (const q of this.pestanas) {
       const abierto = q.nodos.get(id);
-      if (abierto) this.enviar(q, this.mensajePresencia(id, abierto.nodo, p));
+      if (abierto) this.enviar(q, this.mensajePresencia(id, abierto.nodo, presente));
     }
   }
 
@@ -503,26 +571,22 @@ export class Despachador {
   }
 
   /**
-   * En posiciones del texto de ahora del nodo. Con selección, el ancla es el extremo que no es el
-   * cursor (MAE da la selección ordenada y el cursor aparte).
+   * Para una pestaña con `nodo`, en posiciones de su texto de ahora. Si lo que se guardó es de otro
+   * objeto de nodo (se quitó y se volvió a abrir) o de ninguno (llegó sin pestañas con el nodo), se
+   * pone en este, y se guarda así.
    */
-  private mensajePresencia(id: string, nodo: NodoCompartido, p: PresenciaMae): DeTrabajador {
-    const texto = nodo.autoridad.texto;
-    const head = dePosicionMae(texto, p.cursor);
-    let anchor = head;
-    if (p.seleccion) {
-      const desde = dePosicionMae(texto, p.seleccion[0]);
-      const hasta = dePosicionMae(texto, p.seleccion[1]);
-      anchor = head === desde ? hasta : desde;
+  private mensajePresencia(id: string, nodo: NodoCompartido, presente: Presente): DeTrabajador {
+    if (presente.en?.nodo !== nodo) {
+      presente.en = { nodo, ...posicionar(nodo.autoridad.texto, presente.p) };
     }
     return {
       t: "presencia",
       nodo: id,
-      quien: p.cliente,
-      nombre: p.nombre,
+      quien: presente.p.cliente,
+      nombre: presente.p.nombre,
       version: nodo.autoridad.version,
-      anchor,
-      head,
+      anchor: presente.en.anchor,
+      head: presente.en.head,
     };
   }
 

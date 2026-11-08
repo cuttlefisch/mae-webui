@@ -42,5 +42,8 @@ export function crearVista(
   vista.contentDOM.addEventListener("focus", () => {
     nodo.trasCursor(true);
   });
+  vista.contentDOM.addEventListener("blur", () => {
+    nodo.sinFoco();
+  });
   return vista;
 }

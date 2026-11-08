@@ -182,17 +182,17 @@ export class ProveedorMae {
 
   /**
    * Dice a los demás dónde está el cursor de esta sesión en un nodo (sync/awareness). Sin
-   * conexión lista, o con el nodo sin traer, no sale nada: la presencia no se guarda, y el siguiente
-   * aviso (cada pocos segundos) lo dirá.
+   * conexión lista, o con el nodo sin traer, no sale nada (y lo dice: false); la presencia no se
+   * guarda.
    */
   enviarPresencia(
     nodoId: string,
     nombre: string,
     cursor: FilaColumna,
     seleccion: [FilaColumna, FilaColumna] | undefined,
-  ): void {
+  ): boolean {
     const c = this.conexion;
-    if (!c || !this.listo || this.terminado || !this.alDia.has(nodoId)) return;
+    if (!c || !this.listo || this.terminado || !this.alDia.has(nodoId)) return false;
     c.enviar({
       jsonrpc: "2.0",
       method: "sync/awareness",
@@ -201,6 +201,7 @@ export class ProveedorMae {
         state: estadoAwareness(nombre, cursor, seleccion),
       },
     });
+    return true;
   }
 
   /** Cuando llega el cursor de otro en un nodo de la KB. */
