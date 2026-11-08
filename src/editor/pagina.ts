@@ -58,9 +58,15 @@ nodo.alAviso = (m) => {
   elModo.textContent = m;
 };
 pintarModo();
-// Si la página va a la caché de ida y vuelta (persisted), puede volver: no se despide.
+// Si la página va a la caché de ida y vuelta (persisted), puede volver: no se despide, pero su cursor
+// deja de anunciarse (presencia), igual que cuando no se ve. Al volver a verse con el foco, vuelve.
 addEventListener("pagehide", (e: PageTransitionEvent) => {
-  if (!e.persisted) cliente.adios();
+  if (e.persisted) cliente.oculta();
+  else cliente.adios();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cliente.oculta();
+  else if (vista.hasFocus) nodo.trasCursor(true);
 });
 
 // Para las pruebas de navegador.

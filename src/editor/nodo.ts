@@ -82,6 +82,7 @@ export class NodoCompartido {
   private readonly oyentes = new Set<(nuevos: readonly CambioAceptado[]) => void>();
   private readonly alBloquear = new Set<(e: NodoBloqueado) => void>();
   private readonly oyentesModo = new Set<() => void>();
+  private readonly oyentesAlDia = new Set<() => void>();
 
   /** `estado`: el estado del nodo (v1, base64) tal como lo da kb/node_fetch. */
   constructor(estado: string, idCliente: number) {
@@ -381,6 +382,21 @@ export class NodoCompartido {
     if (this.pendientes.length === 0 && this.idPorPoner !== undefined) {
       this.cambiarIdCliente(this.idPorPoner);
     }
+    if (this.pendientes.length === 0) {
+      for (const o of this.oyentesAlDia) {
+        try {
+          o();
+        } catch (e) {
+          console.error("un oyente de un nodo al día falló:", e);
+        }
+      }
+    }
+  }
+
+  /** Cuando MAE ya tiene todo lo de este nodo (no queda nada pendiente). */
+  alQuedarAlDia(oyente: () => void): () => void {
+    this.oyentesAlDia.add(oyente);
+    return () => this.oyentesAlDia.delete(oyente);
   }
 
   alCambiar(oyente: (nuevos: readonly CambioAceptado[]) => void): () => void {

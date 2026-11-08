@@ -199,8 +199,9 @@ export class NodoEnPestana {
         if (!this.bloqueado) this.trasCambio();
         return;
       case "presencia": {
-        // En posiciones del texto de esa versión: si la pestaña no está en ella, se deja pasar (llega
-        // otro enseguida). Si está, se llevan por encima de lo suyo sin aceptar.
+        // En posiciones del texto de esa versión: si la pestaña no está en ella, se deja pasar (no
+        // pasa en el camino normal: el puerto lleva los mensajes en orden, y los cambios de esa
+        // versión llegan antes). Si está, se llevan por encima de lo suyo sin aceptar.
         if (getSyncedVersion(lienzo.state) !== m.version) return;
         const adelante = sinConfirmar(lienzo.state);
         const llevar = (p: number) => (adelante ? adelante.mapPos(p) : p);
@@ -331,6 +332,11 @@ export class ClientePestana {
   cerrar(id: string): void {
     this.nodos.delete(id);
     this.puerto.postMessage({ t: "cerrar", nodo: id });
+  }
+
+  /** La página no se ve: su cursor deja de anunciarse (vuelve al ganar el foco). */
+  oculta(): void {
+    this.puerto.postMessage({ t: "oculta" });
   }
 
   adios(): void {

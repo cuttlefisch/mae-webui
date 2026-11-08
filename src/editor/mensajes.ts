@@ -30,6 +30,8 @@ export type DePestana =
    * la pestaña tiene confirmada (sin lo suyo aún sin aceptar). Solo la pestaña con el foco.
    */
   | { t: "cursor"; nodo: string; version: number; anchor: number; head: number }
+  /** La página no se ve (otra pestaña, minimizada, en la caché de ida y vuelta): su cursor, fuera. */
+  | { t: "oculta" }
   | { t: "adios" };
 
 export type DeTrabajador =

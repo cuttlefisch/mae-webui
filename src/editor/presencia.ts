@@ -17,7 +17,7 @@ export interface FilaColumna {
   columna: number;
 }
 
-const CORTES = new Set(["\n", "\r", "\u000b", "\u000c", "\u0085", " ", " "]);
+const CORTES = new Set(["\n", "\r", "\u000b", "\u000c", "\u0085", "\u2028", "\u2029"]);
 
 /** Si en `i` hay un corte de fila de ropey (el \r de un CRLF no: corta su \n). */
 function corta(texto: string, i: number): boolean {

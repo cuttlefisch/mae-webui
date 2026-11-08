@@ -262,7 +262,13 @@ export class DemonioFalso {
         const miembro = this.miembro(s.huella) as { label?: string } | undefined;
         if (!doc.startsWith(`kbn:${this.kb}:`) || !miembro) return;
         s.docs.add(doc);
-        const numero = (v: unknown) => (typeof v === "number" ? v : 0);
+        // Como el de verdad (as_u64): lo que no es un natural, 0; una selección que no son cuatro
+        // naturales, null; sin modo, "normal".
+        const numero = (v: unknown) =>
+          typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+        const sel = estado["selection"];
+        const seleccion =
+          Array.isArray(sel) && sel.length === 4 && sel.every((x) => numero(x) === x) ? sel : null;
         for (const otra of this.sesiones) {
           if (otra === s || !otra.tipos.has("awareness_update") || !otra.docs.has(doc)) continue;
           otra.recibir({
@@ -276,8 +282,8 @@ export class DemonioFalso {
                   cursor_col: numero(estado["cursor_col"]),
                   cursor_row: numero(estado["cursor_row"]),
                   doc_id: doc,
-                  mode: estado["mode"] ?? "insert",
-                  selection: estado["selection"] ?? null,
+                  mode: typeof estado["mode"] === "string" ? estado["mode"] : "normal",
+                  selection: seleccion,
                   user_name: miembro.label ?? s.huella,
                 },
               },

@@ -15,7 +15,7 @@ import { ChangeSet } from "@codemirror/state";
 import type { Autoridad } from "./autoridad.ts";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { NodoBloqueado, type NodoCompartido, NodoSoloLectura } from "./nodo.ts";
-import { aFilaColumna, dePosicionMae, type PresenciaMae } from "./presencia.ts";
+import { aFilaColumna, dePosicionMae, type FilaColumna, type PresenciaMae } from "./presencia.ts";
 import type { ProveedorMae } from "./proveedor.ts";
 
 /** Los tiempos de la presencia, en milisegundos (las pruebas los acortan). */
@@ -83,18 +83,32 @@ export class Despachador {
   private readonly suscritos = new WeakSet<NodoCompartido>();
   private readonly maxCambios: number;
   private readonly tiempos: TiemposPresencia;
-  /** Por nodo, el último cursor de este navegador (de la pestaña con el foco), en su versión. */
-  private readonly cursores = new Map<
-    string,
-    { pestana: Pestana; nodo: NodoCompartido; version: number; anchor: number; head: number }
-  >();
-  private readonly ultimoAviso = new Map<string, number>();
-  private readonly avisoPendiente = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * El cursor de este navegador: uno (una sesión con MAE), el de la última pestaña con el foco, en
+   * posiciones del texto de ahora de su nodo (se mueve con cada cambio aceptado: ver suscribir).
+   */
+  private miCursor:
+    | { pestana: Pestana; id: string; nodo: NodoCompartido; anchor: number; head: number }
+    | undefined;
+  private ultimoAviso = -Infinity;
+  private ultimoEnviado = "";
+  private avisoPendiente: ReturnType<typeof setTimeout> | undefined;
+  /** El cursor no salió porque MAE aún no tenía todo lo del nodo: sale cuando lo tenga. */
+  private esperandoAlDia = false;
   private repetidor: ReturnType<typeof setInterval> | undefined;
   /** Por nodo, los demás que se ven en él: su sesión → lo último que dijeron y cuándo se van. */
   private readonly presentes = new Map<
     string,
     Map<number, { p: PresenciaMae; fin: ReturnType<typeof setTimeout> }>
+  >();
+  /** Lo que llega de cada otro (nodo y sesión), a lo más una vez por `minimo`: lo último gana. */
+  private readonly entrantes = new Map<
+    string,
+    {
+      ultima: number;
+      pendiente: { id: string; p: PresenciaMae } | undefined;
+      t: ReturnType<typeof setTimeout> | undefined;
+    }
   >();
 
   /**
@@ -148,6 +162,11 @@ export class Despachador {
             this.presenciaDeOtro(nodo, p);
           });
           this.proveedor.alCambiarEstado((estado, detalle) => {
+            // Sin conexión no se sabe quién sigue: fuera los cursores de los demás (vuelven con la
+            // conexión, en su siguiente aviso).
+            if (estado === "sin-conexion" || estado === "bloqueado" || estado === "cerrado") {
+              this.quitarPresentes();
+            }
             this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
             for (const q of this.pestanas) {
               if (q.rechazada === undefined) this.enviar(q, { t: "estado", ...this.estado });
@@ -187,6 +206,11 @@ export class Despachador {
       }
       case "cursor":
         this.cursor(p, m.nodo, m.version, m.anchor, m.head);
+        return;
+      case "oculta":
+        // La página no se ve (otra pestaña, minimizada, en la caché de ida y vuelta): su cursor deja
+        // de anunciarse. Vuelve al ganar el foco.
+        if (this.miCursor?.pestana === p) this.olvidarCursor(p, this.miCursor.id);
         return;
       case "cerrar": {
         const abierto = p.nodos.get(m.nodo);
@@ -256,6 +280,22 @@ export class Despachador {
       const modo = modoDe(nodo);
       for (const q of this.conNodo(id, nodo)) this.enviar(q, { t: "modo", nodo: id, modo });
     });
+    // El cursor de este navegador se mueve con lo que se acepta, para que no dependa de versiones
+    // que se olvidan; y si esperaba a que MAE lo tuviera todo, sale.
+    nodo.alCambiar((nuevos) => {
+      const c = this.miCursor;
+      if (c?.nodo !== nodo) return;
+      for (const n of nuevos) {
+        c.anchor = n.changes.mapPos(c.anchor);
+        c.head = n.changes.mapPos(c.head);
+      }
+    });
+    nodo.alQuedarAlDia(() => {
+      if (this.miCursor?.nodo === nodo && this.esperandoAlDia) {
+        this.esperandoAlDia = false;
+        this.programarAviso();
+      }
+    });
   }
 
   private conNodo(id: string, nodo: NodoCompartido): Pestana[] {
@@ -316,73 +356,113 @@ export class Despachador {
       texto: nodo.autoridad.texto,
       version: nodo.autoridad.version,
     });
+    // Recargar empieza el estado de cero: los cursores de los demás, otra vez.
+    for (const { p: otro } of this.presentes.get(id)?.values() ?? []) {
+      this.enviar(p, this.mensajePresencia(id, nodo, otro));
+    }
   }
 
-  /** El cursor de la pestaña con el foco: se guarda y sale a MAE (con el ritmo de `tiempos`). */
+  /**
+   * El cursor de la pestaña con el foco: se lleva al texto de ahora, sustituye al que hubiera (uno por
+   * navegador) y sale a MAE (con el ritmo de `tiempos`).
+   */
   private cursor(p: Pestana, id: string, version: number, anchor: number, head: number): void {
     const abierto = p.nodos.get(id);
     if (!abierto) return;
     const a = abierto.nodo.autoridad;
-    if (aAhora(a, version, anchor) === undefined || aAhora(a, version, head) === undefined) return;
-    this.cursores.set(id, { pestana: p, nodo: abierto.nodo, version, anchor, head });
-    this.programarAviso(id);
+    const ancla = aAhora(a, version, anchor);
+    const cabeza = aAhora(a, version, head);
+    if (ancla === undefined || cabeza === undefined) return;
+    this.miCursor = { pestana: p, id, nodo: abierto.nodo, anchor: ancla, head: cabeza };
+    this.programarAviso();
     this.repetidor ??= setInterval(() => {
-      for (const n of this.cursores.keys()) this.avisar(n);
+      this.avisar(true);
     }, this.tiempos.repetir);
   }
 
-  /** Si el cursor de un nodo era de esa pestaña, se olvida (deja de repetirse: los demás lo quitan). */
+  /** Si el cursor era de esa pestaña y ese nodo, se olvida: deja de anunciarse (los demás lo quitan). */
   private olvidarCursor(p: Pestana, id: string): void {
-    if (this.cursores.get(id)?.pestana !== p) return;
-    this.cursores.delete(id);
-    clearTimeout(this.avisoPendiente.get(id));
-    this.avisoPendiente.delete(id);
-    if (this.cursores.size === 0) {
-      clearInterval(this.repetidor);
-      this.repetidor = undefined;
-    }
+    if (this.miCursor?.pestana !== p || this.miCursor.id !== id) return;
+    this.miCursor = undefined;
+    this.esperandoAlDia = false;
+    this.ultimoEnviado = "";
+    clearTimeout(this.avisoPendiente);
+    this.avisoPendiente = undefined;
+    clearInterval(this.repetidor);
+    this.repetidor = undefined;
   }
 
-  private programarAviso(id: string): void {
-    if (this.avisoPendiente.has(id)) return;
-    const espera = Math.max(
-      0,
-      (this.ultimoAviso.get(id) ?? -Infinity) + this.tiempos.minimo - Date.now(),
-    );
-    this.avisoPendiente.set(
-      id,
-      setTimeout(() => {
-        this.avisoPendiente.delete(id);
-        this.avisar(id);
-      }, espera),
-    );
+  private programarAviso(): void {
+    if (this.avisoPendiente) return;
+    const espera = Math.max(0, this.ultimoAviso + this.tiempos.minimo - Date.now());
+    this.avisoPendiente = setTimeout(() => {
+      this.avisoPendiente = undefined;
+      this.avisar(false);
+    }, espera);
   }
 
   /**
-   * Manda a MAE el cursor de un nodo, llevado al texto de ahora. Deja de salir cuando la pestaña cierra
-   * el nodo o se despide (olvidarCursor).
+   * Manda a MAE el cursor (el mismo de antes no, salvo al repetirlo). Solo con todo lo del nodo ya en
+   * MAE: si no, la posición sería de un texto que MAE aún no tiene, y los demás la pondrían donde no
+   * es; espera a que lo tenga (alQuedarAlDia).
    */
-  private avisar(id: string): void {
-    const c = this.cursores.get(id);
+  private avisar(repetir: boolean): void {
+    const c = this.miCursor;
     if (!c || !this.proveedor || !this.config) return;
-    const a = c.nodo.autoridad;
-    const anchor = aAhora(a, c.version, c.anchor);
-    const head = aAhora(a, c.version, c.head);
-    if (anchor === undefined || head === undefined) return;
-    const texto = a.texto;
-    const seleccion =
-      anchor === head
+    if (c.nodo.hayPendiente) {
+      this.esperandoAlDia = true;
+      return;
+    }
+    const texto = c.nodo.autoridad.texto;
+    const cursor = aFilaColumna(texto, c.head);
+    const seleccion: [FilaColumna, FilaColumna] | undefined =
+      c.anchor === c.head
         ? undefined
-        : ([
-            aFilaColumna(texto, Math.min(anchor, head)),
-            aFilaColumna(texto, Math.max(anchor, head)),
-          ] as [ReturnType<typeof aFilaColumna>, ReturnType<typeof aFilaColumna>]);
-    this.proveedor.enviarPresencia(id, this.config.editor, aFilaColumna(texto, head), seleccion);
-    this.ultimoAviso.set(id, Date.now());
+        : [
+            aFilaColumna(texto, Math.min(c.anchor, c.head)),
+            aFilaColumna(texto, Math.max(c.anchor, c.head)),
+          ];
+    const clave = JSON.stringify([c.id, cursor, seleccion]);
+    if (!repetir && clave === this.ultimoEnviado) return;
+    this.proveedor.enviarPresencia(c.id, this.config.editor, cursor, seleccion);
+    this.ultimoEnviado = clave;
+    this.ultimoAviso = Date.now();
   }
 
-  /** El cursor de otro: a las pestañas con el nodo, y se le da por ido si deja de llegar. */
+  /**
+   * El cursor de otro: a lo más uno por `minimo` de cada uno (lo último gana: uno que mande sin parar
+   * no puede tener ocupado al SharedWorker), a las pestañas con el nodo, y se le da por ido si deja
+   * de llegar.
+   */
   private presenciaDeOtro(id: string, p: PresenciaMae): void {
+    const clave = `${id}\u0000${String(p.cliente)}`;
+    const e = this.entrantes.get(clave) ?? {
+      ultima: -Infinity,
+      pendiente: undefined,
+      t: undefined,
+    };
+    this.entrantes.set(clave, e);
+    const espera = e.ultima + this.tiempos.minimo - Date.now();
+    if (espera <= 0 && !e.t) {
+      this.ponerPresencia(id, p);
+      e.ultima = Date.now();
+      return;
+    }
+    e.pendiente = { id, p };
+    e.t ??= setTimeout(
+      () => {
+        e.t = undefined;
+        const pendiente = e.pendiente;
+        e.pendiente = undefined;
+        if (!pendiente) return;
+        this.ponerPresencia(pendiente.id, pendiente.p);
+        e.ultima = Date.now();
+      },
+      Math.max(0, espera),
+    );
+  }
+
+  private ponerPresencia(id: string, p: PresenciaMae): void {
     let enNodo = this.presentes.get(id);
     if (!enNodo) {
       enNodo = new Map();
@@ -390,16 +470,36 @@ export class Despachador {
     }
     clearTimeout(enNodo.get(p.cliente)?.fin);
     const fin = setTimeout(() => {
-      enNodo.delete(p.cliente);
-      for (const q of this.pestanas) {
-        if (q.nodos.has(id)) this.enviar(q, { t: "presencia-fuera", nodo: id, quien: p.cliente });
-      }
+      this.quitarPresente(id, p.cliente);
     }, this.tiempos.caducidad);
     enNodo.set(p.cliente, { p, fin });
     for (const q of this.pestanas) {
       const abierto = q.nodos.get(id);
       if (abierto) this.enviar(q, this.mensajePresencia(id, abierto.nodo, p));
     }
+  }
+
+  private quitarPresente(id: string, cliente: number): void {
+    const enNodo = this.presentes.get(id);
+    const estaba = enNodo?.get(cliente);
+    if (!enNodo || !estaba) return;
+    clearTimeout(estaba.fin);
+    enNodo.delete(cliente);
+    if (enNodo.size === 0) this.presentes.delete(id);
+    const clave = `${id}\u0000${String(cliente)}`;
+    clearTimeout(this.entrantes.get(clave)?.t);
+    this.entrantes.delete(clave);
+    for (const q of this.pestanas) {
+      if (q.nodos.has(id)) this.enviar(q, { t: "presencia-fuera", nodo: id, quien: cliente });
+    }
+  }
+
+  private quitarPresentes(): void {
+    for (const [id, enNodo] of [...this.presentes]) {
+      for (const cliente of [...enNodo.keys()]) this.quitarPresente(id, cliente);
+    }
+    for (const e of this.entrantes.values()) clearTimeout(e.t);
+    this.entrantes.clear();
   }
 
   /**
