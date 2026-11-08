@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La autoridad de las pestañas (src/editor/autoridad.ts) y el paso entre Y.Text y CodeMirror
+// (src/editor/yjs.ts). Con pruebas de propiedades: cualquier intercalado de ediciones de varias
+// pestañas (que empujan con versiones viejas) y de cambios de fuera acaba con todas las pestañas en el
+// texto de la autoridad, y ni un "\r" ni un carácter astral cambian por el camino.
+import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
+import { ChangeSet, EditorState } from "@codemirror/state";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { Autoridad, ID_EXTERNO, parteUnCaracter, textoDe } from "../../src/editor/autoridad.ts";
+import { aplicarAYText, deltaAChangeSet } from "../../src/editor/yjs.ts";
+
+const TROZOS = ["a", "ñ", "𝄞", "\r\n", "\n", "\r", "* ", "xyz", "é"];
+const trozo = fc.constantFrom(...TROZOS);
+const textoAlAzar = fc.array(trozo).map((t) => t.join(""));
+
+function pestaña(texto: string, version: number, id: string): EditorState {
+  return EditorState.create({
+    doc: texto,
+    extensions: [
+      collab({ startVersion: version, clientID: id }),
+      EditorState.lineSeparator.of("\n"),
+    ],
+  });
+}
+
+const cadena = (s: EditorState) => s.doc.sliceString(0, s.doc.length, "\n");
+const cambio = (spec: { from: number; to?: number; insert?: string }, longitud: number) =>
+  ChangeSet.of(spec, longitud, "\n");
+
+/** Una edición en una posición relativa (0..1): borrar unas unidades e insertar algo. */
+interface Edicion {
+  pos: number;
+  borrar: number;
+  insertar: string;
+}
+const edicion = fc.record({
+  pos: fc.double({ min: 0, max: 1, noNaN: true }),
+  borrar: fc.integer({ min: 0, max: 3 }),
+  insertar: fc.array(trozo, { maxLength: 3 }).map((t) => t.join("")),
+});
+
+/** Una posición que no parte un par sustituto (como las de los comandos de CodeMirror). */
+function aLimite(texto: string, pos: number): number {
+  const c = texto.charCodeAt(pos - 1);
+  return pos > 0 && pos < texto.length && c >= 0xd800 && c <= 0xdbff ? pos + 1 : pos;
+}
+
+function rango(texto: string, e: Edicion): { from: number; to: number } {
+  const from = aLimite(texto, Math.min(texto.length, Math.floor(e.pos * (texto.length + 1))));
+  return { from, to: aLimite(texto, Math.min(texto.length, from + e.borrar)) };
+}
+
+describe("Autoridad", () => {
+  it("cualquier intercalado de pestañas y cambios de fuera converge", () => {
+    const paso = fc.oneof(
+      fc.record({ tipo: fc.constant("editar" as const), quien: fc.nat(2), e: edicion }),
+      fc.record({ tipo: fc.constant("empujar" as const), quien: fc.nat(2) }),
+      fc.record({ tipo: fc.constant("traer" as const), quien: fc.nat(2) }),
+      fc.record({ tipo: fc.constant("externo" as const), e: edicion }),
+    );
+    fc.assert(
+      fc.property(textoAlAzar, fc.array(paso, { maxLength: 40 }), (inicial, pasos) => {
+        const a = new Autoridad(inicial);
+        const tabs = [0, 1, 2].map((i) => pestaña(inicial, 0, `t${String(i)}`));
+        const empujar = (i: number) => {
+          const s = tabs[i] as EditorState;
+          const enviables = sendableUpdates(s);
+          if (enviables.length > 0) a.empujar(getSyncedVersion(s), enviables);
+        };
+        const traer = (i: number) => {
+          const s = tabs[i] as EditorState;
+          tabs[i] = receiveUpdates(s, a.desde(getSyncedVersion(s))).state;
+        };
+        for (const p of pasos) {
+          if (p.tipo === "editar") {
+            const s = tabs[p.quien] as EditorState;
+            const { from, to } = rango(cadena(s), p.e);
+            tabs[p.quien] = s.update({ changes: { from, to, insert: p.e.insertar } }).state;
+          } else if (p.tipo === "empujar") empujar(p.quien);
+          else if (p.tipo === "traer") traer(p.quien);
+          else {
+            const { from, to } = rango(a.texto, p.e);
+            a.externo(cambio({ from, to, insert: p.e.insertar }, a.longitud));
+          }
+        }
+        for (let ronda = 0; ronda < 3; ronda++) {
+          for (let i = 0; i < 3; i++) {
+            empujar(i);
+            traer(i);
+          }
+        }
+        for (const s of tabs) expect(cadena(s)).toBe(a.texto);
+        for (const s of tabs) expect(sendableUpdates(s)).toHaveLength(0);
+        return true;
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it("lo que tres pestañas escriben a la vez en el mismo sitio llega entero, y una vieja se rebasa", () => {
+    const a = new Autoridad("ab");
+    const tabs = ["x", "y", "z"].map((id) => pestaña("ab", 0, id));
+    const escrito = ["𝄞1", "\r\n2", "ñ3"];
+    const editadas = tabs.map(
+      (s, i) => s.update({ changes: { from: 1, insert: escrito[i] ?? "" } }).state,
+    );
+    // Las tres empujan sobre la versión 0: la segunda y la tercera llegan tarde y se rebasan.
+    for (const s of editadas) a.empujar(0, sendableUpdates(s));
+    for (const t of escrito) expect(a.texto).toContain(t);
+    expect(a.texto.length).toBe(2 + escrito.join("").length);
+    const finales = editadas.map((s) => receiveUpdates(s, a.desde(0)).state);
+    for (const s of finales) expect(cadena(s)).toBe(a.texto);
+  });
+
+  it("los cambios aceptados, repetidos en orden sobre el texto inicial, dan el texto", () => {
+    const a = new Autoridad("hola\r\nmundo");
+    const t = pestaña("hola\r\nmundo", 0, "t").update({ changes: { from: 4, insert: "𝄞\r" } });
+    a.empujar(0, sendableUpdates(t.state));
+    a.externo(cambio({ from: 0, to: 1, insert: "H" }, a.longitud));
+    let texto = textoDe("hola\r\nmundo");
+    for (const c of a.desde(0)) texto = c.changes.apply(texto);
+    expect(texto.sliceString(0, texto.length, "\n")).toBe(a.texto);
+    expect(a.texto).toBe("Hola𝄞\r\r\nmundo");
+    expect(a.desde(1).map((c) => c.clientID)).toEqual([ID_EXTERNO]);
+  });
+
+  it("rechaza versiones fuera de rango y cambios para otra longitud, sin aceptar nada", () => {
+    const a = new Autoridad("abc");
+    expect(() => a.empujar(1, [])).toThrow(RangeError);
+    expect(() => a.empujar(-1, [])).toThrow(RangeError);
+    expect(() => a.desde(2)).toThrow(RangeError);
+    expect(() => {
+      a.externo(cambio({ from: 0, insert: "x" }, 5));
+    }).toThrow(RangeError);
+    expect(() =>
+      a.empujar(0, [{ changes: cambio({ from: 0, insert: "x" }, 7), clientID: "t" }]),
+    ).toThrow(RangeError);
+    expect(a.texto).toBe("abc");
+    expect(a.version).toBe(0);
+  });
+
+  it("rechaza partir un par sustituto o insertar una mitad suelta, y es todo o nada", () => {
+    const a = new Autoridad("a𝄞b");
+    expect(parteUnCaracter(textoDe("a𝄞b"), cambio({ from: 2, to: 3 }, 4))).toBe(true);
+    expect(parteUnCaracter(textoDe("a𝄞b"), cambio({ from: 1, to: 3 }, 4))).toBe(false);
+    expect(parteUnCaracter(textoDe("ab"), cambio({ from: 1, insert: "\ud834" }, 2))).toBe(true);
+    expect(() => {
+      a.externo(cambio({ from: 0, to: 2 }, 4));
+    }).toThrow(/par sustituto/);
+    // Dos cambios de una pestaña: el primero vale, el segundo parte el carácter. No entra ninguno.
+    const t = pestaña("a𝄞b", 0, "t");
+    const t1 = t.update({ changes: { from: 0, insert: "x" } }).state;
+    const t2 = t1.update({ changes: { from: 3, insert: "y" } }).state;
+    expect(() => a.empujar(0, sendableUpdates(t2))).toThrow(/par sustituto/);
+    expect(a.texto).toBe("a𝄞b");
+    expect(a.version).toBe(0);
+  });
+});
+
+describe("Autoridad: recorte e identificadores", () => {
+  it("recortar olvida los cambios viejos: una pestaña al día sigue; una más vieja tiene que recargar", () => {
+    const a = new Autoridad("ab");
+    const vieja = pestaña("ab", 0, "v");
+    const t1 = pestaña("ab", 0, "t").update({ changes: { from: 2, insert: "c" } }).state;
+    a.empujar(0, sendableUpdates(t1));
+    a.externo(cambio({ from: 0, insert: "z" }, a.longitud));
+    // La pestaña se pone al día (versión 2) y la autoridad recorta hasta ahí.
+    const t2 = receiveUpdates(t1, a.desde(getSyncedVersion(t1))).state;
+    expect(getSyncedVersion(t2)).toBe(2);
+    a.recortar(2);
+    expect(a.versionMinima).toBe(2);
+    expect(a.desde(2)).toEqual([]);
+    // La que sigue en la versión 0 ya no puede traer ni empujar cambio a cambio.
+    expect(() => a.desde(getSyncedVersion(vieja))).toThrow(RangeError);
+    const vieja2 = vieja.update({ changes: { from: 0, insert: "q" } }).state;
+    expect(() => a.empujar(0, sendableUpdates(vieja2))).toThrow(RangeError);
+    // La de la versión 2, sí.
+    const t3 = t2.update({ changes: { from: 0, insert: "y" } }).state;
+    a.empujar(getSyncedVersion(t3), sendableUpdates(t3));
+    expect(a.texto).toBe("yzabc");
+    expect(cadena(receiveUpdates(t3, a.desde(getSyncedVersion(t3))).state)).toBe("yzabc");
+    expect(() => {
+      a.recortar(1);
+    }).toThrow(RangeError);
+    expect(() => {
+      a.recortar(a.version + 1);
+    }).toThrow(RangeError);
+  });
+
+  it("tras recortar, lo nuevo se cuenta desde la base: se trae y se rebasa bien", () => {
+    const a = new Autoridad("ab");
+    a.externo(cambio({ from: 0, insert: "1" }, a.longitud));
+    a.externo(cambio({ from: 0, insert: "2" }, a.longitud));
+    const t = pestaña("21ab", 2, "t");
+    a.recortar(2);
+    a.externo(cambio({ from: 4, insert: "3" }, a.longitud));
+    expect(a.desde(2)).toHaveLength(1);
+    expect(a.desde(3)).toHaveLength(0);
+    // La pestaña, en la versión 2, empuja sin haber visto el "3": se rebasa sobre él.
+    const t2 = t.update({ changes: { from: 0, insert: "x" } }).state;
+    a.empujar(2, sendableUpdates(t2));
+    expect(a.texto).toBe("x21ab3");
+    expect(cadena(receiveUpdates(t2, a.desde(getSyncedVersion(t2))).state)).toBe("x21ab3");
+  });
+
+  it("una pestaña no puede usar el identificador de los cambios de MAE", () => {
+    const a = new Autoridad("ab");
+    const t = pestaña("ab", 0, ID_EXTERNO).update({ changes: { from: 0, insert: "x" } }).state;
+    expect(() => a.empujar(0, sendableUpdates(t))).toThrow(/identificador/);
+    expect(a.version).toBe(0);
+  });
+});
+
+describe("Y.Text y CodeMirror", () => {
+  it("el delta de un cambio remoto, como ChangeSet, da el mismo texto", () => {
+    fc.assert(
+      fc.property(textoAlAzar, fc.array(edicion, { maxLength: 6 }), (inicial, eds) => {
+        const otro = new Y.Doc();
+        otro.getText("t").insert(0, inicial);
+        const local = new Y.Doc();
+        Y.applyUpdate(local, Y.encodeStateAsUpdate(otro));
+        const ytLocal = local.getText("t");
+        let antes = ytLocal.toJSON();
+        const vistos: ChangeSet[] = [];
+        ytLocal.observe((e) => {
+          vistos.push(deltaAChangeSet(e.delta, antes.length));
+        });
+        for (const e of eds) {
+          const ytOtro = otro.getText("t");
+          const { from, to } = rango(ytOtro.toJSON(), e);
+          const vector = Y.encodeStateVector(local);
+          otro.transact(() => {
+            if (to > from) ytOtro.delete(from, to - from);
+            if (e.insertar) ytOtro.insert(from, e.insertar);
+          });
+          vistos.length = 0;
+          Y.applyUpdate(local, Y.encodeStateAsUpdate(otro, vector));
+          const despues = ytLocal.toJSON();
+          // Un cambio que deja el mismo texto (borrar y volver a escribir lo mismo) también avisa.
+          expect(vistos.length).toBeLessThanOrEqual(1);
+          if (despues !== antes) expect(vistos.length).toBe(1);
+          const visto = vistos[0];
+          if (visto) {
+            const r = visto.apply(textoDe(antes));
+            expect(r.sliceString(0, r.length, "\n")).toBe(despues);
+          }
+          antes = despues;
+        }
+        return true;
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it("un \\r que llega de Y.Text sigue siendo un \\r (no un salto de línea)", () => {
+    const cs = deltaAChangeSet([{ retain: 1 }, { insert: "\r" }], 2);
+    const r = cs.apply(textoDe("ab"));
+    expect(r.sliceString(0, r.length, "\n")).toBe("a\rb");
+    expect(r.lines).toBe(1);
+  });
+
+  it("un ChangeSet aplicado a Y.Text da lo mismo que aplicado al texto", () => {
+    fc.assert(
+      fc.property(
+        textoAlAzar,
+        fc.array(edicion, { minLength: 1, maxLength: 4 }),
+        (inicial, eds) => {
+          // Varias ediciones en un solo ChangeSet (como un pegado múltiple o un cambio rebasado).
+          let cs = ChangeSet.empty(inicial.length);
+          let texto = inicial;
+          for (const e of eds) {
+            const { from, to } = rango(texto, e);
+            cs = cs.compose(cambio({ from, to, insert: e.insertar }, cs.newLength));
+            const r = cs.apply(textoDe(inicial));
+            texto = r.sliceString(0, r.length, "\n");
+          }
+          const doc = new Y.Doc();
+          const yt = doc.getText("t");
+          yt.insert(0, inicial);
+          doc.transact(() => {
+            aplicarAYText(yt, cs);
+          });
+          expect(yt.toJSON()).toBe(texto);
+          return true;
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("rechaza un ChangeSet para otra longitud", () => {
+    const yt = new Y.Doc().getText("t");
+    yt.insert(0, "abc");
+    expect(() => {
+      aplicarAYText(yt, cambio({ from: 0, insert: "x" }, 4));
+    }).toThrow(RangeError);
+    expect(yt.toJSON()).toBe("abc");
+  });
+});

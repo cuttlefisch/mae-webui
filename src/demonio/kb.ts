@@ -4,6 +4,7 @@
 // (`Y.Map "node"`, con `title` y `body` como `Y.Text`). Los cambios viajan en codificación v1 y en
 // base64 estándar: es lo único que el demonio acepta.
 import * as Y from "yjs";
+import { aBase64, deBase64 } from "../comun/base64.ts";
 
 export interface NodoSemilla {
   id: string;
@@ -67,12 +68,12 @@ export function docNodo(n: NodoSemilla, idCliente?: number): Y.Doc {
 
 /** El estado entero de un documento, en v1 y base64: lo que llevan `kb/share` y `kb/node_update`. */
 export function estadoBase64(doc: Y.Doc): string {
-  return Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+  return aBase64(Y.encodeStateAsUpdate(doc));
 }
 
 /** El cambio contrario: aplica a `doc` un estado o un cambio en base64. */
 export function aplicarBase64(doc: Y.Doc, b64: string): void {
-  Y.applyUpdate(doc, Buffer.from(b64, "base64"));
+  Y.applyUpdate(doc, deBase64(b64));
 }
 
 /** El cuerpo de un nodo como texto. */
@@ -95,7 +96,7 @@ export function idClienteKb(huellaMiembro: string, epoca: bigint): number {
   const paso = (b: number): void => {
     h = ((h ^ BigInt(b)) * PRIMO) & MASCARA_64;
   };
-  for (const b of Buffer.from(huellaMiembro, "utf8")) paso(b);
+  for (const b of new TextEncoder().encode(huellaMiembro)) paso(b);
   if (epoca < 0n || epoca > MASCARA_64) throw new RangeError("la época es un u64");
   for (let i = 0n; i < 8n; i++) paso(Number((epoca >> (8n * i)) & 0xffn));
   const mascara53 = (1n << 53n) - 1n;

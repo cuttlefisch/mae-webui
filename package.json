@@ -32,6 +32,8 @@
     "ws": "8.22.1"
   },
   "dependencies": {
+    "@codemirror/collab": "6.1.1",
+    "@codemirror/state": "6.7.6",
     "yjs": "13.6.32"
   }
 }

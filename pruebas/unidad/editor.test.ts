@@ -1,0 +1,864 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El nodo compartido (src/editor/nodo.ts) y el proveedor MAE (src/editor/proveedor.ts), contra un
+// demonio de mentira (pruebas/comun/demonio-falso.ts). Contra el de verdad, por el puente:
+// pruebas/entorno/editor.test.ts.
+import { ChangeSet } from "@codemirror/state";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
+import { aBase64 } from "../../src/comun/base64.ts";
+import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
+import { ID_EXTERNO } from "../../src/editor/autoridad.ts";
+import {
+  MAX_UPDATE_MAE,
+  NodoBloqueado,
+  NodoCompartido,
+  NodoSoloLectura,
+  ORIGEN_LOCAL,
+} from "../../src/editor/nodo.ts";
+import { epocaDe, ProveedorMae, type EstadoProveedor } from "../../src/editor/proveedor.ts";
+import { DemonioFalso } from "../comun/demonio-falso.ts";
+
+const HA = "SHA256:huella-de-a";
+const HB = "SHA256:huella-de-b";
+const ID_A = idClienteKb(HA, 0n);
+
+/** Lo que haría una pestaña al día: un cambio sobre la versión actual. */
+function escribir(nodo: NodoCompartido, pos: number, texto: string, quien = "t") {
+  return nodo.empujar(nodo.autoridad.version, [
+    {
+      changes: ChangeSet.of({ from: pos, insert: texto }, nodo.autoridad.longitud, "\n"),
+      clientID: quien,
+    },
+  ]);
+}
+
+async function hasta(cond: () => boolean, ms = 2000): Promise<void> {
+  const fin = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > fin) throw new Error("no llegó a tiempo");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const cuerpo = (doc: Y.Doc) => (doc.getMap("node").get("body") as Y.Text).toJSON();
+
+describe("NodoCompartido", () => {
+  it("pone el identificador derivado después de cargar: con operaciones suyas de antes, no cambia", () => {
+    // El estado lo escribió esta misma identidad antes (operaciones con ID_A).
+    const estado = estadoBase64(
+      docNodo({ id: "n", titulo: "n", cuerpo: "hola", creado: "0" }, ID_A),
+    );
+    const nodo = new NodoCompartido(estado, ID_A);
+    expect(nodo.doc.clientID).toBe(ID_A);
+    // Un cambio de otro tampoco lo cambia.
+    const otro = new Y.Doc();
+    Y.applyUpdate(
+      otro,
+      nodo.doc.getMap("node").doc ? Y.encodeStateAsUpdate(nodo.doc) : new Uint8Array(),
+    );
+    otro.clientID = 4242;
+    const antes = Y.encodeStateVector(otro);
+    (otro.getMap("node").get("body") as Y.Text).insert(0, "¡");
+    nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(otro, antes)));
+    expect(nodo.doc.clientID).toBe(ID_A);
+    expect(nodo.bloqueado).toBeUndefined();
+    // Y lo que escribe una pestaña sale con el identificador derivado.
+    escribir(nodo, 5, " y adiós");
+    const p = nodo.pendiente();
+    expect(p).toBeDefined();
+    const clientes = Y.decodeUpdate(p?.update ?? new Uint8Array()).structs.map((s) => s.id.client);
+    expect(new Set(clientes)).toEqual(new Set([ID_A]));
+    expect(cuerpo(nodo.doc)).toBe("¡hola y adiós");
+  });
+
+  it("si llegan operaciones nuevas de su mismo identificador (otro escribe con su identidad), se bloquea", () => {
+    const estado = estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "x", creado: "0" }, 1));
+    const nodo = new NodoCompartido(estado, ID_A);
+    const bloqueos: NodoBloqueado[] = [];
+    nodo.alBloquearse((e) => bloqueos.push(e));
+    const gemelo = new Y.Doc();
+    Y.applyUpdate(gemelo, Y.encodeStateAsUpdate(nodo.doc));
+    gemelo.clientID = ID_A;
+    const antes = Y.encodeStateVector(gemelo);
+    (gemelo.getMap("node").get("body") as Y.Text).insert(1, "!");
+    nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(gemelo, antes)));
+    expect(nodo.bloqueado).toBeInstanceOf(NodoBloqueado);
+    expect(bloqueos).toHaveLength(1);
+    expect(() => escribir(nodo, 0, "a")).toThrow(NodoBloqueado);
+  });
+
+  it("si el texto de las pestañas y el del Y.Doc dejan de coincidir, se bloquea", () => {
+    const estado = estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "abc", creado: "0" }, 1));
+    const nodo = new NodoCompartido(estado, ID_A);
+    // Alguien toca el cuerpo sin pasar por la autoridad.
+    nodo.doc.transact(() => {
+      (nodo.doc.getMap("node").get("body") as Y.Text).insert(0, "?");
+    }, ORIGEN_LOCAL);
+    expect(() => escribir(nodo, 0, "z")).toThrow(NodoBloqueado);
+    expect(nodo.bloqueado?.message).toMatch(/no coinciden/);
+  });
+
+  it("y si deja de coincidir sin que cambie la longitud, lo ve tras el siguiente cambio remoto", () => {
+    const estado = estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "abc", creado: "0" }, 1));
+    const nodo = new NodoCompartido(estado, ID_A);
+    nodo.doc.transact(() => {
+      const c = nodo.doc.getMap("node").get("body") as Y.Text;
+      c.delete(0, 1);
+      c.insert(0, "?");
+    }, ORIGEN_LOCAL);
+    const otro = new Y.Doc();
+    Y.applyUpdate(otro, Y.encodeStateAsUpdate(nodo.doc));
+    otro.clientID = 77;
+    const antes = Y.encodeStateVector(otro);
+    otro.getMap("node").set("title", "otro título");
+    nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(otro, antes)));
+    expect(nodo.bloqueado?.message).toMatch(/no coinciden/);
+  });
+
+  it("los cambios de las pestañas van al Y.Doc y a lo pendiente; los remotos, a la autoridad", () => {
+    const estado = estadoBase64(
+      docNodo({ id: "n", titulo: "n", cuerpo: "a\r\nb", creado: "0" }, 1),
+    );
+    const nodo = new NodoCompartido(estado, ID_A);
+    const vistos: string[] = [];
+    nodo.alCambiar((nuevos) => vistos.push(...nuevos.map((c) => c.clientID)));
+    escribir(nodo, 1, "𝄞", "pestaña-1");
+    expect(cuerpo(nodo.doc)).toBe("a𝄞\r\nb");
+    const p = nodo.pendiente();
+    expect(p?.cuantos).toBe(1);
+    // Lo pendiente, aplicado a una copia del estado de partida, da lo mismo.
+    const copia = new Y.Doc();
+    Y.applyUpdate(
+      copia,
+      Y.encodeStateAsUpdate(docNodo({ id: "n", titulo: "n", cuerpo: "a\r\nb", creado: "0" }, 1)),
+    );
+    Y.applyUpdate(copia, p?.update ?? new Uint8Array());
+    expect(cuerpo(copia)).toBe("a𝄞\r\nb");
+    nodo.confirmar(1);
+    expect(nodo.pendiente()).toBeUndefined();
+    // Un cambio remoto.
+    const otro = new Y.Doc();
+    Y.applyUpdate(otro, Y.encodeStateAsUpdate(nodo.doc));
+    otro.clientID = 99;
+    const antes = Y.encodeStateVector(otro);
+    (otro.getMap("node").get("body") as Y.Text).insert(0, "\r");
+    nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(otro, antes)));
+    expect(nodo.autoridad.texto).toBe("\ra𝄞\r\nb");
+    expect(vistos).toEqual(["pestaña-1", ID_EXTERNO]);
+    expect(nodo.pendiente()).toBeUndefined();
+  });
+});
+
+describe("NodoCompartido: oyentes", () => {
+  it("un oyente que falla no deja sin aviso a los demás, y su error se informa", () => {
+    const estado = estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "ab", creado: "0" }, 1));
+    const nodo = new NodoCompartido(estado, ID_A);
+    const informado = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const vistos: number[] = [];
+    nodo.alCambiar(() => {
+      throw new Error("oyente roto");
+    });
+    nodo.alCambiar((nuevos) => vistos.push(nuevos.length));
+    try {
+      expect(() => escribir(nodo, 0, "x")).not.toThrow();
+      expect(vistos).toEqual([1]);
+      expect(informado).toHaveBeenCalledTimes(1);
+      expect(nodo.bloqueado).toBeUndefined();
+    } finally {
+      informado.mockRestore();
+    }
+  });
+});
+
+describe("epocaDe", () => {
+  it("lee la época de member_roles; sin entrada, no es miembro", () => {
+    const doc = new Y.Doc();
+    const roles = new Y.Map<unknown>();
+    doc.getMap("collection").set("member_roles", roles);
+    roles.set(HA, { role: "owner", epoch: "0" });
+    roles.set(HB, { role: "editor", epoch: "18446744073709551615" });
+    const estado = estadoBase64(doc);
+    expect(epocaDe(estado, HA)).toBe(0n);
+    expect(epocaDe(estado, HB)).toBe(18446744073709551615n);
+    expect(() => epocaDe(estado, "SHA256:otra")).toThrow(/no es miembro/);
+  });
+});
+
+describe("NodoCompartido: lectura, época y lotes", () => {
+  const nuevo = (cuerpo = "abc") =>
+    new NodoCompartido(
+      estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo, creado: "0" }, 1)),
+      ID_A,
+    );
+
+  it("en solo lectura no acepta cambios de las pestañas, pero sigue recibiendo los de MAE", () => {
+    const nodo = nuevo();
+    nodo.ponerSoloLectura(true);
+    expect(() => escribir(nodo, 0, "x")).toThrow(NodoSoloLectura);
+    const otro = new Y.Doc();
+    Y.applyUpdate(otro, Y.encodeStateAsUpdate(nodo.doc));
+    otro.clientID = 31;
+    const antes = Y.encodeStateVector(otro);
+    (otro.getMap("node").get("body") as Y.Text).insert(0, "R");
+    nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(otro, antes)));
+    expect(nodo.autoridad.texto).toBe("Rabc");
+    nodo.ponerSoloLectura(false);
+    escribir(nodo, 0, "y");
+    expect(nodo.autoridad.texto).toBe("yRabc");
+  });
+
+  it("con la época nueva escribe con el identificador nuevo; con cambios sin mandar, se para", () => {
+    const nodo = nuevo();
+    const ID_NUEVO = idClienteKb(HA, 7n);
+    nodo.cambiarIdCliente(ID_NUEVO);
+    escribir(nodo, 0, "x");
+    const clientes = Y.decodeUpdate(nodo.pendiente()?.update ?? new Uint8Array()).structs.map(
+      (st) => st.id.client,
+    );
+    expect(new Set(clientes)).toEqual(new Set([ID_NUEVO]));
+    // Con eso sin mandar, otra época: no puede (la valla lo rechazaría) y lo dice.
+    nodo.cambiarIdCliente(idClienteKb(HA, 8n));
+    expect(nodo.bloqueado?.motivo).toBe("epoca");
+    expect(nodo.autoridad.texto).toBe("xabc");
+  });
+
+  it("lo pendiente sale en lotes hasta el tamaño pedido, y uno demasiado grande para el nodo", () => {
+    const nodo = nuevo("");
+    for (const t of ["a", "b", "c", "d"]) escribir(nodo, nodo.autoridad.longitud, t.repeat(100));
+    const lote = nodo.pendiente(250);
+    expect(lote?.cuantos).toBeGreaterThanOrEqual(1);
+    expect(lote?.cuantos).toBeLessThan(4);
+    const todo = nodo.pendiente(1024 * 1024);
+    expect(todo?.cuantos).toBe(4);
+    // Un cambio más grande que lo que acepta MAE no se manda nunca: el nodo se para con el texto.
+    const grande = nuevo("");
+    escribir(grande, 0, "x".repeat(MAX_UPDATE_MAE + 10));
+    expect(grande.pendiente()).toBeUndefined();
+    expect(grande.bloqueado?.motivo).toBe("rechazado");
+    expect(grande.autoridad.longitud).toBe(MAX_UPDATE_MAE + 10);
+  });
+});
+
+describe("ProveedorMae, contra un demonio de mentira", () => {
+  const proveedores: ProveedorMae[] = [];
+  afterEach(() => {
+    for (const p of proveedores.splice(0)) p.cerrar();
+  });
+
+  function montar(d: DemonioFalso, huella: string, extra: { maxBytesUpdate?: number } = {}) {
+    const p = new ProveedorMae({
+      kb: d.kb,
+      conectar: () => d.conectar(huella),
+      espera: () => 5,
+      plazoMs: 1000,
+      ...extra,
+    });
+    proveedores.push(p);
+    const estados: EstadoProveedor[] = [];
+    const detalles: string[] = [];
+    p.alCambiarEstado((e, detalle) => {
+      estados.push(e);
+      if (detalle) detalles.push(detalle);
+    });
+    return { p, estados, detalles };
+  }
+
+  function demonio() {
+    const d = new DemonioFalso("kb1", { n1: "uno\r\n", n2: "dos" }, HA);
+    d.ponerMiembro(HB, "editor");
+    return d;
+  }
+
+  const metodos = (d: DemonioFalso, conexion: number) =>
+    d.peticiones.filter((x) => x.conexion === conexion).map((x) => x.metodo);
+
+  it("abre un nodo con el identificador de su huella y su época, y lo que escribe llega al demonio", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    expect(nodo.idCliente).toBe(idClienteKb(HB, 0n));
+    expect(nodo.autoridad.texto).toBe("uno\r\n");
+    escribir(nodo, 3, "𝄞");
+    await hasta(() => d.texto("n1") === "uno𝄞\r\n" && p.estado === "en-linea");
+    expect(estados).toContain("sincronizando");
+    expect(await p.abrirNodo("n1")).toBe(nodo);
+  });
+
+  it("lo que escribe otro llega por sync_update, gracias a kb/join", async () => {
+    const d = demonio();
+    const na = await montar(d, HA).p.abrirNodo("n2");
+    const nb = await montar(d, HB).p.abrirNodo("n2");
+    escribir(na, 0, "a:");
+    escribir(nb, 3, ":b");
+    await hasta(() => na.autoridad.texto === nb.autoridad.texto && na.autoridad.texto.length === 7);
+    expect(d.texto("n2")).toBe(na.autoridad.texto);
+  });
+
+  it("un cambio de otro que llega mientras se trae el nodo no se pierde", async () => {
+    const d = demonio();
+    const na = await montar(d, HA).p.abrirNodo("n1");
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    const abriendo = montar(d, HB).p.abrirNodo("n1");
+    // Hasta que el kb/node_fetch de b (con el estado de antes) espera de verdad.
+    await hasta(() => d.peticiones.some((x) => x.huella === HB && x.metodo === "kb/node_fetch"));
+    escribir(na, 0, "nuevo ");
+    await hasta(() => d.texto("n1") === "nuevo uno\r\n");
+    d.retenerFetch = undefined;
+    soltar();
+    expect((await abriendo).autoridad.texto).toBe("nuevo uno\r\n");
+  });
+
+  it("sin conexión sigue escribiendo; al volver trae lo de otros y manda lo suyo", async () => {
+    const d = demonio();
+    const na = await montar(d, HA).p.abrirNodo("n2");
+    const { p: b, estados } = montar(d, HB);
+    const nb = await b.abrirNodo("n2");
+    d.cortar(HB);
+    await hasta(() => estados.includes("sin-conexion"));
+    escribir(nb, 3, " (sin red)");
+    escribir(na, 0, "otro: ");
+    await hasta(() => d.texto("n2") === "otro: dos");
+    await hasta(() => d.texto("n2").includes("(sin red)") && nb.autoridad.texto === d.texto("n2"));
+    await hasta(() => na.autoridad.texto === d.texto("n2"));
+    expect(d.texto("n2")).toBe("otro: dos (sin red)");
+    await hasta(() => b.estado === "en-linea");
+  });
+
+  it("si la respuesta se pierde, al volver lo manda otra vez sin duplicar nada", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    d.perderRespuestaUpdate = true;
+    escribir(nodo, 0, "una vez ");
+    await hasta(() => d.updates.length >= 2 && p.estado === "en-linea");
+    expect(d.texto("n1")).toBe("una vez uno\r\n");
+  });
+
+  it("un cambio en vuelo a la vez por nodo: lo que se escribe mientras espera va después, y nada se pierde", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    let soltar: () => void = () => undefined;
+    d.retenerRespuestaUpdate = new Promise((r) => (soltar = r));
+    escribir(nodo, 0, "a");
+    await hasta(() => d.updates.length === 1);
+    escribir(nodo, 1, "b");
+    escribir(nodo, 2, "c");
+    await new Promise((r) => setTimeout(r, 20));
+    // Mientras el primero espera respuesta, no sale otro.
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+    // Se corta antes de contestar: lo que no se confirmó se manda al volver.
+    d.cortar(HB);
+    d.retenerRespuestaUpdate = undefined;
+    soltar();
+    await hasta(() => d.texto("n1") === "abcuno\r\n" && p.estado === "en-linea");
+  });
+
+  it("al volver no manda nada hasta terminar el saludo y traer lo de otros", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    let soltar: () => void = () => undefined;
+    d.retenerJoin = new Promise((r) => (soltar = r));
+    d.cortar(HB);
+    await hasta(() => d.conexiones === 2);
+    escribir(nodo, 0, "pronto ");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(metodos(d, 2)).toEqual(["puente/identidad", "kb/join"]);
+    expect(p.estado).toBe("sin-conexion");
+    d.retenerJoin = undefined;
+    soltar();
+    await hasta(() => d.texto("n1") === "pronto uno\r\n");
+    expect(metodos(d, 2)).toEqual([
+      "puente/identidad",
+      "kb/join",
+      "kb/node_fetch",
+      "kb/node_update",
+    ]);
+  });
+
+  it("un nodo quitado de la KB se para solo él, con su texto; los demás siguen", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    d.cortar(HB);
+    escribir(n1, 0, "sin enviar ");
+    escribir(n2, 0, "también ");
+    d.quitarNodo("n1");
+    await hasta(() => d.texto("n2") === "también dos" && p.estado === "en-linea");
+    expect(n1.bloqueado?.motivo).toBe("retirado");
+    // Su texto, con lo no enviado, sigue en las pestañas.
+    expect(n1.autoridad.texto).toBe("sin enviar uno\r\n");
+    expect(d.texto("n1")).toBe("uno\r\n");
+    // Y estando conectados, igual: lo quita otro y se entera al momento.
+    d.quitarNodo("n2");
+    await hasta(() => n2.bloqueado?.motivo === "retirado");
+    expect(p.estado).toBe("en-linea");
+    await expect(p.abrirNodo("n9")).rejects.toThrow(/no está en la KB/);
+  });
+
+  it("un nodo que existe pero MAE no pudo traer se reintenta solo él; los demás no esperan", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    d.cortar(HB);
+    escribir(n1, 0, "uno: ");
+    escribir(n2, 0, "dos: ");
+    d.fallarFetch.set("n1", 2);
+    await hasta(() => d.texto("n2") === "dos: dos");
+    await hasta(() => d.texto("n1") === "uno: uno\r\n" && p.estado === "en-linea");
+    expect(n1.bloqueado).toBeUndefined();
+    // Al abrir, igual: existe, falla una vez, se reintenta.
+    const d2 = demonio();
+    d2.fallarFetch.set("n2", 1);
+    const nodo = await montar(d2, HB).p.abrirNodo("n2");
+    expect(nodo.autoridad.texto).toBe("dos");
+  });
+
+  it("si pasa a lector, los nodos quedan de solo lectura y no manda nada; al volver a editor, sigue", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    d.ponerMiembro(HB, "viewer");
+    await hasta(() => nodo.soloLectura);
+    expect(() => escribir(nodo, 0, "x")).toThrow(NodoSoloLectura);
+    // Sigue recibiendo lo de otros.
+    const na = await montar(d, HA).p.abrirNodo("n1");
+    escribir(na, 0, "A ");
+    await hasta(() => nodo.autoridad.texto === "A uno\r\n");
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => !nodo.soloLectura);
+    escribir(nodo, 0, "B ");
+    await hasta(() => d.texto("n1") === "B A uno\r\n" && p.estado === "en-linea");
+    expect(nodo.idCliente).toBe(idClienteKb(HB, BigInt(d.miembro(HB)?.epoch ?? "0")));
+  });
+
+  it("con otra época y nada sin mandar, sigue con el identificador nuevo; con algo sin mandar, se para ese nodo", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    d.cortar(HB);
+    escribir(n2, 0, "pendiente ");
+    d.ponerMiembro(HB, "editor", "424242");
+    await hasta(() => p.estado === "en-linea" && n2.bloqueado !== undefined);
+    expect(n2.bloqueado?.motivo).toBe("epoca");
+    expect(n2.autoridad.texto).toBe("pendiente dos");
+    escribir(n1, 0, "nueva época ");
+    await hasta(() => d.texto("n1") === "nueva época uno\r\n");
+    expect(n1.idCliente).toBe(idClienteKb(HB, 424242n));
+  });
+
+  it("dejar de ser miembro termina la sesión: no manda nada más ni reconecta", async () => {
+    const d = demonio();
+    const { p, detalles } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    d.quitarMiembro(HB);
+    await hasta(() => p.estado === "bloqueado");
+    expect(detalles.join(" ")).toMatch(/ya no es miembro/);
+    expect(() => escribir(nodo, 0, "x")).toThrow(NodoBloqueado);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(d.conexiones).toBe(1);
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toEqual([]);
+  });
+
+  it("una identidad que no es miembro: una sola conexión, y abrir un nodo rechaza", async () => {
+    const d = demonio();
+    const { p } = montar(d, "SHA256:nadie");
+    await expect(p.abrirNodo("n1")).rejects.toThrow(/no es miembro/);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(d.conexiones).toBe(1);
+  });
+
+  it("un rechazo que la colección no explica para solo ese nodo, sin reenviar con cada tecla", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    d.rechazarUpdates = "algo que la colección no explica";
+    escribir(n1, 0, "x");
+    await hasta(() => n1.bloqueado !== undefined);
+    expect(n1.bloqueado?.motivo).toBe("rechazado");
+    expect(() => escribir(n1, 0, "y")).toThrow(NodoBloqueado);
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+    // El otro nodo sigue.
+    d.rechazarUpdates = undefined;
+    escribir(n2, 0, "sigue ");
+    await hasta(() => d.texto("n2") === "sigue dos" && p.estado === "en-linea");
+  });
+
+  it("un rechazo por la valla con la época ya cambiada: lo explica la colección, no es un fallo del nodo", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    // La época cambia sin que el aviso llegue antes que el cambio (se corta el reparto a b).
+    for (const s of d.sesiones) if (s.huella === HB) s.unida = false;
+    d.ponerMiembro(HB, "editor", "777");
+    escribir(nodo, 0, "x");
+    await hasta(() => nodo.bloqueado !== undefined);
+    // Lo que dice el nodo es la época (la reautorización reaplicará lo no enviado), no un rechazo sin explicar.
+    expect(nodo.bloqueado?.motivo).toBe("epoca");
+    expect(p.estado).not.toBe("bloqueado");
+  });
+
+  it("un cambio remoto que no se puede llevar a las pestañas bloquea el nodo, sin lanzar", () => {
+    const estado = estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "abc", creado: "0" }, 1));
+    const nodo = new NodoCompartido(estado, ID_A);
+    const otro = new Y.Doc();
+    Y.applyUpdate(otro, Y.encodeStateAsUpdate(nodo.doc));
+    otro.clientID = 55;
+    const antes = Y.encodeStateVector(otro);
+    // Un objeto incrustado en el cuerpo: Y.Text lo admite; el cuerpo de un nodo, no.
+    (otro.getMap("node").get("body") as Y.Text).insertEmbed(1, { imagen: "x" });
+    expect(() => {
+      nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(otro, antes)));
+    }).not.toThrow();
+    expect(nodo.bloqueado?.motivo).toBe("remoto-invalido");
+  });
+
+  it("un cambio de MAE que no se puede aplicar (no es base64) bloquea el nodo, sin lanzar", () => {
+    const estado = estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo: "abc", creado: "0" }, 1));
+    const nodo = new NodoCompartido(estado, ID_A);
+    expect(() => {
+      nodo.aplicarRemoto("esto no es base64 ¡!");
+    }).not.toThrow();
+    expect(nodo.bloqueado?.message).toMatch(/no se pudo aplicar/);
+  });
+
+  it("otro que escribe con la misma identidad termina la sesión entera", async () => {
+    const d = demonio();
+    const { p, detalles } = montar(d, HB);
+    const nodo = await p.abrirNodo("n2");
+    const gemelo = new Y.Doc();
+    Y.applyUpdate(gemelo, Y.encodeStateAsUpdate(nodo.doc));
+    gemelo.clientID = idClienteKb(HB, 0n);
+    const antes = Y.encodeStateVector(gemelo);
+    (gemelo.getMap("node").get("body") as Y.Text).insert(0, "!");
+    nodo.aplicarRemoto(aBase64(Y.encodeStateAsUpdate(gemelo, antes)));
+    await hasta(() => p.estado === "bloqueado");
+    expect(detalles.join(" ")).toMatch(/misma identidad/);
+  });
+
+  it("los cambios pendientes salen en lotes de hasta maxBytesUpdate", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB, { maxBytesUpdate: 300 });
+    const nodo = await p.abrirNodo("n2");
+    d.cortar(HB);
+    for (const t of ["a", "b", "c", "d", "e"])
+      escribir(nodo, nodo.autoridad.longitud, t.repeat(120));
+    await hasta(() => d.texto("n2").length === 3 + 600 && p.estado === "en-linea");
+    expect(d.updates.length).toBeGreaterThan(1);
+    for (const u of d.updates) expect(u.bytes).toBeLessThanOrEqual(300 + 64);
+  });
+
+  it("un oyente del estado que falla no corta la reconexión ni el bloqueo", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const informado = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      p.alCambiarEstado((e) => {
+        if (e === "sin-conexion" || e === "bloqueado") throw new Error("oyente roto");
+      });
+      const nodo = await p.abrirNodo("n1");
+      d.cortar(HB);
+      escribir(nodo, 0, "tras el corte ");
+      await hasta(() => d.texto("n1") === "tras el corte uno\r\n");
+      d.quitarMiembro(HB);
+      await hasta(() => p.estado === "bloqueado");
+      expect(nodo.bloqueado?.motivo).toBe("detenido");
+      expect(informado).toHaveBeenCalled();
+    } finally {
+      informado.mockRestore();
+    }
+  });
+
+  it("quien se suscribe tarde recibe el estado con su motivo; cerrar() lo deja en cerrado", async () => {
+    const d = demonio();
+    const { p } = montar(d, "SHA256:nadie");
+    await expect(p.abrirNodo("n1")).rejects.toThrow();
+    const vistos: [string, string | undefined][] = [];
+    p.alCambiarEstado((e, detalle) => vistos.push([e, detalle]));
+    expect(vistos[0]?.[0]).toBe("bloqueado");
+    expect(vistos[0]?.[1]).toMatch(/no es miembro/);
+    const q = montar(demonio(), HB).p;
+    await q.abrirNodo("n1");
+    q.cerrar();
+    expect(q.estado).toBe("cerrado");
+  });
+
+  it("cerrar() rechaza a quien espera, no vuelve a conectar, y uno que cierra mientras conecta no saluda", async () => {
+    const d = demonio();
+    let soltar: () => void = () => undefined;
+    d.retenerJoin = new Promise((r) => (soltar = r));
+    const { p } = montar(d, HB);
+    const abriendo = p.abrirNodo("n1");
+    await hasta(() => d.conexiones === 1);
+    p.cerrar();
+    await expect(abriendo).rejects.toThrow(/cerró/);
+    soltar();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(d.conexiones).toBe(1);
+
+    let abrir: (c: Awaited<ReturnType<DemonioFalso["conectar"]>>) => void = () => undefined;
+    const q = new ProveedorMae({
+      kb: d.kb,
+      conectar: () => new Promise((r) => (abrir = r)),
+      espera: () => 5,
+    });
+    q.cerrar();
+    abrir(await d.conectar(HB));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(metodos(d, 2)).toEqual([]);
+  });
+
+  it("una conexión que no se abre a tiempo se reintenta, y si se abre tarde se cierra", async () => {
+    const d = demonio();
+    let intentos = 0;
+    let tardia: (() => void) | undefined;
+    const cerradas: string[] = [];
+    const p = new ProveedorMae({
+      kb: d.kb,
+      conectar: () => {
+        intentos++;
+        if (intentos > 1) return d.conectar(HB);
+        return new Promise((r) => {
+          tardia = () => {
+            r({
+              enviar: () => undefined,
+              alRecibir: () => undefined,
+              alCerrar: () => undefined,
+              cerrar: () => cerradas.push("tardía"),
+            });
+          };
+        });
+      },
+      espera: () => 5,
+      plazoMs: 300,
+    });
+    proveedores.push(p);
+    const nodo = await p.abrirNodo("n1");
+    expect(nodo.autoridad.texto).toBe("uno\r\n");
+    tardia?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(cerradas).toEqual(["tardía"]);
+  });
+
+  it("una petición sin respuesta cierra la conexión y se vuelve a intentar", async () => {
+    const d = demonio();
+    let soltar: () => void = () => undefined;
+    d.retenerJoin = new Promise((r) => (soltar = r));
+    const p = new ProveedorMae({
+      kb: d.kb,
+      conectar: () => d.conectar(HB),
+      espera: () => 5,
+      plazoMs: 100,
+    });
+    proveedores.push(p);
+    const abriendo = p.abrirNodo("n1");
+    await hasta(() => d.conexiones >= 2);
+    d.retenerJoin = undefined;
+    soltar();
+    expect((await abriendo).autoridad.texto).toBe("uno\r\n");
+  });
+
+  it("abrir un nodo mientras la conexión cae lo intenta en la siguiente", async () => {
+    const d = demonio();
+    let soltar: () => void = () => undefined;
+    const { p } = montar(d, HB);
+    await p.abrirNodo("n2");
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    const abriendo = p.abrirNodo("n1");
+    await hasta(() => d.peticiones.filter((x) => x.metodo === "kb/node_fetch").length === 2);
+    d.cortar(HB);
+    d.retenerFetch = undefined;
+    soltar();
+    expect((await abriendo).autoridad.texto).toBe("uno\r\n");
+    expect(d.conexiones).toBe(2);
+  });
+
+  it("si al volver la sesión es de otra identidad, termina", async () => {
+    const d = demonio();
+    let n = 0;
+    const p = new ProveedorMae({
+      kb: d.kb,
+      conectar: () => d.conectar(++n === 1 ? HB : HA),
+      espera: () => 5,
+    });
+    proveedores.push(p);
+    const nodo = await p.abrirNodo("n1");
+    d.cortar(HB);
+    await hasta(() => p.estado === "bloqueado");
+    expect(nodo.bloqueado?.motivo).toBe("detenido");
+    expect(d.peticiones.filter((x) => x.huella === HA).map((x) => x.metodo)).toEqual([
+      "puente/identidad",
+    ]);
+  });
+
+  it("un reintento que vence durante el saludo no se pierde: el nodo se trae y manda al estar lista", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    await p.abrirNodo("n2");
+    d.cortar(HB);
+    escribir(n1, 0, "no se pierde ");
+    d.fallarFetch.set("n1", 1);
+    // El kb/node_fetch de n2 tarda más que la espera del reintento de n1 (5 ms).
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    await hasta(
+      () =>
+        d.peticiones.filter((x) => x.conexion === 2 && x.metodo === "kb/node_fetch").length === 2,
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    d.retenerFetch = undefined;
+    soltar();
+    await hasta(() => d.texto("n1") === "no se pierde uno\r\n" && p.estado === "en-linea");
+  });
+
+  it("un nodo quitado mientras se abre no se abre (MAE seguiría aceptando lo que se escriba en él)", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    await p.abrirNodo("n2");
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    const abriendo = p.abrirNodo("n1");
+    await hasta(() => d.peticiones.filter((x) => x.metodo === "kb/node_fetch").length === 2);
+    d.quitarNodo("n1");
+    await new Promise((r) => setTimeout(r, 20));
+    d.retenerFetch = undefined;
+    soltar();
+    await expect(abriendo).rejects.toThrow(/se quitó de la KB mientras se abría/);
+  });
+
+  it("un nodo quitado y vuelto a poner se puede abrir otra vez", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const viejo = await p.abrirNodo("n1");
+    d.quitarNodo("n1");
+    await hasta(() => viejo.bloqueado?.motivo === "retirado");
+    await expect(p.abrirNodo("n1")).rejects.toThrow(/no está en la KB/);
+    d.añadirNodo("n1");
+    await new Promise((r) => setTimeout(r, 20));
+    const nuevo = await p.abrirNodo("n1");
+    expect(nuevo).not.toBe(viejo);
+    expect(nuevo.bloqueado).toBeUndefined();
+    escribir(nuevo, 0, "otra vez ");
+    await hasta(() => d.texto("n1") === "otra vez uno\r\n");
+  });
+
+  it("un error de MAE en kb/join (quizá pasajero) reconecta, no termina la sesión", async () => {
+    const d = demonio();
+    d.fallarJoin = 2;
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    expect(nodo.bloqueado).toBeUndefined();
+    expect(d.conexiones).toBe(3);
+    expect(p.estado).toBe("en-linea");
+  });
+
+  it("si al mirar la colección tras un rechazo MAE falla, reconecta en vez de parar el nodo", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    d.rechazarUpdates = "algo pasajero";
+    d.rechazarUpdatesVeces = 1;
+    d.fallarJoin = 1;
+    escribir(nodo, 0, "x");
+    await hasta(() => d.texto("n1") === "xuno\r\n" && p.estado === "en-linea");
+    expect(d.conexiones).toBe(2);
+    expect(nodo.bloqueado).toBeUndefined();
+  });
+
+  it("mientras se mira la colección tras un rechazo, no sale nada más", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    d.rechazarUpdates = "rechazado";
+    let soltar: () => void = () => undefined;
+    d.retenerJoin = new Promise((r) => (soltar = r));
+    escribir(nodo, 0, "a");
+    await hasta(() => d.peticiones.filter((x) => x.metodo === "kb/join").length === 2);
+    escribir(nodo, 1, "b");
+    escribir(nodo, 2, "c");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+    d.retenerJoin = undefined;
+    soltar();
+    await hasta(() => nodo.bloqueado?.motivo === "rechazado");
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+  });
+
+  it("si tras un rechazo kb/join dice que ya no es miembro, termina la sesión", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    // Sin aviso de la colección (no le llega): lo descubre al mirar tras el rechazo.
+    for (const s of d.sesiones) if (s.huella === HB) s.unida = false;
+    d.quitarMiembro(HB);
+    d.rechazarUpdates = "not a member";
+    escribir(nodo, 0, "x");
+    await hasta(() => p.estado === "bloqueado");
+    expect(nodo.bloqueado?.motivo).toBe("detenido");
+  });
+
+  it("abrir un nodo siendo lector lo abre de solo lectura", async () => {
+    const d = demonio();
+    d.ponerMiembro(HB, "viewer");
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    expect(nodo.soloLectura).toBe(true);
+    expect(() => escribir(nodo, 0, "x")).toThrow(NodoSoloLectura);
+  });
+
+  it("una colección que no se puede leer termina la sesión", async () => {
+    const d = demonio();
+    const { p, detalles } = montar(d, HB);
+    await p.abrirNodo("n1");
+    d.inyectar(HB, {
+      jsonrpc: "2.0",
+      method: "notifications/sync_update",
+      params: {
+        event: { type: "sync_update", data: { buffer_name: "kbc:kb1", update_base64: "¡no!" } },
+      },
+    });
+    await hasta(() => p.estado === "bloqueado");
+    expect(detalles.join(" ")).toMatch(/colección/);
+  });
+
+  it("un nodo parado con un lote en vuelo no manda el siguiente lote", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB, { maxBytesUpdate: 200 });
+    const nodo = await p.abrirNodo("n2");
+    let soltar: () => void = () => undefined;
+    d.retenerRespuestaUpdate = new Promise((r) => (soltar = r));
+    d.cortar(HB);
+    for (const t of ["a", "b", "c"]) escribir(nodo, nodo.autoridad.longitud, t.repeat(150));
+    await hasta(() => d.updates.length === 1);
+    // Otra época mientras el primer lote espera respuesta: el nodo se para (le queda lo demás).
+    d.ponerMiembro(HB, "editor", "31337");
+    await hasta(() => nodo.bloqueado?.motivo === "epoca");
+    d.retenerRespuestaUpdate = undefined;
+    soltar();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+  });
+
+  it("un nodo que está en la colección pero MAE nunca da: abrir se rinde tras unos intentos", async () => {
+    const d = demonio();
+    d.fallarFetch.set("n1", 100);
+    const { p } = montar(d, HB);
+    await expect(p.abrirNodo("n1")).rejects.toThrow(/no se pudo traer/);
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_fetch").length).toBe(6);
+  });
+
+  it("abrir el mismo nodo dos veces a la vez da el mismo, con un solo kb/node_fetch", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const [x, y] = await Promise.all([p.abrirNodo("n2"), p.abrirNodo("n2")]);
+    expect(x).toBe(y);
+    expect(d.peticiones.filter((r) => r.metodo === "kb/node_fetch")).toHaveLength(1);
+  });
+});

@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Un nodo abierto en el SharedWorker: su Y.Doc (el único del navegador para ese nodo, ADR-0004), la
+// autoridad de sus pestañas y lo que falta por mandar a MAE.
+//
+// - El identificador de cliente derivado se pone *después* de cargar el estado: si el estado trae
+//   operaciones de ese identificador, Yjs lo cambiaría por uno al azar.
+// - Tras cada cambio remoto se comprueba que sigue siendo el derivado. Si Yjs lo cambió, otro escribe
+//   con la misma identidad (otro navegador de la misma persona, otra copia): el nodo deja de escribir
+//   y lo dice, en vez de mandar operaciones que la valla de época rechazaría.
+// - La autoridad y el Y.Text tienen que tener siempre el mismo texto: se comprueba tras cada cambio y,
+//   si no, el nodo se bloquea (un fallo nuestro, no algo que arreglar por las bravas).
+import type { Update } from "@codemirror/collab";
+import * as Y from "yjs";
+import { deBase64 } from "../comun/base64.ts";
+import { aplicarBase64 } from "../demonio/kb.ts";
+import { Autoridad, type CambioAceptado } from "./autoridad.ts";
+import { aplicarAYText, deltaAChangeSet } from "./yjs.ts";
+
+export const ORIGEN_LOCAL = Symbol("pestañas");
+export const ORIGEN_REMOTO = Symbol("mae");
+
+/**
+ * Por qué un nodo deja de escribir, que decide hasta dónde llega (el proveedor):
+ * - "identidad": otro escribe con esta misma identidad: afecta a toda la sesión.
+ * - "retirado": el nodo ya no está en la KB (lo dice la colección): solo este nodo.
+ * - "epoca": cambió la época con cambios sin mandar de la anterior: solo este nodo (se reaplican después).
+ * - "rechazado": MAE rechazó un cambio por algo que la colección no explica: solo este nodo.
+ * - "incoherente", "remoto-invalido": un fallo nuestro o un cambio que no se puede aplicar.
+ * - "detenido": lo pidió el proveedor (no puede seguir).
+ * En todos los casos el texto de las pestañas (con lo no enviado) sigue en la autoridad.
+ */
+export type MotivoBloqueo =
+  "identidad" | "retirado" | "epoca" | "rechazado" | "incoherente" | "remoto-invalido" | "detenido";
+
+export class NodoBloqueado extends Error {
+  override name = "NodoBloqueado";
+  readonly motivo: MotivoBloqueo;
+  constructor(motivo: MotivoBloqueo, mensaje: string) {
+    super(mensaje);
+    this.motivo = motivo;
+  }
+}
+
+/** Quien edita perdió el permiso de escribir (es lector): el nodo sigue recibiendo cambios. */
+export class NodoSoloLectura extends Error {
+  override name = "NodoSoloLectura";
+}
+
+/** El tamaño máximo de un cambio que acepta MAE (DEFAULT_MAX_UPDATE_SIZE, doc_store.rs). */
+export const MAX_UPDATE_MAE = 4 * 1024 * 1024;
+
+export class NodoCompartido {
+  readonly doc: Y.Doc;
+  readonly autoridad: Autoridad;
+  private id: number;
+  private lector = false;
+  private readonly cuerpo: Y.Text;
+  private readonly pendientes: Uint8Array[] = [];
+  private bloqueo: NodoBloqueado | undefined;
+  private readonly oyentes = new Set<(nuevos: readonly CambioAceptado[]) => void>();
+  private readonly alBloquear = new Set<(e: NodoBloqueado) => void>();
+
+  /** `estado`: el estado del nodo (v1, base64) tal como lo da kb/node_fetch. */
+  constructor(estado: string, idCliente: number) {
+    this.doc = new Y.Doc();
+    aplicarBase64(this.doc, estado);
+    // Después de cargar.
+    this.doc.clientID = idCliente;
+    this.id = idCliente;
+    const cuerpo = this.doc.getMap("node").get("body");
+    if (!(cuerpo instanceof Y.Text)) throw new TypeError("el nodo no tiene un cuerpo Y.Text");
+    this.cuerpo = cuerpo;
+    this.autoridad = new Autoridad(cuerpo.toJSON());
+
+    this.doc.on("update", (update: Uint8Array, origen: unknown) => {
+      if (origen === ORIGEN_LOCAL) this.pendientes.push(update);
+    });
+    // Solo cambia por aplicarRemoto: si algo falla aquí, Yjs lo relanza desde applyUpdate y
+    // aplicarRemoto bloquea el nodo.
+    this.cuerpo.observe((evento) => {
+      if (evento.transaction.origin === ORIGEN_LOCAL || this.bloqueo) return;
+      this.autoridad.externo(deltaAChangeSet(evento.delta, this.autoridad.longitud));
+      this.avisar(this.autoridad.desde(this.autoridad.version - 1));
+    });
+  }
+
+  get bloqueado(): NodoBloqueado | undefined {
+    return this.bloqueo;
+  }
+
+  /** El identificador de cliente con que escribe (cambia con la época, ver cambiarIdCliente). */
+  get idCliente(): number {
+    return this.id;
+  }
+
+  get soloLectura(): boolean {
+    return this.lector;
+  }
+
+  /** Quien edita pasa a lector, o vuelve a poder escribir. Sigue recibiendo cambios. */
+  ponerSoloLectura(lector: boolean): void {
+    this.lector = lector;
+  }
+
+  /**
+   * La época cambió: lo que se escriba desde ahora sale con el identificador nuevo. Con cambios sin
+   * mandar de la época anterior no se puede (la valla los rechazaría): el nodo se para hasta que la
+   * reautorización los reaplique como operaciones nuevas.
+   */
+  cambiarIdCliente(nuevo: number): void {
+    if (nuevo === this.id) return;
+    if (this.pendientes.length > 0) {
+      this.bloquear(
+        new NodoBloqueado(
+          "epoca",
+          "la época cambió con cambios sin mandar: hay que reaplicarlos con la nueva",
+        ),
+      );
+      return;
+    }
+    this.doc.clientID = nuevo;
+    this.id = nuevo;
+  }
+
+  /** Si hay cambios de las pestañas sin confirmar por MAE. */
+  get hayPendiente(): boolean {
+    return this.pendientes.length > 0;
+  }
+
+  /** Deja de escribir, por algo de fuera del nodo (el proveedor no puede seguir). */
+  detener(motivo: MotivoBloqueo, mensaje: string): void {
+    this.bloquear(new NodoBloqueado(motivo, mensaje));
+  }
+
+  /** Cambios de una pestaña (ver Autoridad.empujar). Se llevan al Y.Doc con el identificador derivado. */
+  empujar(version: number, cambios: readonly Update[]): readonly CambioAceptado[] {
+    if (this.bloqueo) throw this.bloqueo;
+    if (this.lector) throw new NodoSoloLectura("solo lectura: este editor ya no puede escribir");
+    const nuevos = this.autoridad.empujar(version, cambios);
+    if (nuevos.length === 0) return nuevos;
+    try {
+      this.doc.transact(() => {
+        for (const c of nuevos) aplicarAYText(this.cuerpo, c.changes);
+      }, ORIGEN_LOCAL);
+    } catch (e) {
+      // La autoridad ya los aceptó: si el Y.Doc no puede, los dos ya no coinciden.
+      const bloqueo = new NodoBloqueado(
+        "incoherente",
+        `el texto de las pestañas y el del Y.Doc no coinciden: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      this.bloquear(bloqueo);
+      throw bloqueo;
+    }
+    this.comprobar();
+    this.avisar(nuevos);
+    return nuevos;
+  }
+
+  /** Un cambio que llega de MAE (sync_update, o el estado al reconectar), en v1 base64. */
+  aplicarRemoto(updateBase64: string): void {
+    if (this.bloqueo) return;
+    try {
+      Y.applyUpdate(this.doc, deBase64(updateBase64), ORIGEN_REMOTO);
+    } catch (e) {
+      this.bloquear(
+        new NodoBloqueado(
+          "remoto-invalido",
+          `un cambio de MAE no se pudo aplicar: ${e instanceof Error ? e.message : String(e)}`,
+        ),
+      );
+      return;
+    }
+    this.comprobar();
+  }
+
+  /**
+   * Lo siguiente que hay que mandar: los primeros cambios pendientes, unidos, hasta `maxBytes` (al
+   * menos uno), y cuántos recoge. Un solo cambio más grande que lo que acepta MAE no se puede mandar
+   * nunca: el nodo se para (con el texto en las pestañas) en vez de reintentarlo para siempre.
+   */
+  pendiente(maxBytes = 1024 * 1024): { update: Uint8Array; cuantos: number } | undefined {
+    const primero = this.pendientes[0];
+    if (primero === undefined) return undefined;
+    if (primero.length > MAX_UPDATE_MAE) {
+      this.bloquear(
+        new NodoBloqueado(
+          "rechazado",
+          `un cambio de ${String(primero.length)} bytes, más de lo que acepta MAE (${String(MAX_UPDATE_MAE)})`,
+        ),
+      );
+      return undefined;
+    }
+    let cuantos = 1;
+    let bytes = primero.length;
+    for (const u of this.pendientes.slice(1)) {
+      if (bytes + u.length > maxBytes) break;
+      bytes += u.length;
+      cuantos++;
+    }
+    return { update: Y.mergeUpdates(this.pendientes.slice(0, cuantos)), cuantos };
+  }
+
+  /** MAE confirmó los `cuantos` primeros cambios pendientes. */
+  confirmar(cuantos: number): void {
+    this.pendientes.splice(0, cuantos);
+  }
+
+  alCambiar(oyente: (nuevos: readonly CambioAceptado[]) => void): () => void {
+    this.oyentes.add(oyente);
+    return () => this.oyentes.delete(oyente);
+  }
+
+  alBloquearse(oyente: (e: NodoBloqueado) => void): void {
+    if (this.bloqueo) oyente(this.bloqueo);
+    else this.alBloquear.add(oyente);
+  }
+
+  private comprobar(): void {
+    if (this.doc.clientID !== this.id) {
+      this.bloquear(
+        new NodoBloqueado(
+          "identidad",
+          "otro escribe con esta misma identidad (Yjs cambió el identificador de cliente): este nodo deja de escribir",
+        ),
+      );
+      return;
+    }
+    if (this.cuerpo.toJSON() !== this.autoridad.texto) {
+      this.bloquear(
+        new NodoBloqueado("incoherente", "el texto de las pestañas y el del Y.Doc no coinciden"),
+      );
+    }
+  }
+
+  private bloquear(e: NodoBloqueado): void {
+    if (this.bloqueo) return;
+    this.bloqueo = e;
+    for (const o of this.alBloquear) o(e);
+    this.alBloquear.clear();
+  }
+
+  /** A cada oyente, aparte: uno que falla no deja sin aviso a los demás (su error se informa). */
+  private avisar(nuevos: readonly CambioAceptado[]): void {
+    for (const o of this.oyentes) {
+      try {
+        o(nuevos);
+      } catch (e) {
+        console.error("un oyente de un nodo falló:", e);
+      }
+    }
+  }
+}
