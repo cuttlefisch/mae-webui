@@ -12,7 +12,13 @@
 // - quien vuelve a ser miembro tras salir recibe una época nueva;
 // - la valla de época (cada operación nueva con el identificador derivado de la huella y la época de
 //   quien la manda) y "role 'viewer' may not Edit";
-// - sync_update a las demás sesiones unidas, nunca de vuelta a quien manda.
+// - sync_update a las demás sesiones unidas, nunca de vuelta a quien manda;
+// - la presencia (sonda del 2026-11-08): cada sesión empieza sin tipos de evento; kb/join le
+//   da sync_update; notifications/subscribe *sustituye* la lista (sin sync_update en ella, deja de
+//   llegar lo de otros). sync/awareness (una notificación) llega como
+//   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
+//   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
+//   etiqueta de su identidad en vez del nombre que diga, nunca de vuelta a quien la manda.
 // Con ganchos para retrasar, cortar y rechazar.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../../src/comun/base64.ts";
@@ -23,7 +29,12 @@ type Mensaje = Record<string, unknown>;
 
 interface Sesion {
   huella: string;
+  numero: number;
   unida: boolean;
+  /** Los tipos de evento que recibe (kb/join añade sync_update; notifications/subscribe sustituye). */
+  tipos: Set<string>;
+  /** Los documentos a los que está suscrita (por traerlos, escribirlos o mandar presencia en ellos). */
+  docs: Set<string>;
   recibir: (m: Mensaje) => void;
   cerrar: (motivo: string) => void;
   abierta: boolean;
@@ -33,6 +44,7 @@ export class DemonioFalso {
   readonly kb: string;
   readonly nodos = new Map<string, Y.Doc>();
   readonly coleccion = new Y.Doc();
+  private secuencia = 0;
   readonly sesiones = new Set<Sesion>();
   /** Si está, kb/node_fetch espera a esta promesa antes de contestar (con el estado de antes). */
   retenerFetch: Promise<void> | undefined;
@@ -139,7 +151,7 @@ export class DemonioFalso {
 
   private repartir(nombre: string, update: Uint8Array, menos: Sesion | undefined): void {
     for (const otra of this.sesiones) {
-      if (otra !== menos && otra.unida) {
+      if (otra !== menos && otra.unida && otra.tipos.has("sync_update")) {
         otra.recibir({
           jsonrpc: "2.0",
           method: "notifications/sync_update",
@@ -161,7 +173,10 @@ export class DemonioFalso {
     const alCerrar: ((motivo: string) => void)[] = [];
     const s: Sesion = {
       huella,
+      numero,
       unida: false,
+      tipos: new Set(),
+      docs: new Set(),
       abierta: true,
       // Las respuestas llegan en otra vuelta del bucle de eventos, como por la red (con microtareas,
       // un bucle de peticiones no soltaría nunca el hilo y ni los plazos de las pruebas saltarían).
@@ -226,6 +241,7 @@ export class DemonioFalso {
           return;
         }
         s.unida = true;
+        s.tipos.add("sync_update");
         ok({
           kb_id: this.kb,
           collection_state: estadoBase64(this.coleccion),
@@ -233,8 +249,53 @@ export class DemonioFalso {
         });
         return;
       }
+      case "notifications/subscribe": {
+        const tipos = p["types"];
+        s.tipos = new Set(Array.isArray(tipos) ? tipos.map(String) : []);
+        ok(null);
+        return;
+      }
+      case "sync/awareness": {
+        // Una notificación: sin respuesta. Solo en documentos de esta KB y si es miembro.
+        const doc = String(p["doc"]);
+        const estado = (p["state"] ?? {}) as Record<string, unknown>;
+        const miembro = this.miembro(s.huella) as { label?: string } | undefined;
+        if (!doc.startsWith(`kbn:${this.kb}:`) || !miembro) return;
+        s.docs.add(doc);
+        // Como el de verdad (as_u64): lo que no es un natural, 0; una selección que no son cuatro
+        // naturales, null; sin modo, "normal".
+        const numero = (v: unknown) =>
+          typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+        const sel = estado["selection"];
+        const seleccion =
+          Array.isArray(sel) && sel.length === 4 && sel.every((x) => numero(x) === x) ? sel : null;
+        for (const otra of this.sesiones) {
+          if (otra === s || !otra.tipos.has("awareness_update") || !otra.docs.has(doc)) continue;
+          otra.recibir({
+            jsonrpc: "2.0",
+            method: "notifications/awareness_update",
+            params: {
+              event: {
+                type: "awareness_update",
+                data: {
+                  client_id: s.numero,
+                  cursor_col: numero(estado["cursor_col"]),
+                  cursor_row: numero(estado["cursor_row"]),
+                  doc_id: doc,
+                  mode: typeof estado["mode"] === "string" ? estado["mode"] : "normal",
+                  selection: seleccion,
+                  user_name: miembro.label ?? s.huella,
+                },
+              },
+              seq: ++this.secuencia,
+            },
+          });
+        }
+        return;
+      }
       case "kb/node_fetch": {
         const nodo = String(p["node_id"]);
+        s.docs.add(`kbn:${this.kb}:${nodo}`);
         const doc = this.nodos.get(nodo);
         if (!this.miembro(s.huella)) {
           mal("not a member");
@@ -253,6 +314,7 @@ export class DemonioFalso {
       }
       case "kb/node_update": {
         const nodo = String(p["node_id"]);
+        s.docs.add(`kbn:${this.kb}:${nodo}`);
         const doc = this.nodos.get(nodo);
         const miembro = this.miembro(s.huella);
         if (!doc || !miembro) {

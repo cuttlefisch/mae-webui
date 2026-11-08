@@ -3,8 +3,9 @@
 // puente de desarrollo), une la sesión a la KB, abre nodos y les lleva y trae cambios. Vive en el
 // SharedWorker; no sabe de pestañas ni de CodeMirror.
 //
-// - Se une a la KB con kb/join, que es lo que suscribe la sesión a los cambios de otros; nunca
-//   pide tipos con notifications/subscribe, que los quitaría.
+// - Se une a la KB con kb/join, que es lo que suscribe la sesión a los cambios de otros. La
+//   presencia pide además awareness_update con notifications/subscribe, que *sustituye* la
+//   lista de tipos: siempre con sync_update en la misma petición, o dejaría de llegar lo de otros.
 // - El documento de colección de la KB (kbc:<kb>) es estado vivo: llega con kb/join y después con
 //   cada sync_update. De él salen los nodos que existen, el rol y la época de esta identidad.
 //   Lo que cambia ahí (un nodo quitado, un cambio de rol, dejar de ser miembro) se trata cuando
@@ -23,6 +24,12 @@ import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { NodoBloqueado, NodoCompartido } from "./nodo.ts";
+import {
+  estadoAwareness,
+  type FilaColumna,
+  leerPresencia,
+  type PresenciaMae,
+} from "./presencia.ts";
 
 type Mensaje = Record<string, unknown>;
 
@@ -141,6 +148,8 @@ export class ProveedorMae {
   private readonly oyentesEstado = new Set<(e: EstadoProveedor, detalle?: string) => void>();
   private intentos = 0;
   private esperando: { ok: () => void; mal: (e: Error) => void }[] = [];
+  private readonly oyentesPresencia = new Set<(nodo: string, p: PresenciaMae) => void>();
+  private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
 
   constructor(op: OpcionesProveedor) {
     this.op = { espera: esperaPorOmision, plazoMs: 15_000, maxBytesUpdate: 1024 * 1024, ...op };
@@ -170,6 +179,54 @@ export class ProveedorMae {
     const p = this.traerNodo(id).finally(() => this.abriendo.delete(id));
     this.abriendo.set(id, p);
     return p;
+  }
+
+  /**
+   * Dice a los demás dónde está el cursor de esta sesión en un nodo (sync/awareness). Sin
+   * conexión lista, o con el nodo sin traer, no sale nada (la presencia no se guarda): sale cuando el
+   * nodo esté listo otra vez (alNodoListo).
+   */
+  enviarPresencia(
+    nodoId: string,
+    nombre: string,
+    cursor: FilaColumna,
+    seleccion: [FilaColumna, FilaColumna] | undefined,
+  ): void {
+    const c = this.conexion;
+    if (!c || !this.listo || this.terminado || !this.alDia.has(nodoId)) return;
+    c.enviar({
+      jsonrpc: "2.0",
+      method: "sync/awareness",
+      params: {
+        doc: `kbn:${this.op.kb}:${nodoId}`,
+        state: estadoAwareness(nombre, cursor, seleccion),
+      },
+    });
+  }
+
+  /**
+   * Cuando un nodo ya puede anunciar presencia en esta conexión: traído y con la conexión lista (al
+   * terminar el saludo, por cada nodo; o al traer uno que falló, si ya estaba lista).
+   */
+  alNodoListo(oyente: (nodo: string) => void): () => void {
+    this.oyentesNodoListo.add(oyente);
+    return () => this.oyentesNodoListo.delete(oyente);
+  }
+
+  private nodoListo(id: string): void {
+    for (const o of this.oyentesNodoListo) {
+      try {
+        o(id);
+      } catch (e) {
+        console.error("un oyente de nodo listo falló:", e);
+      }
+    }
+  }
+
+  /** Cuando llega el cursor de otro en un nodo de la KB. */
+  alPresencia(oyente: (nodo: string, p: PresenciaMae) => void): () => void {
+    this.oyentesPresencia.add(oyente);
+    return () => this.oyentesPresencia.delete(oyente);
   }
 
   /** Cierra la conexión y deja de reconectar. */
@@ -399,6 +456,8 @@ export class ProveedorMae {
       }
       this.aplicarColeccion(union.collection_state);
       if (this.detenido()) return;
+      // La presencia, sin perder sync_update (subscribe sustituye la lista).
+      await this.pedir("notifications/subscribe", { types: ["sync_update", "awareness_update"] });
       // Lo que otros escribieron mientras no había conexión, antes de mandar nada.
       for (const id of this.nodos.keys()) await this.traerOtraVez(id);
       if (this.conexion !== c) return;
@@ -407,6 +466,7 @@ export class ProveedorMae {
       for (const w of this.esperando.splice(0)) w.ok();
       this.estadoTrasCambio();
       for (const id of this.nodos.keys()) this.mandar(id);
+      for (const id of this.alDia) this.nodoListo(id);
     } catch (e) {
       // Sin conexión: perdida() ya programó el siguiente intento.
       if (e instanceof SinConexion) return;
@@ -440,6 +500,7 @@ export class ProveedorMae {
       if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
       nodo.reautorizar(r.state, epoca);
       this.alDia.add(id);
+      if (this.listo) this.nodoListo(id);
       // El reintento se olvida después de reautorizar: mientras, lo que avise el nodo (mandar) ve que
       // se está reintentando y no lo trae otra vez.
       this.reintentos.delete(id);
@@ -514,6 +575,10 @@ export class ProveedorMae {
       } else p.ok(m["result"]);
       return;
     }
+    if (m["method"] === "notifications/awareness_update") {
+      this.recibirPresencia(m);
+      return;
+    }
     if (m["method"] !== "notifications/sync_update") return;
     const ev = (
       m["params"] as { event?: { type?: unknown; data?: Record<string, unknown> } } | undefined
@@ -533,6 +598,27 @@ export class ProveedorMae {
     const retenido = this.retenidos.get(nodoId);
     if (retenido) retenido.push(update);
     this.nodos.get(nodoId)?.aplicarRemoto(update);
+  }
+
+  private recibirPresencia(m: Mensaje): void {
+    const ev = (
+      m["params"] as { event?: { type?: unknown; data?: Record<string, unknown> } } | undefined
+    )?.event;
+    const doc = ev?.data?.["doc_id"];
+    const prefijo = `kbn:${this.op.kb}:`;
+    if (ev?.type !== "awareness_update" || typeof doc !== "string" || !doc.startsWith(prefijo)) {
+      return;
+    }
+    const p = leerPresencia(ev.data ?? {});
+    if (!p) return;
+    const nodo = doc.slice(prefijo.length);
+    for (const o of this.oyentesPresencia) {
+      try {
+        o(nodo, p);
+      } catch (e) {
+        console.error("un oyente de la presencia falló:", e);
+      }
+    }
   }
 
   private mandar(nodoId: string): void {

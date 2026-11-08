@@ -2,10 +2,16 @@
 // Las pestañas y el SharedWorker por dentro (src/editor/pestana.ts, src/editor/despacho.ts), con
 // MessageChannel de verdad, el proveedor de verdad y el demonio de mentira: varias pestañas de un
 // navegador sobre el mismo nodo, sin Y.Doc en ninguna.
-import { getSyncedVersion } from "@codemirror/collab";
+import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
-import { Despachador } from "../../src/editor/despacho.ts";
+import { Despachador, type TiemposPresencia } from "../../src/editor/despacho.ts";
+import {
+  cursoresDe,
+  ponerPresencia,
+  presencias,
+  quitarPresencia,
+} from "../../src/editor/presencia-cm.ts";
 import type { DePestana } from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
@@ -57,7 +63,11 @@ afterEach(() => {
  */
 class PuertoEspia implements PuertoPestana {
   readonly enviados: DePestana[] = [];
+  /** Lo que le llega (y atiende). */
+  readonly recibidos: unknown[] = [];
   retener = false;
+  /** Solo lo que le llega: lo que manda sale (una pestaña que manda pero aún no ve la respuesta). */
+  retenerEntrada = false;
   private readonly retenidos: DePestana[] = [];
   private readonly entrantes: { data: unknown }[] = [];
   private oyente: ((e: { data: unknown }) => void) | undefined;
@@ -72,14 +82,21 @@ class PuertoEspia implements PuertoPestana {
   }
   soltar(): void {
     this.retener = false;
+    this.retenerEntrada = false;
     for (const m of this.retenidos.splice(0)) this.puerto.postMessage(m);
-    for (const e of this.entrantes.splice(0)) this.oyente?.(e);
+    for (const e of this.entrantes.splice(0)) {
+      this.recibidos.push(e.data);
+      this.oyente?.(e);
+    }
   }
   addEventListener(tipo: "message", f: (e: { data: unknown }) => void): void {
     this.oyente = f;
     this.puerto.addEventListener(tipo, (e) => {
-      if (this.retener) this.entrantes.push({ data: e.data });
-      else f(e);
+      if (this.retener || this.retenerEntrada) this.entrantes.push({ data: e.data });
+      else {
+        this.recibidos.push(e.data);
+        f(e);
+      }
     });
   }
   start(): void {
@@ -87,16 +104,25 @@ class PuertoEspia implements PuertoPestana {
   }
 }
 
-function navegador(d: DemonioFalso, editor = "editor-b", maxCambios?: number) {
-  const despacho = new Despachador((c) => {
-    const p = new ProveedorMae({
-      kb: c.kb,
-      conectar: () => d.conectar(HUELLAS[c.editor] ?? "SHA256:nadie"),
-      espera: () => 5,
-    });
-    proveedores.push(p);
-    return p;
-  }, maxCambios);
+function navegador(
+  d: DemonioFalso,
+  editor = "editor-b",
+  maxCambios?: number,
+  tiempos?: Partial<TiemposPresencia>,
+) {
+  const despacho = new Despachador(
+    (c) => {
+      const p = new ProveedorMae({
+        kb: c.kb,
+        conectar: () => d.conectar(HUELLAS[c.editor] ?? "SHA256:nadie"),
+        espera: () => 5,
+      });
+      proveedores.push(p);
+      return p;
+    },
+    maxCambios,
+    tiempos,
+  );
   const pestaña = (config = { editor, kb: d.kb, url: "ws://falso" }) => {
     const canal = new MessageChannel();
     canales.push(canal);
@@ -450,5 +476,425 @@ describe("pestañas y SharedWorker", () => {
     d.retenerRespuestaUpdate = undefined;
     soltar();
     await hasta(() => d.texto("n2") === "t dosabc");
+  });
+});
+
+describe("presencia", () => {
+  const avisos = (d: DemonioFalso, huella: string) =>
+    d.peticiones.filter((x) => x.huella === huella && x.metodo === "sync/awareness").length;
+
+  /** Dos personas (dos navegadores) en n1. */
+  async function dos(tiempos: Partial<TiemposPresencia>) {
+    const d = demonio();
+    const a = navegador(d, "editor-a", undefined, tiempos);
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const ca = a.pestaña();
+    const cb = b.pestaña();
+    const ta = await abrir(ca, "n1");
+    const tb = await abrir(cb, "n1");
+    return { d, a, b, ca, cb, ta, tb };
+  }
+
+  it("el cursor de la pestaña con el foco llega a la otra persona con su nombre y su selección, y se va si deja de llegar", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 300 });
+    tb.lienzo.dispatch({ selection: { anchor: 1, head: 3 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    expect(cursoresDe(ta.lienzo.state)[0]).toMatchObject({ nombre: HB, anchor: 1, head: 3 });
+    // Nada de lo suyo en su propia pestaña.
+    expect(cursoresDe(tb.lienzo.state)).toEqual([]);
+    // Sin noticias, se va.
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 0, 2000);
+  });
+
+  it("a lo más un aviso por `minimo`, y el último cursor es el que queda", async () => {
+    const { d, ta, tb } = await dos({ minimo: 200, repetir: 60_000, caducidad: 60_000 });
+    const antes = avisos(d, HB);
+    // Cinco movimientos en 100 ms (uno cada 20): con 200 de mínimo, a lo más dos avisos.
+    for (let i = 0; i <= 4; i++) {
+      tb.lienzo.dispatch({ selection: { anchor: i } });
+      tb.nodo.trasCursor();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
+    expect(avisos(d, HB) - antes).toBeLessThanOrEqual(2);
+  });
+
+  it("se repite aunque no se mueva; al cerrar el nodo deja de repetirse y los demás lo quitan", async () => {
+    const { d, cb, ta, tb } = await dos({ minimo: 10, repetir: 60, caducidad: 400 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = avisos(d, HB);
+    await hasta(() => avisos(d, HB) >= antes + 3);
+    // Sigue ahí aunque haya pasado más que la caducidad: las repeticiones lo mantienen.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(cursoresDe(ta.lienzo.state)).toHaveLength(1);
+    // La pestaña cierra el nodo: no se repite más, y en A caduca.
+    cb.cerrar("n1");
+    const tras = avisos(d, HB);
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 0, 2000);
+    expect(avisos(d, HB) - tras).toBeLessThanOrEqual(1);
+  });
+
+  it("lo de la pestaña aún sin aceptar no descoloca su cursor para los demás: espera a que se acepte", async () => {
+    const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
+    const d = demonio();
+    const ta = await abrir(navegador(d, "editor-a", undefined, tiempos).pestaña(), "n1");
+    const b = navegador(d, "editor-b", undefined, tiempos).espiada();
+    const tb = await abrir(b.cliente, "n1");
+    // B escribe al principio; su empujón sale, pero no ve la respuesta: en su pestaña, sin aceptar.
+    b.espia.retenerEntrada = true;
+    escribir(tb, 0, "XYZ");
+    await hasta(() => texto(ta) === "XYZuno\r\n");
+    expect(sendableUpdates(tb.lienzo.state)).toHaveLength(1);
+    // Su cursor, tras "XYZun" en su texto: espera a que se acepte lo suyo, y entonces, para A, el
+    // mismo sitio.
+    tb.lienzo.dispatch({ selection: { anchor: 5 } });
+    tb.nodo.trasCursor(true);
+    expect(b.espia.enviados.filter((m) => m.t === "cursor")).toEqual([]);
+    b.espia.soltar();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 5);
+  });
+
+  it("el cursor que llega se lleva por encima de lo de esta pestaña aún sin aceptar", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    // A escribe al principio sin mandarlo todavía.
+    ta.lienzo.dispatch({ changes: { from: 0, insert: "QQ" } });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    // En el texto de B, tras "un"; en el de A, que lleva "QQ" delante, tras "QQun".
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(4);
+  });
+
+  it("quien escribe en su cursor lo deja detrás de lo escrito, también para los demás", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 3 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 3);
+    // Como la vista: el cambio con el cursor detrás, y después el aviso.
+    tb.lienzo.dispatch({ changes: { from: 3, insert: "¡" }, selection: { anchor: 4 } });
+    tb.nodo.trasCambio();
+    tb.nodo.trasCursor();
+    await hasta(() => texto(ta) === "uno¡\r\n");
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
+  });
+
+  it("el cursor de una pestaña atrasada se lleva al texto de ahora del SharedWorker", async () => {
+    const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
+    const d = demonio();
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const tb = await abrir(b.pestaña(), "n1");
+    const a = navegador(d, "editor-a", undefined, tiempos).espiada();
+    const ta = await abrir(a.cliente, "n1");
+    // A no ve aún lo que escribe B (su SharedWorker sí).
+    a.espia.retenerEntrada = true;
+    escribir(tb, 0, "ZZ");
+    await hasta(() => d.texto("n1") === "ZZuno\r\n");
+    await new Promise((r) => setTimeout(r, 30));
+    // El cursor de A, tras "un" en su texto (sin "ZZ"): para B, tras "ZZun".
+    ta.lienzo.dispatch({ selection: { anchor: 2 } });
+    ta.nodo.trasCursor();
+    await hasta(() => cursoresDe(tb.lienzo.state)[0]?.head === 4);
+    a.espia.soltar();
+  });
+
+  it("un cursor quieto sigue anunciándose aunque otros escriban y se olvide lo viejo del nodo", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60, caducidad: 400 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 2);
+    // A escribe delante; B no se mueve ni manda nada más (sin foco). Lo viejo se olvida.
+    escribir(ta, 0, "¡");
+    await hasta(() => texto(tb) === "¡uno\r\n");
+    const antes = avisos(d, HB);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(avisos(d, HB)).toBeGreaterThan(antes + 3);
+    expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(3);
+  });
+
+  it("el cursor no sale hasta que MAE tiene lo que se escribió delante de él", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    let soltar: () => void = () => undefined;
+    d.retenerRespuestaUpdate = new Promise((r) => (soltar = r));
+    // B escribe "X" (en vuelo, MAE no contesta) y luego "Y" con el cursor detrás: "Y" espera.
+    escribir(tb, 3, "X");
+    await hasta(() => texto(ta) === "unoX\r\n");
+    tb.lienzo.dispatch({ changes: { from: 4, insert: "Y" }, selection: { anchor: 5 } });
+    tb.nodo.trasCambio();
+    tb.nodo.trasCursor();
+    const antes = avisos(d, HB);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(avisos(d, HB)).toBe(antes);
+    d.retenerRespuestaUpdate = undefined;
+    soltar();
+    await hasta(() => texto(ta) === "unoXY\r\n");
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 5);
+  });
+
+  it("al recargar el texto, la pestaña vuelve a tener los cursores de los demás", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = ta.lienzo.state;
+    ta.nodo.pedirRecarga();
+    await hasta(() => ta.lienzo.state !== antes && cursoresDe(ta.lienzo.state).length === 1);
+  });
+
+  it("una página que no se ve deja de anunciar su cursor", async () => {
+    const { d, cb, ta, tb } = await dos({ minimo: 10, repetir: 60, caducidad: 400 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    cb.oculta();
+    await new Promise((r) => setTimeout(r, 30));
+    const tras = avisos(d, HB);
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 0, 2000);
+    expect(avisos(d, HB) - tras).toBeLessThanOrEqual(1);
+  });
+
+  it("un cursor por navegador: el de la última pestaña con el foco; el anterior deja de anunciarse", async () => {
+    const tiempos = { minimo: 10, repetir: 60, caducidad: 400 };
+    const d = demonio();
+    const a = navegador(d, "editor-a", undefined, tiempos);
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const [a1, a2] = [await abrir(a.pestaña(), "n1"), await abrir(a.pestaña(), "n2")];
+    const [b1, b2] = [await abrir(b.pestaña(), "n1"), await abrir(b.pestaña(), "n2")];
+    b1.lienzo.dispatch({ selection: { anchor: 1 } });
+    b1.nodo.trasCursor();
+    await hasta(() => cursoresDe(a1.lienzo.state).length === 1);
+    b2.lienzo.dispatch({ selection: { anchor: 1 } });
+    b2.nodo.trasCursor();
+    await hasta(() => cursoresDe(a2.lienzo.state).length === 1);
+    // B ya solo está en n2: en n1 se va.
+    await hasta(() => cursoresDe(a1.lienzo.state).length === 0, 2000);
+    expect(cursoresDe(a2.lienzo.state)).toHaveLength(1);
+  });
+
+  it("si el cursor no cambia de fila y columna, no sale otra vez (aunque cambie el texto de otros)", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 1 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = avisos(d, HB);
+    // A escribe detrás del cursor de B; B (con el foco) avisa tras cada cambio, como la vista.
+    for (const c of ["a", "b", "c"]) {
+      escribir(ta, ta.lienzo.state.doc.length, c);
+      await hasta(() => texto(tb).endsWith(c));
+      tb.nodo.trasCursor();
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(avisos(d, HB)).toBe(antes);
+  });
+
+  it("de cada otro, a lo más un cursor por `minimo` a las pestañas, y el último gana; los de otra KB no", async () => {
+    const d = demonio();
+    const a = navegador(d, "editor-a", undefined, {
+      minimo: 200,
+      repetir: 60_000,
+      caducidad: 60_000,
+    });
+    const { cliente, espia } = a.espiada();
+    const t = await abrir(cliente, "n1");
+    const awareness = (doc: string, col: number, cliente = 77) => ({
+      jsonrpc: "2.0",
+      method: "notifications/awareness_update",
+      params: {
+        event: {
+          type: "awareness_update",
+          data: { client_id: cliente, user_name: "x", cursor_row: 0, cursor_col: col, doc_id: doc },
+        },
+      },
+    });
+    // De otra KB con el mismo largo de nombre: si no se mirara la KB, caería en n1.
+    d.inyectar(HA, awareness("kbn:kb9:n1", 1, 99));
+    for (let col = 0; col <= 3; col++) d.inyectar(HA, awareness("kbn:kb1:n1", col));
+    await hasta(() => cursoresDe(t.lienzo.state)[0]?.head === 3);
+    const presencias = espia.recibidos.filter((m) => (m as { t?: string }).t === "presencia") as {
+      head: number;
+    }[];
+    expect(presencias.length).toBeLessThanOrEqual(2);
+    expect(presencias.at(-1)?.head).toBe(3);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(cursoresDe(t.lienzo.state).map((c) => c.quien)).toEqual([77]);
+  });
+
+  it("sin conexión, los cursores de los demás se quitan", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    d.cortar(HA);
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 0, 1000);
+  });
+
+  it("lo que se da otra vez (al recargar) es el cursor de otro movido con lo que se escribió después", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 2);
+    // A escribe delante del cursor de B; B no dice nada más. Al recargar A, ¿dónde está B?
+    escribir(ta, 0, "¡");
+    await hasta(() => texto(tb) === "¡uno\r\n");
+    tb.nodo.sinFoco();
+    const antes = ta.lienzo.state;
+    ta.nodo.pedirRecarga();
+    await hasta(() => ta.lienzo.state !== antes && cursoresDe(ta.lienzo.state).length === 1);
+    expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(3);
+  });
+
+  it("una pestaña que deja de verse no manda después el cursor que esperaba", async () => {
+    const d = demonio();
+    const b = navegador(d, "editor-b").espiada();
+    const t = await abrir(b.cliente, "n1");
+    b.espia.retenerEntrada = true;
+    escribir(t, 0, "x");
+    t.lienzo.dispatch({ selection: { anchor: 1 } });
+    t.nodo.trasCursor();
+    b.cliente.oculta();
+    b.espia.soltar();
+    await hasta(() => sendableUpdates(t.lienzo.state).length === 0);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(b.espia.enviados.filter((m) => m.t === "cursor")).toEqual([]);
+  });
+
+  it("al recargar, la pestaña activa dice su cursor nuevo", async () => {
+    const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 3 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 3);
+    tb.nodo.pedirRecarga();
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 0);
+  });
+
+  it("un cursor que espera su turno (ritmo de entrada) se pone donde dijo, aunque el texto cambie entretanto", async () => {
+    const d = demonio();
+    const a = navegador(d, "editor-a", undefined, {
+      minimo: 300,
+      repetir: 60_000,
+      caducidad: 60_000,
+    });
+    const ta = await abrir(a.pestaña(), "n1");
+    const tb = await abrir(navegador(d, "editor-b").pestaña(), "n1");
+    const awareness = (col: number) => ({
+      jsonrpc: "2.0",
+      method: "notifications/awareness_update",
+      params: {
+        event: {
+          type: "awareness_update",
+          data: {
+            client_id: 77,
+            user_name: "x",
+            cursor_row: 0,
+            cursor_col: col,
+            doc_id: "kbn:kb1:n1",
+          },
+        },
+      },
+    });
+    d.inyectar(HA, awareness(0));
+    d.inyectar(HA, awareness(2));
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    // El segundo espera; mientras, otro escribe delante.
+    escribir(tb, 0, "ZZ");
+    await hasta(() => texto(ta) === "ZZuno\r\n");
+    // Dijo "tras un": tras "ZZun".
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
+  });
+
+  it("al volver la conexión, el cursor sale enseguida (no a la siguiente repetición)", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = d.conexiones;
+    const avisosAntes = avisos(d, HB);
+    d.cortar(HB);
+    await hasta(() => d.conexiones > antes);
+    await hasta(() => avisos(d, HB) > avisosAntes, 1500);
+  });
+
+  it("un cursor quieto no sale otra vez porque el navegador escriba en otro nodo", async () => {
+    const d = demonio();
+    const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
+    navegador(d, "editor-a", undefined, tiempos);
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const b1 = await abrir(b.pestaña(), "n1");
+    const b2 = await abrir(b.pestaña(), "n2");
+    b1.lienzo.dispatch({ selection: { anchor: 2 } });
+    b1.nodo.trasCursor();
+    await hasta(() => avisos(d, HB) === 1);
+    // Otra pestaña de B escribe en n2 (sin mover su cursor): lo de n1 no cambia.
+    for (const c of ["x", "y", "z"]) {
+      escribir(b2, 0, c);
+      await hasta(() => d.texto("n2").startsWith(c));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(avisos(d, HB)).toBe(1);
+  });
+
+  it("si al volver el nodo del cursor no se pudo traer, el cursor sale cuando se trae", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = avisos(d, HB);
+    const traidas = () =>
+      d.peticiones.filter((x) => x.huella === HB && x.metodo === "kb/node_fetch").length;
+    const t0 = traidas();
+    // Al volver, la primera vez que se trae n1 falla (y se reintenta).
+    d.fallarFetch.set("n1", 1);
+    d.cortar(HB);
+    await hasta(() => traidas() >= t0 + 2);
+    await hasta(() => avisos(d, HB) > antes, 1500);
+  });
+
+  it("una pestaña que abre el nodo después ve a los que ya estaban", async () => {
+    const { a, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2, head: 4 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const otra = await abrir(a.pestaña(), "n1");
+    await hasta(() => cursoresDe(otra.lienzo.state).length === 1);
+    expect(cursoresDe(otra.lienzo.state)[0]).toMatchObject({ nombre: HB, anchor: 2, head: 4 });
+  });
+
+  it("una presencia de otra versión que la de la pestaña se deja pasar; el mismo cursor no sale dos veces salvo al ganar el foco", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const { cliente, espia, canal } = espiada();
+    const t = await abrir(cliente, "n1");
+    const version = getSyncedVersion(t.lienzo.state);
+    const presencia = { t: "presencia", nodo: "n1", quien: 9, nombre: "x", anchor: 1, head: 1 };
+    canal.port1.postMessage({ ...presencia, version: version + 1 });
+    canal.port1.postMessage({ ...presencia, quien: 10, version });
+    await hasta(() => cursoresDe(t.lienzo.state).length > 0);
+    expect(cursoresDe(t.lienzo.state).map((c) => c.quien)).toEqual([10]);
+    const cursores = () => espia.enviados.filter((m) => m.t === "cursor").length;
+    t.nodo.trasCursor();
+    t.nodo.trasCursor();
+    expect(cursores()).toBe(1);
+    t.nodo.trasCursor(true);
+    expect(cursores()).toBe(2);
+  });
+});
+
+describe("los cursores de los demás en el estado", () => {
+  it("se mueven con lo que se escribe, se ponen dentro del texto y se quitan", () => {
+    let st = EditorState.create({ doc: "uno dos", extensions: [presencias] });
+    st = st.update({
+      effects: ponerPresencia.of({ quien: 1, nombre: "b", anchor: 4, head: 7 }),
+    }).state;
+    st = st.update({ changes: { from: 0, insert: "QQ" } }).state;
+    expect(cursoresDe(st)).toEqual([{ quien: 1, nombre: "b", anchor: 6, head: 9 }]);
+    // Uno fuera del texto queda en su final.
+    st = st.update({
+      effects: ponerPresencia.of({ quien: 2, nombre: "c", anchor: 99, head: 99 }),
+    }).state;
+    expect(cursoresDe(st).find((c) => c.quien === 2)).toMatchObject({ anchor: 9, head: 9 });
+    st = st.update({ effects: quitarPresencia.of(1) }).state;
+    expect(cursoresDe(st).map((c) => c.quien)).toEqual([2]);
   });
 });

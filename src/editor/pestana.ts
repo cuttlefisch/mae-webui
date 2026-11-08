@@ -18,6 +18,7 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
+import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
 /** Lo que se usa del puerto de la pestaña (un MessagePort). */
 export interface PuertoPestana {
@@ -43,6 +44,16 @@ export class NodoEnPestana {
   /** Lo que llega antes de tener lienzo (entre "abierto" y ligar): se aplica al ligar. */
   private readonly antesDeLigar: DeTrabajador[] = [];
   private enVuelo = false;
+  /** El último cursor que se mandó (para no mandar el mismo otra vez). */
+  private ultimoCursor = "";
+  /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
+  private cursorPendiente: { forzar: boolean } | undefined;
+  /**
+   * Si es la pestaña activa (la última con el foco que no se ha ocultado ni lo ha perdido): solo esa
+   * manda su cursor cuando no lo pide la vista (el que esperaba, o tras recargar). Si no, le quitaría
+   * el cursor del navegador (uno) a la que de verdad se está usando.
+   */
+  private activa = true;
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
@@ -76,6 +87,7 @@ export class NodoEnPestana {
         EditorState.lineSeparator.of("\n"),
         collab({ startVersion: version, clientID: `${this.idPestana}.${String(this.inicios++)}` }),
         this.soloLectura.of(EditorState.readOnly.of(this.bloqueado)),
+        presencias,
         ...this.extra,
       ],
     });
@@ -115,6 +127,37 @@ export class NodoEnPestana {
     });
   }
 
+  /**
+   * Dónde está el cursor (la vista lo llama si cambia con el foco, o al ganarlo): al SharedWorker, en
+   * posiciones del texto confirmado, con su versión. Con algo de la pestaña aún sin aceptar, espera a
+   * que se acepte (lo hace el SharedWorker, enseguida): llevar el cursor hacia atrás por encima de lo
+   * suyo y luego hacia delante lo dejaría *antes* de lo que acaba de escribir (en el punto de una
+   * inserción, antes y después son la misma posición). El mismo de antes no sale otra vez, salvo con
+   * `forzar` (al ganar el foco: entretanto pudo mandar otra pestaña).
+   */
+  trasCursor(forzar = false): void {
+    const s = this.lienzo?.state;
+    if (!s) return;
+    this.activa = true;
+    if (sendableUpdates(s).length > 0) {
+      this.cursorPendiente = { forzar: forzar || (this.cursorPendiente?.forzar ?? false) };
+      return;
+    }
+    this.cursorPendiente = undefined;
+    const { anchor, head } = s.selection.main;
+    const version = getSyncedVersion(s);
+    const clave = `${String(version)}:${String(anchor)}:${String(head)}`;
+    if (clave === this.ultimoCursor && !forzar) return;
+    this.ultimoCursor = clave;
+    this.enviar({ t: "cursor", nodo: this.id, version, anchor, head });
+  }
+
+  /** La pestaña pierde el foco o deja de verse: un cursor que esperaba ya no sale. */
+  sinFoco(): void {
+    this.activa = false;
+    this.cursorPendiente = undefined;
+  }
+
   /** Pide al SharedWorker el texto entero otra vez (algo no cuadra). */
   pedirRecarga(): void {
     this.enviar({ t: "traer", nodo: this.id, version: -1 });
@@ -143,13 +186,19 @@ export class NodoEnPestana {
           if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
         }
         this.trasCambio();
+        // Un cursor que esperaba a que se aceptara lo suyo (sinFoco lo quita si deja de estar activa).
+        if (this.cursorPendiente) this.trasCursor(this.cursorPendiente.forzar);
         return;
       }
       case "recargar": {
         const perdidos = sendableUpdates(lienzo.state).length;
         this.enVuelo = false;
+        this.cursorPendiente = undefined;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
         this.alCambiarModo(this.modo);
+        // El cursor vuelve al principio: si la pestaña es la activa y ya había mandado el suyo, el
+        // nuevo (si no, los demás seguirían viendo el de antes).
+        if (this.activa && this.ultimoCursor !== "") this.trasCursor(true);
         if (perdidos > 0) {
           this.alAviso(
             `el texto se volvió a cargar: ${String(perdidos)} cambio(s) sin aceptar se perdieron`,
@@ -165,6 +214,26 @@ export class NodoEnPestana {
         this.alCambiarModo(this.modo);
         if (!this.bloqueado) this.trasCambio();
         return;
+      case "presencia": {
+        // En posiciones del texto de esa versión: si la pestaña no está en ella, se deja pasar (no
+        // pasa en el camino normal: el puerto lleva los mensajes en orden, y los cambios de esa
+        // versión llegan antes). Si está, se llevan por encima de lo suyo sin aceptar.
+        if (getSyncedVersion(lienzo.state) !== m.version) return;
+        const adelante = sinConfirmar(lienzo.state);
+        const llevar = (p: number) => (adelante ? adelante.mapPos(p) : p);
+        lienzo.dispatch({
+          effects: ponerPresencia.of({
+            quien: m.quien,
+            nombre: m.nombre,
+            anchor: llevar(m.anchor),
+            head: llevar(m.head),
+          }),
+        });
+        return;
+      }
+      case "presencia-fuera":
+        lienzo.dispatch({ effects: quitarPresencia.of(m.quien) });
+        return;
       case "rechazado":
         // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido":
         // detrás llega "recargar", que lo dice.
@@ -178,6 +247,14 @@ export class NodoEnPestana {
   get clientID(): string | undefined {
     return this.lienzo ? getClientID(this.lienzo.state) : undefined;
   }
+}
+
+/** Lo de la pestaña aún sin aceptar, como un solo cambio (del texto confirmado al de la pestaña). */
+function sinConfirmar(s: EditorState): ChangeSet | undefined {
+  const pendientes = sendableUpdates(s);
+  let c: ChangeSet | undefined;
+  for (const u of pendientes) c = c ? c.compose(u.changes) : u.changes;
+  return c;
 }
 
 function deSerial(c: CambioSerial): { changes: ChangeSet; clientID: string } {
@@ -271,6 +348,12 @@ export class ClientePestana {
   cerrar(id: string): void {
     this.nodos.delete(id);
     this.puerto.postMessage({ t: "cerrar", nodo: id });
+  }
+
+  /** La página no se ve: su cursor deja de anunciarse (vuelve al ganar el foco). */
+  oculta(): void {
+    for (const n of this.nodos.values()) n.sinFoco();
+    this.puerto.postMessage({ t: "oculta" });
   }
 
   adios(): void {
