@@ -304,6 +304,38 @@ describe("NodoCompartido: lectura, época y lotes", () => {
     expect(cuerpo(otro)).toBe("xabc!");
   });
 
+  it("lo reautorizado sale en cambios que MAE acepta aunque lo no enviado, junto, pase de su tope", () => {
+    const nodo = nuevo("");
+    // Escrito en dos cambios que MAE acepta (el €, 3 bytes en UTF-8: lo peor por unidad UTF-16).
+    const mitad = "€".repeat(800_000);
+    escribir(nodo, 0, mitad);
+    escribir(nodo, mitad.length, mitad);
+    expect(nodo.pendiente(Infinity)?.update.length).toBeGreaterThan(MAX_UPDATE_MAE);
+    nodo.cambiarIdCliente(idClienteKb(HA, 13n));
+    nodo.reautorizar(aBase64(Y.encodeStateAsUpdate(nuevo("").doc)));
+    expect(nodo.bloqueado).toBeUndefined();
+    const mae = new Y.Doc();
+    Y.applyUpdate(mae, Y.encodeStateAsUpdate(nuevo("").doc));
+    let enviados = 0;
+    for (let lote = nodo.pendiente(0); lote; lote = nodo.pendiente(0)) {
+      expect(lote.update.length).toBeLessThanOrEqual(MAX_UPDATE_MAE);
+      Y.applyUpdate(mae, lote.update);
+      nodo.confirmar(lote.cuantos);
+      enviados++;
+    }
+    expect(nodo.bloqueado).toBeUndefined();
+    expect(enviados).toBeGreaterThan(1);
+    expect(cuerpo(mae)).toBe(mitad + mitad);
+  });
+
+  it("un nodo parado no da nada que mandar (guarda su texto)", () => {
+    const nodo = nuevo();
+    escribir(nodo, 0, "x");
+    nodo.detener("rechazado", "prueba");
+    expect(nodo.pendiente()).toBeUndefined();
+    expect(nodo.autoridad.texto).toBe("xabc");
+  });
+
   it("si lo pendiente se confirma antes de reautorizar, pasa a la época nueva sin más", () => {
     const nodo = nuevo();
     escribir(nodo, 0, "x");

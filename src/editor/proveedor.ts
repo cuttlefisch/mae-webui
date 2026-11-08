@@ -531,13 +531,13 @@ export class ProveedorMae {
     this.estadoTrasCambio();
     const nodo = this.nodos.get(nodoId);
     if (
+      // Un nodo parado deja el proveedor (nodoBloqueado), y no da nada que mandar.
       !nodo ||
       this.terminado ||
       // Solo un nodo traído en esta conexión: uno cuyo kb/node_fetch falló (MAE no pudo cargar la
       // colección) fallaría igual al escribir, y se pararía por algo pasajero.
       !this.alDia.has(nodoId) ||
-      this.enVuelo.has(nodoId) ||
-      nodo.bloqueado
+      this.enVuelo.has(nodoId)
     ) {
       return;
     }

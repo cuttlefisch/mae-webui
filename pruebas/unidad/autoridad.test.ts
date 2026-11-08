@@ -9,7 +9,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { Autoridad, ID_EXTERNO, parteUnCaracter, textoDe } from "../../src/editor/autoridad.ts";
-import { aplicarAYText, deltaAChangeSet } from "../../src/editor/yjs.ts";
+import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "../../src/editor/yjs.ts";
 
 const TROZOS = ["a", "ñ", "𝄞", "\r\n", "\n", "\r", "* ", "xyz", "é"];
 const trozo = fc.constantFrom(...TROZOS);
@@ -283,6 +283,54 @@ describe("Y.Text y CodeMirror", () => {
             aplicarAYText(yt, cs);
           });
           expect(yt.toJSON()).toBe(texto);
+          return true;
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("en partes da lo mismo, sin pasar del tamaño ni partir un par sustituto, cada parte en su transacción", () => {
+    fc.assert(
+      fc.property(
+        textoAlAzar,
+        fc.array(edicion, { minLength: 1, maxLength: 4 }),
+        fc.integer({ min: 2, max: 5 }),
+        (inicial, eds, max) => {
+          let cs = ChangeSet.empty(inicial.length);
+          for (const e of eds) {
+            const r = cs.apply(textoDe(inicial));
+            const { from, to } = rango(r.sliceString(0, r.length, "\n"), e);
+            cs = cs.compose(cambio({ from, to, insert: e.insertar }, cs.newLength));
+          }
+          const doc = new Y.Doc();
+          const yt = doc.getText("t");
+          yt.insert(0, inicial);
+          const esperado = new Y.Doc().getText("t");
+          esperado.insert(0, inicial);
+          aplicarAYText(esperado, cs);
+          const partes: string[] = [];
+          doc.on("update", (u: Uint8Array) => {
+            for (const st of Y.decodeUpdate(u).structs) {
+              if (st instanceof Y.Item && st.content instanceof Y.ContentString) {
+                partes.push(st.content.str);
+              }
+            }
+          });
+          let transacciones = 0;
+          aplicarAYTextPorPartes(yt, cs, max, (f) => {
+            transacciones++;
+            doc.transact(f);
+          });
+          expect(yt.toJSON()).toBe(esperado.toJSON());
+          for (const p of partes) {
+            expect(p.length).toBeLessThanOrEqual(max);
+            // Ni empieza por la segunda mitad de un par ni acaba en la primera.
+            expect(p.charCodeAt(0) >= 0xdc00 && p.charCodeAt(0) <= 0xdfff).toBe(false);
+            const u = p.charCodeAt(p.length - 1);
+            expect(u >= 0xd800 && u <= 0xdbff).toBe(false);
+          }
+          expect(transacciones).toBeGreaterThanOrEqual(partes.length);
           return true;
         },
       ),

@@ -17,7 +17,7 @@ import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
 import { aplicarBase64 } from "../demonio/kb.ts";
 import { Autoridad, type CambioAceptado } from "./autoridad.ts";
-import { aplicarAYText, deltaAChangeSet } from "./yjs.ts";
+import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "./yjs.ts";
 
 export const ORIGEN_LOCAL = Symbol("pestañas");
 export const ORIGEN_REMOTO = Symbol("mae");
@@ -50,6 +50,14 @@ export class NodoSoloLectura extends Error {
 
 /** El tamaño máximo de un cambio que acepta MAE (DEFAULT_MAX_UPDATE_SIZE, doc_store.rs). */
 export const MAX_UPDATE_MAE = 4 * 1024 * 1024;
+
+/**
+ * Lo más que se inserta en un cambio al reautorizar, en unidades UTF-16: lo reautorizado es un solo
+ * cambio de texto, y sin partirlo lo escrito en muchos cambios pequeños podría pasar de
+ * MAX_UPDATE_MAE. Una unidad son 3 bytes de UTF-8 como mucho (un par sustituto, 4 por 2): 3 MiB y lo
+ * que añade Yjs, por debajo de los 4 MiB.
+ */
+export const MAX_UNIDADES_REAUTORIZAR = 1024 * 1024;
 
 function cuerpoDe(doc: Y.Doc): Y.Text {
   const cuerpo = doc.getMap("node").get("body");
@@ -239,9 +247,9 @@ export class NodoCompartido {
     this.remotosDesdeLaEpoca.length = 0;
     viejo.destroy();
     try {
-      nuevoDoc.transact(() => {
-        aplicarAYText(this.cuerpo, cambios);
-      }, ORIGEN_LOCAL);
+      aplicarAYTextPorPartes(this.cuerpo, cambios, MAX_UNIDADES_REAUTORIZAR, (f) => {
+        nuevoDoc.transact(f, ORIGEN_LOCAL);
+      });
     } catch (e) {
       this.bloquear(
         new NodoBloqueado("incoherente", `no se pudo reaplicar lo no enviado: ${textoDeError(e)}`),
@@ -327,7 +335,8 @@ export class NodoCompartido {
    * nunca: el nodo se para (con el texto en las pestañas) en vez de reintentarlo para siempre.
    */
   pendiente(maxBytes = 1024 * 1024): { update: Uint8Array; cuantos: number } | undefined {
-    // Con la época anterior: la valla lo rechazaría.
+    // Parado, nada sale; con la época anterior, la valla lo rechazaría.
+    if (this.bloqueo) return undefined;
     if (this.idPorPoner !== undefined) return undefined;
     const primero = this.pendientes[0];
     if (primero === undefined) return undefined;
