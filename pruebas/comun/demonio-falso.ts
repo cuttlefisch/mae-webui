@@ -16,8 +16,10 @@
 // - la presencia (sonda del 2026-11-08): cada sesión empieza sin tipos de evento; kb/join le
 //   da sync_update; notifications/subscribe *añade* a la lista (desde MAE #867, 0.14.137; antes la
 //   sustituía, y sin sync_update en ella dejaba de llegar lo de otros). Los cambios de un
-//   documento llegan a las sesiones unidas a su KB (kb/join) o suscritas a él (por traerlo,
-//   escribirlo o mandar presencia en él). sync/awareness (una
+//   documento solo llegan a las sesiones suscritas a él: la colección, a las unidas; un nodo, a las
+//   que se unieron cuando ya estaba en la colección (kb/join los suscribe todos) o que lo trajeron,
+//   lo escribieron o mandaron presencia en él (un nodo añadido después de unirse, no hasta eso).
+//   sync/awareness (una
 //   notificación) llega como
 //   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
@@ -154,8 +156,8 @@ export class DemonioFalso {
 
   private repartir(nombre: string, update: Uint8Array, menos: Sesion | undefined): void {
     for (const otra of this.sesiones) {
-      // Unida a la KB (kb/join: la colección y sus nodos) o suscrita a ese documento.
-      const suscrita = otra.unida || otra.docs.has(nombre);
+      // La colección, a quien se unió; un nodo, a quien está suscrito a él (ver kb/join).
+      const suscrita = nombre.startsWith("kbc:") ? otra.unida : otra.docs.has(nombre);
       if (otra !== menos && suscrita && otra.tipos.has("sync_update")) {
         otra.recibir({
           jsonrpc: "2.0",
@@ -247,6 +249,12 @@ export class DemonioFalso {
         }
         s.unida = true;
         s.tipos.add("sync_update");
+        // Como MAE: unirse suscribe a cada nodo que la colección tiene ahora (no a los de después).
+        for (const id of (
+          this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>
+        ).keys()) {
+          s.docs.add(`kbn:${this.kb}:${id}`);
+        }
         ok({
           kb_id: this.kb,
           collection_state: estadoBase64(this.coleccion),
