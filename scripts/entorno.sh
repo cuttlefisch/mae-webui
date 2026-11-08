@@ -19,6 +19,8 @@
 #   MAE_FUENTE_URL          URL del repositorio de MAE (para construir). Sin
 #                           credenciales dentro: git la guarda en .cache/mae-daemon/fuente/.git.
 #   MAE_WEB_PUERTO_DEMONIO  puerto local del demonio (por omisión 9473)
+#   MAE_WEB_SEMILLA         la siembra que usa `pruebas` (por omisión desarrollo/semilla.ts de esta
+#                           copia; los mutantes ponen la del árbol sin mutar, salvo los de la siembra)
 #   MAE_WEB_PUERTO_PUENTE   puerto local del puente (por omisión 9474)
 #   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
@@ -116,7 +118,11 @@ pruebas)
         echo "no está la imagen $imagen: primero scripts/entorno.sh construir" >&2
         exit 1
     fi
-    node "$raiz/desarrollo/identidades.ts"
+    # Las identidades solo se generan si no las hay: así dos ejecuciones a la vez nunca las
+    # reescriben (la primera de una copia nueva conviene correrla sola).
+    if [ ! -f "${MAE_WEB_DIR_ENTORNO:-$raiz/.cache/entorno}/identidades/autorizadas.txt" ]; then
+        node "$raiz/desarrollo/identidades.ts"
+    fi
     # Lo que dejó una ejecución que no pudo limpiar (la mataron con SIGKILL, o Docker falló al
     # quitarlo): la que ya no vive. Las que siguen vivas (otra ejecución a la vez) no se tocan. Un
     # directorio sin pid (cortada justo al crearlo, o a medio limpiar) cuenta como dejado al minuto.
@@ -128,7 +134,8 @@ pruebas)
             [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
             *) continue ;;
         esac
-        if [ -f "$viejo/pid" ]; then
+        # Un pid vacío (pillado entre crearlo y escribirlo) cuenta como sin pid.
+        if [ -s "$viejo/pid" ]; then
             if kill -0 "$(cat "$viejo/pid")" 2>/dev/null; then continue; fi
         elif [ -z "$(find "$viejo" -maxdepth 0 -mmin +1)" ]; then
             continue
@@ -205,7 +212,7 @@ pruebas)
     done
     MAE_WEB_DEMONIO_EFIMERO=1
     export MAE_WEB_DEMONIO_EFIMERO
-    node "$raiz/desarrollo/semilla.ts"
+    node "${MAE_WEB_SEMILLA:-$raiz/desarrollo/semilla.ts}"
     # Sin exec: la limpieza tiene que correr al terminar. El código de salida es el de ORDEN.
     set +e
     "$@"

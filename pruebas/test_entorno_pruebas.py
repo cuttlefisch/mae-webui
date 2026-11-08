@@ -116,6 +116,10 @@ class EntornoPruebas(unittest.TestCase):
         os.makedirs(os.path.join(cortado, "publico"))
         viejo = time.time() - 120
         os.utime(cortado, (viejo, viejo))
+        # Uno recién creado sin pid (otra ejecución que empieza ahora mismo): no se toca.
+        reciente = os.path.join(DIRS, "c0ffee00")
+        os.makedirs(reciente)
+        enlace = os.path.join(DIRS, "deadbeef")
         # Un enlace con nombre de identificador a un directorio de fuera con un pid muerto: rm -rf
         # "enlace/" borraría lo de dentro del destino.
         fuera = tempfile.mkdtemp(dir=os.path.join(RAIZ, ".cache"))
@@ -124,16 +128,42 @@ class EntornoPruebas(unittest.TestCase):
                 f.write("999999999\n")
             with open(os.path.join(fuera, "testigo"), "w") as f:
                 f.write("no se toca\n")
-            enlace = os.path.join(DIRS, "deadbeef")
             os.symlink(fuera, enlace)
             r = pruebas("true")
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
             self.assertFalse(os.path.exists(cortado))
+            self.assertTrue(os.path.isdir(reciente))
             self.assertTrue(os.path.exists(os.path.join(fuera, "testigo")))
             self.assertTrue(os.path.exists(os.path.join(fuera, "pid")))
-            os.unlink(enlace)
         finally:
+            # También si algo falla: un enlace o un directorio que se queden harían caer el setUp de
+            # todas las pruebas de después.
+            if os.path.islink(enlace):
+                os.unlink(enlace)
             shutil.rmtree(fuera)
+            shutil.rmtree(reciente, ignore_errors=True)
+        self.assertEqual(restos(), VACIO)
+
+    def test_si_docker_no_puede_quitar_el_demonio_su_directorio_queda_para_la_siguiente(self):
+        # Un docker que falla al quitar (down) y pasa lo demás al de verdad.
+        falso = tempfile.mkdtemp(dir=os.path.join(RAIZ, ".cache"))
+        try:
+            real = shutil.which("docker")
+            with open(os.path.join(falso, "docker"), "w") as f:
+                f.write(f'#!/bin/sh\ncase " $* " in *" down "*) exit 1 ;; esac\nexec "{real}" "$@"\n')
+            os.chmod(os.path.join(falso, "docker"), 0o755)
+            entorno = dict(os.environ, PATH=falso + os.pathsep + os.environ["PATH"])
+            r = pruebas("true", env=entorno)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            quedan = restos()
+            self.assertNotEqual(quedan["contenedores"], [])
+            self.assertEqual(len(quedan["dirs"]), 1)
+            self.assertTrue(os.path.isfile(os.path.join(DIRS, quedan["dirs"][0], "pid")))
+        finally:
+            shutil.rmtree(falso)
+        # Con Docker bien, la siguiente lo quita.
+        r = pruebas("true")
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.assertEqual(restos(), VACIO)
 
     def test_lo_que_deja_una_ejecucion_matada_lo_quita_la_siguiente(self):

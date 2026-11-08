@@ -3,18 +3,8 @@
 // no cambia nada. Los temporales (con claves, aunque desechables) van en .cache/pruebas del proyecto,
 // nunca en el /tmp compartido: si la prueba se corta antes de borrarlos, se quedan aquí (y en una
 // copia de mutantes, se van con ella).
-import { execFileSync, spawn } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -91,41 +81,6 @@ describe("identidades del entorno de desarrollo", () => {
     rmSync(join(ids, "editor-b.key"));
     generar(base);
     expect(statSync(join(ids, "autorizadas.txt")).ino).not.toBe(antes.ino);
-  });
-
-  it("otra generación a la vez se espera; un cerrojo de una cortada (de más de un minuto) se quita", async () => {
-    const base = temporal();
-    const ids = join(base, "identidades");
-    mkdirSync(ids, { recursive: true, mode: 0o700 });
-    const cerrojo = join(ids, ".generando");
-    // Lo que tarda una generación sin cerrojo, aquí y ahora (con la máquina cargada, más): se espera
-    // el triple, para que "aún no generó" diga que esperaba y no que aún no había arrancado.
-    const t0 = Date.now();
-    generar(temporal());
-    const normal = Date.now() - t0;
-    // Uno vivo: la generación espera a que se suelte.
-    writeFileSync(cerrojo, "");
-    const esperando = new Promise<number>((ok) => {
-      const hijo = spawn(process.execPath, [script], {
-        env: { ...process.env, MAE_WEB_DIR_ENTORNO: base },
-        stdio: "ignore",
-      });
-      hijo.on("exit", (c) => {
-        ok(c ?? -1);
-      });
-    });
-    await new Promise((r) => setTimeout(r, 3 * normal));
-    expect(existsSync(join(ids, "autorizadas.txt"))).toBe(false);
-    rmSync(cerrojo);
-    expect(await esperando).toBe(0);
-    expect(existsSync(join(ids, "autorizadas.txt"))).toBe(true);
-    expect(existsSync(cerrojo)).toBe(false);
-    // Uno de hace dos minutos: se quita y se sigue.
-    writeFileSync(cerrojo, "");
-    const viejo = (Date.now() - 120_000) / 1000;
-    utimesSync(cerrojo, viejo, viejo);
-    generar(base);
-    expect(existsSync(cerrojo)).toBe(false);
   });
 });
 

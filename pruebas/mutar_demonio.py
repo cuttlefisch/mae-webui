@@ -552,19 +552,32 @@ def quitar_demonios(d):
     prefijo = "mae-web-" + hashlib.sha256(os.path.normpath(d).encode()).hexdigest()[:8] + "-pruebas-"
     for tipo, formato in (("ps -a", "{{.Names}}"), ("network ls", "{{.Name}}"),
                           ("volume ls", "{{.Name}}")):
+        # Sin check: va en un finally, y un fallo de Docker aquí taparía el de verdad. Se avisa.
         r = subprocess.run(["docker", *tipo.split(), "--format", formato], capture_output=True,
-                           text=True, check=True)
+                           text=True)
         nombres = [n for n in r.stdout.split() if n.startswith(prefijo)]
         if nombres:
             quitar = {"ps -a": ["rm", "-f"], "network ls": ["network", "rm"],
                       "volume ls": ["volume", "rm"]}[tipo]
-            subprocess.run(["docker", *quitar, *nombres], capture_output=True, check=True)
+            q = subprocess.run(["docker", *quitar, *nombres], capture_output=True, text=True)
+            if q.returncode != 0:
+                print(f"aviso: no se pudo quitar {nombres}: {q.stderr.strip()}", flush=True)
 
 
-def correr(d):
+def correr(d, siembra_mutada=False):
+    """La siembra de cada demonio es la del árbol sin mutar: si no, un mutante de lo que importa
+    (entorno.ts, identidad.ts, conexion.ts…) rompería la siembra antes de las pruebas y saldría ERROR
+    en vez de MUERTO. Solo un mutante de la propia siembra siembra con la suya."""
+    anterior = os.environ.get("MAE_WEB_SEMILLA")
+    if not siembra_mutada:
+        os.environ["MAE_WEB_SEMILLA"] = os.path.join(RAIZ, "desarrollo", "semilla.ts")
     try:
         return correr_suites(d)
     finally:
+        if anterior is None:
+            os.environ.pop("MAE_WEB_SEMILLA", None)
+        else:
+            os.environ["MAE_WEB_SEMILLA"] = anterior
         quitar_demonios(d)
 
 
@@ -654,9 +667,7 @@ def main(argv):
             shutil.rmtree(d)
             continue
         open(ruta, "w", encoding="utf-8").write(texto.replace(a, b))
-        # Un mutante de la siembra también va por aquí: cada demonio de usar y tirar lo siembra el
-        # envoltorio con la desarrollo/semilla.ts de la copia, la mutada.
-        caidas, errores = correr(d)
+        caidas, errores = correr(d, siembra_mutada=fichero == "desarrollo/semilla.ts")
         if errores:
             estado = "ERROR"
             malos.append(nombre)
