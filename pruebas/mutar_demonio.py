@@ -372,7 +372,7 @@ M = {
     "sin conexión siguen los demás": ("src/editor/despacho.ts",
         "              this.quitarPresentes();\n", ""),
     "una pestaña sin foco manda el cursor que esperaba": ("src/editor/pestana.ts",
-        "    this.activa = false;\n    this.cursorPendiente = undefined;", "    this.activa = false;"),
+        "  sinFoco(): void {\n    this.cursorPendiente = undefined;", "  sinFoco(): void {"),
     "lo que espera su turno no se mueve": ("src/editor/despacho.ts",
         '        if (e.pendiente?.id === id && e.pendiente.en?.nodo === nodo)\n          posiciones.push(e.pendiente.en);\n',
         ''),
