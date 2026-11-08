@@ -514,6 +514,18 @@ M = {
         "    this.oyentesEstado.add(oyente);\n    oyente(this.estadoActual);"),
     "cerrar no dice cerrado": ("src/editor/proveedor.ts",
         "    this.ponerEstado(\"cerrado\");\n", ""),
+    # el índice
+    "el índice sin títulos": ("src/editor/proveedor.ts",
+        '          titulo: typeof t === "string" && t !== "" ? t : id,', "          titulo: id,"),
+    "el índice no se pone al día": ("src/editor/proveedor.ts",
+        "    this.avisarNodos(lista);\n", ""),
+    "el índice a todas las pestañas": ("src/editor/despacho.ts",
+        "for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);",
+        "for (const q of this.pestanas) this.enviarIndice(q);"),
+    "el índice aunque no cambie": ("src/editor/proveedor.ts",
+        "      antes?.length === lista.length &&", "      false &&"),
+    "pedir el índice después no lo da": ("src/editor/despacho.ts",
+        "        p.indice = true;\n        this.enviarIndice(p);\n", "        p.indice = true;\n"),
     # editor: conexión
     "la conexión pasa lo que no es un objeto": ("src/editor/conexion.ts",
         "      if (typeof m !== \"object\" || m === null || Array.isArray(m)) return;", "      if (m === null) return;"),

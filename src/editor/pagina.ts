@@ -3,15 +3,14 @@
 // (y &puente=9474 si el puente no está en su puerto). Las pestañas de un mismo editor y KB comparten
 // un SharedWorker (el nombre lo dice): uno por navegador (ADR-0004).
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
+import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
 
-const parametros = new URLSearchParams(location.search);
-const editor = parametros.get("editor") ?? "editor-a";
-const kb = parametros.get("kb") ?? "demo";
-const idNodo = parametros.get("nodo") ?? "n01";
-const puerto = parametros.get("puente") ?? "9474";
-const url = `ws://127.0.0.1:${puerto}/${editor}`;
+const parametros = leerParametros(location.search);
+const { editor, kb, url } = parametros;
+const idNodo = new URLSearchParams(location.search).get("nodo") ?? "n01";
+(document.getElementById("al-indice") as HTMLAnchorElement).href = enlaceIndice(parametros);
 
 const elEstado = document.getElementById("estado") as HTMLElement;
 const elModo = document.getElementById("modo") as HTMLElement;
@@ -19,7 +18,7 @@ const elModo = document.getElementById("modo") as HTMLElement;
 
 const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
   type: "module",
-  name: `mae-web/${editor}/${kb}/${puerto}`,
+  name: nombreTrabajador(parametros),
 });
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
 cliente.alCambiarEstado = (e) => {

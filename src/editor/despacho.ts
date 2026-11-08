@@ -16,7 +16,7 @@ import type { Autoridad } from "./autoridad.ts";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { NodoBloqueado, type NodoCompartido, NodoSoloLectura } from "./nodo.ts";
 import { aFilaColumna, dePosicionMae, type FilaColumna, type PresenciaMae } from "./presencia.ts";
-import type { ProveedorMae } from "./proveedor.ts";
+import type { NodoDeLaKb, ProveedorMae } from "./proveedor.ts";
 
 /** Los tiempos de la presencia, en milisegundos (las pruebas los acortan). */
 export interface TiemposPresencia {
@@ -95,6 +95,8 @@ interface Pestana {
   abriendo: Set<string>;
   /** Nodo abierto → el objeto del nodo y la versión hasta la que la pestaña lo tiene. */
   nodos: Map<string, { nodo: NodoCompartido; version: number }>;
+  /** Si pidió el índice (la lista de nodos de la KB): se le manda cada vez que cambia. */
+  indice?: boolean;
 }
 
 function modoDe(n: NodoCompartido): ModoNodo {
@@ -111,6 +113,8 @@ export class Despachador {
   private proveedor: ProveedorMae | undefined;
   private estado: { estado: string; detalle?: string } = { estado: "conectando" };
   private readonly pestanas = new Set<Pestana>();
+  /** Los nodos de la KB, lo último que dijo la colección (para el índice). */
+  private listaNodos: readonly NodoDeLaKb[] | undefined;
   /** Cada objeto de nodo, suscrito una vez (un nodo quitado y vuelto a abrir es otro objeto). */
   private readonly suscritos = new WeakSet<NodoCompartido>();
   private readonly maxCambios: number;
@@ -182,6 +186,12 @@ export class Despachador {
     }
   }
 
+  /** El índice a una pestaña, si ya se sabe (si no, llega cuando lo diga la colección). */
+  private enviarIndice(p: Pestana): void {
+    if (!this.listaNodos) return;
+    this.enviar(p, { t: "indice", nodos: this.listaNodos.map((n) => ({ ...n })) });
+  }
+
   private atender(p: Pestana, m: DePestana): void {
     if (p.rechazada !== undefined && m.t !== "adios") {
       if (m.t === "abrir") this.enviar(p, { t: "no-abierto", nodo: m.nodo, mensaje: p.rechazada });
@@ -193,6 +203,10 @@ export class Despachador {
         if (!this.config) {
           this.config = config;
           this.proveedor = this.crear(config);
+          this.proveedor.alCambiarNodos((nodos) => {
+            this.listaNodos = nodos;
+            for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);
+          });
           this.proveedor.alPresencia((nodo, p) => {
             this.presenciaDeOtro(nodo, p);
           });
@@ -250,6 +264,10 @@ export class Despachador {
       }
       case "cursor":
         this.cursor(p, m.nodo, m.version, m.anchor, m.head);
+        return;
+      case "indice":
+        p.indice = true;
+        this.enviarIndice(p);
         return;
       case "oculta":
         // La página no se ve (otra pestaña, minimizada, en la caché de ida y vuelta): su cursor deja

@@ -283,3 +283,31 @@ test("cada editor ve el cursor y la selección del otro, con su nombre", async (
     await cb.close();
   }
 });
+
+test("el índice lista los nodos con su título, abre cada uno en el editor y se pone al día", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-indice`;
+  await crearKb(nombre);
+  await page.goto(
+    `/src/editor/indice.html?editor=editor-a&kb=${nombre}&puente=${String(puente.puerto)}`,
+  );
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
+  // Abre "Dos" en el editor.
+  await page.locator("#nodos li a", { hasText: "Dos" }).click();
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page).toHaveURL(/editor\.html\?.*nodo=n2/);
+  await expect(page.locator(".cm-content")).toContainText("* Dos");
+  // Y vuelve al índice.
+  await page.locator("#al-indice").click();
+  await expect(page.locator("#nodos li a")).toHaveCount(4);
+  // La dueña quita un nodo: desaparece del índice sin recargar.
+  const a = await abrirComo("editor-a");
+  try {
+    await a.pedir("kb/collection_node_remove", { kb_id: nombre, node_id: "n3" });
+  } finally {
+    a.cerrar();
+  }
+  await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+});
