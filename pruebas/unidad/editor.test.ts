@@ -574,6 +574,50 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     expect(nodo.autoridad.texto).toBe("dos una vez");
   });
 
+  it("mientras se trae el estado para reautorizar no sale nada ni se trae dos veces; lo escrito entonces va con ello", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n2");
+    // Lector con algo sin mandar (de cuando era editor).
+    d.cortar(HB);
+    escribir(nodo, 3, " antes");
+    d.ponerMiembro(HB, "viewer");
+    await hasta(() => p.estado === "en-linea" && nodo.soloLectura);
+    const traidas = () => d.peticiones.filter((x) => x.metodo === "kb/node_fetch").length;
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    const antes = traidas();
+    // Vuelve a editor con la conexión en marcha: se trae el estado para reautorizar.
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => !nodo.soloLectura && traidas() === antes + 1);
+    escribir(nodo, nodo.autoridad.longitud, " durante");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(traidas()).toBe(antes + 1);
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toEqual([]);
+    d.retenerFetch = undefined;
+    soltar();
+    await hasta(() => d.texto("n2") === "dos antes durante" && !nodo.hayPendiente);
+    expect(nodo.bloqueado).toBeUndefined();
+  });
+
+  it("si no se puede traer el estado para reautorizar, se reintenta con espera, sin tormenta", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const nodo = await p.abrirNodo("n2");
+    d.cortar(HB);
+    escribir(nodo, 3, " tarde");
+    d.ponerMiembro(HB, "viewer");
+    await hasta(() => p.estado === "en-linea" && nodo.soloLectura);
+    const traidas = () => d.peticiones.filter((x) => x.metodo === "kb/node_fetch").length;
+    const antes = traidas();
+    d.fallarFetch.set("n2", 3);
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => d.texto("n2") === "dos tarde" && !nodo.hayPendiente);
+    // Tres fallos y el bueno: cada reintento, una petición.
+    expect(traidas() - antes).toBe(4);
+    expect(nodo.bloqueado).toBeUndefined();
+  });
+
   it("con algo sin mandar, pasar a lector lo guarda sin mandarlo; al volver a editor, llega", async () => {
     const d = demonio();
     const { p } = montar(d, HB);

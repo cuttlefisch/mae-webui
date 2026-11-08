@@ -588,7 +588,7 @@ export class ProveedorMae {
       .catch(() => undefined)
       .finally(() => {
         this.enVuelo.delete(nodoId);
-        if (!this.reintentos.has(nodoId)) this.mandar(nodoId);
+        this.mandar(nodoId);
       });
   }
 

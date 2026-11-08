@@ -92,17 +92,15 @@ export class NodoCompartido {
     return this.documento;
   }
 
-  /** Los oyentes de un Y.Doc: solo hacen algo mientras es el del nodo. */
+  /** Los oyentes del Y.Doc del nodo (el anterior, al reautorizar, se destruye: ya no cambia). */
   private ligar(doc: Y.Doc): void {
     doc.on("update", (update: Uint8Array, origen: unknown) => {
-      if (doc === this.documento && origen === ORIGEN_LOCAL) this.pendientes.push(update);
+      if (origen === ORIGEN_LOCAL) this.pendientes.push(update);
     });
     // Solo cambia por aplicarRemoto: si algo falla aquí, Yjs lo relanza desde applyUpdate y
     // aplicarRemoto bloquea el nodo.
     cuerpoDe(doc).observe((evento) => {
-      if (doc !== this.documento || evento.transaction.origin === ORIGEN_LOCAL || this.bloqueo) {
-        return;
-      }
+      if (evento.transaction.origin === ORIGEN_LOCAL || this.bloqueo) return;
       this.autoridad.externo(deltaAChangeSet(evento.delta, this.autoridad.longitud));
       this.avisar(this.autoridad.desde(this.autoridad.version - 1));
     });
