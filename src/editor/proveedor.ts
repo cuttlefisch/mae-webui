@@ -108,7 +108,8 @@ export function leerColeccion(doc: Y.Doc, huella: string): Coleccion {
     nodos instanceof Y.Map
       ? [...nodos.entries()].map(([id, t]: [string, unknown]) => ({
           id,
-          titulo: typeof t === "string" && t !== "" ? t : id,
+          // Un título que no es texto, o solo espacios, no se vería: el identificador.
+          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,
         }))
       : [];
   return {

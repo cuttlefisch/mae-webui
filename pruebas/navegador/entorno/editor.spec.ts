@@ -34,11 +34,16 @@ const NODOS = [
   { id: "n4", titulo: "Cuatro", cuerpo: "* Cuatro\r\nUno \r dos 𝄞\r\n", creado: "0" },
 ];
 
+/** Las sesiones con el demonio que abre el puente, por editor (una por SharedWorker). */
+const sesiones = new Map<string, number>();
 const conPuente = (puerto: number) =>
   arrancarPuente({
     puerto,
     origenes: origenesDeVite(puertoVite()),
-    abrir: abrirComo,
+    abrir: (editor) => {
+      sesiones.set(editor, (sesiones.get(editor) ?? 0) + 1);
+      return abrirComo(editor);
+    },
     identidad: huellaEditor,
   });
 
@@ -302,6 +307,22 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   // Y vuelve al índice.
   await page.locator("#al-indice").click();
   await expect(page.locator("#nodos li a")).toHaveCount(4);
+  // El índice y el editor, a la vez en dos pestañas, son un SharedWorker: una sesión con el demonio.
+  const otra = await page.context().newPage();
+  const antes = sesiones.get("editor-b") ?? 0;
+  await otra.goto(
+    `/src/editor/indice.html?editor=editor-b&kb=${nombre}&puente=${String(puente.puerto)}`,
+  );
+  await expect(otra.locator("#nodos li a")).toHaveCount(4);
+  const editorB = await page.context().newPage();
+  await editorB.goto(
+    `/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1&puente=${String(puente.puerto)}`,
+  );
+  await expect(editorB.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(editorB.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+  expect((sesiones.get("editor-b") ?? 0) - antes).toBe(1);
+  await editorB.close();
+  await otra.close();
   // La dueña quita un nodo: desaparece del índice sin recargar.
   const a = await abrirComo("editor-a");
   try {

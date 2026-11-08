@@ -22,6 +22,11 @@ const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
 cliente.alCambiarEstado = (e) => {
   elEstado.dataset["estado"] = e.estado;
   elEstado.textContent = e.detalle ? `${e.estado}: ${e.detalle}` : e.estado;
+  // La sesión terminó (ya no es miembro, otro con su identidad…): la lista ya no vale.
+  if (e.estado === "bloqueado" || e.estado === "cerrado") {
+    elLista.replaceChildren();
+    elAviso.textContent = "la lista ya no vale: mira el estado";
+  }
 };
 cliente.alIndice = (nodos) => {
   // Por título, y a igual título por identificador: siempre en el mismo orden.
@@ -35,7 +40,10 @@ cliente.alIndice = (nodos) => {
       li.dataset["nodo"] = n.id;
       const a = document.createElement("a");
       a.href = enlaceEditor(parametros, n.id);
-      a.textContent = n.titulo;
+      // Aislado (bdi): un título con texto de derecha a izquierda no descoloca lo de al lado.
+      const titulo = document.createElement("bdi");
+      titulo.textContent = n.titulo;
+      a.append(titulo);
       const id = document.createElement("code");
       id.textContent = n.id;
       li.append(a, " ", id);

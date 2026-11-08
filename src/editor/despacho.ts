@@ -224,6 +224,8 @@ export class Despachador {
             if (estado === "sin-conexion" || estado === "bloqueado" || estado === "cerrado") {
               this.quitarPresentes();
             }
+            // La sesión terminó: la lista de nodos ya no es de fiar (no se le da a quien la pida).
+            if (estado === "bloqueado" || estado === "cerrado") this.listaNodos = undefined;
 
             this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
             for (const q of this.pestanas) {

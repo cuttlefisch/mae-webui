@@ -11,17 +11,33 @@ export interface Parametros {
   url: string;
 }
 
+const PUERTO_POR_OMISION = "9474";
+
+/**
+ * El puerto del puente: solo un número de puerto. Cualquier otra cosa (por ejemplo "1@otro.host", que
+ * en la URL del WebSocket cambiaría el host) se ignora: el puerto por omisión, siempre en 127.0.0.1.
+ */
+function puertoValido(valor: string | null): string {
+  if (valor === null || !/^[0-9]{1,5}$/.test(valor)) return PUERTO_POR_OMISION;
+  const n = Number(valor);
+  return n >= 1 && n <= 65535 ? String(n) : PUERTO_POR_OMISION;
+}
+
 export function leerParametros(busqueda: string): Parametros {
   const p = new URLSearchParams(busqueda);
   const editor = p.get("editor") ?? "editor-a";
   const kb = p.get("kb") ?? "demo";
-  const puerto = p.get("puente") ?? "9474";
-  return { editor, kb, puerto, url: `ws://127.0.0.1:${puerto}/${editor}` };
+  const puerto = puertoValido(p.get("puente"));
+  // El editor es la ruta del puente: codificado, nunca cambia de ruta ni añade consulta.
+  return { editor, kb, puerto, url: `ws://127.0.0.1:${puerto}/${encodeURIComponent(editor)}` };
 }
 
-/** El nombre del SharedWorker: el mismo para las dos páginas, así comparten proveedor y nodos. */
+/**
+ * El nombre del SharedWorker: el mismo para las dos páginas, así comparten proveedor y nodos. Cada
+ * parte, codificada: "a/b" y "c" no dan lo mismo que "a" y "b/c".
+ */
 export function nombreTrabajador({ editor, kb, puerto }: Parametros): string {
-  return `mae-web/${editor}/${kb}/${puerto}`;
+  return ["mae-web", editor, kb, puerto].map(encodeURIComponent).join("/");
 }
 
 function consulta({ editor, kb, puerto }: Parametros, extra: Record<string, string> = {}): string {

@@ -939,10 +939,36 @@ describe("el índice (la lista de nodos de la KB)", () => {
     sinIndice.alIndice = () => b++;
     conIndice.pedirIndice();
     await hasta(() => a === 1);
-    // Un cambio de rol de otro: la colección cambia, los nodos no.
+    // Un cambio de rol de otro (la colección cambia, los nodos no) y después un título: cuando llega
+    // el título, el cambio de rol ya pasó (van en orden), y no tuvo que mandar nada.
     d.ponerMiembro("SHA256:otra", "viewer");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(a).toBe(1);
+    (d.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set("n1", "Uno");
+    await hasta(() => a >= 2);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(a).toBe(2);
     expect(b).toBe(0);
+  });
+
+  it("si la sesión termina, la lista ya no se da", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = pestaña();
+    let estado = "";
+    t.alCambiarEstado = (e) => (estado = e.estado);
+    let vistas = 0;
+    t.alIndice = () => vistas++;
+    t.pedirIndice();
+    await hasta(() => vistas === 1);
+    d.quitarMiembro(HB);
+    await hasta(() => estado === "bloqueado");
+    const tarde = pestaña();
+    let tardias = 0;
+    tarde.alIndice = () => tardias++;
+    let estadoTarde = "";
+    tarde.alCambiarEstado = (e) => (estadoTarde = e.estado);
+    tarde.pedirIndice();
+    await hasta(() => estadoTarde === "bloqueado");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(tardias).toBe(0);
   });
 });
