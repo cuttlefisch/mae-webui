@@ -50,12 +50,6 @@ export class NodoEnPestana {
   private motivoRechazo: string | undefined;
   /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
   private cursorPendiente: { forzar: boolean } | undefined;
-  /**
-   * Si es la pestaña activa (la última con el foco que no se ha ocultado ni lo ha perdido): solo esa
-   * manda su cursor cuando no lo pide la vista (el que esperaba, o tras recargar). Si no, le quitaría
-   * el cursor del navegador (uno) a la que de verdad se está usando.
-   */
-  private activa = true;
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
@@ -140,7 +134,6 @@ export class NodoEnPestana {
   trasCursor(forzar = false): void {
     const s = this.lienzo?.state;
     if (!s) return;
-    this.activa = true;
     if (sendableUpdates(s).length > 0) {
       this.cursorPendiente = { forzar: forzar || (this.cursorPendiente?.forzar ?? false) };
       return;
@@ -156,7 +149,6 @@ export class NodoEnPestana {
 
   /** La pestaña pierde el foco o deja de verse: un cursor que esperaba ya no sale. */
   sinFoco(): void {
-    this.activa = false;
     this.cursorPendiente = undefined;
   }
 
@@ -188,7 +180,7 @@ export class NodoEnPestana {
           if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
         }
         this.trasCambio();
-        // Un cursor que esperaba a que se aceptara lo suyo (sinFoco lo quita si deja de estar activa).
+        // Un cursor que esperaba a que se aceptara lo suyo (sinFoco lo quita si pierde el foco).
         if (this.cursorPendiente) this.trasCursor(this.cursorPendiente.forzar);
         return;
       }
@@ -198,7 +190,8 @@ export class NodoEnPestana {
         this.cursorPendiente = undefined;
         // El cursor se queda donde estaba (dentro del texto nuevo) y a la vista: un empujón rechazado
         // (el tope) no debe mandar a quien escribe al principio del documento. (El deshacer empieza
-        // de cero: es otro estado.)
+        // de cero: es otro estado.) No hace falta decírselo a los demás: el cursor que tienen es el
+        // del texto confirmado (con algo sin aceptar no sale), y el SharedWorker lo mueve con él.
         const { anchor, head } = lienzo.state.selection.main;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
         const largo = lienzo.state.doc.length;
@@ -207,9 +200,6 @@ export class NodoEnPestana {
           scrollIntoView: true,
         });
         this.alCambiarModo(this.modo);
-        // El cursor vuelve al principio: si la pestaña es la activa y ya había mandado el suyo, el
-        // nuevo (si no, los demás seguirían viendo el de antes).
-        if (this.activa && this.ultimoCursor !== "") this.trasCursor(true);
         const motivo = this.motivoRechazo;
         this.motivoRechazo = undefined;
         if (perdidos > 0) {

@@ -763,13 +763,17 @@ describe("presencia", () => {
     expect(b.espia.enviados.filter((m) => m.t === "cursor")).toEqual([]);
   });
 
-  it("al recargar, la pestaña activa dice su cursor nuevo", async () => {
+  it("al recargar, el cursor se queda donde estaba, también para los demás", async () => {
     const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
     tb.lienzo.dispatch({ selection: { anchor: 3 } });
     tb.nodo.trasCursor();
     await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 3);
+    const antes = tb.lienzo.state;
     tb.nodo.pedirRecarga();
-    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 0);
+    await hasta(() => tb.lienzo.state.doc !== antes.doc);
+    expect(tb.lienzo.state.selection.main.head).toBe(3);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(3);
   });
 
   it("un cursor que espera su turno (ritmo de entrada) se pone donde dijo, aunque el texto cambie entretanto", async () => {

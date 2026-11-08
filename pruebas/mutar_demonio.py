@@ -373,8 +373,6 @@ M = {
         "              this.quitarPresentes();\n", ""),
     "una pestaña sin foco manda el cursor que esperaba": ("src/editor/pestana.ts",
         "    this.activa = false;\n    this.cursorPendiente = undefined;", "    this.activa = false;"),
-    "recargar no dice el cursor nuevo": ("src/editor/pestana.ts",
-        '        if (this.activa && this.ultimoCursor !== "") this.trasCursor(true);\n', ""),
     "lo que espera su turno no se mueve": ("src/editor/despacho.ts",
         '        if (e.pendiente?.id === id && e.pendiente.en?.nodo === nodo)\n          posiciones.push(e.pendiente.en);\n',
         ''),
