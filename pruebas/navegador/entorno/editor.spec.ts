@@ -4,7 +4,7 @@
 // mismo navegador (un solo SharedWorker) escriben a la vez y convergen con el demonio, y dos
 // navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual; sin
 // conexión se sigue escribiendo, la página lo dice, y al volver llega aunque el rol haya cambiado
-// mientras. Con el entorno en marcha: npm run test:navegador:entorno.
+// mientras. Con npm run test:navegador:entorno (con su propio demonio).
 import { randomBytes } from "node:crypto";
 import { expect as expectBase, test, type Page } from "@playwright/test";
 

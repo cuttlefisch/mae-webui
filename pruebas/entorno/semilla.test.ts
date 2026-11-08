@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La KB que siembra scripts/entorno.sh arrancar (desarrollo/semilla.ts).
+// La KB que siembra desarrollo/semilla.ts (scripts/entorno.sh arrancar y pruebas).
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { aplicarBase64, cuerpoDe } from "../../src/demonio/kb.ts";

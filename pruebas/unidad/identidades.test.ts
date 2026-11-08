@@ -67,6 +67,21 @@ describe("identidades del entorno de desarrollo", () => {
     expect(despues[1]).not.toBe(antes.split("\n")[1]);
     expect(despues[1]).toBe(readFileSync(join(ids, "editor-b.linea"), "utf8").trim());
   });
+
+  it("sin cambios, autorizadas.txt no se reescribe (un demonio que la lee no la ve a medias)", () => {
+    const base = temporal();
+    const ids = join(base, "identidades");
+    generar(base);
+    const antes = statSync(join(ids, "autorizadas.txt"));
+    generar(base);
+    const despues = statSync(join(ids, "autorizadas.txt"));
+    expect(despues.ino).toBe(antes.ino);
+    expect(despues.mtimeMs).toBe(antes.mtimeMs);
+    // Y cuando cambia, entra de golpe (otro fichero, renombrado), no reescrita en su sitio.
+    rmSync(join(ids, "editor-b.key"));
+    generar(base);
+    expect(statSync(join(ids, "autorizadas.txt")).ino).not.toBe(antes.ino);
+  });
 });
 
 describe("la clave pública del demonio", () => {

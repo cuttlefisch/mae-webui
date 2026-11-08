@@ -12,7 +12,11 @@ export const RAIZ = fileURLToPath(new URL("..", import.meta.url));
 /** Otro con MAE_WEB_DIR_ENTORNO (lo usan las pruebas de desarrollo/identidades.ts). */
 export const DIR_ENTORNO = process.env["MAE_WEB_DIR_ENTORNO"] ?? join(RAIZ, ".cache", "entorno");
 export const DIR_IDENTIDADES = join(DIR_ENTORNO, "identidades");
-export const DIR_PUBLICO = join(DIR_ENTORNO, "publico");
+/**
+ * Donde el demonio deja su clave pública. Otro con MAE_WEB_DIR_PUBLICO: el del demonio de usar y tirar
+ * de las pruebas (scripts/entorno.sh pruebas), con las mismas identidades.
+ */
+export const DIR_PUBLICO = process.env["MAE_WEB_DIR_PUBLICO"] ?? join(DIR_ENTORNO, "publico");
 
 /**
  * Los editores del entorno: una identidad desechable por editor (ADR-0004, enmienda). editor-a es el
