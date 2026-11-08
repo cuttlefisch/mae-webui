@@ -516,7 +516,7 @@ M = {
         "    this.ponerEstado(\"cerrado\");\n", ""),
     # el índice
     "el índice sin títulos": ("src/editor/proveedor.ts",
-        '          titulo: typeof t === "string" && t !== "" ? t : id,', "          titulo: id,"),
+        '          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,', "          titulo: id,"),
     "el índice no se pone al día": ("src/editor/proveedor.ts",
         "    this.avisarNodos(lista);\n", ""),
     "el índice a todas las pestañas": ("src/editor/despacho.ts",
