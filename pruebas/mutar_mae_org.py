@@ -6,7 +6,9 @@ ADR-0013: una prueba que no cae cuando se rompe su mecanismo no prueba nada. Cad
 a una copia del repositorio (con node_modules enlazado) y se corren las pruebas unitarias (Vitest) y
 las de navegador (Playwright, Chromium y Firefox), cada copia en su propio puerto.
 
-Un mutante cuenta como muerto solo si alguna prueba *falla* (lo dicen los informes JSON). Si una
+Basta con una prueba que caiga: cada suite para en su primer fallo, y la de navegador solo corre si
+las unitarias no mataron al mutante. Un mutante cuenta como muerto solo si alguna prueba *falla* (lo
+dicen los informes JSON). Si una
 suite no llega a correr (el servidor no arranca, la configuración falla, no hay informe), es un
 ERROR, no una muerte: un puerto ocupado no puede pasar por una prueba que cae. Antes de mutar se
 comprueba que la copia sin mutar pasa entera.
@@ -139,37 +141,43 @@ def leer_json(ruta):
 
 
 def correr(d):
-    """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr)."""
+    """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
+
+    Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1)
+    y la de navegador, la cara, solo corre si las unitarias no mataron al mutante.
+    """
     entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()))
     caidas, errores = [], []
 
     salida = os.path.join(d, "vitest.json")
-    subprocess.run(["npx", "vitest", "run", "--reporter=json", f"--outputFile={salida}"],
+    subprocess.run(["npx", "vitest", "run", "--bail=1", "--reporter=json",
+                    f"--outputFile={salida}"],
                    cwd=d, env=entorno, capture_output=True, text=True, timeout=600)
     v = leer_json(salida)
     if v is None or v.get("numTotalTests", 0) == 0:
         errores.append("unidad")
     elif v.get("numFailedTests", 0) > 0:
         caidas.append("unidad")
+        return caidas, errores
     elif not v.get("success", False):
         errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
 
     salida = os.path.join(d, "playwright.json")
-    subprocess.run(["npx", "playwright", "test", "--reporter=json"],
+    subprocess.run(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"],
                    cwd=d, env=dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida),
                    capture_output=True, text=True, timeout=600)
     p = leer_json(salida)
-    if p is None or p.get("errors"):
+    estad = (p or {}).get("stats", {})
+    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"). Con la máquina
+    # muy cargada eso puede matar un mutante por lentitud y no por su aserción: si un resultado
+    # parece raro, repite ese mutante a solas. Va antes que "errors": al parar en el primer fallo,
+    # Playwright puede dejar ahí el aviso de que paró.
+    if estad.get("unexpected", 0) > 0:
+        caidas.append("navegador")
+    elif p is None or p.get("errors"):
         errores.append("navegador")  # p. ej., el servidor web no arrancó
-    else:
-        estad = p.get("stats", {})
-        # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"). Con la máquina
-        # muy cargada eso puede matar un mutante por lentitud y no por su aserción: si un resultado
-        # parece raro, repite ese mutante a solas.
-        if estad.get("unexpected", 0) > 0:
-            caidas.append("navegador")
-        elif estad.get("expected", 0) == 0:
-            errores.append("navegador")
+    elif estad.get("expected", 0) == 0:
+        errores.append("navegador")
     return caidas, errores
 
 

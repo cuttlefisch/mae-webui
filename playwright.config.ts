@@ -3,10 +3,14 @@
 // en local antes de cada cambio (docs/contribuir.org).
 import { defineConfig, devices } from "@playwright/test";
 
+// Las pruebas de pruebas/navegador/entorno/ necesitan el entorno de desarrollo en marcha:
+// solo con `npm run test:navegador:entorno`.
+const entorno = process.env["MAE_WEB_ENTORNO"] === "1";
 const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
 
 export default defineConfig({
-  testDir: "pruebas/navegador",
+  testDir: entorno ? "pruebas/navegador/entorno" : "pruebas/navegador",
+  ...(entorno ? {} : { testIgnore: "entorno/**" }),
   fullyParallel: true,
   forbidOnly: true,
   retries: 0,

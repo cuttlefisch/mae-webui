@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutantes del cliente de mae-daemon (src/demonio/) y de la siembra: cada uno quita un mecanismo y
-alguna prueba tiene que caer (ADR-0013).
+"""Mutantes del cliente de mae-daemon (src/demonio/), del puente (desarrollo/puente.ts) y de la
+siembra: cada uno quita un mecanismo y alguna prueba tiene que caer (ADR-0013).
 
 Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demonio de verdad), así
 que el entorno tiene que estar en marcha: scripts/entorno.sh arrancar. Las copias enlazan
@@ -140,6 +140,80 @@ M = {
     "huella de cualquier línea": ("desarrollo/entorno.ts",
         'if (algoritmo !== "mae-ed25519" || clave === undefined || !/^[A-Za-z0-9+/]{43}=$/.test(clave)) {',
         "if (clave === undefined) {"),
+    # puente
+    "puente sin comprobar el Host": ("desarrollo/puente.ts",
+        "if (host !== `127.0.0.1:${String(puerto)}` && host !== `localhost:${String(puerto)}`) {",
+        "if (false) {"),
+    "puente sin comprobar el Origin": ("desarrollo/puente.ts",
+        'if (typeof origen !== "string" || !origenes.includes(origen)) {', "if (false) {"),
+    "puente sin Origin vale": ("desarrollo/puente.ts",
+        'if (typeof origen !== "string" || !origenes.includes(origen)) {',
+        'if (typeof origen === "string" && !origenes.includes(origen)) {'),
+    "puente con editor por omisión": ("desarrollo/puente.ts",
+        '  if (editor === undefined) return { estado: 404, motivo: "ruta sin editor" };\n  return { editor };',
+        '  return { editor: editor ?? "editor-a" };'),
+    "puente con ruta por prefijo": ("desarrollo/puente.ts",
+        "EDITORES.find((e) => ruta === `/${e}`)", "EDITORES.find((e) => ruta?.startsWith(`/${e}`))"),
+    "puente escucha en todas las direcciones": ("desarrollo/puente.ts",
+        'servidor.listen(op.puerto, "127.0.0.1", () => {', 'servidor.listen(op.puerto, "::", () => {'),
+    "puente siempre como editor-a": ("desarrollo/puente.ts",
+        "() => op.abrir(editor));", '() => op.abrir("editor-a"));'),
+    "puente escucha en todas las direcciones IPv4": ("desarrollo/puente.ts",
+        'servidor.listen(op.puerto, "127.0.0.1", () => {', 'servidor.listen(op.puerto, "0.0.0.0", () => {'),
+    "puente abre la sesión antes del saludo": ("desarrollo/puente.ts",
+        "    wss.handleUpgrade(req, socket, cabeza, (ws) => {\n      const sesion = Promise.resolve().then(() => op.abrir(editor));\n",
+        "    const sesion = Promise.resolve().then(() => op.abrir(editor));\n"
+        "    wss.handleUpgrade(req, socket, cabeza, (ws) => {\n"),
+    "puente: un abrir que lanza tumba el proceso": ("desarrollo/puente.ts",
+        "const sesion = Promise.resolve().then(() => op.abrir(editor));", "const sesion = op.abrir(editor);"),
+    "puente: el rechazo deja el socket medio abierto": ("desarrollo/puente.ts",
+        '  socket.once("finish", () => socket.destroy());\n', ""),
+    "puente: lo que venía de camino pasa": ("desarrollo/puente.ts",
+        "    if (ws.readyState !== ws.OPEN) return;\n    const leido", "    const leido"),
+    "puente: cerrar no cierra los WebSocket": ("desarrollo/puente.ts",
+        "          for (const ws of wss.clients) ws.terminate();\n", ""),
+    "puente: cerrar deja las conexiones a medio llegar": ("desarrollo/puente.ts",
+        "          servidor.closeAllConnections();\n", ""),
+    "puente: cerrar no espera a los WebSocket": ("desarrollo/puente.ts",
+        "await Promise.all([...cerrados, servidorCerrado]);", "await servidorCerrado;"),
+    "puente: motivoCorto cuadrático": ("desarrollo/puente.ts",
+        "  let bytes = 0;\n  let fin = 0;\n  for (const c of motivo) {\n",
+        "  let cs = Array.from(motivo);\n  while (Buffer.byteLength(cs.join(\"\")) > 123) cs = cs.slice(0, -1);\n"
+        "  if (cs.length >= 0) return cs.join(\"\");\n  let bytes = 0;\n  let fin = 0;\n  for (const c of motivo) {\n"),
+    "puente: límite de espera menor": ("desarrollo/puente.ts",
+        "export const MAX_ESPERA = MAX_CUERPO;", "export const MAX_ESPERA = MAX_CUERPO / 2;"),
+    "puente: el límite de espera deja fuera el justo": ("desarrollo/puente.ts",
+        "    if (bytesEnEspera > MAX_ESPERA) {", "    if (bytesEnEspera >= MAX_ESPERA) {"),
+    "arranque sin manejar SIGTERM": ("desarrollo/arrancar-puente.ts",
+        'for (const senal of ["SIGINT", "SIGTERM"] as const)', 'for (const senal of ["SIGINT"] as const)'),
+    "puente sin oyente de error": ("desarrollo/puente.ts",
+        '  ws.on("error", () => undefined);\n', ""),
+    "puente sin maxPayload": ("desarrollo/puente.ts",
+        "    maxPayload: MAX_CUERPO,\n", ""),
+    "puente sin límite de espera": ("desarrollo/puente.ts",
+        "    if (bytesEnEspera > MAX_ESPERA) {", "    if (false) {"),
+    "puente deja pasar binario": ("desarrollo/puente.ts",
+        "if (binario || !Buffer.isBuffer(datos))", "if (!Buffer.isBuffer(datos))"),
+    "puente deja pasar lo que no es un objeto": ("desarrollo/puente.ts",
+        'if (typeof m !== "object" || m === null || Array.isArray(m)) {', "if (m === null) {"),
+    "puente no corta el motivo": ("desarrollo/puente.ts",
+        "  ws.close(codigo, motivoCorto(motivo));", "  ws.close(codigo, motivo);"),
+    "puente: cerrar el navegador no cierra la sesión": ("desarrollo/puente.ts",
+        "    sesion?.cerrar();\n", ""),
+    "puente: la sesión que llega tarde queda abierta": ("desarrollo/puente.ts",
+        "        s.cerrar();\n        return;", "        return;"),
+    "puente: la muerte de la sesión no cierra": ("desarrollo/puente.ts",
+        "        cerrarWs(ws, 1011, `demonio: ${e.message}`);\n", ""),
+    "puente: sin sesión no se cierra": ("desarrollo/puente.ts",
+        "    (e: unknown) => {\n", "    (e: unknown) => {\n      if (e) return;\n"),
+    "puente pierde lo que esperaba": ("desarrollo/puente.ts",
+        "for (const m of espera.splice(0)) {", "for (const m of espera.splice(0, 0)) {"),
+    "puente: un envío rechazado no cierra": ("desarrollo/puente.ts",
+        "      cerrarWs(ws, 1008, e instanceof Error ? e.message : String(e));", "      void e;"),
+    "puente no pasa nada al navegador": ("desarrollo/puente.ts",
+        "if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));", "if (false) ws.send(JSON.stringify(m));"),
+    "arranque del puente con otro origen": ("desarrollo/arrancar-puente.ts",
+        "const origenes = origenesDeVite(puertoVite());", "const origenes = origenesDeVite(5179);"),
     # siembra
     "semilla sin editor-b": ("desarrollo/semilla.ts",
         '    member: huellaEditor("editor-b"),', '    member: huellaEditor("editor-c"),'),
@@ -154,11 +228,17 @@ def copia():
 
 
 def correr(d):
-    """(suites con pruebas que fallan, suites que no llegaron a correr)."""
+    """(suites con pruebas que fallan, suites que no llegaron a correr).
+
+    Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1) y la del entorno,
+    la cara (el demonio de verdad, plazos largos), solo corre si las unitarias no lo mataron. Sin
+    esto, un mutante que cuelga pruebas esperaba el plazo de cada una, y el de las del entorno.
+    """
     caidas, errores = [], []
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
         salida = os.path.join(d, f"vitest-{suite}.json")
-        subprocess.run(["npx", "vitest", "run", "--reporter=json", f"--outputFile={salida}"],
+        subprocess.run(["npx", "vitest", "run", "--bail=1", "--reporter=json",
+                        f"--outputFile={salida}"],
                        cwd=d, env=dict(os.environ, **extra), capture_output=True, text=True,
                        timeout=600)
         v = base.leer_json(salida)
@@ -166,6 +246,7 @@ def correr(d):
             errores.append(suite)
         elif v.get("numFailedTests", 0) > 0:
             caidas.append(suite)
+            break
         elif not v.get("success", False):
             errores.append(suite)
     return caidas, errores

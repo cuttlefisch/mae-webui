@@ -15,10 +15,14 @@ export default defineConfig({
   server: { host: "127.0.0.1", port: puerto, strictPort: true },
   // Las pruebas de pruebas/entorno/ necesitan el entorno de desarrollo en marcha: solo con
   // `npm run test:entorno`.
+  // Contra el demonio de verdad, con las pruebas en paralelo, un saludo TLS o una petición pueden
+  // tardar segundos (medido: 4,7 s un saludo, 2 s un ping): los 5 s de omisión dan fallos que no
+  // son de la prueba, y un mutante "muerto" por un plazo no prueba nada.
   test: {
     include:
       process.env["MAE_WEB_ENTORNO"] === "1"
         ? ["pruebas/entorno/**/*.test.ts"]
         : ["pruebas/unidad/**/*.test.ts"],
+    ...(process.env["MAE_WEB_ENTORNO"] === "1" ? { testTimeout: 60_000, hookTimeout: 60_000 } : {}),
   },
 });

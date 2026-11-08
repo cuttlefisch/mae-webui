@@ -6,6 +6,7 @@
 #
 #   scripts/entorno.sh construir   # compila mae-daemon en el commit fijado y arma su imagen
 #   scripts/entorno.sh arrancar    # identidades, demonio (127.0.0.1) y KB sembrada
+#   scripts/entorno.sh puente      # el puente WebSocket para el navegador, hasta Ctrl-C
 #   scripts/entorno.sh estado      # contenedores y huellas
 #   scripts/entorno.sh parar       # para el demonio; los datos quedan
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
@@ -14,6 +15,8 @@
 #   MAE_FUENTE_URL          URL del repositorio de MAE (para construir). Sin
 #                           credenciales dentro: git la guarda en .cache/mae-daemon/fuente/.git.
 #   MAE_WEB_PUERTO_DEMONIO  puerto local del demonio (por omisión 9473)
+#   MAE_WEB_PUERTO_PUENTE   puerto local del puente (por omisión 9474)
+#   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
 #
 # Hace falta Docker sin privilegios (rootless: el contenedor corre sin capacidades y escribe en un
@@ -89,6 +92,9 @@ arrancar)
     fi
     node "$raiz/desarrollo/semilla.ts"
     ;;
+puente)
+    exec node "$raiz/desarrollo/arrancar-puente.ts"
+    ;;
 estado)
     compose ps
     MAE_WEB_RAIZ=$raiz node -e 'import(process.env.MAE_WEB_RAIZ + "/desarrollo/entorno.ts").then((e) => {
@@ -103,7 +109,7 @@ borrar)
     compose down -v
     ;;
 *)
-    echo "uso: $0 construir|arrancar|estado|parar|borrar" >&2
+    echo "uso: $0 construir|arrancar|puente|estado|parar|borrar" >&2
     exit 2
     ;;
 esac

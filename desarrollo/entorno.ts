@@ -29,6 +29,16 @@ export function puertoDemonio(): number {
   return Number(process.env["MAE_WEB_PUERTO_DEMONIO"] ?? "9473");
 }
 
+/** El puerto del puente de desarrollo. */
+export function puertoPuente(): number {
+  return Number(process.env["MAE_WEB_PUERTO_PUENTE"] ?? "9474");
+}
+
+/** El puerto del servidor de Vite (el mismo que en vite.config.ts): sus páginas usan el puente. */
+export function puertoVite(): number {
+  return Number(process.env["MAE_WEB_PUERTO"] ?? "5179");
+}
+
 /** La huella de una línea de clave pública de MAE ("mae-ed25519 <base64 de 32 bytes> [etiqueta]"). */
 export function huellaDeLinea(linea: string): string {
   const [algoritmo, clave] = linea.trim().split(/\s+/);
