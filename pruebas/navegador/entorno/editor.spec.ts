@@ -2,8 +2,9 @@
 // El editor en un navegador de verdad (Chromium y Firefox), contra el demonio del entorno
 // por el puente: la página abre un nodo con el resaltado de mae-org; dos pestañas del
 // mismo navegador (un solo SharedWorker) escriben a la vez y convergen con el demonio, y dos
-// navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual. Con el
-// entorno en marcha: npm run test:navegador:entorno.
+// navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual; sin
+// conexión se sigue escribiendo, la página lo dice, y al volver llega aunque el rol haya cambiado
+// mientras. Con el entorno en marcha: npm run test:navegador:entorno.
 import { randomBytes } from "node:crypto";
 import { expect as expectBase, test, type Page } from "@playwright/test";
 
@@ -33,13 +34,16 @@ const NODOS = [
   { id: "n4", titulo: "Cuatro", cuerpo: "* Cuatro\r\nUno \r dos 𝄞\r\n", creado: "0" },
 ];
 
-test.beforeAll(async () => {
-  puente = await arrancarPuente({
-    puerto: 0,
+const conPuente = (puerto: number) =>
+  arrancarPuente({
+    puerto,
     origenes: origenesDeVite(puertoVite()),
     abrir: abrirComo,
     identidad: huellaEditor,
   });
+
+test.beforeAll(async () => {
+  puente = await conPuente(0);
   // Cada proyecto (Chromium, Firefox) en su KB, por si corren a la vez.
 });
 
@@ -202,4 +206,37 @@ test("lo que se escribe o se pega llega tal cual, y los \\r que había siguen", 
   const esperado = JSON.stringify("* Cuatro\r\nUno Y\r dos 𝄞\r\nmás 𝄞 p\r\nq\r");
   await expect.poll(async () => JSON.stringify(await enElDemonio(nombre, "n4"))).toBe(esperado);
   expect(JSON.stringify(await textoDe(page))).toBe(esperado);
+});
+
+test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega aunque el rol cambiara", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-e5`;
+  await crearKb(nombre);
+  await abrir(page, "editor-b", nombre, "n2");
+  // Se cae el puente: la página lo dice, y se sigue escribiendo.
+  const puerto = puente.puerto;
+  await puente.cerrar();
+  await expect(page.locator("#estado")).toHaveAttribute("data-estado", "sin-conexion");
+  await escribirAlFinal(page, " [sin red]");
+  // Mientras, la dueña cambia su rol (dos épocas nuevas): lo no enviado ya no pasaría la valla tal cual.
+  for (const role of ["viewer", "editor"]) {
+    const a = await abrirComo("editor-a");
+    try {
+      await a.pedir("kb/add_member", {
+        kb_id: nombre,
+        member: huellaEditor("editor-b"),
+        role,
+        label: "editor-b",
+      });
+    } finally {
+      a.cerrar();
+    }
+  }
+  expect(await enElDemonio(nombre, "n2")).toBe("* Dos\n");
+  // Vuelve el puente (el mismo puerto): llega, reautorizado con la época nueva.
+  puente = await conPuente(puerto);
+  await expect.poll(() => enElDemonio(nombre, "n2")).toBe("* Dos\n [sin red]");
+  await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+  expect(await textoDe(page)).toBe("* Dos\n [sin red]");
 });
