@@ -46,6 +46,8 @@ export class NodoEnPestana {
   private enVuelo = false;
   /** El último cursor que se mandó (para no mandar el mismo otra vez). */
   private ultimoCursor = "";
+  /** Por qué se rechazó lo último (tope), para decirlo al recargar. */
+  private motivoRechazo: string | undefined;
   /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
   private cursorPendiente: { forzar: boolean } | undefined;
   /**
@@ -199,9 +201,12 @@ export class NodoEnPestana {
         // El cursor vuelve al principio: si la pestaña es la activa y ya había mandado el suyo, el
         // nuevo (si no, los demás seguirían viendo el de antes).
         if (this.activa && this.ultimoCursor !== "") this.trasCursor(true);
+        const motivo = this.motivoRechazo;
+        this.motivoRechazo = undefined;
         if (perdidos > 0) {
           this.alAviso(
-            `el texto se volvió a cargar: ${String(perdidos)} cambio(s) sin aceptar se perdieron`,
+            `el texto se volvió a cargar: ${String(perdidos)} cambio(s) sin aceptar se perdieron` +
+              (motivo ? ` (${motivo})` : ""),
           );
         }
         return;
@@ -235,9 +240,10 @@ export class NodoEnPestana {
         lienzo.dispatch({ effects: quitarPresencia.of(m.quien) });
         return;
       case "rechazado":
-        // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido":
-        // detrás llega "recargar", que lo dice.
+        // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido" y
+        // "tope": detrás llega "recargar", que lo dice (con el motivo, si es el tope).
         this.enVuelo = false;
+        if (m.motivo === "tope") this.motivoRechazo = m.mensaje;
         return;
       default:
         return;

@@ -12,6 +12,29 @@ import { rebaseUpdates, type Update } from "@codemirror/collab";
 import { ChangeSet, Text } from "@codemirror/state";
 
 /** Un cambio aceptado: lo que la autoridad reparte, en orden, a todas las pestañas. */
+
+/** Un empujón que dejaría el cuerpo por encima del tope (y más grande que antes): no se acepta. */
+export class TopeDelNodo extends RangeError {
+  override name = "TopeDelNodo";
+  readonly bytes: number;
+  readonly tope: number;
+  constructor(bytes: number, tope: number) {
+    super(
+      `el nodo pasaría de ${String(tope)} bytes (quedaría en ${String(bytes)}): no se acepta lo que lo agranda`,
+    );
+    this.bytes = bytes;
+    this.tope = tope;
+  }
+}
+
+const codificador = new TextEncoder();
+
+/** Los bytes de UTF-8 de un texto de CodeMirror (con "\n" entre líneas; un sustituto suelto, 3). */
+export function bytesUtf8(texto: Text): number {
+  let n = texto.lines - 1;
+  for (const linea of texto.iterLines()) n += codificador.encode(linea).length;
+  return n;
+}
 export interface CambioAceptado {
   changes: ChangeSet;
   /** La pestaña que lo hizo, o ID_EXTERNO si llegó de MAE. */
@@ -97,7 +120,12 @@ export class Autoridad {
    */
   // Un cambio para un texto de otra longitud lo rechaza el propio ChangeSet al aplicarse (RangeError),
   // antes de aceptar nada.
-  empujar(version: number, cambios: readonly Update[]): CambioAceptado[] {
+  /**
+   * `topeBytes` (0, sin tope): el tope del cuerpo en bytes de UTF-8 (ADR-109 D6 de MAE). Un empujón
+   * que lo dejaría por encima *y* más grande que antes se rechaza entero (TopeDelNodo); uno que lo
+   * deja igual o lo achica, aunque ya pase del tope, se acepta.
+   */
+  empujar(version: number, cambios: readonly Update[], topeBytes = 0): CambioAceptado[] {
     if (!Number.isInteger(version) || version < this.base || version > this.version) {
       throw new RangeError(
         `versión ${String(version)} fuera de ${String(this.base)}..${String(this.version)}`,
@@ -119,6 +147,13 @@ export class Autoridad {
       }
       texto = c.changes.apply(texto);
       nuevos.push({ changes: c.changes, clientID: c.clientID });
+    }
+    // Una unidad UTF-16 son como mucho 3 bytes de UTF-8: por debajo de eso no hace falta contar.
+    if (topeBytes > 0 && texto.length * 3 > topeBytes) {
+      const despues = bytesUtf8(texto);
+      if (despues > topeBytes && despues > bytesUtf8(this.actual)) {
+        throw new TopeDelNodo(despues, topeBytes);
+      }
     }
     this.actual = texto;
     this.aceptados.push(...nuevos);

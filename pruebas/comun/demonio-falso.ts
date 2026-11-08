@@ -52,6 +52,8 @@ export class DemonioFalso {
   retenerJoin: Promise<void> | undefined;
   /** Si está, la respuesta a kb/node_update (ya aplicado) espera a esta promesa. */
   retenerRespuestaUpdate: Promise<void> | undefined;
+  /** El tope del demonio para un documento, en bytes de UTF-8 del cuerpo (quota_exceeded). */
+  topeDocumento: number | undefined;
   /** Si está, kb/node_update falla con este mensaje. */
   rechazarUpdates: string | undefined;
   /** Si está, rechazarUpdates vale solo para tantos kb/node_update más. */
@@ -218,8 +220,12 @@ export class DemonioFalso {
     const ok = (result: unknown) => {
       s.recibir({ jsonrpc: "2.0", id, result });
     };
-    const mal = (message: string) => {
-      s.recibir({ jsonrpc: "2.0", id, error: { code: -32603, message } });
+    const mal = (message: string, code = -32603, data?: Record<string, unknown>) => {
+      s.recibir({
+        jsonrpc: "2.0",
+        id,
+        error: { code, message, ...(data === undefined ? {} : { data }) },
+      });
     };
     switch (m["method"]) {
       case "puente/identidad":
@@ -331,6 +337,24 @@ export class DemonioFalso {
         if (miembro.role === "viewer") {
           mal(`role 'viewer' may not Edit KB '${this.kb}'`);
           return;
+        }
+        // El tope del demonio (ADR-109 D6): como MAE, -32006 con su tipo; no aplica nada.
+        if (this.topeDocumento !== undefined) {
+          const cuerpo = (doc.getMap("node").get("body") as Y.Text | undefined)?.toJSON() ?? "";
+          const prueba = new Y.Doc();
+          Y.applyUpdate(prueba, Y.encodeStateAsUpdate(doc));
+          Y.applyUpdate(prueba, deBase64(String(p["update"])));
+          const despues = new TextEncoder().encode(
+            (prueba.getMap("node").get("body") as Y.Text | undefined)?.toJSON() ?? "",
+          ).length;
+          if (despues > this.topeDocumento && despues > new TextEncoder().encode(cuerpo).length) {
+            mal(`document would exceed ${String(this.topeDocumento)} bytes`, -32006, {
+              kind: "quota_exceeded",
+              size: despues,
+              limit: this.topeDocumento,
+            });
+            return;
+          }
         }
         if (this.rechazarUpdates) {
           const motivo = this.rechazarUpdates;

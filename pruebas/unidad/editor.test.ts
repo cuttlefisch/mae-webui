@@ -195,10 +195,12 @@ describe("epocaDe", () => {
 });
 
 describe("NodoCompartido: lectura, época y lotes", () => {
+  // Sin el tope del cuerpo (0): estas pruebas son de lotes y transporte; el tope tiene las suyas.
   const nuevo = (cuerpo = "abc") =>
     new NodoCompartido(
       estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo, creado: "0" }, 1)),
       ID_A,
+      0,
     );
 
   it("en solo lectura no acepta cambios de las pestañas, pero sigue recibiendo los de MAE", () => {

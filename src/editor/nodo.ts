@@ -52,6 +52,13 @@ export class NodoSoloLectura extends Error {
 export const MAX_UPDATE_MAE = 4 * 1024 * 1024;
 
 /**
+ * El tope del cuerpo de un nodo, en bytes de UTF-8 (ADR-109 D6 de MAE: =kb_max_node_bytes=, el
+ * mismo en su editor). Lo que lo agranda por encima no se acepta; 0, sin tope. El demonio tiene
+ * además el suyo, más alto (10 MB: quota_exceeded), por si un cliente no lo mira.
+ */
+export const TOPE_CUERPO_NODO = 1024 * 1024;
+
+/**
  * Lo más que se inserta en un cambio al reautorizar, en unidades UTF-16: lo reautorizado es un solo
  * cambio de texto, y sin partirlo lo escrito en muchos cambios pequeños podría pasar de
  * MAX_UPDATE_MAE. Una unidad son 3 bytes de UTF-8 como mucho (un par sustituto, 4 por 2): 3 MiB y lo
@@ -85,7 +92,11 @@ export class NodoCompartido {
   private readonly oyentesAlDia = new Set<() => void>();
 
   /** `estado`: el estado del nodo (v1, base64) tal como lo da kb/node_fetch. */
-  constructor(estado: string, idCliente: number) {
+  private readonly topeBytes: number;
+
+  /** `topeBytes`: el tope del cuerpo (TOPE_CUERPO_NODO; 0, sin tope). */
+  constructor(estado: string, idCliente: number, topeBytes = TOPE_CUERPO_NODO) {
+    this.topeBytes = topeBytes;
     this.documento = new Y.Doc();
     aplicarBase64(this.documento, estado);
     // Después de cargar.
@@ -286,7 +297,7 @@ export class NodoCompartido {
   empujar(version: number, cambios: readonly Update[]): readonly CambioAceptado[] {
     if (this.bloqueo) throw this.bloqueo;
     if (this.lector) throw new NodoSoloLectura("solo lectura: este editor ya no puede escribir");
-    const nuevos = this.autoridad.empujar(version, cambios);
+    const nuevos = this.autoridad.empujar(version, cambios, this.topeBytes);
     if (nuevos.length === 0) return nuevos;
     try {
       this.documento.transact(() => {

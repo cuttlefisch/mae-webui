@@ -23,7 +23,7 @@
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { idClienteKb } from "../demonio/kb.ts";
-import { NodoBloqueado, NodoCompartido } from "./nodo.ts";
+import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import {
   estadoAwareness,
   type FilaColumna,
@@ -54,14 +54,21 @@ export interface OpcionesProveedor {
   plazoMs?: number;
   /** Lo más que se une en un solo kb/node_update, en bytes. */
   maxBytesUpdate?: number;
+  /** El tope del cuerpo de cada nodo, en bytes de UTF-8 (ADR-109 D6; 0, sin tope). */
+  topeCuerpoNodo?: number;
 }
 
 export class ErrorMae extends Error {
   override name = "ErrorMae";
   readonly codigo: number;
-  constructor(codigo: number, mensaje: string) {
+  /** El tipo que da MAE en error.data.kind, si lo da: se decide por él, nunca por el texto. */
+  readonly tipo: string | undefined;
+  readonly datos: Record<string, unknown> | undefined;
+  constructor(codigo: number, mensaje: string, datos?: Record<string, unknown>) {
     super(mensaje);
     this.codigo = codigo;
+    this.datos = datos;
+    this.tipo = typeof datos?.["kind"] === "string" ? datos["kind"] : undefined;
   }
 }
 
@@ -152,7 +159,13 @@ export class ProveedorMae {
   private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
 
   constructor(op: OpcionesProveedor) {
-    this.op = { espera: esperaPorOmision, plazoMs: 15_000, maxBytesUpdate: 1024 * 1024, ...op };
+    this.op = {
+      espera: esperaPorOmision,
+      plazoMs: 15_000,
+      maxBytesUpdate: 1024 * 1024,
+      topeCuerpoNodo: TOPE_CUERPO_NODO,
+      ...op,
+    };
     void this.conectar();
   }
 
@@ -252,7 +265,7 @@ export class ProveedorMae {
           throw new NodoBloqueado("retirado", `el nodo ${id} se quitó de la KB mientras se abría`);
         }
         if (this.idCliente === undefined) throw new SinConexion("sin identificador de cliente");
-        const nodo = new NodoCompartido(r.state, this.idCliente);
+        const nodo = new NodoCompartido(r.state, this.idCliente, this.op.topeCuerpoNodo);
         for (const u of this.retenidos.get(id) ?? []) nodo.aplicarRemoto(u);
         nodo.ponerSoloLectura(this.lector);
         this.nodos.set(id, nodo);
@@ -564,12 +577,18 @@ export class ProveedorMae {
       if (!p) return;
       this.peticiones.delete(id);
       clearTimeout(p.plazo);
-      const error = m["error"] as { code?: unknown; message?: unknown } | null | undefined;
+      const error = m["error"] as
+        { code?: unknown; message?: unknown; data?: unknown } | null | undefined;
       if (error) {
+        const datos =
+          typeof error.data === "object" && error.data !== null && !Array.isArray(error.data)
+            ? (error.data as Record<string, unknown>)
+            : undefined;
         p.mal(
           new ErrorMae(
             typeof error.code === "number" ? error.code : 0,
             typeof error.message === "string" ? error.message : "error del demonio",
+            datos,
           ),
         );
       } else p.ok(m["result"]);
@@ -659,6 +678,15 @@ export class ProveedorMae {
         // Sin conexión: se manda cuando vuelva a estar lista.
         if (e instanceof SinConexion) {
           this.enVuelo.delete(nodoId);
+          return;
+        }
+        // El demonio no acepta más en este documento (su tope, ADR-109 D6): lo dice su tipo, no hace
+        // falta mirar la colección. Se para solo este nodo, con su texto; nada se reenvía.
+        if (e instanceof ErrorMae && e.tipo === "quota_exceeded") {
+          this.enVuelo.delete(nodoId);
+          const tope =
+            typeof e.datos?.["limit"] === "number" ? ` de ${String(e.datos["limit"])} bytes` : "";
+          nodo.detener("rechazado", `MAE no acepta más en este nodo: pasaría de su tope${tope}`);
           return;
         }
         // Mientras se mira la colección, el nodo sigue ocupado: nada sale otra vez.

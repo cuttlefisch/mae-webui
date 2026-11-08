@@ -8,7 +8,14 @@ import { ChangeSet, EditorState } from "@codemirror/state";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { Autoridad, ID_EXTERNO, parteUnCaracter, textoDe } from "../../src/editor/autoridad.ts";
+import {
+  Autoridad,
+  bytesUtf8,
+  ID_EXTERNO,
+  parteUnCaracter,
+  textoDe,
+  TopeDelNodo,
+} from "../../src/editor/autoridad.ts";
 import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "../../src/editor/yjs.ts";
 
 const TROZOS = ["a", "ñ", "𝄞", "\r\n", "\n", "\r", "* ", "xyz", "é"];
@@ -352,5 +359,57 @@ describe("Y.Text y CodeMirror", () => {
       aplicarAYText(yt, cambio({ from: 0, insert: "x" }, 4));
     }).toThrow(RangeError);
     expect(yt.toJSON()).toBe("abc");
+  });
+});
+
+describe("el tope del cuerpo (ADR-109 D6 de MAE)", () => {
+  const cambio1 = (desde: number, insertar: string, largo: number, hasta = desde) => ({
+    changes: ChangeSet.of({ from: desde, to: hasta, insert: insertar }, largo, "\n"),
+    clientID: "t",
+  });
+
+  it("lo que lo agranda por encima se rechaza entero, y la autoridad no cambia", () => {
+    const a = new Autoridad("ab");
+    expect(() => a.empujar(0, [cambio1(2, "c", 2), cambio1(3, "dddd", 3)], 5)).toThrow(TopeDelNodo);
+    expect(a.texto).toBe("ab");
+    expect(a.version).toBe(0);
+    // Justo en el tope, sí.
+    a.empujar(0, [cambio1(2, "cde", 2)], 5);
+    expect(a.texto).toBe("abcde");
+  });
+
+  it("cuenta bytes de UTF-8, no unidades: un € son 3", () => {
+    const a = new Autoridad("");
+    expect(() => a.empujar(0, [cambio1(0, "€€", 0)], 5)).toThrow(TopeDelNodo);
+    a.empujar(0, [cambio1(0, "€a", 0)], 5);
+    expect(a.texto).toBe("€a");
+  });
+
+  it("un nodo que ya pasa del tope puede achicarse o quedarse igual, no crecer", () => {
+    const a = new Autoridad("abcdefgh");
+    // Igual de grande (cambia una letra por otra).
+    a.empujar(0, [cambio1(0, "X", 8, 1)], 5);
+    // Más pequeño.
+    a.empujar(1, [cambio1(0, "", 8, 2)], 5);
+    expect(a.texto).toBe("cdefgh");
+    // Más grande, aunque sea un byte: no.
+    expect(() => a.empujar(2, [cambio1(0, "z", 6)], 5)).toThrow(TopeDelNodo);
+    expect(a.texto).toBe("cdefgh");
+  });
+
+  it("con tope 0 no hay tope", () => {
+    const a = new Autoridad("");
+    a.empujar(0, [cambio1(0, "x".repeat(100), 0)], 0);
+    expect(a.texto).toHaveLength(100);
+  });
+
+  it("los bytes son los de TextEncoder sobre el texto con \\n", () => {
+    fc.assert(
+      fc.property(textoAlAzar, (t) => {
+        expect(bytesUtf8(textoDe(t))).toBe(new TextEncoder().encode(t).length);
+        return true;
+      }),
+      { numRuns: 300 },
+    );
   });
 });
