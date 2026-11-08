@@ -173,8 +173,20 @@ export class NodoCompartido {
   }
 
   /**
-   * Reaplica lo no enviado con el identificador de la época nueva. `estado` es el del servidor,
-   * traído después de ver la época nueva (kb/node_fetch, v1 base64).
+   * Con qué época (su identificador) hay que reautorizar, si hay que hacerlo: se lee al pedir el
+   * estado, y se le pasa a reautorizar con lo traído.
+   */
+  get epocaPorReautorizar(): number | undefined {
+    return this.idPorPoner;
+  }
+
+  /**
+   * Reaplica lo no enviado con el identificador de la época nueva. `estado` es el del servidor
+   * (kb/node_fetch, v1 base64), y `pedidoCon`, lo que decía epocaPorReautorizar al pedirlo. Solo sobre
+   * un estado pedido después de ver la época nueva: lo que llegó de MAE entre un estado de antes y la
+   * época nueva no estaría ni en él ni en lo guardado desde la época, y lo de la anterior aún se podía
+   * aceptar. Si no (`pedidoCon` no es la época por reautorizar), `estado` se aplica como cualquier
+   * cambio de MAE y no se reautoriza nada: hay que traerlo otra vez.
    *
    * 1. `estado` llega al Y.Doc de ahora como cualquier cambio de MAE: lo que escribieron otros llega a
    *    las pestañas.
@@ -189,9 +201,9 @@ export class NodoCompartido {
    *
    * El texto no cambia (se comprueba): las pestañas no notan nada.
    */
-  reautorizar(estado: string): void {
+  reautorizar(estado: string, pedidoCon: number | undefined): void {
     const nuevo = this.idPorPoner;
-    if (nuevo === undefined) {
+    if (nuevo === undefined || pedidoCon !== nuevo) {
       this.aplicarRemoto(estado);
       return;
     }
@@ -349,10 +361,12 @@ export class NodoCompartido {
       );
       return undefined;
     }
+    // Nunca más de lo que acepta MAE, aunque se pida más.
+    const tope = Math.min(maxBytes, MAX_UPDATE_MAE);
     let cuantos = 1;
     let bytes = primero.length;
     for (const u of this.pendientes.slice(1)) {
-      if (bytes + u.length > maxBytes) break;
+      if (bytes + u.length > tope) break;
       bytes += u.length;
       cuantos++;
     }

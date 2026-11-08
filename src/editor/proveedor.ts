@@ -252,7 +252,7 @@ export class ProveedorMae {
 
   private ponerEstado(e: EstadoProveedor, detalle?: string): void {
     if (this.estadoActual === "bloqueado" || this.estadoActual === "cerrado") return;
-    if (e === this.estadoActual && detalle === undefined) return;
+    if (e === this.estadoActual && detalle === this.ultimoDetalle) return;
     this.estadoActual = e;
     this.ultimoDetalle = detalle;
     for (const o of this.oyentesEstado) this.llamar(o);
@@ -260,10 +260,15 @@ export class ProveedorMae {
 
   private estadoTrasCambio(): void {
     if (!this.listo || this.terminado) return;
-    const falta = [...this.nodos.values()].some(
-      (n) => n.hayPendiente && !n.bloqueado && !n.soloLectura,
-    );
-    this.ponerEstado(falta ? "sincronizando" : "en-linea");
+    const falta = [...this.nodos.values()].filter((n) => n.hayPendiente && !n.bloqueado);
+    if (falta.length === 0) this.ponerEstado("en-linea");
+    // Un lector guarda lo que tenía sin mandar (sale al volver a editor): no está al día, y se dice.
+    else if (falta.every((n) => n.soloLectura)) {
+      this.ponerEstado(
+        "sincronizando",
+        "solo lectura: hay cambios sin mandar, que saldrán al volver a poder escribir",
+      );
+    } else this.ponerEstado("sincronizando");
   }
 
   /** Corta la conexión, rechaza lo pendiente y lo que espera, y para la reconexión. */
@@ -425,14 +430,17 @@ export class ProveedorMae {
   private async traerOtraVez(id: string): Promise<void> {
     const nodo = this.nodos.get(id);
     if (!nodo || nodo.bloqueado) return;
+    // Lo no enviado solo se reautoriza sobre un estado pedido después de ver la época nueva (ver
+    // NodoCompartido.reautorizar); si no, el nodo lo aplica como cualquier cambio, y quien llamó
+    // (mandar) lo trae otra vez.
+    const epoca = nodo.epocaPorReautorizar;
     try {
-      const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as {
-        state?: unknown;
-      };
-      if (typeof r.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
-      // Traído después de ver la época nueva: lo no enviado se reautoriza sobre él.
-      if (nodo.porReautorizar) nodo.reautorizar(r.state);
-      else nodo.aplicarRemoto(r.state);
+      const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as
+        { state?: unknown } | null | undefined;
+      // Una respuesta sin estado, como un error de MAE: se reintenta con espera.
+      if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
+      nodo.reautorizar(r.state, epoca);
+      // Después de reautorizar: mientras, lo que avise el nodo (mandar) no lo vuelve a traer.
       this.alDia.add(id);
       this.reintentos.delete(id);
     } catch (e) {
