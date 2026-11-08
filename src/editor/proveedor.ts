@@ -440,8 +440,9 @@ export class ProveedorMae {
       // Una respuesta sin estado, como un error de MAE: se reintenta con espera.
       if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
       nodo.reautorizar(r.state, epoca);
-      // Después de reautorizar: mientras, lo que avise el nodo (mandar) no lo vuelve a traer.
       this.alDia.add(id);
+      // El reintento se olvida después de reautorizar: mientras, lo que avise el nodo (mandar) ve que
+      // se está reintentando y no lo trae otra vez.
       this.reintentos.delete(id);
     } catch (e) {
       if (!(e instanceof ErrorMae)) throw e;
