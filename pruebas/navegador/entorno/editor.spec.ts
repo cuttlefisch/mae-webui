@@ -34,11 +34,16 @@ const NODOS = [
   { id: "n4", titulo: "Cuatro", cuerpo: "* Cuatro\r\nUno \r dos 𝄞\r\n", creado: "0" },
 ];
 
+/** Las sesiones con el demonio que abre el puente, por editor (una por SharedWorker). */
+const sesiones = new Map<string, number>();
 const conPuente = (puerto: number) =>
   arrancarPuente({
     puerto,
     origenes: origenesDeVite(puertoVite()),
-    abrir: abrirComo,
+    abrir: (editor) => {
+      sesiones.set(editor, (sesiones.get(editor) ?? 0) + 1);
+      return abrirComo(editor);
+    },
     identidad: huellaEditor,
   });
 
@@ -282,4 +287,48 @@ test("cada editor ve el cursor y la selección del otro, con su nombre", async (
     await ca.close();
     await cb.close();
   }
+});
+
+test("el índice lista los nodos con su título, abre cada uno en el editor y se pone al día", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-indice`;
+  await crearKb(nombre);
+  await page.goto(
+    `/src/editor/indice.html?editor=editor-a&kb=${nombre}&puente=${String(puente.puerto)}`,
+  );
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
+  // Abre "Dos" en el editor.
+  await page.locator("#nodos li a", { hasText: "Dos" }).click();
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page).toHaveURL(/editor\.html\?.*nodo=n2/);
+  await expect(page.locator(".cm-content")).toContainText("* Dos");
+  // Y vuelve al índice.
+  await page.locator("#al-indice").click();
+  await expect(page.locator("#nodos li a")).toHaveCount(4);
+  // El índice y el editor, a la vez en dos pestañas, son un SharedWorker: una sesión con el demonio.
+  const otra = await page.context().newPage();
+  const antes = sesiones.get("editor-b") ?? 0;
+  await otra.goto(
+    `/src/editor/indice.html?editor=editor-b&kb=${nombre}&puente=${String(puente.puerto)}`,
+  );
+  await expect(otra.locator("#nodos li a")).toHaveCount(4);
+  const editorB = await page.context().newPage();
+  await editorB.goto(
+    `/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1&puente=${String(puente.puerto)}`,
+  );
+  await expect(editorB.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(editorB.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+  expect((sesiones.get("editor-b") ?? 0) - antes).toBe(1);
+  await editorB.close();
+  await otra.close();
+  // La dueña quita un nodo: desaparece del índice sin recargar.
+  const a = await abrirComo("editor-a");
+  try {
+    await a.pedir("kb/collection_node_remove", { kb_id: nombre, node_id: "n3" });
+  } finally {
+    a.cerrar();
+  }
+  await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
 });

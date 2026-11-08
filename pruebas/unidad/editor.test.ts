@@ -17,6 +17,7 @@ import {
 } from "../../src/editor/nodo.ts";
 import {
   epocaDe,
+  leerColeccion,
   ProveedorMae,
   type Conexion,
   type EstadoProveedor,
@@ -177,6 +178,31 @@ describe("NodoCompartido: oyentes", () => {
     } finally {
       informado.mockRestore();
     }
+  });
+});
+
+describe("leerColeccion: la lista de nodos", () => {
+  it("con su título; uno vacío, solo de espacios o que no es texto, con el identificador", () => {
+    const doc = new Y.Doc();
+    const nodos = new Y.Map<unknown>();
+    doc.getMap("collection").set("nodes", nodos);
+    const texto = new Y.Text();
+    texto.insert(0, "no soy título");
+    nodos.set("n1", "  Uno  ");
+    nodos.set("n2", "");
+    nodos.set("n3", "   ");
+    nodos.set("n4", 7);
+    nodos.set("n5", texto);
+    nodos.set("n6", new Y.Map());
+    const { lista } = leerColeccion(doc, "SHA256:x");
+    expect(Object.fromEntries(lista.map((n) => [n.id, n.titulo]))).toEqual({
+      n1: "Uno",
+      n2: "n2",
+      n3: "n3",
+      n4: "n4",
+      n5: "n5",
+      n6: "n6",
+    });
   });
 });
 
@@ -427,6 +453,18 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
 
   const metodos = (d: DemonioFalso, conexion: number) =>
     d.peticiones.filter((x) => x.conexion === conexion).map((x) => x.metodo);
+
+  it("quien pide los nodos cuando ya se conocen los tiene enseguida, y luego cada cambio", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    await p.abrirNodo("n1");
+    const vistas: string[][] = [];
+    p.alCambiarNodos((nodos) => vistas.push(nodos.map((n) => n.id)));
+    expect(vistas).toEqual([["n1", "n2"]]);
+    d.añadirNodo("n3");
+    await hasta(() => vistas.length === 2);
+    expect(vistas[1]).toEqual(["n1", "n2", "n3"]);
+  });
 
   it("abre un nodo con el identificador de su huella y su época, y lo que escribe llega al demonio", async () => {
     const d = demonio();

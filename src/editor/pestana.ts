@@ -271,6 +271,8 @@ export class ClientePestana {
   readonly idPestana: string;
   estado: { estado: string; detalle?: string } = { estado: "conectando" };
   alCambiarEstado: (e: { estado: string; detalle?: string }) => void = () => undefined;
+  /** Los nodos de la KB, si se pidió el índice (pedirIndice): ahora y cada vez que cambien. */
+  alIndice: (nodos: { id: string; titulo: string }[]) => void = () => undefined;
 
   constructor(
     puerto: PuertoPestana,
@@ -305,6 +307,10 @@ export class ClientePestana {
         ...(m.detalle === undefined ? {} : { detalle: m.detalle }),
       };
       this.alCambiarEstado(this.estado);
+      return;
+    }
+    if (m.t === "indice") {
+      this.alIndice(m.nodos);
       return;
     }
     if (m.t === "abierto" || m.t === "no-abierto") {
@@ -348,6 +354,11 @@ export class ClientePestana {
   cerrar(id: string): void {
     this.nodos.delete(id);
     this.puerto.postMessage({ t: "cerrar", nodo: id });
+  }
+
+  /** Pide la lista de nodos de la KB: llega a alIndice ahora (si se sabe) y cada vez que cambie. */
+  pedirIndice(): void {
+    this.puerto.postMessage({ t: "indice" });
   }
 
   /** La página no se ve: su cursor deja de anunciarse (vuelve al ganar el foco). */
