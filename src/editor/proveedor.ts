@@ -149,6 +149,7 @@ export class ProveedorMae {
   private intentos = 0;
   private esperando: { ok: () => void; mal: (e: Error) => void }[] = [];
   private readonly oyentesPresencia = new Set<(nodo: string, p: PresenciaMae) => void>();
+  private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
 
   constructor(op: OpcionesProveedor) {
     this.op = { espera: esperaPorOmision, plazoMs: 15_000, maxBytesUpdate: 1024 * 1024, ...op };
@@ -182,17 +183,17 @@ export class ProveedorMae {
 
   /**
    * Dice a los demás dónde está el cursor de esta sesión en un nodo (sync/awareness). Sin
-   * conexión lista, o con el nodo sin traer, no sale nada (y lo dice: false); la presencia no se
-   * guarda.
+   * conexión lista, o con el nodo sin traer, no sale nada (la presencia no se guarda): sale cuando el
+   * nodo esté listo otra vez (alNodoListo).
    */
   enviarPresencia(
     nodoId: string,
     nombre: string,
     cursor: FilaColumna,
     seleccion: [FilaColumna, FilaColumna] | undefined,
-  ): boolean {
+  ): void {
     const c = this.conexion;
-    if (!c || !this.listo || this.terminado || !this.alDia.has(nodoId)) return false;
+    if (!c || !this.listo || this.terminado || !this.alDia.has(nodoId)) return;
     c.enviar({
       jsonrpc: "2.0",
       method: "sync/awareness",
@@ -201,7 +202,25 @@ export class ProveedorMae {
         state: estadoAwareness(nombre, cursor, seleccion),
       },
     });
-    return true;
+  }
+
+  /**
+   * Cuando un nodo ya puede anunciar presencia en esta conexión: traído y con la conexión lista (al
+   * terminar el saludo, por cada nodo; o al traer uno que falló, si ya estaba lista).
+   */
+  alNodoListo(oyente: (nodo: string) => void): () => void {
+    this.oyentesNodoListo.add(oyente);
+    return () => this.oyentesNodoListo.delete(oyente);
+  }
+
+  private nodoListo(id: string): void {
+    for (const o of this.oyentesNodoListo) {
+      try {
+        o(id);
+      } catch (e) {
+        console.error("un oyente de nodo listo falló:", e);
+      }
+    }
   }
 
   /** Cuando llega el cursor de otro en un nodo de la KB. */
@@ -447,6 +466,7 @@ export class ProveedorMae {
       for (const w of this.esperando.splice(0)) w.ok();
       this.estadoTrasCambio();
       for (const id of this.nodos.keys()) this.mandar(id);
+      for (const id of this.alDia) this.nodoListo(id);
     } catch (e) {
       // Sin conexión: perdida() ya programó el siguiente intento.
       if (e instanceof SinConexion) return;
@@ -480,6 +500,7 @@ export class ProveedorMae {
       if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
       nodo.reautorizar(r.state, epoca);
       this.alDia.add(id);
+      if (this.listo) this.nodoListo(id);
       // El reintento se olvida después de reautorizar: mientras, lo que avise el nodo (mandar) ve que
       // se está reintentando y no lo trae otra vez.
       this.reintentos.delete(id);

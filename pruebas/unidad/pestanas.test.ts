@@ -816,6 +816,41 @@ describe("presencia", () => {
     await hasta(() => avisos(d, HB) > avisosAntes, 1500);
   });
 
+  it("un cursor quieto no sale otra vez porque el navegador escriba en otro nodo", async () => {
+    const d = demonio();
+    const tiempos = { minimo: 10, repetir: 60_000, caducidad: 60_000 };
+    navegador(d, "editor-a", undefined, tiempos);
+    const b = navegador(d, "editor-b", undefined, tiempos);
+    const b1 = await abrir(b.pestaña(), "n1");
+    const b2 = await abrir(b.pestaña(), "n2");
+    b1.lienzo.dispatch({ selection: { anchor: 2 } });
+    b1.nodo.trasCursor();
+    await hasta(() => avisos(d, HB) === 1);
+    // Otra pestaña de B escribe en n2 (sin mover su cursor): lo de n1 no cambia.
+    for (const c of ["x", "y", "z"]) {
+      escribir(b2, 0, c);
+      await hasta(() => d.texto("n2").startsWith(c));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(avisos(d, HB)).toBe(1);
+  });
+
+  it("si al volver el nodo del cursor no se pudo traer, el cursor sale cuando se trae", async () => {
+    const { d, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
+    const antes = avisos(d, HB);
+    const traidas = () =>
+      d.peticiones.filter((x) => x.huella === HB && x.metodo === "kb/node_fetch").length;
+    const t0 = traidas();
+    // Al volver, la primera vez que se trae n1 falla (y se reintenta).
+    d.fallarFetch.set("n1", 1);
+    d.cortar(HB);
+    await hasta(() => traidas() >= t0 + 2);
+    await hasta(() => avisos(d, HB) > antes, 1500);
+  });
+
   it("una pestaña que abre el nodo después ve a los que ya estaban", async () => {
     const { a, ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
     tb.lienzo.dispatch({ selection: { anchor: 2, head: 4 } });

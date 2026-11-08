@@ -196,18 +196,21 @@ export class Despachador {
           this.proveedor.alPresencia((nodo, p) => {
             this.presenciaDeOtro(nodo, p);
           });
+          // El nodo del cursor vuelve a poder anunciar (una conexión nueva, o traído tras fallar):
+          // lo de antes se mandó por otra sesión o no salió, así que otra vez, sin esperar a la
+          // repetición.
+          this.proveedor.alNodoListo((nodo) => {
+            if (this.miCursor?.id !== nodo) return;
+            this.ultimoEnviado = "";
+            this.programarAviso();
+          });
           this.proveedor.alCambiarEstado((estado, detalle) => {
             // Sin conexión no se sabe quién sigue: fuera los cursores de los demás (vuelven con la
             // conexión, en su siguiente aviso).
             if (estado === "sin-conexion" || estado === "bloqueado" || estado === "cerrado") {
               this.quitarPresentes();
             }
-            // De vuelta (otra sesión con MAE): el cursor de este navegador, otra vez, sin esperar a
-            // la repetición.
-            if (estado === "en-linea" && this.miCursor) {
-              this.ultimoEnviado = "";
-              this.programarAviso();
-            }
+
             this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
             for (const q of this.pestanas) {
               if (q.rechazada === undefined) this.enviar(q, { t: "estado", ...this.estado });
@@ -474,7 +477,7 @@ export class Despachador {
           ];
     const clave = JSON.stringify([c.id, cursor, seleccion]);
     if (!repetir && clave === this.ultimoEnviado) return;
-    // Sin conexión lista no sale; al volver (en-linea), se olvida lo mandado y sale otra vez.
+    // Sin conexión lista no sale; cuando el nodo vuelve a estar listo (alNodoListo), sale otra vez.
     this.proveedor.enviarPresencia(c.id, this.config.editor, cursor, seleccion);
     this.ultimoEnviado = clave;
     this.ultimoAviso = Date.now();
