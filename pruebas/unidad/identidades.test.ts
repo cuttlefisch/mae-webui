@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // desarrollo/identidades.ts, en un directorio temporal: qué genera, con qué permisos, y que repetir
-// no cambia nada.
+// no cambia nada. Los temporales (con claves, aunque desechables) van en .cache/pruebas del proyecto,
+// nunca en el /tmp compartido: si la prueba se corta antes de borrarlos, se quedan aquí (y en una
+// copia de mutantes, se van con ella).
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const script = new URL("../../desarrollo/identidades.ts", import.meta.url).pathname;
+const TEMPORALES = new URL("../../.cache/pruebas/", import.meta.url).pathname;
+mkdirSync(TEMPORALES, { recursive: true, mode: 0o700 });
+const temporal = () => mkdtempSync(join(TEMPORALES, "identidades-"));
 const temporales: string[] = [];
 afterEach(() => {
   for (const d of temporales.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
 function generar(dir: string): void {
-  execFileSync(process.execPath, [script], { env: { ...process.env, MAE_WEB_DIR_ENTORNO: dir } });
+  // Con plazo: una llamada síncrona colgada pararía el bucle de eventos, y con él el plazo de vitest.
+  execFileSync(process.execPath, [script], {
+    env: { ...process.env, MAE_WEB_DIR_ENTORNO: dir },
+    timeout: 30_000,
+  });
 }
 
 describe("identidades del entorno de desarrollo", () => {
   it("tres editores, claves 0600 en un directorio 0700, y su lista para el demonio", () => {
-    const base = mkdtempSync(join(tmpdir(), "identidades-"));
+    const base = temporal();
     temporales.push(base);
     const dir = join(base, "entorno");
     generar(dir);
@@ -36,7 +44,7 @@ describe("identidades del entorno de desarrollo", () => {
   });
 
   it("un directorio de identidades que ya existía abierto se cierra a 0700", () => {
-    const base = mkdtempSync(join(tmpdir(), "identidades-"));
+    const base = temporal();
     temporales.push(base);
     mkdirSync(join(base, "identidades"), { mode: 0o755 });
     chmodSync(join(base, "identidades"), 0o755);
@@ -45,7 +53,7 @@ describe("identidades del entorno de desarrollo", () => {
   });
 
   it("repetir no cambia ninguna clave; una a medias (sin .key) se genera entera", () => {
-    const base = mkdtempSync(join(tmpdir(), "identidades-"));
+    const base = temporal();
     temporales.push(base);
     const ids = join(base, "identidades");
     generar(base);

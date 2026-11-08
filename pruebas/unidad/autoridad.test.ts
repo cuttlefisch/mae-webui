@@ -309,8 +309,14 @@ describe("Y.Text y CodeMirror", () => {
           const esperado = new Y.Doc().getText("t");
           esperado.insert(0, inicial);
           aplicarAYText(esperado, cs);
+          // Lo que de verdad sale: cada cambio, codificado. Yjs escribe el texto en UTF-8, y un par
+          // sustituto partido llegaría como U+FFFD (en el Y.Text local seguiría bien): se aplica a
+          // otro documento y se compara.
+          const fuera = new Y.Doc();
+          Y.applyUpdate(fuera, Y.encodeStateAsUpdate(doc));
           const partes: string[] = [];
           doc.on("update", (u: Uint8Array) => {
+            Y.applyUpdate(fuera, u);
             for (const st of Y.decodeUpdate(u).structs) {
               if (st instanceof Y.Item && st.content instanceof Y.ContentString) {
                 partes.push(st.content.str);
@@ -323,6 +329,7 @@ describe("Y.Text y CodeMirror", () => {
             doc.transact(f);
           });
           expect(yt.toJSON()).toBe(esperado.toJSON());
+          expect(fuera.getText("t").toJSON()).toBe(esperado.toJSON());
           for (const p of partes) {
             expect(p.length).toBeLessThanOrEqual(max);
             // Ni empieza por la segunda mitad de un par ni acaba en la primera.

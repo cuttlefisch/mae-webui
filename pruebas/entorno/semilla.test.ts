@@ -49,9 +49,9 @@ describe("repetir la siembra", () => {
       execFileSync(
         process.execPath,
         [new URL("../../desarrollo/semilla.ts", import.meta.url).pathname],
-        {
-          env: { ...process.env, MAE_WEB_KB_DEMO: kb },
-        },
+        // Con plazo: una llamada síncrona colgada pararía el bucle de eventos, y con él el plazo
+        // de vitest.
+        { env: { ...process.env, MAE_WEB_KB_DEMO: kb }, timeout: 30_000 },
       );
     sembrar();
     const a = await abrirComo("editor-a");
