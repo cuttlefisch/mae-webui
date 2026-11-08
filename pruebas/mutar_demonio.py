@@ -551,7 +551,8 @@ def correr(d):
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
         salida = os.path.join(d, f"vitest-{suite}.json")
         if not base.ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
-                              f"--outputFile={salida}"], d, dict(os.environ, **extra), 300):
+                              "--reporter=verbose", f"--outputFile.json={salida}"], d,
+                             dict(os.environ, **extra), 300, os.path.join(d, f"{suite}.log")):
             errores.append(f"{suite} (colgada)")
             return caidas, errores
         v = base.leer_json(salida)
@@ -567,8 +568,8 @@ def correr(d):
     salida = os.path.join(d, "playwright.json")
     entorno = dict(os.environ, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
                    PLAYWRIGHT_JSON_OUTPUT_NAME=salida)
-    if not base.ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
-                         entorno, 600):
+    if not base.ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json,list"],
+                         d, entorno, 600, os.path.join(d, "navegador.log")):
         errores.append("navegador (colgada)")
         return caidas, errores
     p = base.leer_json(salida)
@@ -597,10 +598,25 @@ def correr_semilla(d):
         del os.environ["MAE_WEB_KB_DEMO"]
 
 
+REGISTROS = os.path.join(RAIZ, ".cache", "mutantes-registros")
+
+
+def guardar_registros(d, nombre):
+    """Lo que escribieron las suites de una copia que se colgó o no corrió: en .cache, para ver dónde."""
+    destino = os.path.join(REGISTROS, nombre.replace("/", "_").replace(" ", "_"))
+    os.makedirs(destino, exist_ok=True)
+    for f in os.listdir(d):
+        if f.endswith(".log"):
+            shutil.copy2(os.path.join(d, f), destino)
+    return destino
+
+
 def main(argv):
     elegidos = argv or list(M)
     d = copia()
     caidas, errores = correr(d)
+    if caidas or errores:
+        print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
     shutil.rmtree(d)
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está el entorno "
@@ -633,7 +649,7 @@ def main(argv):
             malos.append(nombre)
         detalle = f"caen {', '.join(caidas) or 'ninguna'}"
         if errores:
-            detalle += f"; no corren {', '.join(errores)}"
+            detalle += f"; no corren {', '.join(errores)}; registros: {guardar_registros(d, nombre)}"
         print(f"{estado:6} {nombre}: {detalle}", flush=True)
         shutil.rmtree(d)
     print("vivos o con error:", malos, flush=True)
