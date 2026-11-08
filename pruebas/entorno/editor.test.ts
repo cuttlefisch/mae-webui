@@ -4,7 +4,7 @@
 // ellos y con lo que tiene el demonio; un "\r" y un carácter astral llegan tal cual; y
 // editor-b pierde la conexión, sigue escribiendo y converge al volver. Con `npm run test:entorno`.
 import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
-import { EditorState } from "@codemirror/state";
+import { ChangeSet, EditorState } from "@codemirror/state";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -45,8 +45,9 @@ function cerrarDe(editor: Editor): void {
   porEditor.set(editor, []);
 }
 
-function proveedor(editor: Editor): ProveedorMae {
+function proveedor(editor: Editor, extra: { topeCuerpoNodo?: number } = {}): ProveedorMae {
   const p = new ProveedorMae({
+    ...extra,
     kb,
     conectar: async () => {
       await sinRed;
@@ -402,5 +403,26 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     t.escribir(0, "[con presencia] ");
     t.sincronizar();
     await hasta(() => na.autoridad.texto.startsWith("[con presencia] "));
+  });
+
+  it("sin el tope del editor, el del demonio (10 MB) para el nodo con quota_exceeded, y no se reenvía (ADR-109 D6)", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const b = proveedor("editor-b", { topeCuerpoNodo: 0 });
+    const nodo = await b.abrirNodo("n1");
+    // Tres trozos de 3,6 MB (cada uno cabe en un cambio de MAE): el tercero pasaría de 10 MB.
+    const trozo = "x".repeat(3_600_000);
+    for (let i = 0; i < 3; i++) {
+      const largo = nodo.autoridad.longitud;
+      nodo.empujar(nodo.autoridad.version, [
+        { changes: ChangeSet.of({ from: largo, insert: trozo }, largo, "\n"), clientID: "tope" },
+      ]);
+    }
+    await hasta(() => nodo.bloqueado !== undefined, 60_000);
+    expect(nodo.bloqueado?.motivo).toBe("rechazado");
+    expect(nodo.bloqueado?.message).toMatch(/tope de 10485760 bytes/);
+    const enMae = await enElDemonio("n1");
+    expect(enMae.length).toBeGreaterThanOrEqual(7_200_000);
+    expect(new TextEncoder().encode(enMae).length).toBeLessThanOrEqual(10_485_760);
   });
 });

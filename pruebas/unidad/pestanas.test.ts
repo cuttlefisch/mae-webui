@@ -20,7 +20,7 @@ import {
   type NodoEnPestana,
   type PuertoPestana,
 } from "../../src/editor/pestana.ts";
-import { ProveedorMae } from "../../src/editor/proveedor.ts";
+import { type OpcionesProveedor, ProveedorMae } from "../../src/editor/proveedor.ts";
 import { DemonioFalso } from "../comun/demonio-falso.ts";
 
 const HA = "SHA256:huella-de-a";
@@ -110,6 +110,7 @@ function navegador(
   editor = "editor-b",
   maxCambios?: number,
   tiempos?: Partial<TiemposPresencia>,
+  opciones: Partial<OpcionesProveedor> = {},
 ) {
   const despacho = new Despachador(
     (c) => {
@@ -117,6 +118,7 @@ function navegador(
         kb: c.kb,
         conectar: () => d.conectar(HUELLAS[c.editor] ?? "SHA256:nadie"),
         espera: () => 5,
+        ...opciones,
       });
       proveedores.push(p);
       return p;
@@ -970,5 +972,26 @@ describe("el índice (la lista de nodos de la KB)", () => {
     await hasta(() => estadoTarde === "bloqueado");
     await new Promise((r) => setTimeout(r, 30));
     expect(tardias).toBe(0);
+  });
+});
+
+describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
+  it("lo que lo pasaría no se acepta: la pestaña vuelve al texto de antes, dice por qué, y nada sale", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 10 });
+    const t = await abrir(pestaña(), "n2");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    const otra = await abrir(pestaña(), "n2");
+    // "dos" (3 bytes) más 10: 13, por encima del tope.
+    escribir(t, 3, "0123456789");
+    await hasta(() => texto(t) === "dos" && avisos.length > 0);
+    expect(avisos.at(-1)).toMatch(/pasaría de 10 bytes/);
+    expect(texto(otra)).toBe("dos");
+    expect(d.texto("n2")).toBe("dos");
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toEqual([]);
+    // Y lo que cabe, sí.
+    escribir(t, 3, "1234567");
+    await hasta(() => d.texto("n2") === "dos1234567");
   });
 });
