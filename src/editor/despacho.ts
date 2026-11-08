@@ -405,7 +405,8 @@ export class Despachador {
       // y después se anuncia a todos (y a MAE). Así esta pestaña nunca ve confirmado lo suyo antes
       // del rechazo, y no vuelve a mandar lo rechazado.
       if (e instanceof TopeDelNodo) {
-        this.enviar(p, { t: "rechazado", nodo: id, motivo: "tope", mensaje });
+        const aceptados = e.aceptados.length;
+        this.enviar(p, { t: "rechazado", nodo: id, motivo: "tope", mensaje, aceptados });
         this.recargar(p, id, nodo);
         nodo.anunciar(e.aceptados);
         return;

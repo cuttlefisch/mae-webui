@@ -1018,26 +1018,63 @@ describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
     const t = await abrir(b.cliente, "n2");
     // Tres teclas en un solo empujón: "1" y "2" caben (5 bytes), "3" no.
     for (const c of ["1", "2", "3"]) {
-      t.lienzo.dispatch({ changes: { from: t.lienzo.state.doc.length, insert: c } });
+      const fin = t.lienzo.state.doc.length;
+      t.lienzo.dispatch({ changes: { from: fin, insert: c }, selection: { anchor: fin + 1 } });
     }
     t.nodo.trasCambio();
     await hasta(() => d.texto("n2") === "dos12" && texto(t) === "dos12");
     await new Promise((r) => setTimeout(r, 50));
+    expect(t.lienzo.state.selection.main.head).toBe(5);
     expect(b.espia.enviados.filter((m) => m.t === "empujar")).toHaveLength(1);
     // El rechazo y la recarga llegan antes que los cambios de lo aceptado.
     const tipos = b.espia.recibidos.map((m) => (m as { t: string }).t);
     expect(tipos.indexOf("rechazado")).toBeLessThan(tipos.lastIndexOf("cambios"));
   });
 
-  it("al recargar por el tope, el cursor vuelve a donde estaba antes de lo rechazado, nunca entre las mitades de un carácter", async () => {
-    const d = new DemonioFalso("kb1", { n1: "😀abc" }, HA);
+  it("al recargar por el tope, el cursor vuelve a donde estaba antes de lo rechazado (no al final)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 10 });
+    const t = await abrir(pestaña(), "n2");
+    // Se pega en medio ("d|os"), y el cursor queda detrás de lo pegado: 13 bytes, no cabe.
+    t.lienzo.dispatch({ changes: { from: 1, insert: "0123456789" }, selection: { anchor: 11 } });
+    t.nodo.trasCambio();
+    await hasta(() => texto(t) === "dos" && sendableUpdates(t.lienzo.state).length === 0);
+    expect(t.lienzo.state.selection.main.head).toBe(1);
+  });
+
+  it("al recargar por el tope, lo aceptado no se pierde ni se dice perdido, y el cursor queda detrás de ello", async () => {
+    const d = new DemonioFalso("kb1", { n1: "abc" }, HA);
     d.ponerMiembro(HB, "editor");
     const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 7 });
     const t = await abrir(pestaña(), "n1");
-    // Como al teclear: la Z al principio, el cursor detrás (8 bytes: no cabe).
-    t.lienzo.dispatch({ changes: { from: 0, insert: "Z" }, selection: { anchor: 1 } });
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    // Dos teclas en un empujón: "😀" (4 bytes: 7, cabe) y la Z (8: no).
+    t.lienzo.dispatch({ changes: { from: 0, insert: "😀" }, selection: { anchor: 2 } });
+    t.lienzo.dispatch({ changes: { from: 2, insert: "Z" }, selection: { anchor: 3 } });
     t.nodo.trasCambio();
     await hasta(() => texto(t) === "😀abc" && sendableUpdates(t.lienzo.state).length === 0);
-    expect(t.lienzo.state.selection.main.head).toBe(0);
+    // Detrás del "😀" (que se aceptó), no antes: solo la Z se lleva hacia atrás.
+    expect(t.lienzo.state.selection.main.head).toBe(2);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(
+      /: 1 cambio\(s\) sin aceptar se perdieron \(el nodo pasaría de 7 bytes/,
+    );
+    await hasta(() => d.texto("n1") === "😀abc");
+  });
+
+  it("una pestaña que se había quedado atrás recarga con el cursor dentro del texto nuevo, nunca entre las mitades de un carácter", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n2");
+    const version = t.nodo.estado ? getSyncedVersion(t.nodo.estado) : 0;
+    t.lienzo.dispatch({ selection: { anchor: 3 } });
+    // Su texto ("dos") no es el nuevo (como al recargar porque le faltaba algo): el 3 cae entre las
+    // dos mitades del segundo "😀".
+    t.nodo.recibir({ t: "recargar", nodo: "n2", texto: "😀😀", version });
+    expect(t.lienzo.state.selection.main.head).toBe(2);
+    // Y si el texto nuevo es más corto, al final.
+    t.nodo.recibir({ t: "recargar", nodo: "n2", texto: "x", version });
+    expect(t.lienzo.state.selection.main.head).toBe(1);
   });
 });

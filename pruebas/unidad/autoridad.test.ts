@@ -444,6 +444,17 @@ describe("el tope del cuerpo (ADR-109 D6 de MAE)", () => {
     expect(a.texto).toBe("bcdew");
   });
 
+  it("la cuenta sigue al día aunque el nodo baje de donde empezó a contar, y vuelva a crecer", () => {
+    const a = new Autoridad("");
+    // 19 unidades (57 bytes contando 3 por unidad, más que el tope de 30): se cuentan, 19.
+    a.empujar(0, [cambio1(0, "a".repeat(19), 0)], 30);
+    // Se quedan en 1 (3 bytes como mucho: ya no haría falta contar).
+    a.empujar(1, [{ ...cambio1(0, "", 19, 18), clientID: "u" }], 30);
+    // 20 más: 21 bytes, cabe (con la cuenta de antes de borrar, 39, no cabría).
+    a.empujar(2, [{ ...cambio1(1, "b".repeat(20), 1), clientID: "v" }], 30);
+    expect(a.texto).toBe("a" + "b".repeat(20));
+  });
+
   it("lo borrado cuenta sus bytes, no sus unidades: quitar un € deja sitio para 3", () => {
     const a = new Autoridad("€€a");
     // 7 bytes, ya contados.
