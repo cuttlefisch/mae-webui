@@ -90,8 +90,8 @@ M = {
     "sin comprobar la huella del demonio": ("src/demonio/conexion.ts",
         "if (vista !== op.huellaDemonio) {", "if (false) {"),
     "envía antes de comprobar": ("src/demonio/conexion.ts",
-        "      socket.once(\"secureConnect\", () => {\n        clearTimeout(plazo);\n",
-        "      socket.once(\"secureConnect\", () => {\n        clearTimeout(plazo);\n"
+        "      socket.once(\"secureConnect\", () => {\n        reloj.quitar(plazo);\n",
+        "      socket.once(\"secureConnect\", () => {\n        reloj.quitar(plazo);\n"
         "        socket.write(enmarcar({ jsonrpc: \"2.0\", id: 0, method: \"$/ping\" }));\n"),
     "sin plazo para el saludo": ("src/demonio/conexion.ts",
         "op.plazoMs ?? 10_000", "(op.plazoMs ?? 10_000) * 1000"),
@@ -109,8 +109,10 @@ M = {
         'if (typeof m !== "object" || m === null || Array.isArray(m)) {', "if (m === null) {"),
     "sin TLS 1.3 como mínimo": ("src/demonio/conexion.ts",
         '        minVersion: "TLSv1.3",\n', ""),
+    "el reloj de siempre no quita el plazo": ("src/demonio/conexion.ts",
+        "    clearTimeout(t as ReturnType<typeof setTimeout>);", "    void t;"),
     "el plazo del saludo sigue corriendo": ("src/demonio/conexion.ts",
-        "      socket.once(\"secureConnect\", () => {\n        clearTimeout(plazo);\n",
+        "      socket.once(\"secureConnect\", () => {\n        reloj.quitar(plazo);\n",
         "      socket.once(\"secureConnect\", () => {\n"),
     "una petición que no se envía queda colgada": ("src/demonio/conexion.ts",
         "        this.pendientes.delete(id);\n        mal(e instanceof Error ? e : new Error(String(e)));\n",
@@ -776,7 +778,11 @@ M = {
 def copia():
     d = base.copia()
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
-    os.symlink(os.path.join(RAIZ, ".cache", "entorno"), os.path.join(d, ".cache", "entorno"))
+    # Las copias comparten las identidades del entorno de esta copia de trabajo. En una recién
+    # hecha aún no existe: se crea (cerrada, 0700) para que el enlace no quede colgando.
+    entorno = os.path.join(RAIZ, ".cache", "entorno")
+    os.makedirs(entorno, mode=0o700, exist_ok=True)
+    os.symlink(entorno, os.path.join(d, ".cache", "entorno"))
     return d
 
 
