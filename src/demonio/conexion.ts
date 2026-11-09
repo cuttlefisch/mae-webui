@@ -48,9 +48,15 @@ export class HuellaDemonioDistinta extends Error {
 export class ErrorDemonio extends Error {
   override name = "ErrorDemonio";
   readonly codigo: number;
-  constructor(codigo: number, mensaje: string) {
+  /** El tipo que da MAE en error.data.kind, si lo da: se decide por él, nunca por el texto. */
+  readonly tipo: string | undefined;
+  /** error.data, si es un objeto (por ejemplo, el parámetro que falló en un -32602). */
+  readonly datos: Record<string, unknown> | undefined;
+  constructor(codigo: number, mensaje: string, datos?: Record<string, unknown>) {
     super(mensaje);
     this.codigo = codigo;
+    this.datos = datos;
+    this.tipo = typeof datos?.["kind"] === "string" ? datos["kind"] : undefined;
   }
 }
 
@@ -200,13 +206,19 @@ export class ConexionDemonio {
     const p = typeof id === "string" ? this.pendientes.get(id) : undefined;
     if (p && typeof id === "string" && !("method" in msg)) {
       this.pendientes.delete(id);
-      const error = msg["error"] as { code?: unknown; message?: unknown } | null | undefined;
+      const error = msg["error"] as
+        { code?: unknown; message?: unknown; data?: unknown } | null | undefined;
       if (error) {
         const codigo = typeof error.code === "number" ? error.code : 0;
+        const datos =
+          typeof error.data === "object" && error.data !== null && !Array.isArray(error.data)
+            ? (error.data as Record<string, unknown>)
+            : undefined;
         p.mal(
           new ErrorDemonio(
             codigo,
             typeof error.message === "string" ? error.message : "error del demonio",
+            datos,
           ),
         );
       } else {

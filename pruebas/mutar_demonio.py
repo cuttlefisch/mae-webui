@@ -784,6 +784,8 @@ M = {
         "if (!titulos) void this.refrescarTitulos();"),
     "lo pedido mientras se traen los títulos se pierde": ("src/editor/proveedor.ts",
         "      this.otraVezTitulos = true;\n", ""),
+    "el error del demonio sin sus datos": ("src/demonio/conexion.ts",
+        "            datos,\n          ),", "            undefined,\n          ),"),
     "la lista no comprueba el id": ("src/demonio/lista-kb.ts",
         'if (typeof o["id"] !== "string") throw', "if (false) throw"),
     "la lista no comprueba la versión": ("src/demonio/lista-kb.ts",
