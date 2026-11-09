@@ -245,11 +245,122 @@ class MutarOlvida(unittest.TestCase):
         self.assertEqual(base.leer_json(registro), {})
 
     def test_mae_org(self):
-        self.probar(base, lambda d, fichero=None: ([], []))
+        self.probar(base, lambda d, *a, **k: ([], []))
 
     def test_demonio(self):
         import mutar_demonio
-        self.probar(mutar_demonio, lambda d, siembra_mutada=False, fichero=None: ([], []))
+        self.probar(mutar_demonio, lambda d, *a, **k: ([], []))
+
+
+class EnParalelo(unittest.TestCase):
+    """Varios mutantes a la vez: de verdad a la vez, cada uno con sus puertos, el resultado en el orden
+    pedido y el registro al día."""
+
+    def test_trabajos(self):
+        M = {"a": ("f", "x", "y")}
+        self.assertEqual(base.leer_argumentos(["--trabajos", "1"], M)[3], 1)
+        self.assertEqual(base.leer_argumentos(["--trabajos", "100000"], M)[3], os.cpu_count())
+        for malo in (["--trabajos"], ["--trabajos", "0"], ["--trabajos", "dos"]):
+            with self.assertRaises(base.Uso, msg=str(malo)):
+                base.leer_argumentos(malo, M)
+
+    def test_nunca_el_mismo_puerto_dos_veces(self):
+        # El sistema puede dar el mismo puerto libre dos veces (lo suelta al cerrar): aquí lo da
+        # seguro, y puerto_libre tiene que saltárselo.
+        dados = iter([5001, 5001, 5002, 5001, 5003])
+
+        class Falso:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def bind(self, _):
+                self.p = next(dados)
+
+            def getsockname(self):
+                return ("127.0.0.1", self.p)
+
+        antes = base.socket.socket
+        base.socket.socket = lambda *a, **k: Falso()
+        base._PUERTOS.clear()
+        try:
+            puertos = [base.puerto_libre() for _ in range(3)]
+        finally:
+            base.socket.socket = antes
+            base._PUERTOS.clear()
+        self.assertEqual(puertos, [5001, 5002, 5003])
+
+    def test_a_la_vez_en_orden_y_con_registro(self):
+        import time
+        dir_ = tempfile.mkdtemp(prefix="paralelo-")
+        self.addCleanup(subprocess.run, ["rm", "-rf", dir_], check=True)
+        registro = os.path.join(dir_, "m.json")
+        M = {f"m{i}": ("f.txt", "uno", "dos") for i in range(8)}
+        M["sin"] = ("f.txt", "nada", "x")
+
+        def copia():
+            d = tempfile.mkdtemp(prefix="copia-", dir=dir_)
+            with open(os.path.join(d, "f.txt"), "w", encoding="utf-8") as fh:
+                fh.write("uno\n")
+            return d
+
+        def correr(d, nombre, fichero, asesinos):
+            time.sleep(0.4)
+            with open(os.path.join(d, fichero), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "dos\n")  # cada copia, con su mutante
+            if nombre in ("m1", "m5"):
+                return [], []  # VIVO
+            with open(os.path.join(d, "vitest-x.json"), "w", encoding="utf-8") as fh:
+                json.dump({"testResults": [{"name": os.path.join(d, "pruebas/unidad/x.test.ts"),
+                                            "assertionResults": [{"status": "failed"}]}]}, fh)
+            return ["unidad (x)"], []
+
+        orden = ["m7", "sin", "m1", "m0", "m2", "m3", "m4", "m5", "m6"]
+        inicio = time.monotonic()
+        malos = base.ejecutar_mutantes(orden, M, registro, copia, correr, 8)
+        self.assertLess(time.monotonic() - inicio, 1.5, "no corrieron a la vez")
+        self.assertEqual(malos, ["sin", "m1", "m5"])
+        datos = base.leer_json(registro)
+        self.assertEqual(sorted(datos), ["m0", "m2", "m3", "m4", "m6", "m7"])
+        self.assertEqual(datos["m0"], ["pruebas/unidad/x.test.ts"])
+        self.assertEqual(os.listdir(dir_), ["m.json"], "quedan copias")
+
+    def test_primero_el_que_lo_mato_y_solo_unitarias_que_existen(self):
+        d = tempfile.mkdtemp(prefix="copia-")
+        self.addCleanup(subprocess.run, ["rm", "-rf", d], check=True)
+        os.makedirs(os.path.join(d, "pruebas", "unidad"))
+        os.makedirs(os.path.join(d, "pruebas", "entorno"))
+        open(os.path.join(d, "pruebas", "unidad", "a.test.ts"), "w").close()
+        # Existe, pero es del entorno (necesita el demonio): no va primero.
+        open(os.path.join(d, "pruebas", "entorno", "e.test.ts"), "w").close()
+        llamadas = []
+
+        def ejecutar(args, cwd, env, plazo, registro=None):
+            llamadas.append(args)
+            with open(args[-1].split("=", 1)[1], "w", encoding="utf-8") as fh:
+                json.dump({"numFailedTests": 1, "testResults": [
+                    {"name": os.path.join(d, "pruebas/unidad/a.test.ts"),
+                     "assertionResults": [{"status": "failed", "title": "t"}]}]}, fh)
+            return True
+
+        antes = base.ejecutar
+        base.ejecutar = ejecutar
+        try:
+            caidas = base.asesinos_primero(d, ["pruebas/unidad/a.test.ts",
+                                               "pruebas/unidad/no-esta.test.ts",
+                                               "pruebas/entorno/e.test.ts",
+                                               "navegador:x.spec.ts"], {})
+            nada = base.asesinos_primero(d, ["pruebas/entorno/e.test.ts"], {})
+        finally:
+            base.ejecutar = antes
+        self.assertEqual(len(llamadas), 1)
+        self.assertIn("pruebas/unidad/a.test.ts", llamadas[0])
+        self.assertNotIn("pruebas/unidad/no-esta.test.ts", llamadas[0])
+        self.assertNotIn("pruebas/entorno/e.test.ts", llamadas[0])
+        self.assertTrue(caidas and caidas[0].startswith("unidad ("))
+        self.assertEqual(nada, [])
 
 
 class CambiadosDesde(unittest.TestCase):
