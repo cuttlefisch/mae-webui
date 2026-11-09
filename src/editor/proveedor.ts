@@ -23,7 +23,7 @@
 //   antes de mandarlos.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
-import { listarKb, tituloDe } from "../demonio/lista-kb.ts";
+import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import {
@@ -60,7 +60,10 @@ export interface OpcionesProveedor {
   topeCuerpoNodo?: number;
   /**
    * Cada cuánto se vuelven a pedir los títulos de los nodos (kb/query.list), en milisegundos: un
-   * nodo que se renombra cambia su documento, no la colección, y no hay aviso de eso todavía.
+   * nodo que se renombra cambia su documento, no la colección, y no hay aviso de eso todavía (llegará
+   * con el aviso de cambios de MAE). Por omisión 30 s: renombrar es raro, el índice del editor no tiene un
+   * objetivo de frescura propio, y cada vuelta recorre la KB entera (una vez por navegador y KB: el
+   * SharedWorker). Si falla, se espera el doble cada vez, hasta 5 min.
    */
   refrescoTitulosMs?: number;
 }
@@ -193,6 +196,9 @@ export class ProveedorMae {
   private relojTitulos: ReturnType<typeof setTimeout> | undefined;
   private pidiendoTitulos = false;
   private otraVezTitulos = false;
+  /** Por qué no llegan los títulos (se dice en el estado), y cuántas veces seguidas. */
+  private errorTitulos: string | undefined;
+  private fallosTitulos = 0;
 
   constructor(op: OpcionesProveedor) {
     this.op = {
@@ -200,7 +206,7 @@ export class ProveedorMae {
       plazoMs: 15_000,
       maxBytesUpdate: 1024 * 1024,
       topeCuerpoNodo: TOPE_CUERPO_NODO,
-      refrescoTitulosMs: 5000,
+      refrescoTitulosMs: 30_000,
       ...op,
     };
     void this.conectar();
@@ -383,7 +389,14 @@ export class ProveedorMae {
   private estadoTrasCambio(): void {
     if (!this.listo || this.terminado) return;
     const falta = [...this.nodos.values()].filter((n) => n.hayPendiente && !n.bloqueado);
-    if (falta.length === 0) this.ponerEstado("en-linea");
+    if (falta.length === 0) {
+      this.ponerEstado(
+        "en-linea",
+        this.errorTitulos === undefined
+          ? undefined
+          : `los títulos de los nodos no llegan (${this.errorTitulos}): el índice y la vista previa esperan`,
+      );
+    }
     // Un lector guarda lo que tenía sin mandar (sale al volver a editor): no está al día, y se dice.
     else if (falta.every((n) => n.soloLectura)) {
       this.ponerEstado(
@@ -399,6 +412,7 @@ export class ProveedorMae {
     this.temporizador = undefined;
     clearTimeout(this.relojTitulos);
     this.relojTitulos = undefined;
+    this.otraVezTitulos = false;
     for (const r of this.reintentos.values()) clearTimeout(r.t);
     this.reintentos.clear();
     const c = this.conexion;
@@ -451,9 +465,10 @@ export class ProveedorMae {
     const { nodos, miembro, lista } = leerColeccion(this.coleccion, this.huella);
     // El título de un nodo que se fue se olvida: si vuelve (quizá con otro), cuenta como nuevo.
     for (const id of this.titulos?.keys() ?? []) if (!nodos.has(id)) this.titulos?.delete(id);
-    // Un nodo de la colección del que aún no se sabe el título (uno nuevo): se piden, y la lista sale
-    // con ellos. Si no, sale ya, con los que se saben.
-    if (this.titulos && lista.some((n) => !this.titulos?.has(n.id))) void this.refrescarTitulos();
+    // Sin títulos aún (se están trayendo por primera vez), o con un nodo de la colección del que no
+    // se sabe el título (uno nuevo): se piden (si ya se están trayendo, otra vez justo después), y la
+    // lista sale con ellos. Si no, sale ya, con los que se saben.
+    if (!this.titulos || lista.some((n) => !this.titulos?.has(n.id))) void this.refrescarTitulos();
     else this.avisarNodos(lista);
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
@@ -480,7 +495,7 @@ export class ProveedorMae {
    * la vez; lo que se pida mientras, al acabar. Programa el siguiente. Un nodo que el demonio no puede
    * leer ahora se queda con el título que tenía (el que llegue con él no vale: MAE).
    */
-  async refrescarTitulos(): Promise<void> {
+  private async refrescarTitulos(): Promise<void> {
     if (this.pidiendoTitulos) {
       this.otraVezTitulos = true;
       return;
@@ -490,21 +505,34 @@ export class ProveedorMae {
     this.pidiendoTitulos = true;
     clearTimeout(this.relojTitulos);
     try {
-      const lista = await listarKb((m, p) => this.pedir(m, p), this.op.kb);
+      // Una página que tarda no corta la conexión: los títulos no valen eso (editar sigue).
+      const lista = await listarKb((m, p) => this.pedir(m, p, false), this.op.kb);
       if (this.conexion !== c) return;
-      const nuevos = new Map<string, string>();
-      for (const n of lista) {
-        nuevos.set(n.id, n.unavailable ? (this.titulos?.get(n.id) ?? n.id) : tituloDe(n));
+      const nuevos = titulosDeLista(lista, this.titulos);
+      // Lo que se fue de la colección mientras se traían no vuelve con su título viejo.
+      if (this.huella !== undefined) {
+        const enLaColeccion = leerColeccion(this.coleccion, this.huella).nodos;
+        for (const id of nuevos.keys()) if (!enLaColeccion.has(id)) nuevos.delete(id);
       }
       this.titulos = nuevos;
+      if (this.errorTitulos !== undefined) {
+        this.errorTitulos = undefined;
+        this.estadoTrasCambio();
+      }
+      this.fallosTitulos = 0;
       // Si ya se pidieron otros (un nodo nuevo mientras tanto), la lista sale con ellos: así nunca
       // sale un nodo con su identificador en vez de su título.
       if (this.huella !== undefined && !this.otraVezTitulos) {
         this.avisarNodos(leerColeccion(this.coleccion, this.huella).lista);
       }
     } catch (e) {
-      // Se intenta en el siguiente refresco; la lista que había (si la había) sigue.
-      if (!(e instanceof SinConexion)) console.error("no se pudieron traer los títulos:", e);
+      // Se intenta otra vez, cada vez más tarde; la lista que había (si la había) sigue, y el estado
+      // dice por qué no llega (sin conexión ya lo dice el estado de la conexión).
+      if (!(e instanceof SinConexion) && this.conexion === c) {
+        this.fallosTitulos++;
+        this.errorTitulos = e instanceof Error ? e.message : String(e);
+        this.estadoTrasCambio();
+      }
     } finally {
       this.pidiendoTitulos = false;
       // La misma conexión: soltarla quita la conexión y el saludo a la vez.
@@ -513,9 +541,13 @@ export class ProveedorMae {
           this.otraVezTitulos = false;
           void this.refrescarTitulos();
         } else {
+          const espera = Math.min(
+            300_000,
+            this.op.refrescoTitulosMs * 2 ** Math.min(this.fallosTitulos, 10),
+          );
           this.relojTitulos = setTimeout(() => {
             void this.refrescarTitulos();
-          }, this.op.refrescoTitulosMs);
+          }, espera);
         }
       }
     }
@@ -528,7 +560,12 @@ export class ProveedorMae {
   private avisarNodos(coleccion: readonly NodoDeLaKb[]): void {
     const titulos = this.titulos;
     if (!titulos) return;
-    const lista = coleccion.map((n) => ({ id: n.id, titulo: titulos.get(n.id) ?? n.id }));
+    // Solo los que la lista del demonio conoce: el almacén de lectura tampoco tiene página para los
+    // demás, y la vista previa enlaza lo mismo que el lector.
+    const lista = coleccion.flatMap((n) => {
+      const titulo = titulos.get(n.id);
+      return titulo === undefined ? [] : [{ id: n.id, titulo }];
+    });
     const antes = this.ultimaLista;
     if (
       antes?.length === lista.length &&
@@ -692,15 +729,21 @@ export class ProveedorMae {
     this.temporizador = setTimeout(() => void this.conectar(), this.op.espera(this.intentos));
   }
 
-  private pedir(method: string, params?: unknown): Promise<unknown> {
+  /**
+   * Una petición al demonio, con plazo. Pasado, por omisión la conexión se da por perdida y se cierra;
+   * con `cerrarAlVencer` en false (lo que no es esencial, como los títulos) solo falla esa petición.
+   */
+  private pedir(method: string, params?: unknown, cerrarAlVencer = true): Promise<unknown> {
     const c = this.conexion;
     if (c === undefined) return Promise.reject(new SinConexion("sin conexión"));
     const id = this.siguiente++;
     return new Promise((ok, mal) => {
       const plazo = setTimeout(() => {
         this.peticiones.delete(id);
-        mal(new SinConexion(`${method} no contestó a tiempo`));
-        c.cerrar();
+        if (cerrarAlVencer) {
+          mal(new SinConexion(`${method} no contestó a tiempo`));
+          c.cerrar();
+        } else mal(new Error(`${method} no contestó a tiempo`));
       }, this.op.plazoMs);
       this.peticiones.set(id, { ok, mal, plazo });
       c.enviar({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });

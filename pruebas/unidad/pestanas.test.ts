@@ -985,6 +985,126 @@ describe("el índice (la lista de nodos de la KB)", () => {
       for (const n of l) expect(n.titulo, JSON.stringify(vistos)).not.toBe(n.id);
   });
 
+  it("un nodo que llega mientras se traen los títulos por primera vez sale con su título, no con su identificador", async () => {
+    const d = demonio();
+    d.renombrar("n1", "Uno");
+    d.quitarNodo("n2");
+    d.renombrar("n2", "Dos");
+    let soltar: () => void = () => undefined;
+    d.retenerLista = new Promise<void>((r) => (soltar = r));
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      refrescoTitulosMs: 600_000,
+    });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => d.peticiones.some((x) => x.metodo === "kb/query.list"));
+    d.añadirNodo("n2");
+    await new Promise((r) => setTimeout(r, 20));
+    d.retenerLista = undefined;
+    soltar();
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === true);
+    for (const l of vistos)
+      for (const n of l) expect(n.titulo, JSON.stringify(vistos)).not.toBe(n.id);
+  });
+
+  it("si los títulos no llegan, el estado lo dice (y espera cada vez más); al llegar, se quita y sale el índice", async () => {
+    const d = demonio();
+    d.fallarLista = 2;
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 10 });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    const detalles: (string | undefined)[] = [];
+    t.alCambiarEstado = (e) => detalles.push(e.detalle);
+    t.pedirIndice();
+    await hasta(() =>
+      detalles.some((x) => x?.includes("los títulos de los nodos no llegan") === true),
+    );
+    expect(vistos).toEqual([]);
+    await hasta(() => vistos.length === 1);
+    await hasta(() => t.estado.detalle === undefined);
+  });
+
+  it("si los títulos siguen sin llegar, cada intento espera el doble que el anterior", async () => {
+    const d = demonio();
+    d.fallarLista = 1000;
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 10 });
+    pestaña().pedirIndice();
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    await hasta(() => listas() >= 1);
+    await new Promise((r) => setTimeout(r, 300));
+    // Esperando el doble (10, 20, 40, 80, 160 ms): unas 6 en 300 ms. Sin esperar más, unas 30. (Con la
+    // máquina cargada salen menos, nunca más: la prueba no puede fallar por eso.)
+    expect(listas()).toBeLessThanOrEqual(8);
+  });
+
+  it("una petición de títulos que no contesta a tiempo no corta la conexión (editar sigue)", async () => {
+    const d = demonio();
+    d.retenerLista = new Promise<void>(() => undefined);
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { plazoMs: 50 });
+    const t = pestaña();
+    const detalles: (string | undefined)[] = [];
+    t.alCambiarEstado = (e) => detalles.push(e.detalle);
+    t.pedirIndice();
+    await hasta(() => detalles.some((x) => x?.includes("no contestó a tiempo") === true));
+    expect(d.conexiones).toBe(1);
+    expect(t.estado.estado).toBe("en-linea");
+  });
+
+  it("un nodo de la colección que la lista del demonio no tiene no sale en el índice (el lector tampoco tiene su página)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    // En la colección, sin documento: kb/query.list no lo da.
+    d.añadirNodo("sin-documento");
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    const antes = listas();
+    await hasta(() => listas() > antes);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(
+      vistos
+        .at(-1)
+        ?.map((n) => n.id)
+        .sort(),
+    ).toEqual(["n1", "n2"]);
+  });
+
+  it("un nodo que se va mientras se traen los títulos no vuelve con el viejo", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      refrescoTitulosMs: 600_000,
+    });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    // Se piden otra vez (un nodo que vuelve), y la respuesta (con n1 dentro) se retiene.
+    d.quitarNodo("n2");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === false);
+    let soltar: () => void = () => undefined;
+    d.retenerLista = new Promise<void>((r) => (soltar = r));
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    const antes = listas();
+    d.añadirNodo("n2");
+    await hasta(() => listas() === antes + 1);
+    // n1 se va mientras; al volver con otro título, sale con el nuevo, no con el de la respuesta vieja.
+    d.quitarNodo("n1");
+    d.retenerLista = undefined;
+    soltar();
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === true);
+    d.renombrar("n1", "Uno nuevo");
+    d.añadirNodo("n1");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n1") === true);
+    expect(vistos.at(-1)?.find((n) => n.id === "n1")?.titulo).toBe("Uno nuevo");
+  });
+
   it("un nodo que el demonio no puede leer se queda con el título que tenía", async () => {
     const d = demonio();
     const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
@@ -1019,7 +1139,7 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.renombrar("n1", "Uno");
     await hasta(() => vistos.at(-1)?.find((n) => n.id === "n1")?.titulo === "Uno");
     expect(vistos.some((l) => l.some((n) => n.titulo === "Pista vieja"))).toBe(false);
-    d.añadirNodo("n3");
+    d.crearNodo("n3", "Tres");
     await hasta(() => vistos.at(-1)?.some((n) => n.id === "n3") === true);
     d.quitarNodo("n2");
     await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === false);

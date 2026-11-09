@@ -129,6 +129,12 @@ export class DemonioFalso {
     this.quitados.add(huella);
   }
 
+  /** Un nodo nuevo, con su documento (título y cuerpo), en la colección. */
+  crearNodo(id: string, titulo: string, cuerpo = ""): void {
+    this.nodos.set(id, docNodo({ id, titulo, cuerpo, creado: "0" }, 1));
+    (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, titulo);
+  }
+
   /** Vuelve a poner un nodo (que ya existía) en la colección. */
   añadirNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, id);
@@ -158,8 +164,10 @@ export class DemonioFalso {
   /** Nodos que kb/query.list da como no disponibles (como cuando MAE no puede leer su estado). */
   readonly noDisponibles = new Set<string>();
 
-  /** Si está, kb/query.list espera a esta promesa antes de contestar. */
+  /** Si está, kb/query.list espera a esta promesa antes de contestar (con la lista de cuando llegó). */
   retenerLista: Promise<void> | undefined;
+  /** Cuántos kb/query.list más fallan con un error de MAE. */
+  fallarLista = 0;
 
   quitarNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).delete(id);
@@ -350,6 +358,11 @@ export class DemonioFalso {
       case "kb/query.list": {
         if (!this.miembro(s.huella)) {
           mal("not a member");
+          return;
+        }
+        if (this.fallarLista > 0) {
+          this.fallarLista--;
+          mal("failed to read collection");
           return;
         }
         // Como MAE: los de la colección, en el orden de los bytes del identificador, por páginas.

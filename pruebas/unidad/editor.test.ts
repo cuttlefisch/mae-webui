@@ -463,7 +463,7 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     const vistas: string[][] = [];
     p.alCambiarNodos((nodos) => vistas.push(nodos.map((n) => n.id)));
     expect(vistas).toEqual([["n1", "n2"]]);
-    d.añadirNodo("n3");
+    d.crearNodo("n3", "n3");
     await hasta(() => vistas.length === 2);
     expect(vistas[1]).toEqual(["n1", "n2", "n3"]);
   });

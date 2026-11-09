@@ -84,3 +84,18 @@ export async function listarKb(pedir: Pedir, kb: string): Promise<NodoListado[]>
 export function tituloDe(n: NodoListado): string {
   return typeof n.title === "string" && n.title.trim() !== "" ? n.title.trim() : n.id;
 }
+
+/**
+ * Los títulos de los nodos de una lista, con las reglas de la composición (las mismas en la vista previa y en el
+ * almacén de lectura): el del documento; uno que el demonio no puede leer ahora se queda con el que
+ * tenía (el que llegue con él, si llega, es el de la colección y no vale: MAE), y si no
+ * tenía, su identificador.
+ */
+export function titulosDeLista(
+  lista: readonly NodoListado[],
+  anteriores: ReadonlyMap<string, string> | undefined,
+): Map<string, string> {
+  return new Map(
+    lista.map((n) => [n.id, n.unavailable ? (anteriores?.get(n.id) ?? n.id) : tituloDe(n)]),
+  );
+}
