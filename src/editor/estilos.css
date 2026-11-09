@@ -24,8 +24,39 @@ header {
 #modo:not(:empty) {
   color: #b00020;
 }
-#editor .cm-editor {
+#paneles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   height: calc(100vh - 2.5em);
+}
+#editor {
+  min-width: 0;
+  border-right: 1px solid #ccc;
+}
+#editor .cm-editor {
+  height: 100%;
+}
+#panel-vista-previa {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#vista-previa-estado {
+  padding: 0.2em 1em;
+  font-size: 0.8em;
+  color: #6f6f6f;
+  border-bottom: 1px solid #eee;
+}
+#vista-previa-estado[data-estado="error"] {
+  color: #b00020;
+}
+#vista-previa {
+  flex: 1;
+}
+#vista-previa iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
 #editor .cm-content {
   font-family: ui-monospace, monospace;

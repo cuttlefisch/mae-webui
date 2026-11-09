@@ -670,6 +670,49 @@ M = {
     # siembra
     "semilla sin editor-b": ("desarrollo/semilla.ts",
         '    member: huellaEditor("editor-b"),', '    member: huellaEditor("editor-c"),'),
+    # la vista previa del editor
+    "la vista previa sin sandbox": ("src/editor/vista-previa.ts",
+        '  marco.setAttribute("sandbox", SANDBOX_MARCO);\n', ""),
+    "la vista previa sin CSP": ("src/editor/vista-previa.ts",
+        '    `<meta http-equiv="Content-Security-Policy" content="${CSP_MARCO}">` +\n', ""),
+    "la vista previa sin el mapa de enlaces": ("src/editor/pagina.ts",
+        "  vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos));\n", ""),
+    "la vista previa no pide el índice": ("src/editor/pagina.ts",
+        "cliente.pedirIndice();\n", ""),
+    "la vista previa no sigue lo escrito": ("src/editor/vista-previa.ts",
+        "        if (u.docChanged) alCambiar();\n", ""),
+    "la vista previa no ve un estado nuevo": ("src/editor/vista-previa.ts",
+        "        // Un estado nuevo (al abrir, o setState al recargar) crea el plugin otra vez: otro texto.\n        alCambiar();\n",
+        ""),
+    "la vista previa no vuelve a empezar la espera": ("src/editor/vista-previa.ts",
+        "    this.pintor.estado({ estado: \"actualizando\" });\n    if (this.plazo !== undefined) this.reloj.quitar(this.plazo);\n",
+        "    this.pintor.estado({ estado: \"actualizando\" });\n"),
+    "la vista previa compone dos a la vez": ("src/editor/vista-previa.ts",
+        "if (this.pidiendo || !this.sucio", "if (!this.sucio"),
+    "la vista previa compone mientras se escribe": ("src/editor/vista-previa.ts",
+        " || this.plazo !== undefined) return;", ") return;"),
+    "la vista previa al día aunque algo cambió": ("src/editor/vista-previa.ts",
+        "        if (!this.sucio) {\n          this.pintor.estado({", "        if (true) {\n          this.pintor.estado({"),
+    "la vista previa en blanco si mae-org falla": ("src/editor/vista-previa.ts",
+        "      .catch((e: unknown) => {\n",
+        "      .catch((e: unknown) => {\n        this.pintor.pintar(\"\");\n"),
+    "la vista previa dice un fallo viejo": ("src/editor/vista-previa.ts",
+        "        if (this.sucio) return;\n        this.pintor.estado({", "        this.pintor.estado({"),
+    "la vista previa compone sin el mapa de enlaces": ("src/editor/vista-previa.ts",
+        "if (!this.conTexto || !this.conEnlaces) return;", "if (!this.conTexto) return;"),
+    "la vista previa compone sin el texto": ("src/editor/vista-previa.ts",
+        "if (!this.conTexto || !this.conEnlaces) return;", "if (!this.conEnlaces) return;"),
+    "la vista previa lee el texto sin los CR": ("src/editor/pagina.ts",
+        'leerTexto: () => creada.vista?.state.sliceDoc() ?? "",',
+        'leerTexto: () => creada.vista?.state.sliceDoc().replace(/\\r/g, "") ?? "",'),
+    "un enlace javascript: se sigue": ("src/editor/vista-previa.ts",
+        'return url.protocol === "http:" || url.protocol === "https:"', "return true"),
+    "la vista previa no lo dice si mae-org falla": ("src/editor/vista-previa.ts",
+        "          estado: \"error\",", "          estado: \"al-dia\", diagnosticos: [],"),
+    "la vista previa no vuelve a componer tras acabar": ("src/editor/vista-previa.ts",
+        "        this.pidiendo = false;\n        this.pedir();", "        this.pidiendo = false;"),
+    "los avisos de mae-org repetidos": ("src/editor/vista-previa.ts",
+        "[...new Set(c.diagnosticos.map((d) => d.kind))]", "c.diagnosticos.map((d) => d.kind)"),
 }
 
 
@@ -745,7 +788,7 @@ def correr_suites(d):
         if v is None or v.get("numTotalTests", 0) == 0:
             errores.append(suite)
         elif v.get("numFailedTests", 0) > 0:
-            caidas.append(suite)
+            caidas.append(base.caida(suite, base.fallidas_vitest(v)))
             return caidas, errores
         elif not v.get("success", False):
             errores.append(suite)
@@ -762,7 +805,7 @@ def correr_suites(d):
     p = base.leer_json(salida)
     estad = (p or {}).get("stats", {})
     if estad.get("unexpected", 0) > 0:
-        caidas.append("navegador")
+        caidas.append(base.caida("navegador", base.fallidas_playwright(p)))
     elif p is None or p.get("errors"):
         errores.append("navegador")
     elif estad.get("expected", 0) == 0:

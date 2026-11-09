@@ -121,6 +121,46 @@ M = {
         "if (this.muerto) return Promise.reject(this.muerto);", ""),
     "un envío fallido queda pendiente": ("src/mae-org/cliente.ts",
         "        this.pendientes.delete(id);\n", ""),
+    # el mapa de enlaces (la misma entrada para la vista previa y el lector)
+    "el mapa de enlaces sin codificar el identificador": ("src/mae-org/enlaces.ts",
+        "return `/${encodeURIComponent(id)}`;", "return `/${id}`;"),
+    "el mapa de enlaces sin título": ("src/mae-org/enlaces.ts",
+        "{ href: hrefNodo(n.id), title: n.titulo }", "{ href: hrefNodo(n.id) }"),
+    # el marco de la vista previa del editor (src/editor/vista-previa.ts), en el navegador
+    "el marco pierde lo pintado antes de cargar": ("src/editor/vista-previa.ts",
+        '    doc.addEventListener("click", llevar, true);\n    escribir();\n',
+        '    doc.addEventListener("click", llevar, true);\n'),
+    "el sandbox del marco deja enviar": ("src/editor/vista-previa.ts",
+        'export const SANDBOX_MARCO = "allow-same-origin";', 'export const SANDBOX_MARCO = "allow-same-origin allow-forms";'),
+    "el sandbox del marco deja abrir ventanas": ("src/editor/vista-previa.ts",
+        'export const SANDBOX_MARCO = "allow-same-origin";',
+        'export const SANDBOX_MARCO = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";'),
+    "la CSP del marco deja enviar": ("src/editor/vista-previa.ts",
+        " form-action 'none';", ""),
+    "la CSP del marco deja pedir": ("src/editor/vista-previa.ts",
+        '"default-src \'none\'; style-src', '"default-src *; style-src'),
+    "el marco no lleva los clics": ("src/editor/vista-previa.ts",
+        "      ev.preventDefault();\n      const d = destinoDelClic", "      return;\n      const d = destinoDelClic"),
+    "el marco abre con opener": ("src/editor/vista-previa.ts",
+        'window.open(d.url, "_blank", "noopener,noreferrer")', 'window.open(d.url, "_blank")'),
+    "las notas no se desplazan dentro": ("src/editor/vista-previa.ts",
+        'if (d?.tipo === "dentro") doc.getElementById(d.id)?.scrollIntoView();', 'if (d?.tipo === "dentro") void 0;'),
+    "los enlaces SVG no se llevan": ("src/editor/vista-previa.ts",
+        ' ?? n.getAttributeNS?.(XLINK, "href")', ""),
+    "el marco escribe donde se fue": ("src/editor/vista-previa.ts",
+        'return doc?.URL === "about:srcdoc" ? doc : undefined;', "return doc ?? undefined;"),
+    "el marco no vuelve a su documento": ("src/editor/vista-previa.ts",
+        "      marco.srcdoc = documentoVistaPrevia();\n      return;", "      return;"),
+    "la CSP del marco deja cambiar la base": ("src/editor/vista-previa.ts",
+        " base-uri 'none'", ""),
+    "el espacio antes de # no se quita": ("src/editor/vista-previa.ts",
+        "const href = enlace?.trim();", "const href = enlace;"),
+    "el marco escribe sin cuerpo": ("src/editor/vista-previa.ts",
+        "if (cuerpo && ultimo !== undefined) cuerpo.innerHTML", "if (ultimo !== undefined) cuerpo.innerHTML"),
+    "solo los <a> y <area> se llevan": ("src/editor/vista-previa.ts",
+        "    if (n.nodeType !== 1) continue;\n", '    if (n.nodeType !== 1 || (n.localName !== "a" && n.localName !== "area")) continue;\n'),
+    "el sandbox del marco deja ejecutar": ("src/editor/vista-previa.ts",
+        'export const SANDBOX_MARCO = "allow-same-origin', 'export const SANDBOX_MARCO = "allow-scripts allow-same-origin'),
 }
 
 
@@ -177,6 +217,38 @@ def ejecutar(args, cwd, env, plazo, registro=None):
         return False
 
 
+def fallidas_vitest(v):
+    """Las pruebas que fallaron en un informe JSON de Vitest: «fichero › prueba»."""
+    return [f"{os.path.basename(tf.get('name', ''))} › {a.get('title', '')}"
+            for tf in (v or {}).get("testResults", [])
+            for a in tf.get("assertionResults", []) if a.get("status") == "failed"]
+
+
+def fallidas_playwright(p):
+    """Las pruebas que fallaron en un informe JSON de Playwright: «fichero › prueba [navegador]»."""
+    fuera = []
+
+    def recorrer(s):
+        for spec in s.get("specs", []):
+            for t in spec.get("tests", []):
+                if t.get("status") == "unexpected":
+                    fuera.append(f"{os.path.basename(spec.get('file', ''))} › {spec.get('title', '')}"
+                                 f" [{t.get('projectName', '')}]")
+        for sub in s.get("suites", []):
+            recorrer(sub)
+
+    for s in (p or {}).get("suites", []):
+        recorrer(s)
+    return fuera
+
+
+def caida(suite, fallidas):
+    """Una suite que mató al mutante, con las pruebas que cayeron: así se ve *qué* lo mató (una
+    prueba que cae por otra cosa, por ejemplo un plazo con la máquina cargada, es una prueba
+    inestable que hay que arreglar, no una muerte)."""
+    return f"{suite} ({'; '.join(fallidas) or 'sin nombre'})"
+
+
 def correr(d):
     """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
 
@@ -195,7 +267,7 @@ def correr(d):
     if v is None or v.get("numTotalTests", 0) == 0:
         errores.append("unidad")
     elif v.get("numFailedTests", 0) > 0:
-        caidas.append("unidad")
+        caidas.append(caida("unidad", fallidas_vitest(v)))
         return caidas, errores
     elif not v.get("success", False):
         errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
@@ -207,12 +279,11 @@ def correr(d):
         return caidas, errores
     p = leer_json(salida)
     estad = (p or {}).get("stats", {})
-    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"). Con la máquina
-    # muy cargada eso puede matar un mutante por lentitud y no por su aserción: si un resultado
-    # parece raro, repite ese mutante a solas. Va antes que "errors": al parar en el primer fallo,
-    # Playwright puede dejar ahí el aviso de que paró.
+    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"): por eso se dice qué
+    # prueba cayó; si no es la del mecanismo mutado, es una prueba inestable. Va antes que "errors":
+    # al parar en el primer fallo, Playwright puede dejar ahí el aviso de que paró.
     if estad.get("unexpected", 0) > 0:
-        caidas.append("navegador")
+        caidas.append(caida("navegador", fallidas_playwright(p)))
     elif p is None or p.get("errors"):
         errores.append("navegador")  # p. ej., el servidor web no arrancó
     elif estad.get("expected", 0) == 0:
