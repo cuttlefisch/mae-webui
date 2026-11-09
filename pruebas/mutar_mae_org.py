@@ -16,8 +16,20 @@ comprueba que la copia sin mutar pasa entera.
 Sale con 1 si algún mutante sobrevive, si hay un ERROR o si un fragmento ya no está (el código
 cambió y la lista de mutantes también tiene que cambiar).
 
-Uso, desde la raíz: python3 pruebas/mutar_mae_org.py [nombre-de-mutante ...]
-Tarda unos segundos por mutante. TMPDIR decide dónde van las copias.
+Uso, desde la raíz: python3 pruebas/mutar_mae_org.py [--desde REF] [nombre-de-mutante ...]
+TMPDIR decide dónde van las copias.
+
+Para que cueste poco sin probar menos:
+- La copia de trabajo se fotografía una vez al empezar, y cada mutante sale de esa foto: lo que cambie
+  en la copia de trabajo mientras corre no entra a medias.
+- Cada mutante corre primero solo las pruebas unitarias que importan su fichero (`vitest related`);
+  si ninguna cae, corren las suites enteras, como siempre. Un mutante solo sale VIVO si pasan todas.
+- Una suite en la que pasan menos pruebas que sin mutar es un ERROR, no un VIVO: alguna no corrió (o
+  se saltó).
+- Sin la caché de módulos de Vitest en disco: cada copia tiene su ruta, así que no se reaprovechaba y
+  solo crecía.
+- Con --desde REF, solo los mutantes de lo que cambió desde REF (ver `elegir`): para ir rápido
+  mientras se trabaja. Antes de cada pull request, la pasada entera (docs/contribuir.org).
 """
 import json
 import os
@@ -164,6 +176,16 @@ M = {
 }
 
 
+# Sin caché de módulos en disco (ver arriba): va detrás del subcomando de Vitest.
+SIN_CACHE = "--fsModuleCache=false"
+
+# La foto de la copia de trabajo de la que salen las copias (la hace `instantanea`).
+FOTO = None
+
+# Cuántas pruebas corre cada suite sin mutar: una copia mutada que pasa con menos no probó lo mismo.
+LINEA_BASE = {}
+
+
 def ficheros():
     salida = subprocess.run(
         ["git", "-C", RAIZ, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -178,14 +200,232 @@ def puerto_libre():
         return s.getsockname()[1]
 
 
-def copia():
-    d = tempfile.mkdtemp(prefix="mutante-", dir=os.environ.get("TMPDIR"))
+def instantanea():
+    """Fotografía la copia de trabajo una vez: cada mutante sale de aquí, no de la copia viva."""
+    global FOTO
+    d = tempfile.mkdtemp(prefix="foto-", dir=os.environ.get("TMPDIR"))
+    FOTO = d  # antes de copiar: si algo falla a medias, quitar_instantanea la borra igual
     for rel in ficheros():
         destino = os.path.join(d, rel)
         os.makedirs(os.path.dirname(destino), exist_ok=True)
-        shutil.copy2(os.path.join(RAIZ, rel), destino)
+        shutil.copy2(os.path.join(RAIZ, rel), destino, follow_symlinks=False)
+    # Para lo que corre desde la propia foto (la siembra del demonio, en pruebas/mutar_demonio.py).
     os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
     return d
+
+
+def quitar_instantanea():
+    global FOTO
+    if FOTO:
+        shutil.rmtree(FOTO, ignore_errors=True)
+    FOTO = None
+
+
+def copia():
+    if FOTO is None:
+        raise RuntimeError("sin foto de la copia de trabajo: llama antes a instantanea()")
+    d = tempfile.mkdtemp(prefix="mutante-", dir=os.environ.get("TMPDIR"))
+    shutil.copytree(FOTO, d, symlinks=True, dirs_exist_ok=True,
+                    ignore=lambda donde, _: ["node_modules"] if donde == FOTO else [])
+    os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
+    return d
+
+
+def menos_pruebas(suite, pasaron):
+    """Si en la suite `suite` dejó de pasar alguna prueba que sin mutar pasaba, lo que se dice; si no,
+    None. `pasaron`: los identificadores de las pruebas que pasaron. Se comparan las pruebas, no su
+    número (una que desaparece y otra que aparece dejan el número igual), y las que pasan, no las que
+    hay (una saltada tampoco probó nada). Sin mutar, apunta cuáles (la primera vez)."""
+    pasaron = set(pasaron)
+    base = LINEA_BASE.setdefault(suite, pasaron)
+    faltan = sorted(base - pasaron)
+    if not faltan:
+        return None
+    return f"{suite} (no pasaron {len(faltan)} de las de sin mutar, p. ej. {faltan[0]})"
+
+
+def pasaron_vitest(v, d):
+    """Las pruebas que pasaron en un informe JSON de Vitest: «fichero › prueba completa»."""
+    return {f"{os.path.relpath(tf.get('name', ''), d)} › {a.get('fullName', a.get('title', ''))}"
+            for tf in (v or {}).get("testResults", [])
+            for a in tf.get("assertionResults", []) if a.get("status") == "passed"}
+
+
+def pasaron_playwright(p):
+    """Las pruebas que pasaron en un informe JSON de Playwright: «fichero › prueba [navegador]»."""
+    fuera = set()
+
+    def recorrer(s, ruta):
+        for spec in s.get("specs", []):
+            for t in spec.get("tests", []):
+                if t.get("status") == "expected":
+                    fuera.add(f"{spec.get('file', '')} › {' › '.join(ruta + [spec.get('title', '')])}"
+                              f" [{t.get('projectName', '')}]")
+        for sub in s.get("suites", []):
+            recorrer(sub, ruta + [sub.get("title", "")])
+
+    for s in (p or {}).get("suites", []):
+        recorrer(s, [])
+    return fuera
+
+
+def relacionadas(d, fichero, entorno):
+    """Las pruebas unitarias que importan `fichero`, en la copia `d`: [caída] si alguna cae, [] si no
+    (o si ninguna lo importa). Un fallo de la propia ejecución no decide nada: siguen las suites."""
+    salida = os.path.join(d, "vitest-relacionadas.json")
+    if not ejecutar(["npx", "vitest", "related", fichero, "--run", "--bail=1", SIN_CACHE,
+                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
+        return []
+    v = leer_json(salida)
+    if v and v.get("numFailedTests", 0) > 0:
+        return [caida("unidad", fallidas_vitest(v))]
+    return []
+
+
+def ficheros_que_caen(d):
+    """Los ficheros de prueba que cayeron en la copia `d` (de sus informes JSON), relativos a la raíz."""
+    fuera = set()
+    for nombre in os.listdir(d):
+        if nombre.startswith("vitest") and nombre.endswith(".json"):
+            for tf in (leer_json(os.path.join(d, nombre)) or {}).get("testResults", []):
+                if any(a.get("status") == "failed" for a in tf.get("assertionResults", [])):
+                    fuera.add(os.path.relpath(tf.get("name", ""), d))
+        elif nombre.startswith("playwright") and nombre.endswith(".json"):
+            def recorrer(s):
+                for spec in s.get("specs", []):
+                    if any(t.get("status") == "unexpected" for t in spec.get("tests", [])):
+                        fuera.add("navegador:" + os.path.basename(spec.get("file", "")))
+                for sub in s.get("suites", []):
+                    recorrer(sub)
+            for s in (leer_json(os.path.join(d, nombre)) or {}).get("suites", []):
+                recorrer(s)
+    return sorted(fuera)
+
+
+# Lo que, si cambia, puede cambiar el resultado de cualquier mutante: con --desde, todos. Cada
+# entrada existe (lo comprueba pruebas/test_mutar.py). Además, cualquier fichero de pruebas/ que no
+# sea una prueba (=*.test.ts=, =*.spec.ts=): ayudantes y datos, que no se apuntan como asesinos.
+GLOBALES = ("package.json", "package-lock.json", "vite.config.ts", "playwright.config.ts",
+            "tsconfig.json", "pruebas/mutar_", "scripts/entorno.sh", "desarrollo/", "vendor/")
+
+
+def es_global(ruta):
+    if ruta.startswith(GLOBALES):
+        return True
+    return ruta.startswith("pruebas/") and not ruta.endswith((".test.ts", ".spec.ts"))
+
+
+def cambiados_desde(ref):
+    """Los ficheros que cambiaron desde `ref`: los commits (ref...HEAD), lo que no está en un commit y
+    lo nuevo."""
+    salida = set()
+    # --no-renames: un fichero renombrado sale con su nombre viejo y el nuevo (el viejo puede ser el
+    # que mató a un mutante).
+    for orden in (["git", "diff", "--no-renames", "--name-only", f"{ref}...HEAD"],
+                  ["git", "diff", "--no-renames", "--name-only", "HEAD"],
+                  ["git", "ls-files", "--others", "--exclude-standard"]):
+        r = subprocess.run(["git", "-C", RAIZ, *orden[1:]], check=True, capture_output=True,
+                           text=True)
+        salida.update(l for l in r.stdout.splitlines() if l)
+    return salida
+
+
+class Uso(Exception):
+    """Argumentos que no valen: se dice por qué y se sale con 2."""
+
+
+def leer_argumentos(argv, mutantes):
+    """(nombres pedidos o todos, REF de --desde o None, modo para la última línea)."""
+    argv = list(argv)
+    ref = None
+    if "--desde" in argv:
+        i = argv.index("--desde")
+        if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
+            raise Uso("--desde necesita una referencia de git (p. ej. origin/main)")
+        ref = argv[i + 1]
+        del argv[i:i + 2]
+    desconocidos = [n for n in argv if n not in mutantes]
+    if desconocidos:
+        raise Uso(f"mutantes que no existen: {desconocidos}")
+    if ref is not None:
+        modo = f"--desde {ref}"
+    elif argv:
+        modo = "nombrados"
+    else:
+        modo = "pasada entera"
+    return argv or list(mutantes), ref, modo
+
+
+def asesino_vale(q):
+    """Un fichero de prueba apuntado como asesino que todavía sirve para decidir: dentro del árbol y
+    existente. Uno que ya no está (renombrado o borrado) obliga a correr el mutante."""
+    if q.startswith("navegador:"):
+        base = q[len("navegador:"):]
+        return bool(base) and any(base in fs for _, _, fs in os.walk(os.path.join(RAIZ, "pruebas",
+                                                                               "navegador")))
+    return (bool(q) and not os.path.isabs(q) and not q.startswith("..")
+            and os.path.isfile(os.path.join(RAIZ, q)))
+
+
+def elegir(argv, mutantes, registro):
+    """Los mutantes que se corren: los nombrados, o todos; con --desde REF, solo los de lo que cambió
+    desde REF: los de un fichero que cambió, los que mató alguna prueba que cambió (según `registro`,
+    lo que mató cada uno la última vez), y los que no tienen un registro que sirva (ninguno, vacío, o
+    con un asesino que ya no está). Si cambió algo común (`es_global`), todos. Es para ir rápido
+    mientras se trabaja: antes de cada pull request, la pasada entera."""
+    nombres, ref, _ = leer_argumentos(argv, mutantes)
+    if ref is None:
+        return nombres
+    cambios = cambiados_desde(ref)
+    if any(es_global(c) for c in cambios):
+        print(f"desde {ref}: cambió algo que afecta a todos; se corren todos", flush=True)
+        return nombres
+    matanzas = leer_json(registro) or {}
+    base_cambios = {os.path.basename(c) for c in cambios if c.startswith("pruebas/navegador/")}
+    elegidos = []
+    for n in nombres:
+        fichero = mutantes[n][0]
+        quien = matanzas.get(n)
+        if (fichero in cambios or not quien or not all(asesino_vale(q) for q in quien)
+                or any(q in cambios or (q.startswith("navegador:") and q[10:] in base_cambios)
+                       for q in quien)):
+            elegidos.append(n)
+    print(f"desde {ref}: {len(elegidos)} de {len(nombres)} mutantes", flush=True)
+    return elegidos
+
+
+def olvidar_matanza(registro, nombre):
+    """Un mutante que no salió MUERTO pierde su registro: la siguiente pasada con --desde lo corre."""
+    datos = leer_json(registro) or {}
+    if nombre in datos:
+        del datos[nombre]
+        escribir_registro(registro, datos)
+
+
+def escribir_registro(registro, datos):
+    os.makedirs(os.path.dirname(registro), exist_ok=True)
+    with open(registro + ".nuevo", "w", encoding="utf-8") as fh:
+        json.dump(datos, fh, ensure_ascii=False, indent=0, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(registro + ".nuevo", registro)
+
+
+def apuntar_matanza(registro, nombre, quien):
+    """Apunta en `registro` qué ficheros de prueba mataron al mutante `nombre` (sin ninguno, nada:
+    un registro vacío no serviría para saltárselo)."""
+    if not quien:
+        olvidar_matanza(registro, nombre)
+        return
+    datos = leer_json(registro) or {}
+    datos[nombre] = quien
+    escribir_registro(registro, datos)
+
+
+def final(malos, corridos, total, modo):
+    """La última línea, la que se pega en la solicitud: qué quedó, cuántos se corrieron y cómo
+    (pasada entera, nombrados o --desde REF)."""
+    return f"vivos o con error: {malos} ({corridos} de {total} mutantes; {modo})"
 
 
 def leer_json(ruta):
@@ -249,7 +489,7 @@ def caida(suite, fallidas):
     return f"{suite} ({'; '.join(fallidas) or 'sin nombre'})"
 
 
-def correr(d):
+def correr(d, fichero=None):
     """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
 
     Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1)
@@ -257,9 +497,13 @@ def correr(d):
     """
     entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()))
     caidas, errores = [], []
+    if fichero:
+        caidas = relacionadas(d, fichero, entorno)
+        if caidas:
+            return caidas, errores
 
     salida = os.path.join(d, "vitest.json")
-    if not ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
+    if not ejecutar(["npx", "vitest", "run", "--bail=1", SIN_CACHE, "--reporter=json",
                      f"--outputFile={salida}"], d, entorno, 300):
         errores.append("unidad (colgada)")
         return caidas, errores
@@ -271,6 +515,8 @@ def correr(d):
         return caidas, errores
     elif not v.get("success", False):
         errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
+    elif (menos := menos_pruebas("unidad", pasaron_vitest(v, d))):
+        errores.append(menos)
 
     salida = os.path.join(d, "playwright.json")
     if not ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
@@ -288,18 +534,45 @@ def correr(d):
         errores.append("navegador")  # p. ej., el servidor web no arrancó
     elif estad.get("expected", 0) == 0:
         errores.append("navegador")
+    elif (menos := menos_pruebas("navegador", pasaron_playwright(p))):
+        errores.append(menos)
     return caidas, errores
 
 
+REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-mae-org.json")
+
+
 def main(argv):
-    elegidos = argv or list(M)
+    try:
+        elegidos = elegir(argv, M, REGISTRO)
+        _, _, modo = leer_argumentos(argv, M)
+    except Uso as e:
+        print(f"uso: {e}", flush=True)
+        return 2
+    if not elegidos:
+        print(final([], 0, len(M), modo), flush=True)
+        return 0
+    try:
+        instantanea()
+        malos = mutar(elegidos)
+    finally:
+        quitar_instantanea()
+    if malos is None:
+        return 1
+    print(final(malos, len(elegidos), len(M), modo), flush=True)
+    return 1 if malos else 0
+
+
+def mutar(elegidos):
+    """Corre los mutantes `elegidos`: los que quedan vivos o con error, o None si la copia sin mutar
+    no pasa."""
     d = copia()
     caidas, errores = correr(d)
     shutil.rmtree(d)
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): no se puede mutar",
               flush=True)
-        return 1
+        return None
     print("sin mutar: todo pasa", flush=True)
     malos = []
     for nombre in elegidos:
@@ -310,25 +583,29 @@ def main(argv):
         if texto.count(a) != 1:
             print(f"FRAGMENTO no único o ausente: {nombre}", flush=True)
             malos.append(nombre)
+            olvidar_matanza(REGISTRO, nombre)
             shutil.rmtree(d)
             continue
-        open(ruta, "w", encoding="utf-8").write(texto.replace(a, b))
-        caidas, errores = correr(d)
+        with open(ruta, "w", encoding="utf-8") as fh:
+            fh.write(texto.replace(a, b))
+        caidas, errores = correr(d, fichero)
         if errores:
             estado = "ERROR"
             malos.append(nombre)
         elif caidas:
             estado = "MUERTO"
+            apuntar_matanza(REGISTRO, nombre, ficheros_que_caen(d))
         else:
             estado = "VIVO"
             malos.append(nombre)
+        if estado != "MUERTO":
+            olvidar_matanza(REGISTRO, nombre)
         detalle = f"caen {', '.join(caidas) or 'ninguna'}"
         if errores:
             detalle += f"; no corren {', '.join(errores)}"
         print(f"{estado:6} {nombre}: {detalle}", flush=True)
         shutil.rmtree(d)
-    print("vivos o con error:", malos, flush=True)
-    return 1 if malos else 0
+    return malos
 
 
 if __name__ == "__main__":
