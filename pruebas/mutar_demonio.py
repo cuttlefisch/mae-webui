@@ -702,7 +702,7 @@ M = {
         "if (!this.conTexto || !this.conEnlaces) return;", "if (!this.conTexto) return;"),
     "la vista previa compone sin el texto": ("src/editor/vista-previa.ts",
         "if (!this.conTexto || !this.conEnlaces) return;", "if (!this.conEnlaces) return;"),
-    "la vista previa lee el texto sin los \\r": ("src/editor/pagina.ts",
+    "la vista previa lee el texto sin los CR": ("src/editor/pagina.ts",
         'leerTexto: () => creada.vista?.state.sliceDoc() ?? "",',
         'leerTexto: () => creada.vista?.state.sliceDoc().replace(/\\r/g, "") ?? "",'),
     "un enlace javascript: se sigue": ("src/editor/vista-previa.ts",
