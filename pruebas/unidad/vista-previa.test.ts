@@ -5,6 +5,7 @@ import type { Composicion, EntradaComposicion } from "../../src/mae-org/componer
 import { hrefNodo, mapaDeEnlaces } from "../../src/mae-org/enlaces";
 import {
   ControlVistaPrevia,
+  destinoDelClic,
   ESPERA_VISTA_PREVIA,
   type EstadoVistaPrevia,
   type Temporizador,
@@ -81,9 +82,16 @@ function montar() {
   return { reloj, compositor, pintados, estados, control, escribir };
 }
 
+/** Como en la página, con el mapa de enlaces ya llegado (vacío). */
+function montarConEnlaces() {
+  const m = montar();
+  m.control.cambiaronLosEnlaces({});
+  return m;
+}
+
 describe("la vista previa del editor", () => {
   it("compone tras la espera, no con cada tecla, y con el texto de entonces", async () => {
-    const { reloj, compositor, pintados, estados, escribir } = montar();
+    const { reloj, compositor, pintados, estados, escribir } = montarConEnlaces();
     escribir("* a");
     escribir("* ab");
     escribir("* abc");
@@ -98,7 +106,7 @@ describe("la vista previa del editor", () => {
   });
 
   it("cada tecla vuelve a empezar la espera: mientras se escribe a menos de la espera, no compone", () => {
-    const { reloj, compositor, escribir } = montar();
+    const { reloj, compositor, escribir } = montarConEnlaces();
     escribir("a");
     reloj.avanzar(ESPERA_VISTA_PREVIA - 50);
     escribir("ab");
@@ -109,7 +117,7 @@ describe("la vista previa del editor", () => {
   });
 
   it("una composición a la vez: lo que cambia mientras se compone después, y entretanto dice que se actualiza", async () => {
-    const { reloj, compositor, pintados, estados, escribir } = montar();
+    const { reloj, compositor, pintados, estados, escribir } = montarConEnlaces();
     escribir("uno");
     reloj.cumplir();
     escribir("dos");
@@ -129,7 +137,7 @@ describe("la vista previa del editor", () => {
   });
 
   it("mientras se sigue escribiendo no compone, aunque acabe la anterior", async () => {
-    const { reloj, compositor, escribir } = montar();
+    const { reloj, compositor, escribir } = montarConEnlaces();
     escribir("uno");
     reloj.cumplir();
     escribir("dos");
@@ -141,7 +149,7 @@ describe("la vista previa del editor", () => {
   });
 
   it("si mae-org no puede componer, lo dice y deja a la vista lo último que compuso", async () => {
-    const { reloj, compositor, pintados, estados, escribir } = montar();
+    const { reloj, compositor, pintados, estados, escribir } = montarConEnlaces();
     escribir("bien");
     reloj.cumplir();
     compositor.peticiones[0]?.ok(vacia("<p>bien</p>"));
@@ -159,7 +167,7 @@ describe("la vista previa del editor", () => {
   });
 
   it("compone con el mapa de enlaces de la KB, y otra vez cuando cambia", async () => {
-    const { reloj, compositor, control, escribir } = montar();
+    const { reloj, compositor, control, escribir } = montarConEnlaces();
     escribir("[[id:n2]]");
     reloj.cumplir();
     expect(compositor.peticiones[0]?.entrada.enlaces).toEqual({});
@@ -172,7 +180,7 @@ describe("la vista previa del editor", () => {
   });
 
   it("dice qué avisos dio mae-org, una vez cada uno", async () => {
-    const { reloj, compositor, estados, escribir } = montar();
+    const { reloj, compositor, estados, escribir } = montarConEnlaces();
     escribir("{{{time(%Y)}}}");
     reloj.cumplir();
     compositor.peticiones[0]?.ok(
@@ -185,17 +193,58 @@ describe("la vista previa del editor", () => {
     });
   });
 
-  it("destruida, no compone ni pinta", async () => {
-    const { reloj, compositor, pintados, control, escribir } = montar();
+  it("sin el mapa de enlaces no compone (no sería la página), y lo dice", () => {
+    const { reloj, compositor, estados, control, escribir } = montar();
+    escribir("[[id:n2]]");
+    reloj.cumplir();
+    expect(compositor.peticiones).toHaveLength(0);
+    expect(estados.at(-1)).toEqual({ estado: "actualizando" });
+    control.cambiaronLosEnlaces(mapaDeEnlaces([{ id: "n2", titulo: "Dos" }]));
+    reloj.cumplir();
+    expect(compositor.peticiones.map((p) => p.entrada.texto)).toEqual(["[[id:n2]]"]);
+  });
+
+  it("sin el texto (antes de abrir el nodo) no compone, aunque haya llegado el mapa", () => {
+    const { reloj, compositor, estados, control } = montar();
+    control.cambiaronLosEnlaces({});
+    reloj.cumplir();
+    expect(compositor.peticiones).toHaveLength(0);
+    expect(estados.at(-1)).toEqual({ estado: "actualizando" });
+  });
+
+  it("el fallo de una composición vieja no se dice si ya viene otra: sigue actualizando", async () => {
+    const { reloj, compositor, estados, escribir } = montarConEnlaces();
     escribir("uno");
     reloj.cumplir();
     escribir("dos");
-    control.destruir();
-    expect(reloj.plazos.size).toBe(0);
-    compositor.peticiones[0]?.ok(vacia("<p>uno</p>"));
+    compositor.peticiones[0]?.mal(new Error("no se pudo"));
     await asentar();
-    expect(pintados).toEqual([]);
-    expect(compositor.peticiones).toHaveLength(1);
+    expect(estados.at(-1)).toEqual({ estado: "actualizando" });
+    reloj.cumplir();
+    compositor.peticiones[1]?.ok(vacia("<p>dos</p>"));
+    await asentar();
+    expect(estados.at(-1)).toEqual({ estado: "al-dia", diagnosticos: [] });
+  });
+});
+
+describe("adónde lleva un clic en un enlace de la vista previa", () => {
+  const base = "http://localhost:5179/src/editor/editor.html?nodo=n1";
+  it("#… (notas al pie, encabezados), dentro del marco", () => {
+    expect(destinoDelClic("#fn-1", base)).toEqual({ tipo: "dentro", id: "fn-1" });
+    expect(destinoDelClic("#h-%C3%B1", base)).toEqual({ tipo: "dentro", id: "h-ñ" });
+  });
+  it("http(s), a otra pestaña, con la URL entera", () => {
+    expect(destinoDelClic("/n2", base)).toEqual({ tipo: "fuera", url: "http://localhost:5179/n2" });
+    expect(destinoDelClic("https://ejemplo.org/a", base)).toEqual({
+      tipo: "fuera",
+      url: "https://ejemplo.org/a",
+    });
+  });
+  it("cualquier otra cosa, a ninguna parte", () => {
+    for (const h of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "", null]) {
+      expect(destinoDelClic(h, base)).toBeUndefined();
+    }
+    expect(destinoDelClic("#%E0%A4%A", base)).toBeUndefined();
   });
 });
 

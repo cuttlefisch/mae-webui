@@ -16,7 +16,7 @@ import * as Y from "yjs";
 import { abrirComo, huellaEditor, puertoVite, type Editor } from "../../../desarrollo/entorno.ts";
 import { componer } from "../../../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
-import { SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
+import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
 import { maeOrgNode } from "../comun.ts";
 import { arrancarPuente, origenesDeVite, type Puente } from "../../../desarrollo/puente.ts";
 import {
@@ -346,32 +346,44 @@ const vistaPreviaY = (page: Page, html: string) =>
     return { visto: marco.contentDocument?.body.innerHTML ?? "", esperado: otro.body.innerHTML };
   }, html);
 
-test("la vista previa es la página: el mismo HTML que mae-org en Node con el mismo texto y mapa de enlaces, y sigue lo que se escribe", async ({
+test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Node con el texto del demonio (con sus \\r) y el mapa de enlaces de la KB; sigue lo que se escribe", async ({
   page,
 }, info) => {
   const nombre = `${kb}-${info.project.name}-vista-previa`;
   await crearKb(nombre);
-  await abrir(page, "editor-a", nombre, "n1");
+  // n4: fin de línea \r\n y un \r suelto; la vista previa tiene que componer eso mismo.
+  await abrir(page, "editor-a", nombre, "n4");
   const marco = page.frameLocator("#vista-previa iframe");
   const estado = page.locator("#vista-previa-estado");
-  await expect(marco.locator("body")).toContainText("Título uno");
-  await escribirAlFinal(page, "\nVer [[id:n2]] y *más*.\n");
+  await expect(marco.locator("body")).toContainText("Cuatro");
+  await escribirAlFinal(page, "Ver [[id:n2]] y *más*.");
   await expect(marco.locator('a[href="/n2"]')).toHaveCount(1);
-  await expect(marco.locator("body")).toContainText("más");
   await expect(estado).toHaveAttribute("data-estado", "al-dia");
-  // Lo que se ve es lo que compone mae-org en Node con el texto del editor y el mapa de la KB.
+  // El texto de referencia es el del demonio (el que leerá el almacén de lectura), no el del editor.
+  await expect.poll(() => enElDemonio(nombre, "n4")).toContain("Ver [[id:n2]] y *más*.");
+  const texto = await enElDemonio(nombre, "n4");
+  expect(texto).toContain("\r\n");
+  expect(texto).toContain(" \r ");
   const enlaces = mapaDeEnlaces(NODOS.map((n) => ({ id: n.id, titulo: n.titulo })));
-  const { visto, esperado } = await vistaPreviaY(
-    page,
-    componer(maeOrgNode, { texto: await textoDe(page), enlaces }).html,
+  const esperado = componer(maeOrgNode, { texto, enlaces }).html;
+  // Lo último que recibió el marco, tal cual (no releído), es lo de mae-org en Node...
+  const recibido = await page.evaluate(
+    () =>
+      (
+        globalThis as unknown as { editor: { vistaPrevia: { html(): string | undefined } } }
+      ).editor.vistaPrevia.html() ?? "",
   );
-  expect(visto).toBe(esperado);
-  // Un enlace abre la página del nodo en otra pestaña (fuera del marco).
+  expect(recibido).toBe(esperado);
+  // ...y es lo que se ve.
+  const { visto, esperado: releido } = await vistaPreviaY(page, recibido);
+  expect(visto).toBe(releido);
+  // Un enlace abre la página del nodo en otra pestaña, sin opener.
   const [otra] = await Promise.all([
     page.context().waitForEvent("page"),
     marco.locator('a[href="/n2"]').click(),
   ]);
   await expect.poll(() => otra.url()).toMatch(/\/n2$/);
+  expect(await otra.evaluate(() => window.opener === null)).toBe(true);
   await otra.close();
 });
 
@@ -402,19 +414,26 @@ test("la vista previa sigue el texto cuando se recarga, y lo que escribe otro ed
   }
 });
 
-test("lo que llega a la vista previa no se ejecuta (sandbox) ni pide nada (CSP), y un marco sin ellas sí", async ({
+test("el marco de la vista previa lleva el sandbox y la CSP (cada uno probado solo en ../vista-previa.spec.ts): lo que llega no se ejecuta, no pide nada ni se envía; un marco sin ellos, sí", async ({
   page,
 }, info) => {
   const nombre = `${kb}-${info.project.name}-vista-previa-aislada`;
   await crearKb(nombre);
   await abrir(page, "editor-a", nombre, "n2");
   await expect(page.frameLocator("#vista-previa iframe").locator("body")).toContainText("Dos");
-  // El marco de la página lleva el sandbox que se prueba solo en ../vista-previa.spec.ts.
+  // El marco de la página lleva el sandbox y la CSP que se prueban solos en ../vista-previa.spec.ts.
   await expect(page.locator("#vista-previa iframe")).toHaveAttribute("sandbox", SANDBOX_MARCO);
-  // Lo que sale de verdad: lo que el servidor contesta (Chromium da "request" también para lo que
-  // la CSP para, que nunca llega a la red).
+  const csp = await page.evaluate(
+    () =>
+      (document.querySelector("#vista-previa iframe") as HTMLIFrameElement).contentDocument
+        ?.querySelector('meta[http-equiv="Content-Security-Policy"]')
+        ?.getAttribute("content") ?? "",
+  );
+  expect(csp).toBe(CSP_MARCO);
+  // Lo que sale de verdad, en todo el contexto (también lo que se abriera en otra pestaña): lo que
+  // el servidor contesta (Chromium da "request" también para lo que la CSP para antes de la red).
   const pedidas: string[] = [];
-  page.on("response", (r) => pedidas.push(new URL(r.url()).pathname));
+  page.context().on("response", (r) => pedidas.push(new URL(r.url()).pathname));
   // Como si mae-org dejara pasar algo: una imagen (con un manejador) y un formulario que se envía.
   // El control, un marco sin sandbox ni CSP con lo mismo: prueba que esto sí pasaría.
   await page.evaluate(async () => {

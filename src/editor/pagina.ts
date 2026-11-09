@@ -33,15 +33,16 @@ const maeOrg = new ClienteMaeOrg(
 );
 
 // La vista previa: la página tal como la compondrá el lector, con el mapa de enlaces de la KB.
-// (El texto se lee de la vista, que se crea al abrir; antes no se compone: la espera lo cubre.)
+// (El texto se lee de la vista, que se crea al abrir: hasta entonces no se compone.)
 const creada: { vista?: ReturnType<typeof crearVista> } = {};
+const pintor = pintorDeMarco(
+  document.getElementById("vista-previa") as HTMLElement,
+  document.getElementById("vista-previa-estado") as HTMLElement,
+);
 const vistaPrevia = new ControlVistaPrevia({
   componer: (e) => maeOrg.componer(e),
   leerTexto: () => creada.vista?.state.sliceDoc() ?? "",
-  pintor: pintorDeMarco(
-    document.getElementById("vista-previa") as HTMLElement,
-    document.getElementById("vista-previa-estado") as HTMLElement,
-  ),
+  pintor,
 });
 cliente.alIndice = (nodos) => {
   vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos));
@@ -93,5 +94,5 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Para las pruebas de navegador.
-Object.assign(globalThis, { editor: { vista, cliente, nodo, maeOrg } });
+Object.assign(globalThis, { editor: { vista, cliente, nodo, maeOrg, vistaPrevia: pintor } });
 document.body.dataset["listo"] = "1";

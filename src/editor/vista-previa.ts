@@ -6,11 +6,12 @@
 // Se compone cuando el texto (o el mapa) lleva `espera` ms sin cambiar, una composición a la vez; lo
 // que cambie mientras se compone vuelve a componerse al acabar. Mientras lo que se ve no es lo último,
 // lo dice ("actualizando"), y si mae-org no puede componer, también, con lo último que se compuso
-// a la vista (nunca en blanco).
+// a la vista (nunca en blanco). No compone hasta tener el texto y el mapa de enlaces.
 //
-// El HTML va a un iframe aislado: sin scripts (sandbox sin allow-scripts) y sin pedir nada fuera
-// (CSP default-src 'none'). mae-org es el saneador (docs/arquitectura.org, frontera XSS); esto es una
-// segunda barrera, porque la página del editor tiene la sesión con el demonio.
+// El HTML va a un iframe aislado: sin scripts, formularios ni ventanas (sandbox) y sin pedir nada
+// fuera (CSP). mae-org es el saneador (docs/arquitectura.org, frontera XSS); esto es una segunda
+// barrera, porque la página del editor tiene la sesión con el demonio. Los clics en enlaces los lleva
+// la página: las notas y los encabezados, dentro del marco; lo demás, a otra pestaña sin opener.
 //
 // La lógica está en ControlVistaPrevia, sin DOM (la prueban las pruebas de Node).
 import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
@@ -53,9 +54,11 @@ export class ControlVistaPrevia {
   private readonly espera: number;
   private readonly reloj: Temporizador;
   private enlaces: Record<string, Destino> = {};
+  // Sin las dos entradas, lo compuesto no sería la página: no se compone, y dice "actualizando".
+  private conTexto = false;
+  private conEnlaces = false;
   private sucio = false;
   private pidiendo = false;
-  private vivo = true;
   private plazo: unknown;
 
   constructor(opciones: {
@@ -74,23 +77,18 @@ export class ControlVistaPrevia {
 
   /** El texto cambió (o es otro: se abrió o se recargó). */
   cambioElTexto(): void {
+    this.conTexto = true;
     this.marcar();
   }
 
   /** El mapa de enlaces de la KB cambió (llega con el índice). */
   cambiaronLosEnlaces(enlaces: Record<string, Destino>): void {
     this.enlaces = enlaces;
+    this.conEnlaces = true;
     this.marcar();
   }
 
-  destruir(): void {
-    this.vivo = false;
-    if (this.plazo !== undefined) this.reloj.quitar(this.plazo);
-    this.plazo = undefined;
-  }
-
   private marcar(): void {
-    if (!this.vivo) return;
     this.sucio = true;
     this.pintor.estado({ estado: "actualizando" });
     if (this.plazo !== undefined) this.reloj.quitar(this.plazo);
@@ -101,14 +99,14 @@ export class ControlVistaPrevia {
   }
 
   private pedir(): void {
-    // Una a la vez, y no mientras se sigue escribiendo (el plazo la pedirá).
-    if (this.pidiendo || !this.sucio || !this.vivo || this.plazo !== undefined) return;
+    // Una a la vez, no mientras se sigue escribiendo (el plazo la pedirá) y con las dos entradas.
+    if (this.pidiendo || !this.sucio || this.plazo !== undefined) return;
+    if (!this.conTexto || !this.conEnlaces) return;
     this.pidiendo = true;
     this.sucio = false;
     const entrada: EntradaComposicion = { texto: this.leerTexto(), enlaces: this.enlaces };
     this.componer(entrada)
       .then((c) => {
-        if (!this.vivo) return;
         this.pintor.pintar(c.html);
         // Si cambió algo mientras, lo que se ve aún no es lo último: sigue "actualizando".
         if (!this.sucio) {
@@ -119,7 +117,9 @@ export class ControlVistaPrevia {
         }
       })
       .catch((e: unknown) => {
-        if (!this.vivo) return;
+        // El fallo es de un texto que ya no es el último si cambió algo mientras: sigue
+        // "actualizando" y lo dirá la composición siguiente.
+        if (this.sucio) return;
         this.pintor.estado({
           estado: "error",
           mensaje: e instanceof Error ? e.message : String(e),
@@ -147,8 +147,12 @@ export function avisarCambiosDeTexto(alCambiar: () => void) {
   );
 }
 
-/** Para el marco: solo estilos en línea, nada de fuera, y los enlaces en otra pestaña. */
-const CSP_MARCO = "default-src 'none'; style-src 'unsafe-inline'";
+/**
+ * Para el marco: solo estilos en línea y nada de fuera. form-action y base-uri no caen en
+ * default-src: van aparte (sin ellos, solo el sandbox pararía un formulario).
+ */
+export const CSP_MARCO =
+  "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 
 const ESTILO_MARCO = `
 body { margin: 0; padding: 1em 1.5em; font-family: system-ui, sans-serif; line-height: 1.5; }
@@ -158,7 +162,11 @@ table { border-collapse: collapse; }
 td, th { border: 1px solid #ccc; padding: 0.2em 0.5em; }
 `;
 
-/** El documento del marco de la vista previa, vacío: el HTML de cada composición va a su cuerpo. */
+/**
+ * El documento del marco de la vista previa, vacío: el HTML de cada composición va a su cuerpo. Los
+ * clics en enlaces los lleva la página (pintorDeMarco); si no, un enlace iría a otra pestaña, y el
+ * sandbox no deja abrirla: no pasa nada.
+ */
 export function documentoVistaPrevia(): string {
   return (
     `<!doctype html><html lang="es"><head><meta charset="utf-8">` +
@@ -168,17 +176,49 @@ export function documentoVistaPrevia(): string {
 }
 
 /**
- * El sandbox del marco: sin allow-scripts, nada de lo que llegue se ejecuta. allow-same-origin deja
- * a la página escribir en su cuerpo (así no se recarga con cada tecla y no pierde el desplazamiento);
- * sin scripts dentro, el marco no puede usarlo. Los enlaces abren otra pestaña, fuera del sandbox.
+ * El sandbox del marco: sin allow-scripts, nada de lo que llegue se ejecuta; sin allow-forms, no se
+ * envía nada; sin allow-popups, no abre ventanas (una abierta con rel="opener" llegaría a esta
+ * página). allow-same-origin deja a la página escribir en su cuerpo (así no se recarga con cada
+ * tecla y no pierde el desplazamiento) y llevar los clics; sin scripts dentro, el marco no puede
+ * usarlo.
  */
-export const SANDBOX_MARCO = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+export const SANDBOX_MARCO = "allow-same-origin";
+
+export type DestinoDelClic = { tipo: "dentro"; id: string } | { tipo: "fuera"; url: string };
+
+/**
+ * Adónde lleva un clic en un enlace del marco: "#…" (notas al pie, encabezados), dentro del marco;
+ * http(s), a otra pestaña; cualquier otra cosa (javascript:, data:…), a ninguna parte.
+ */
+export function destinoDelClic(href: string | null, base: string): DestinoDelClic | undefined {
+  if (!href) return undefined;
+  if (href.startsWith("#")) {
+    try {
+      return { tipo: "dentro", id: decodeURIComponent(href.slice(1)) };
+    } catch {
+      return undefined;
+    }
+  }
+  let url: URL;
+  try {
+    url = new URL(href, base);
+  } catch {
+    return undefined;
+  }
+  return url.protocol === "http:" || url.protocol === "https:"
+    ? { tipo: "fuera", url: url.href }
+    : undefined;
+}
 
 /**
  * El pintor de la página: crea el iframe dentro de `contenedor` (con el sandbox y el documento puestos
- * antes de entrar en la página, así su única carga es la suya) y pinta el estado en `elEstado`.
+ * antes de entrar en la página, así su única carga es la suya), lleva los clics en sus enlaces y
+ * pinta el estado en `elEstado`. `html()`: lo último que se pintó, tal cual (para las pruebas de la misma composición).
  */
-export function pintorDeMarco(contenedor: HTMLElement, elEstado: HTMLElement): PintorVistaPrevia {
+export function pintorDeMarco(
+  contenedor: HTMLElement,
+  elEstado: HTMLElement,
+): PintorVistaPrevia & { html(): string | undefined } {
   const marco = document.createElement("iframe");
   marco.title = "vista previa";
   marco.setAttribute("sandbox", SANDBOX_MARCO);
@@ -189,14 +229,34 @@ export function pintorDeMarco(contenedor: HTMLElement, elEstado: HTMLElement): P
     const cuerpo = marco.contentDocument?.body;
     if (cuerpo && ultimo !== undefined) cuerpo.innerHTML = ultimo;
   };
-  // Si el marco se carga otra vez, vuelve a tener lo último.
-  marco.addEventListener("load", escribir);
+  // Si el marco se carga otra vez, vuelve a tener lo último, y sus clics vuelven a llevarse.
+  marco.addEventListener("load", () => {
+    const doc = marco.contentDocument;
+    doc?.addEventListener(
+      "click",
+      (ev) => {
+        // El objetivo es del documento del marco (otro reino: instanceof no vale) y puede no ser
+        // un elemento.
+        const objetivo = ev.target as { closest?: (s: string) => Element | null } | null;
+        const enlace = objetivo?.closest?.("a[href]");
+        if (!enlace) return;
+        ev.preventDefault();
+        const d = destinoDelClic(enlace.getAttribute("href"), location.href);
+        if (d?.tipo === "dentro") doc.getElementById(d.id)?.scrollIntoView();
+        // Sin opener ni referer: la pestaña nueva no llega a esta página.
+        else if (d?.tipo === "fuera") window.open(d.url, "_blank", "noopener,noreferrer");
+      },
+      true,
+    );
+    escribir();
+  });
   contenedor.append(marco);
   return {
     pintar(html) {
       ultimo = html;
       escribir();
     },
+    html: () => ultimo,
     estado(e) {
       elEstado.dataset["estado"] = e.estado;
       elEstado.textContent =
