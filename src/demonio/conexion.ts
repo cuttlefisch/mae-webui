@@ -25,7 +25,21 @@ export interface OpcionesConexion {
   huellaDemonio: string;
   /** Plazo para el saludo TLS, en milisegundos. */
   plazoMs?: number;
+  /** Los temporizadores del plazo (las pruebas dan unos de mentira para no depender del reloj). */
+  temporizador?: Temporizador;
 }
+
+export interface Temporizador {
+  poner(f: () => void, ms: number): unknown;
+  quitar(t: unknown): void;
+}
+
+const RELOJ: Temporizador = {
+  poner: (f, ms) => setTimeout(f, ms),
+  quitar: (t) => {
+    clearTimeout(t as ReturnType<typeof setTimeout>);
+  },
+};
 
 export class HuellaDemonioDistinta extends Error {
   override name = "HuellaDemonioDistinta";
@@ -94,16 +108,17 @@ export class ConexionDemonio {
         // cualquiera.
         rejectUnauthorized: false,
       });
-      const plazo = setTimeout(() => {
+      const reloj = op.temporizador ?? RELOJ;
+      const plazo = reloj.poner(() => {
         socket.destroy();
         rechazar(new Error("el saludo TLS con el demonio no terminó a tiempo"));
       }, op.plazoMs ?? 10_000);
       socket.once("error", (e) => {
-        clearTimeout(plazo);
+        reloj.quitar(plazo);
         rechazar(e);
       });
       socket.once("secureConnect", () => {
-        clearTimeout(plazo);
+        reloj.quitar(plazo);
         let vista: string;
         try {
           const cert = socket.getPeerX509Certificate();

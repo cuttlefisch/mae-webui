@@ -221,15 +221,30 @@ describe("conexión con mae-daemon", () => {
     await expect(c.pedir("x")).rejects.toThrow(/oyente roto/);
   });
 
-  it("el plazo del saludo no corta una conexión ya abierta", async () => {
+  it("el plazo del saludo se quita en cuanto la conexión se abre (no la corta después)", async () => {
     const f = await falso((m, s) => {
       s.write(enmarcar({ jsonrpc: "2.0", id: m["id"], result: "sí" }));
     });
-    const c = await ConexionDemonio.abrir({ ...f.opciones, plazoMs: 50 });
+    // Un temporizador de mentira: la prueba no depende de cuánto tarde el saludo TLS (antes, con un
+    // plazo de 50 ms, una máquina cargada lo pasaba y la prueba caía sin venir a cuento).
+    const puestos: unknown[] = [];
+    const quitados: unknown[] = [];
+    const temporizador = {
+      poner: () => {
+        const t = { plazo: puestos.length };
+        puestos.push(t);
+        return t;
+      },
+      quitar: (t: unknown) => {
+        quitados.push(t);
+      },
+    };
+    const c = await ConexionDemonio.abrir({ ...f.opciones, temporizador });
     cerrar.push(() => {
       c.cerrar();
     });
-    await new Promise((r) => setTimeout(r, 150));
+    expect(puestos).toHaveLength(1);
+    expect(quitados).toEqual(puestos);
     await expect(c.pedir("x")).resolves.toBe("sí");
   });
 
