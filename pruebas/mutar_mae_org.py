@@ -87,6 +87,10 @@ M = {
     "sin el último límite": ("src/mae-org/posiciones.ts",
         "  tabla[total] = texto.length;\n", ""),
     # composición
+    # La página del lector no pide imágenes (la frontera): con ellas, un src de fuera.
+    "imágenes en la composición": ("src/mae-org/componer.ts",
+        "resolver: { targets: entrada.enlaces },",
+        'resolver: { targets: entrada.enlaces },\n    render: { images: true },'),
     "sin mapa de enlaces": ("src/mae-org/componer.ts",
         "resolver: { targets: entrada.enlaces },", "resolver: { targets: {} },"),
     "el Worker compone con otras entradas": ("src/mae-org/worker.ts",

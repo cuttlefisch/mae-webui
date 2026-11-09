@@ -30,6 +30,15 @@ const ATRIBUTOS: Record<string, readonly string[]> = {
   div: ["data-org-block"],
 };
 const CLASE = /^(org-[a-z0-9-]+|language-[A-Za-z0-9_+#.-]+)$/;
+// Los id que da mae-org (mae-org.d.ts, Rendered.nodes[].anchor): id-…, cid-… y h-… (de un nodo o
+// un encabezado), t-N, r-N, fn-N y fnr-N. Con prefijo fijo, un id del cuerpo nunca coincide con el
+// de un elemento de la página ni tapa una variable global (window.fetchData, por ejemplo). Además
+// "h" a secas: el de un encabezado sin título (mae-org v0.3.0; su documentación no lo dice).
+const ID = /^(?:(?:id|cid|h)-.+|h|(?:t|r|fn|fnr)-[0-9]+)$/;
+// Una ruta propia o un ancla, en CRUDO: solo lo que deja encodeURIComponent más "/" y "#", sin
+// entidades. Una entidad que el navegador entiende y esta prueba no ("/&sol;x", "/&Tab;/x",
+// "/&#47x" sin punto y coma) haría de "/…" un "//…" de otro sitio.
+const RUTA_PROPIA = /^[/#][A-Za-z0-9%._~!$'()*+,;=:@/-]*$/;
 const ETIQUETA = /<(\/?)([a-z][a-z0-9]*)((?:\s+[a-z][a-z0-9-]*="[^"<>]*")*)\s*(\/?)>/y;
 const ATRIBUTO = /\s+([a-z][a-z0-9-]*)="([^"<>]*)"/g;
 
@@ -51,8 +60,8 @@ function hrefSeguro(crudo: string): boolean {
   // eslint-disable-next-line no-control-regex
   const limpio = v.replace(/^[\u0000- ]+|[\u0000- ]+$/g, "").replace(/[\t\n\r]/g, "");
   if (/^(https?:|mailto:)/i.test(limpio)) return true;
-  if (limpio.startsWith("#")) return true;
-  return limpio.startsWith("/") && !limpio.startsWith("//") && !limpio.startsWith("/\\");
+  // Lo demás solo si es una ruta propia o un ancla tal cual, sin nada que el navegador traduzca.
+  return RUTA_PROPIA.test(crudo) && !crudo.startsWith("//");
 }
 
 /** Lanza si el HTML se sale de la lista; si no, devuelve cuántas etiquetas vio. */
@@ -69,6 +78,7 @@ export function comprobarHtml(html: string): number {
       const permitidos = [...(ATRIBUTOS["*"] ?? []), ...(ATRIBUTOS[nombre] ?? [])];
       if (!permitidos.includes(a)) throw new Error(`atributo fuera de la lista: ${nombre}[${a}]`);
       if (a === "href" && !hrefSeguro(valor)) throw new Error(`href no seguro: ${valor}`);
+      if (a === "id" && !ID.test(valor)) throw new Error(`id fuera de los de mae-org: ${valor}`);
       if (a === "class") {
         for (const c of valor.split(" ")) if (!CLASE.test(c)) throw new Error(`clase: ${c}`);
       }
@@ -78,6 +88,10 @@ export function comprobarHtml(html: string): number {
   }
   return etiquetas;
 }
+
+// Enlaces a los nodos de identificador o título hostil (ENLACES, abajo), con el identificador tal
+// cual: el de las comillas también.
+const ENLACES_HOSTILES = '[[id:titulo-hostil]] [[id:nodo-raro"><script>]]\n';
 
 // Trozos hostiles: HTML crudo en todas las formas que org conoce, esquemas peligrosos, atributos
 // de evento, entidades, controles, y enlaces a nodos con identificadores y títulos hostiles.
@@ -113,11 +127,16 @@ const HOSTILES = [
   "#+BEGIN_QUOTE\n<script>\n#+END_QUOTE\n#+BEGIN_<b>\nx\n#+END_<b>\n",
   "{{{x(<script>)}}} {{{time(<b>)}}}\n",
   "[[id:hostil][d]] [[id:hostil]] [[id:javascript:alert(1)]] [[id:/\\x.example]]\n",
-  "[[id:titulo-hostil]] [[id:nodo-raro]]\n",
+  ENLACES_HOSTILES,
   '[cite:@<script>] <<<radio <b>>>> <<objetivo"x>>\n',
   "- [ ] <b>casilla</b>\n- [@5] <i>uno</i>\n",
   ":PROPERTIES:\n:ID: <script>\n:END:\n",
   "\u0000\u0001\u001b[31m controles ‮ invertido\n",
+  // Una macro que se expande a HTML crudo, el bloque HTML antiguo y atributos HTML de org.
+  "#+MACRO: crudo @@html:<script>alert(1)</script>@@\n{{{crudo}}} y {{{crudo()}}}\n",
+  "#+BEGIN_HTML\n<script>alert(1)</script>\n#+END_HTML\n",
+  "#+ATTR_HTML: :class x :id y\nUn párrafo.\n",
+  "#+ATTR_HTML: :id fetchData\n| a |\n",
 ];
 
 // Identificadores y títulos que escribe cualquiera con permiso de edición.
@@ -145,9 +164,18 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
       "<p>a < b</p>",
       "<iframe></iframe>",
       "<a href=x>sin comillas</a>",
+      // Entidades que el navegador entiende y harían de la ruta "//x.example".
+      '<a href="/&sol;x.example">x</a>',
+      '<a href="/&bsol;x.example">x</a>',
+      '<a href="/&Tab;/x.example">x</a>',
+      '<a href="/&#47x.example">x</a>',
+      // Un id fuera de los prefijos de mae-org.
+      '<p id="fetchData">x</p>',
+      '<p id="id">x</p>',
     ];
     for (const m of malos) expect(() => comprobarHtml(m), m).toThrow();
     expect(comprobarHtml('<p class="org-link"><a href="/n01">x</a> &lt;b&gt;</p>')).toBe(4);
+    expect(comprobarHtml('<p id="fn-1"><a href="#fnr-1">1</a> <a href="/a%22b">y</a></p>')).toBe(6);
   });
 
   it("cada trozo hostil, solo, sale dentro de la lista", () => {
@@ -158,10 +186,13 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
   });
 
   it("los enlaces a nodos con identificador o título hostil salen, y con su ruta propia", () => {
-    const { html } = componer(maeOrg, { texto: HOSTILES.at(-6) ?? "", enlaces: ENLACES });
+    const texto = `[[id:hostil][d]] [[id:javascript:alert(1)]] ${ENLACES_HOSTILES}`;
+    const { html } = componer(maeOrg, { texto, enlaces: ENLACES });
     expect(comprobarHtml(html)).toBeGreaterThan(0);
     expect(html).toContain(`href="/hostil"`);
     expect(html).toContain(`href="/javascript%3Aalert(1)"`);
+    expect(html).toContain(`href="/titulo-hostil"`);
+    expect(html).toContain(`href="/nodo-raro%22%3E%3Cscript%3E"`);
     expect(html).not.toContain("<script");
   });
 
