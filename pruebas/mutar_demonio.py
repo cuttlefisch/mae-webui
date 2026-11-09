@@ -8,7 +8,7 @@ hace falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
 mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR. También
 como allí: la foto de la copia de trabajo, las pruebas unitarias del fichero primero, la línea base de
-cuántas pruebas corre cada suite, sin caché de módulos en disco, y --desde REF.
+las pruebas que pasan en cada suite, sin caché de módulos en disco, y --desde REF.
 
 Uso, desde la raíz: python3 pruebas/mutar_demonio.py [--desde REF] [nombre-de-mutante ...]
 Antes de cada pull request, la pasada entera (sin --desde): docs/contribuir.org.
@@ -943,12 +943,12 @@ REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-demonio.json")
 def main(argv):
     try:
         elegidos = base.elegir(argv, M, REGISTRO)
-        _, ref = base.leer_argumentos(argv, M)
+        _, _, modo = base.leer_argumentos(argv, M)
     except base.Uso as e:
         print(f"uso: {e}", flush=True)
         return 2
     if not elegidos:
-        print(base.final([], 0, len(M), ref), flush=True)
+        print(base.final([], 0, len(M), modo), flush=True)
         return 0
     try:
         enlazar_entorno(base.instantanea())
@@ -957,7 +957,7 @@ def main(argv):
         base.quitar_instantanea()
     if malos is None:
         return 1
-    print(base.final(malos, len(elegidos), len(M), ref), flush=True)
+    print(base.final(malos, len(elegidos), len(M), modo), flush=True)
     return 1 if malos else 0
 
 

@@ -202,11 +202,54 @@ class Registro(unittest.TestCase):
         base.apuntar_matanza(self.registro, "uno", [])
         self.assertEqual(self.leer(), {})
 
-    def test_la_ultima_linea_dice_que_se_corrio(self):
-        self.assertEqual(base.final([], 11, 336, "origin/main"),
-                         "vivos o con error: [] (11 de 336 mutantes; --desde origin/main)")
-        self.assertEqual(base.final(["x"], 336, 336, None),
+    def test_la_ultima_linea_dice_que_se_corrio_y_como(self):
+        M = {"a": ("f", "x", "y"), "b": ("g", "x", "y")}
+        for argv, modo in (([], "pasada entera"), (["a"], "nombrados"),
+                           (["--desde", "origin/main"], "--desde origin/main"),
+                           (["--desde", "origin/main", "a"], "--desde origin/main")):
+            self.assertEqual(base.leer_argumentos(argv, M)[2], modo, argv)
+        self.assertEqual(base.final([], 1, 336, "nombrados"),
+                         "vivos o con error: [] (1 de 336 mutantes; nombrados)")
+        self.assertEqual(base.final(["x"], 336, 336, "pasada entera"),
                          "vivos o con error: ['x'] (336 de 336 mutantes; pasada entera)")
+
+
+class MutarOlvida(unittest.TestCase):
+    """mutar(), en los dos corredores: un mutante que no sale MUERTO (VIVO, o su fragmento ya no está)
+    pierde su registro, y la siguiente pasada con --desde lo corre."""
+
+    def probar(self, modulo, correr_falso):
+        dir_ = tempfile.mkdtemp(prefix="mutar-")
+        self.addCleanup(subprocess.run, ["rm", "-rf", dir_], check=True)
+        registro = os.path.join(dir_, "m.json")
+        base.escribir_registro(registro, {"vivo": ["pruebas/unidad/almacen.test.ts"],
+                                          "sin fragmento": ["pruebas/unidad/almacen.test.ts"]})
+
+        def copia():
+            d = tempfile.mkdtemp(prefix="copia-", dir=dir_)
+            with open(os.path.join(d, "f.txt"), "w", encoding="utf-8") as fh:
+                fh.write("uno\n")
+            return d
+
+        antes = {k: getattr(modulo, k) for k in ("M", "REGISTRO", "copia", "correr")}
+        modulo.M = {"vivo": ("f.txt", "uno", "dos"), "sin fragmento": ("f.txt", "nada", "x")}
+        modulo.REGISTRO = registro
+        modulo.copia = copia
+        modulo.correr = correr_falso
+        try:
+            malos = modulo.mutar(["vivo", "sin fragmento"])
+        finally:
+            for k, v in antes.items():
+                setattr(modulo, k, v)
+        self.assertEqual(malos, ["vivo", "sin fragmento"])
+        self.assertEqual(base.leer_json(registro), {})
+
+    def test_mae_org(self):
+        self.probar(base, lambda d, fichero=None: ([], []))
+
+    def test_demonio(self):
+        import mutar_demonio
+        self.probar(mutar_demonio, lambda d, siembra_mutada=False, fichero=None: ([], []))
 
 
 class CambiadosDesde(unittest.TestCase):

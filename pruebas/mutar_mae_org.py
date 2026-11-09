@@ -335,7 +335,7 @@ class Uso(Exception):
 
 
 def leer_argumentos(argv, mutantes):
-    """(nombres pedidos o todos, REF de --desde o None)."""
+    """(nombres pedidos o todos, REF de --desde o None, modo para la última línea)."""
     argv = list(argv)
     ref = None
     if "--desde" in argv:
@@ -347,7 +347,13 @@ def leer_argumentos(argv, mutantes):
     desconocidos = [n for n in argv if n not in mutantes]
     if desconocidos:
         raise Uso(f"mutantes que no existen: {desconocidos}")
-    return argv or list(mutantes), ref
+    if ref is not None:
+        modo = f"--desde {ref}"
+    elif argv:
+        modo = "nombrados"
+    else:
+        modo = "pasada entera"
+    return argv or list(mutantes), ref, modo
 
 
 def asesino_vale(q):
@@ -367,7 +373,7 @@ def elegir(argv, mutantes, registro):
     lo que mató cada uno la última vez), y los que no tienen un registro que sirva (ninguno, vacío, o
     con un asesino que ya no está). Si cambió algo común (`es_global`), todos. Es para ir rápido
     mientras se trabaja: antes de cada pull request, la pasada entera."""
-    nombres, ref = leer_argumentos(argv, mutantes)
+    nombres, ref, _ = leer_argumentos(argv, mutantes)
     if ref is None:
         return nombres
     cambios = cambiados_desde(ref)
@@ -416,9 +422,9 @@ def apuntar_matanza(registro, nombre, quien):
     escribir_registro(registro, datos)
 
 
-def final(malos, corridos, total, ref):
-    """La última línea, la que se pega en la solicitud: qué quedó y qué se corrió."""
-    modo = f"--desde {ref}" if ref else "pasada entera"
+def final(malos, corridos, total, modo):
+    """La última línea, la que se pega en la solicitud: qué quedó, cuántos se corrieron y cómo
+    (pasada entera, nombrados o --desde REF)."""
     return f"vivos o con error: {malos} ({corridos} de {total} mutantes; {modo})"
 
 
@@ -539,12 +545,12 @@ REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-mae-org.json")
 def main(argv):
     try:
         elegidos = elegir(argv, M, REGISTRO)
-        _, ref = leer_argumentos(argv, M)
+        _, _, modo = leer_argumentos(argv, M)
     except Uso as e:
         print(f"uso: {e}", flush=True)
         return 2
     if not elegidos:
-        print(final([], 0, len(M), ref), flush=True)
+        print(final([], 0, len(M), modo), flush=True)
         return 0
     try:
         instantanea()
@@ -553,7 +559,7 @@ def main(argv):
         quitar_instantanea()
     if malos is None:
         return 1
-    print(final(malos, len(elegidos), len(M), ref), flush=True)
+    print(final(malos, len(elegidos), len(M), modo), flush=True)
     return 1 if malos else 0
 
 
