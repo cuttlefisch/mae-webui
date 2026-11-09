@@ -38,12 +38,13 @@
 // Además: la carga media de la máquina (al empezar, al acabar y la de 1 min en cada edición) y la
 // versión del demonio (MAE_COMMIT de desarrollo/fijado.env y =mae-daemon --version=).
 // Al final, también con SIGINT, SIGTERM o SIGHUP, para el almacén y quita su directorio; imprime un
-// resumen y deja las muestras en .cache/medidas/lector-<fecha>.json (las del cuerpo, ya antes de 6).
+// resumen y deja las muestras en .cache/medidas/lector-<fecha>.json (las del cuerpo, antes de 6).
 // Si muere con SIGKILL, el almacén sale solo (se le cierra la entrada) y la medida siguiente quita
 // el directorio que quedó. También guarda en qué punto del ciclo cayó cada edición, para comprobar
-// que caen repartidas. Los percentiles son de rango más
-// cercano: con 100 muestras, p95 es la 95.ª de menor a mayor y p99 la 99.ª (la segunda mayor); con
-// 20, p95 es la 19.ª y p99 la mayor.
+// que caen repartidas: los ms desde que acabó la última pasada, leídos tras el acuse (con una
+// pasada en marcha, más que un ciclo). Los percentiles son de rango más cercano: con 100
+// muestras, p95 es la 95.ª de menor a mayor y p99 la 99.ª (la segunda mayor); con 20, p95 es la
+// 19.ª y p99 la mayor.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -493,7 +494,11 @@ async function medir() {
   const cuerpo: number[] = [];
   const cuerpoEnvio: number[] = [];
   const acuse: number[] = [];
-  /** En qué punto del ciclo cae cada edición: ms desde la última pasada acabada, al acuse. */
+  /**
+   * En qué punto del ciclo cae cada edición: ms desde que acabó la última pasada, leído después del
+   * acuse. Si en ese momento hay una pasada en marcha, aún no ha acabado: la fase puede pasar del
+   * ciclo.
+   */
   const fases: number[] = [];
   for (let k = 0; k < EDICIONES; k++) {
     await pausa();
@@ -638,7 +643,7 @@ async function medir() {
   );
   const deciles = [...fases].sort((x, y) => x - y);
   console.log(
-    `fase de las ediciones (ms desde la última pasada, al acuse; ciclo ${ms(ciclo)}): deciles ${[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((q) => percentil(deciles, q).toFixed(0)).join(" ")}`,
+    `fase de las ediciones (ms desde que acabó la última pasada, leído tras el acuse; puede pasar del ciclo, ${ms(ciclo)}): deciles ${[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((q) => percentil(deciles, q).toFixed(0)).join(" ")}`,
   );
   console.log(`CUERPO, del acuse a la página nueva en el almacén: ${linea(resumir(cuerpo))}`);
   console.log(`CUERPO, del envío a la página nueva en el almacén: ${linea(resumir(cuerpoEnvio))}`);
@@ -670,20 +675,23 @@ async function limpiar(): Promise<void> {
 // no espera: mata el almacén y sale ya. Con SIGKILL no corre nada de esto: el almacén sale solo al
 // cerrarse su entrada (MAE_WEB_LECTOR_ATADO), y el directorio lo quita la medida siguiente.
 let limpiando: Promise<void> | undefined;
+let senalRecibida = false;
 for (const [senal, salida] of [
   ["SIGINT", 130],
   ["SIGTERM", 143],
   ["SIGHUP", 129],
 ] as const) {
   process.on(senal, () => {
-    if (limpiando !== undefined) {
+    if (senalRecibida) {
       console.error(`${senal} otra vez: se sale sin esperar`);
       almacen?.kill("SIGKILL");
       if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
       process.exit(salida);
     }
+    senalRecibida = true;
+    // Si la limpieza del final ya está en marcha, se espera a esa; si no, empieza.
     console.error(`${senal}: se para la medida`);
-    limpiando = limpiar();
+    limpiando ??= limpiar();
     void limpiando.finally(() => process.exit(salida));
   });
 }

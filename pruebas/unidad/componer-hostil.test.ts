@@ -12,8 +12,9 @@ import { componer } from "../../src/mae-org/componer";
 import { mapaDeEnlaces } from "../../src/mae-org/enlaces";
 import { maeOrg } from "./maeorg";
 
-// mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES. Si mae-org añade algo,
-// esta prueba cae y se revisa antes de que llegue a la página.
+// mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES; v0.4.0 (la fijada) no
+// cambia la composición (vendor/mae-org/PROCEDENCIA.org). Si mae-org añade algo, esta prueba cae y
+// se revisa antes de que llegue a la página.
 const ETIQUETAS = new Set(
   (
     "a blockquote br caption code dd del div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr img li " +
@@ -33,7 +34,8 @@ const CLASE = /^(org-[a-z0-9-]+|language-[A-Za-z0-9_+#.-]+)$/;
 // Los id que da mae-org (mae-org.d.ts, Rendered.nodes[].anchor): id-…, cid-… y h-… (de un nodo o
 // un encabezado), t-N, r-N, fn-N y fnr-N. Con prefijo fijo, un id del cuerpo nunca coincide con el
 // de un elemento de la página ni tapa una variable global (window.fetchData, por ejemplo). Además
-// "h" a secas: el de un encabezado sin título (mae-org v0.3.0; su documentación no lo dice).
+// "h" a secas: el de un encabezado sin título (mae-org v0.3.0 y v0.4.0; su documentación no lo
+// dice).
 const ID = /^(?:(?:id|cid|h)-.+|h|(?:t|r|fn|fnr)-[0-9]+)$/;
 // Una ruta propia o un ancla, en CRUDO: solo lo que deja encodeURIComponent más "/" y "#", sin
 // entidades. Una entidad que el navegador entiende y esta prueba no ("/&sol;x", "/&Tab;/x",
