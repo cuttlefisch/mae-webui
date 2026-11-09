@@ -5,10 +5,12 @@ import { pathToFileURL } from "node:url";
 import { expect, type Page } from "@playwright/test";
 import type * as ModuloMaeOrg from "mae-org";
 import type { ClienteMaeOrg } from "../../src/mae-org/cliente";
+import type { pintorDeMarco } from "../../src/editor/vista-previa";
 
 export interface Pruebas {
   cliente: ClienteMaeOrg;
   cargarAlterado(): Promise<string>;
+  pintorDeMarco: typeof pintorDeMarco;
 }
 
 export async function abrir(page: Page): Promise<void> {

@@ -3,6 +3,7 @@
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
 import { cargarMaeOrg } from "../../src/mae-org/cargar";
 import { ClienteMaeOrg } from "../../src/mae-org/cliente";
+import { pintorDeMarco } from "../../src/editor/vista-previa";
 
 const cliente = new ClienteMaeOrg(
   new Worker(new URL("../../src/mae-org/worker.ts", import.meta.url), { type: "module" }),
@@ -20,5 +21,5 @@ async function cargarAlterado(): Promise<string> {
   }
 }
 
-Object.assign(globalThis, { pruebas: { cliente, cargarAlterado } });
+Object.assign(globalThis, { pruebas: { cliente, cargarAlterado, pintorDeMarco } });
 document.body.dataset["listo"] = "1";
