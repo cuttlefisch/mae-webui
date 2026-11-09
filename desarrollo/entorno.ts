@@ -26,6 +26,14 @@ export const DIR_PUBLICO = process.env["MAE_WEB_DIR_PUBLICO"] ?? join(DIR_ENTORN
 export const EDITORES = ["editor-a", "editor-b", "editor-c"] as const;
 export type Editor = (typeof EDITORES)[number];
 
+/**
+ * Todas las identidades del entorno: los editores y el lector, el principal de solo lectura del
+ * almacén de lectura (docs/arquitectura.org): miembro =viewer=, así una credencial suya filtrada
+ * no escribe. El puente (desarrollo/puente.ts) solo admite editores.
+ */
+export const IDENTIDADES = [...EDITORES, "lector"] as const;
+export type Identidad = (typeof IDENTIDADES)[number];
+
 /** La KB sembrada. Otra con MAE_WEB_KB_DEMO (la usan los mutantes de la siembra). */
 export const KB_DEMO = process.env["MAE_WEB_KB_DEMO"] ?? "demo";
 
@@ -57,16 +65,16 @@ export function huellaDemonio(): string {
   return huellaDeLinea(readFileSync(join(DIR_PUBLICO, "demonio.pub"), "utf8"));
 }
 
-export function huellaEditor(editor: Editor): string {
-  return readFileSync(join(DIR_IDENTIDADES, `${editor}.huella`), "utf8").trim();
+export function huellaEditor(identidad: Identidad): string {
+  return readFileSync(join(DIR_IDENTIDADES, `${identidad}.huella`), "utf8").trim();
 }
 
-export function abrirComo(editor: Editor): Promise<ConexionDemonio> {
+export function abrirComo(identidad: Identidad): Promise<ConexionDemonio> {
   return ConexionDemonio.abrir({
     host: "127.0.0.1",
     puerto: puertoDemonio(),
-    clave: readFileSync(join(DIR_IDENTIDADES, `${editor}.key`), "utf8"),
-    certificado: readFileSync(join(DIR_IDENTIDADES, `${editor}.crt`), "utf8"),
+    clave: readFileSync(join(DIR_IDENTIDADES, `${identidad}.key`), "utf8"),
+    certificado: readFileSync(join(DIR_IDENTIDADES, `${identidad}.crt`), "utf8"),
     huellaDemonio: huellaDemonio(),
   });
 }

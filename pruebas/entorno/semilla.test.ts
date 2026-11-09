@@ -7,7 +7,7 @@ import { abrirComo, huellaEditor, KB_DEMO } from "../../desarrollo/entorno.ts";
 import { documentoSintetico } from "../comun/sinteticos.ts";
 
 describe("la KB sembrada", () => {
-  it("tiene 12 nodos de editor-a, con los documentos sintéticos; editor-b es editor", async () => {
+  it("tiene 12 nodos de editor-a, con los documentos sintéticos; editor-b es editor y el lector, viewer", async () => {
     const b = await abrirComo("editor-b");
     try {
       const r = (await b.pedir("kb/join", { kb_id: KB_DEMO })) as {
@@ -25,6 +25,8 @@ describe("la KB sembrada", () => {
       // Volver a sembrar (scripts/entorno.sh arrancar otra vez) no cambia la época de editor-b.
       expect(roles[huellaEditor("editor-b")]).toMatchObject({ role: "editor", epoch: "0" });
       expect(roles[huellaEditor("editor-c")]).toBeUndefined();
+      // El lector del almacén de lectura, solo lector.
+      expect(roles[huellaEditor("lector")]?.role).toBe("viewer");
       const manifiesto = (raiz.get("nodes") as Y.Map<string>).toJSON();
       expect(Object.keys(manifiesto).sort()).toEqual(
         Array.from({ length: 12 }, (_, i) => `n${String(i + 1).padStart(2, "0")}`),
