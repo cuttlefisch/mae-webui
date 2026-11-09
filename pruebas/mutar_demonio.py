@@ -157,6 +157,8 @@ M = {
         "Buffer.byteLength(codificado) <= LARGO_MAXIMO", "true"),
     "lo que quedó a medias se queda": ("src/lector/destino-ficheros.ts",
         "if (f.endsWith(TEMPORAL) && !vivo(f)) rmSync(", "if (false) rmSync("),
+    "el temporal de otro usuario no cuenta como vivo": ("src/lector/destino-ficheros.ts",
+        'return (e as NodeJS.ErrnoException).code === "EPERM";', "return false;"),
     "se borra el temporal de otro que sigue escribiendo": ("src/lector/destino-ficheros.ts",
         "if (f.endsWith(TEMPORAL) && !vivo(f)) rmSync(", "if (f.endsWith(TEMPORAL)) rmSync("),
     "se escribe sin renombrar": ("src/lector/destino-ficheros.ts",

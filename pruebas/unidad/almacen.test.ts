@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El almacén de lectura, con una KB de mentira y mae-org de verdad: qué compone, cuándo, y qué
 // dice cuando no puede.
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -493,15 +492,20 @@ describe("el almacén en ficheros", () => {
     const antes = statSync(ruta).ino;
     d.escribirPagina("n1", "uno bis");
     expect(statSync(ruta).ino).not.toBe(antes);
-    // Uno de un proceso que ya no vive (se queda a medias) y otro del que sigue vivo (este).
-    const muerto = spawnSync(process.execPath, ["-e", ""]).pid;
+    // Uno de un proceso que no existe (por encima del pid más alto que da el núcleo: nunca está
+    // vivo, sin depender de si otro reusa un pid), uno de este proceso (vivo) y uno del 1 (vivo,
+    // pero de otro usuario: EPERM).
+    const muerto = Number(readFileSync("/proc/sys/kernel/pid_max", "utf8")) + 1;
+    const vivos = [`y.html.${String(process.pid)}.nuevo`, "z.html.1.nuevo"].sort();
     writeFileSync(join(dir, "paginas", `x.html.${String(muerto)}.nuevo`), "a medias");
-    writeFileSync(join(dir, "paginas", `y.html.${String(process.pid)}.nuevo`), "escribiéndose");
+    for (const f of vivos) writeFileSync(join(dir, "paginas", f), "escribiéndose");
     new DestinoFicheros(dir);
-    expect(readdirSync(join(dir, "paginas")).filter((f) => f.endsWith(".nuevo"))).toEqual([
-      `y.html.${String(process.pid)}.nuevo`,
-    ]);
-    rmSync(join(dir, "paginas", `y.html.${String(process.pid)}.nuevo`));
+    expect(
+      readdirSync(join(dir, "paginas"))
+        .filter((f) => f.endsWith(".nuevo"))
+        .sort(),
+    ).toEqual(vivos);
+    for (const f of vivos) rmSync(join(dir, "paginas", f));
   });
 
   it("escribe, lee el índice que escribió, borra, y no deja ficheros a medias", () => {

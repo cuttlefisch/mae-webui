@@ -163,25 +163,28 @@ describe("el almacén de lectura contra el demonio", () => {
   it("el guion del entorno, una vez: deja el almacén de la KB sembrada, dice cuándo acabó y sale con 0", () => {
     // En un directorio suyo: ni toca el del entorno ni choca con otra ejecución a la vez.
     const base = mkdtempSync(join(RAIZ, ".cache", "lector-guion-"));
-    const r = spawnSync(process.execPath, ["desarrollo/lector.ts", "--una-vez"], {
-      cwd: RAIZ,
-      encoding: "utf8",
-      env: { ...process.env, MAE_WEB_DIR_LECTOR: base },
-      timeout: 60_000,
-    });
-    expect(r.status, r.stderr).toBe(0);
-    const indice = JSON.parse(readFileSync(join(base, "indice.json"), "utf8")) as {
-      estado: string;
-    }[];
-    expect(indice).toHaveLength(12);
-    expect(indice.every((e) => e.estado === "al-dia")).toBe(true);
-    const estado = JSON.parse(readFileSync(join(base, "estado.json"), "utf8")) as {
-      nodos: number;
-      ultimaPasada: string;
-    };
-    expect(estado.nodos).toBe(12);
-    expect(Date.now() - Date.parse(estado.ultimaPasada)).toBeLessThan(60_000);
-    rmSync(base, { recursive: true, force: true });
+    try {
+      const r = spawnSync(process.execPath, ["desarrollo/lector.ts", "--una-vez"], {
+        cwd: RAIZ,
+        encoding: "utf8",
+        env: { ...process.env, MAE_WEB_DIR_LECTOR: base },
+        timeout: 60_000,
+      });
+      expect(r.status, r.stderr).toBe(0);
+      const indice = JSON.parse(readFileSync(join(base, "indice.json"), "utf8")) as {
+        estado: string;
+      }[];
+      expect(indice).toHaveLength(12);
+      expect(indice.every((e) => e.estado === "al-dia")).toBe(true);
+      const estado = JSON.parse(readFileSync(join(base, "estado.json"), "utf8")) as {
+        nodos: number;
+        ultimaPasada: string;
+      };
+      expect(estado.nodos).toBe(12);
+      expect(Date.now() - Date.parse(estado.ultimaPasada)).toBeLessThan(60_000);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   }, 90_000);
 
   it("el guion rechaza una espera entre pasadas que no es un entero de 100 ms o más", () => {
