@@ -4,6 +4,9 @@
 // [--una-vez]. MAE_WEB_SONDEO_MS (por omisión 1000) es la espera entre pasadas. Con --una-vez sale
 // con 1 si la pasada falló (los nodos con error los dice el índice). estado.json dice cuándo acabó la
 // última pasada completa: si se para (una conexión colgada), se ve ahí.
+// Con MAE_WEB_LECTOR_ATADO=1 sale cuando se cierra su entrada estándar: así no queda huérfano si
+// muere quien lo arrancó (desarrollo/medir-lector.ts), aunque muera con SIGKILL. Solo si se pide:
+// lanzado con "&" desde un sh sin terminal, la entrada es /dev/null y se cerraría al momento.
 import { join } from "node:path";
 import { componer } from "../src/mae-org/componer.ts";
 import { Almacen } from "../src/lector/almacen.ts";
@@ -21,6 +24,11 @@ if (!Number.isInteger(espera) || espera < 100) {
 }
 // Otro con MAE_WEB_DIR_LECTOR (las pruebas usan uno suyo: así no tocan el del entorno ni chocan).
 const dir = process.env["MAE_WEB_DIR_LECTOR"] ?? join(RAIZ, ".cache", "lector", KB_DEMO);
+if (process.env["MAE_WEB_LECTOR_ATADO"] === "1") {
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("error", () => process.exit(0));
+  process.stdin.resume();
+}
 const maeOrg = await cargarMaeOrgNode();
 const destino = new DestinoFicheros(dir);
 

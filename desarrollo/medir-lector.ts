@@ -37,13 +37,24 @@
 //      cambia el mapa de enlaces: el almacén recompone todas las páginas (src/lector/almacen.ts).
 // Además: la carga media de la máquina (al empezar, al acabar y la de 1 min en cada edición) y la
 // versión del demonio (MAE_COMMIT de desarrollo/fijado.env y =mae-daemon --version=).
-// Al final, también con SIGINT o SIGTERM, para el almacén y quita su directorio; imprime un resumen
-// y deja las muestras en .cache/medidas/lector-<fecha>.json. Los percentiles son de rango más
+// Al final, también con SIGINT, SIGTERM o SIGHUP, para el almacén y quita su directorio; imprime un
+// resumen y deja las muestras en .cache/medidas/lector-<fecha>.json (las del cuerpo, ya antes de 6).
+// Si muere con SIGKILL, el almacén sale solo (se le cierra la entrada) y la medida siguiente quita
+// el directorio que quedó. También guarda en qué punto del ciclo cayó cada edición, para comprobar
+// que caen repartidas. Los percentiles son de rango más
 // cercano: con 100 muestras, p95 es la 95.ª de menor a mayor y p99 la 99.ª (la segunda mayor); con
 // 20, p95 es la 19.ª y p99 la mayor.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -86,11 +97,12 @@ const LISTAS = entero("MAE_WEB_MEDIDA_LISTAS", 20, 1);
 const EDICIONES = entero("MAE_WEB_MEDIDA_EDICIONES", 100, 1);
 const TITULOS = entero("MAE_WEB_MEDIDA_TITULOS", 5, 0);
 const GETS = 50;
-/** Lo que se espera a la primera pasada: el arranque y unos 60 ms por nodo, con holgura. */
-const PLAZO_PRIMERA_MS = 120_000 + NODOS * 150;
 const SONDEO = entero("MAE_WEB_SONDEO_MS", 1000, 100);
-/** Hasta cuándo se espera una página antes de darla por perdida. */
-const PLAZO_MS = 180_000;
+/** Hasta cuándo se espera una página o un título antes de darlos por perdidos: un cambio de
+ * título recompone todo, unos 50 ms por nodo hoy; con holgura. */
+const PLAZO_MS = 120_000 + NODOS * 150;
+/** Lo que se espera a la primera pasada: el arranque y el mismo coste por nodo. */
+const PLAZO_PRIMERA_MS = PLAZO_MS;
 
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ahora = () => performance.now();
@@ -232,6 +244,16 @@ async function pidDe(contenedor: string): Promise<number> {
   return pid;
 }
 
+/** Si un proceso vive (EPERM: vive, de otro usuario). */
+function vive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 /** Tiempo de CPU (usuario + sistema) de un proceso, en segundos. */
 function cpuProceso(pid: number, tic: number): number {
   const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
@@ -259,7 +281,9 @@ function leer(ruta: string): string {
 }
 
 const kb = `medida-${randomBytes(4).toString("hex")}`;
-const dir = mkdtempSync(join(RAIZ, ".cache", "medida-lector-"));
+/** El directorio del almacén: se crea después de comprobar el demonio. */
+let dir: string | undefined;
+const PID = "medidor.pid";
 const conexiones: ConexionDemonio[] = [];
 let almacen: ReturnType<typeof spawn> | undefined;
 
@@ -273,9 +297,25 @@ async function medir() {
     readFileSync(join(RAIZ, "desarrollo", "fijado.env"), "utf8"),
   )?.[1];
   if (fijado === undefined) throw new Error("desarrollo/fijado.env sin MAE_COMMIT");
+  // Lo que dejó una medida que murió sin limpiar (con SIGKILL): se quita si su medidor ya no vive;
+  // si no se sabe de quién es, se dice.
+  for (const f of readdirSync(join(RAIZ, ".cache"))) {
+    if (!f.startsWith("medida-lector-")) continue;
+    const viejo = join(RAIZ, ".cache", f);
+    const pid = Number(leer(join(viejo, PID)));
+    if (!Number.isInteger(pid) || pid <= 0) {
+      console.error(`aviso: ${viejo} es de una medida que no dejó su pid; no se toca`);
+    } else if (!vive(pid)) {
+      rmSync(viejo, { recursive: true, force: true });
+      console.error(`quitado ${viejo}, de una medida cortada (pid ${String(pid)})`);
+    }
+  }
   const versionDemonio = (
     await ejecutar("docker", ["exec", contenedor, "mae-daemon", "--version"])
   ).stdout.trim();
+  dir = mkdtempSync(join(RAIZ, ".cache", "medida-lector-"));
+  writeFileSync(join(dir, PID), String(process.pid));
+  const dirAlmacen = dir;
   const a = await abrirComo("editor-a");
   conexiones.push(a);
   const lector = await abrirComo("lector");
@@ -366,10 +406,13 @@ async function medir() {
     env: {
       ...process.env,
       MAE_WEB_KB_DEMO: kb,
-      MAE_WEB_DIR_LECTOR: dir,
+      MAE_WEB_DIR_LECTOR: dirAlmacen,
       MAE_WEB_SONDEO_MS: String(SONDEO),
+      // Sale cuando se cierra su entrada: si este proceso muere, aunque sea con SIGKILL, el
+      // almacén no se queda huérfano.
+      MAE_WEB_LECTOR_ATADO: "1",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
   almacen = proceso;
   const registro: string[] = [];
@@ -381,8 +424,8 @@ async function medir() {
     }
   });
   createInterface({ input: proceso.stderr }).on("line", (l) => errores.push(l));
-  const estado = join(dir, "estado.json");
-  const indice = join(dir, "indice.json");
+  const estado = join(dirAlmacen, "estado.json");
+  const indice = join(dirAlmacen, "indice.json");
   await esperar(
     () => {
       const e = leer(estado);
@@ -450,19 +493,45 @@ async function medir() {
   const cuerpo: number[] = [];
   const cuerpoEnvio: number[] = [];
   const acuse: number[] = [];
+  /** En qué punto del ciclo cae cada edición: ms desde la última pasada acabada, al acuse. */
+  const fases: number[] = [];
   for (let k = 0; k < EDICIONES; k++) {
     await pausa();
     cargas.push(loadavg()[0] ?? Number.NaN);
     const id = idDe(1 + Math.floor(azar() * NODOS));
     const marca = `marca${randomBytes(6).toString("hex")}`;
-    const pagina = join(dir, "paginas", ficheroDePagina(id));
+    const pagina = join(dirAlmacen, "paginas", ficheroDePagina(id));
     if (leer(pagina).includes(marca)) throw new Error("la marca ya estaba");
     const { enviado, aceptado } = await editar(id, "body", `\nCambio de la medida ${marca}.\n`);
+    const ultima = leer(estado);
+    if (ultima !== "") {
+      fases.push(
+        Date.now() - Date.parse((JSON.parse(ultima) as { ultimaPasada: string }).ultimaPasada),
+      );
+    }
     const visto = await esperar(() => leer(pagina).includes(marca), 10, PLAZO_MS);
     cuerpo.push(visto - aceptado);
     cuerpoEnvio.push(visto - enviado);
     acuse.push(aceptado - enviado);
   }
+
+  // Lo del cuerpo, guardado ya: si lo de después falla, no se pierde.
+  const dirMedidas = join(RAIZ, ".cache", "medidas");
+  mkdirSync(dirMedidas, { recursive: true });
+  const fecha = new Date().toISOString();
+  const fichero = join(dirMedidas, `lector-${fecha.replace(/[:.]/g, "-")}.json`);
+  const parcial = {
+    fecha,
+    parcial: true,
+    nodos: NODOS,
+    sondeoMs: SONDEO,
+    ciclo,
+    cuerpo,
+    cuerpoEnvio,
+    acuse,
+    fases,
+  };
+  writeFileSync(fichero, `${JSON.stringify(parcial, null, 1)}\n`);
 
   // 6. Latencia de un cambio de título (recompone todas las páginas).
   const titulo: number[] = [];
@@ -490,7 +559,7 @@ async function medir() {
 
   const cargaDespues = loadavg();
   const r = {
-    fecha: new Date().toISOString(),
+    fecha,
     maeCommit: fijado,
     versionDemonio,
     hilos: cpus().length,
@@ -519,14 +588,12 @@ async function medir() {
     cuerpo,
     cuerpoEnvio,
     acuse,
+    fases,
     titulo,
     finalNoAlDia: finalMal,
     erroresAlmacen: errores,
     registroAlmacen: registro.length,
   };
-  const dirMedidas = join(RAIZ, ".cache", "medidas");
-  mkdirSync(dirMedidas, { recursive: true });
-  const fichero = join(dirMedidas, `lector-${r.fecha.replace(/[:.]/g, "-")}.json`);
   writeFileSync(fichero, `${JSON.stringify(r, null, 1)}\n`);
 
   const pct = (xs: readonly number[]) => xs.map((x) => `${x.toFixed(1)}%`).join(" ");
@@ -569,6 +636,10 @@ async function medir() {
   console.log(
     `pausa entre ediciones: 200 ms + U(0, 3 × ${ms(ciclo)}) (el ciclo, p50 de lo medido en reposo)`,
   );
+  const deciles = [...fases].sort((x, y) => x - y);
+  console.log(
+    `fase de las ediciones (ms desde la última pasada, al acuse; ciclo ${ms(ciclo)}): deciles ${[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((q) => percentil(deciles, q).toFixed(0)).join(" ")}`,
+  );
   console.log(`CUERPO, del acuse a la página nueva en el almacén: ${linea(resumir(cuerpo))}`);
   console.log(`CUERPO, del envío a la página nueva en el almacén: ${linea(resumir(cuerpoEnvio))}`);
   if (TITULOS > 0) {
@@ -592,18 +663,27 @@ async function limpiar(): Promise<void> {
       await Promise.race([salida, dormir(5000)]);
     }
   }
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  if (dir !== undefined && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 }
 
-// Cortada a mano (o por scripts/entorno.sh, que la para al salir): limpia igual y sale.
+// Cortada a mano (Ctrl-C, kill, la terminal que se cierra): limpia igual y sale. Una segunda señal
+// no espera: mata el almacén y sale ya. Con SIGKILL no corre nada de esto: el almacén sale solo al
+// cerrarse su entrada (MAE_WEB_LECTOR_ATADO), y el directorio lo quita la medida siguiente.
 let limpiando: Promise<void> | undefined;
 for (const [senal, salida] of [
   ["SIGINT", 130],
   ["SIGTERM", 143],
+  ["SIGHUP", 129],
 ] as const) {
-  process.once(senal, () => {
+  process.on(senal, () => {
+    if (limpiando !== undefined) {
+      console.error(`${senal} otra vez: se sale sin esperar`);
+      almacen?.kill("SIGKILL");
+      if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+      process.exit(salida);
+    }
     console.error(`${senal}: se para la medida`);
-    limpiando ??= limpiar();
+    limpiando = limpiar();
     void limpiando.finally(() => process.exit(salida));
   });
 }
