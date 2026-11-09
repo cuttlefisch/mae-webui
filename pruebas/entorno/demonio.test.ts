@@ -212,6 +212,82 @@ describe("el demonio del entorno (key + mTLS)", () => {
     for (const t of ["a𝄞 ", " ñb", "\r\n"]) expect(cuerpoDe(servidor)).toContain(t);
   });
 
+  it("kb/query.list da la versión de cada nodo, por páginas; cambia solo la del que cambió, también al borrar, y vuelve si vuelve el texto (MAE #869, para el almacén de lectura)", async () => {
+    // En su propia KB: las demás pruebas escriben en la del entorno.
+    const a = await como("editor-a");
+    const kbq = `${kb}-lista`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const nodos = ["n1", "n2", "n3"].map((n) => ({
+      id: n,
+      titulo: `Título ${n}`,
+      cuerpo: `* ${n}\n`,
+      creado: "0",
+    }));
+    await a.pedir("kb/share", {
+      kb_id: kbq,
+      name: kbq,
+      creator: "editor-a",
+      collection_state: estadoBase64(docColeccion(kbq, "editor-a", nodos, id)),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+    });
+    type Pagina = {
+      nodes: { id: string; version: string; title: string }[];
+      next_after: string | null;
+    };
+    const versiones = async (): Promise<Record<string, string>> => {
+      const p1 = (await a.pedir("kb/query.list", { kb_id: kbq, limit: 2 })) as Pagina;
+      expect(p1.nodes.map((n) => n.id)).toEqual(["n1", "n2"]);
+      expect(p1.next_after).toBe("n2");
+      const p2 = (await a.pedir("kb/query.list", {
+        kb_id: kbq,
+        limit: 2,
+        after: p1.next_after,
+      })) as Pagina;
+      expect(p2.nodes.map((n) => n.id)).toEqual(["n3"]);
+      expect(p2.next_after).toBeNull();
+      expect(p1.nodes[0]?.title).toBe("Título n1");
+      return Object.fromEntries([...p1.nodes, ...p2.nodes].map((n) => [n.id, n.version]));
+    };
+    const antes = await versiones();
+    expect(new Set(Object.values(antes)).size).toBe(3);
+    // get da la misma versión que list.
+    const get = (await a.pedir("kb/query.get", { kb_id: kbq, node_id: "n2" })) as {
+      version: string;
+    };
+    expect(get.version).toBe(antes["n2"]);
+    // Se escribe en n2: cambia su versión y solo la suya.
+    const r = (await a.pedir("kb/node_fetch", { kb_id: kbq, node_id: "n2" })) as { state: string };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    doc.clientID = id;
+    await a.pedir("kb/node_update", { kb_id: kbq, node_id: "n2", update: insertar(doc, 0, "x") });
+    const tras = await versiones();
+    expect(tras["n2"]).not.toBe(antes["n2"]);
+    expect(tras["n1"]).toBe(antes["n1"]);
+    expect(tras["n3"]).toBe(antes["n3"]);
+    // Y se borra lo escrito: un borrado mueve la versión (el vector de estado no se mueve con él), y
+    // con el mismo texto que al principio, la versión es la de entonces.
+    const previo = Y.encodeStateVector(doc);
+    (doc.getMap("node").get("body") as Y.Text).delete(0, 1);
+    const borrado = Buffer.from(Y.encodeStateAsUpdate(doc, previo)).toString("base64");
+    await a.pedir("kb/node_update", { kb_id: kbq, node_id: "n2", update: borrado });
+    const despues = await versiones();
+    expect(despues["n2"]).not.toBe(tras["n2"]);
+    expect(despues["n2"]).toBe(antes["n2"]);
+    // No solo el cuerpo: todo lo que ve un lector (aquí, una propiedad) mueve la versión. Si no, el
+    // índice del almacén de lectura se quedaría con lo viejo.
+    const previoProp = Y.encodeStateVector(doc);
+    (doc.getMap("node").get("props") as Y.Map<string>).set("ESTADO", "revisado");
+    const prop = Buffer.from(Y.encodeStateAsUpdate(doc, previoProp)).toString("base64");
+    await a.pedir("kb/node_update", { kb_id: kbq, node_id: "n2", update: prop });
+    const conProp = await versiones();
+    expect(conProp["n2"]).not.toBe(despues["n2"]);
+    expect(conProp["n1"]).toBe(antes["n1"]);
+    // Quien no es miembro no lista.
+    const c = await como("editor-c");
+    await expect(c.pedir("kb/query.list", { kb_id: kbq })).rejects.toThrow(/not a member/);
+  });
+
   it("un error del demonio llega como ErrorDemonio con su código", async () => {
     const a = await como("editor-a");
     const e = await a.pedir("kb/join", { kb_id: "no-existe-nunca" }).catch((x: unknown) => x);
