@@ -931,7 +931,9 @@ describe("el índice (la lista de nodos de la KB)", () => {
     t.alIndice = (nodos) => vistos.push(nodos);
     t.pedirIndice();
     await hasta(() => d.peticiones.some((x) => x.metodo === "kb/query.list"));
-    await new Promise((r) => setTimeout(r, 20));
+    // La marca dice que la pestaña ya tiene todo lo que el trabajador le mandó al tratar la colección
+    // (el índice y el modo van por el mismo puerto, en orden): si el índice saliera de ella, ya estaría.
+    await marcaColeccion(d, await abrir(t, "n2"));
     expect(vistos).toEqual([]);
     soltarLista();
     await hasta(() => vistos.length === 1);
@@ -1157,6 +1159,26 @@ describe("el índice (la lista de nodos de la KB)", () => {
     expect(peticionesDeLista(d)).toBe(antes + 1);
   });
 
+  it("un nodo que se va y otro que llega en un solo cambio de la colección (el mismo número de nodos) piden la lista", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      refrescoTitulosMs: 600_000,
+    });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    const antes = peticionesDeLista(d);
+    d.cambiarNodo("n2", "n3", "Tres");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n3") === true);
+    expect(vistos.at(-1)).toEqual([
+      { id: "n1", titulo: "n1" },
+      { id: "n3", titulo: "Tres" },
+    ]);
+    expect(peticionesDeLista(d)).toBe(antes + 1);
+  });
+
   it("un cambio de la colección que no toca sus nodos (un rol, la pista de un título) no pide la lista", async () => {
     const d = demonio();
     const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
@@ -1205,7 +1227,7 @@ describe("el índice (la lista de nodos de la KB)", () => {
           ?.map((n) => n.id)
           .join() === "a1,a2,a3,a4,a5,n1",
     );
-    // La retenida y una más (el siguiente refresco, a 10 min).
+    // La retenida y la apuntada mientras (el refresco, a 10 min, no llega a salir).
     expect(peticionesDeLista(d)).toBe(antes + 2);
   });
 
@@ -1225,7 +1247,7 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.quitarNodo("n2");
     d.añadirNodo("n2");
     await marcaColeccion(d, n1);
-    // El siguiente intento, con su espera (20 min aquí), traerá la lista de entonces.
+    // El siguiente intento, con su espera (aquí 5 min, el tope), traerá la lista de entonces.
     expect(peticionesDeLista(d)).toBe(1);
   });
 

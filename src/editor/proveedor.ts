@@ -183,8 +183,8 @@ export class ProveedorMae {
    * El título de cada nodo de la última lista, el de su propio documento (kb/query.list): el que vale
    * (MAE). El de la colección es solo una pista de cuando se creó el nodo y se queda viejo
    * al renombrarlo; el almacén de lectura usa este, y la vista previa tiene que componer con el mismo.
-   * Son los anteriores de la siguiente lista, como en el almacén. Hasta tenerlos no se dice la
-   * lista de nodos.
+   * Son los anteriores de la siguiente lista (la regla del almacén, no sus datos: ver
+   * refrescarTitulos). Hasta tenerlos no se dice la lista de nodos.
    */
   private titulos: Map<string, string> | undefined;
   /** Los nodos de la colección la última vez que se miró: si cambian, cambia la lista. */
@@ -496,6 +496,13 @@ export class ProveedorMae {
    * vez; lo que se pida mientras, una vez al acabar (si no falló: entonces, con la espera). Programa
    * la siguiente. Un nodo que el demonio no puede leer ahora se queda con el título que tenía (el que
    * llegue con él no vale: MAE), o su identificador si no tenía.
+   *
+   * La regla es la del almacén de lectura (titulosDeLista), pero los títulos anteriores no son los
+   * mismos: los del almacén salen de su índice guardado; los de aquí, de la última lista de este
+   * proveedor, que se pierde al reiniciarse el SharedWorker. Un nodo que no se puede leer cuando el
+   * editor arranca de cero sale aquí con su identificador (en el índice y en los enlaces de la vista
+   * previa), y en el lector con su último título bueno: lo único en que la vista previa puede
+   * enlazar distinto que el lector.
    */
   private async refrescarTitulos(): Promise<void> {
     if (this.pidiendoTitulos) {
@@ -510,8 +517,9 @@ export class ProveedorMae {
       // Una página que tarda no corta la conexión: los títulos no valen eso (editar sigue).
       const lista = await listarKb((m, p) => this.pedir(m, p, false), this.op.kb);
       if (this.conexion !== c) return;
-      // La lista es el conjunto (MAE): sus nodos, en su orden y con la regla de los títulos, como
-      // el almacén de lectura (que la vista previa enlace lo mismo que el lector). No se cruza con esta
+      // La lista es el conjunto (MAE): sus nodos, en su orden y con la regla de títulos
+      // del almacén de lectura (que la vista previa enlace lo mismo que el lector, salvo lo dicho
+      // arriba de los anteriores). No se cruza con esta
       // copia de la colección: serían dos fotos distintas, y el índice se desviaría del almacén. Lo
       // que se fue o llegó después de esta foto, lo trae la siguiente (ya pedida).
       const nuevos = titulosDeLista(lista, this.titulos);

@@ -172,6 +172,20 @@ export class DemonioFalso {
   /** Cuántos kb/query.list más fallan con un error de MAE. */
   fallarLista = 0;
 
+  /**
+   * Quita un nodo de la colección y pone otro nuevo (con su documento) en el mismo cambio: un solo
+   * sync_update, como MAE puede mandar (aquí cada operación suelta es un cambio aparte). El número de
+   * nodos no cambia.
+   */
+  cambiarNodo(quitar: string, id: string, titulo: string): void {
+    this.nodos.set(id, docNodo({ id, titulo, cuerpo: "", creado: "0" }, 1));
+    const nodos = this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>;
+    this.coleccion.transact(() => {
+      nodos.delete(quitar);
+      nodos.set(id, titulo);
+    });
+  }
+
   quitarNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).delete(id);
   }
