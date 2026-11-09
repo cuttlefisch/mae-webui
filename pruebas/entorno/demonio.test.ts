@@ -212,6 +212,46 @@ describe("el demonio del entorno (key + mTLS)", () => {
     for (const t of ["a𝄞 ", " ñb", "\r\n"]) expect(cuerpoDe(servidor)).toContain(t);
   });
 
+  it("kb/query.list da el título del documento del nodo, no el de la colección; renombrar el nodo lo cambia (MAE)", async () => {
+    const a = await como("editor-a");
+    const kbt = `${kb}-titulos`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const nodos = [{ id: "n1", titulo: "Del nodo", cuerpo: "uno\n", creado: "0" }];
+    await a.pedir("kb/share", {
+      kb_id: kbt,
+      name: kbt,
+      creator: "editor-a",
+      // En la colección, otro título: el que vale es el del documento.
+      collection_state: estadoBase64(
+        docColeccion(
+          kbt,
+          "editor-a",
+          [{ ...nodos[0], titulo: "De la colección" }] as typeof nodos,
+          id,
+        ),
+      ),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+    });
+    const titulo = async () =>
+      ((await a.pedir("kb/query.list", { kb_id: kbt })) as { nodes: { title: string }[] }).nodes[0]
+        ?.title;
+    expect(await titulo()).toBe("Del nodo");
+    // Se renombra el nodo (su documento; la colección no se toca).
+    const r = (await a.pedir("kb/node_fetch", { kb_id: kbt, node_id: "n1" })) as { state: string };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    doc.clientID = id;
+    const antes = Y.encodeStateVector(doc);
+    const t = doc.getMap("node").get("title") as Y.Text;
+    doc.transact(() => {
+      t.delete(0, t.length);
+      t.insert(0, "Renombrado");
+    });
+    const update = Buffer.from(Y.encodeStateAsUpdate(doc, antes)).toString("base64");
+    await a.pedir("kb/node_update", { kb_id: kbt, node_id: "n1", update });
+    expect(await titulo()).toBe("Renombrado");
+  });
+
   it("kb/query.list da la versión de cada nodo, por páginas; cambia solo la del que cambió, también al borrar, y vuelve si vuelve el texto (MAE #869, para el almacén de lectura)", async () => {
     // En su propia KB: las demás pruebas escriben en la del entorno.
     const a = await como("editor-a");
@@ -286,6 +326,47 @@ describe("el demonio del entorno (key + mTLS)", () => {
     // Quien no es miembro no lista.
     const c = await como("editor-c");
     await expect(c.pedir("kb/query.list", { kb_id: kbq })).rejects.toThrow(/not a member/);
+  });
+
+  it("un parámetro mal formado de kb/query.* es -32602 con data.kind invalid_params y el parámetro, nunca se lee como ausente (MAE #871, 0.14.141)", async () => {
+    const a = await como("editor-a");
+    const casos: [string, Record<string, unknown>, string][] = [
+      ["kb/query.list", { kb_id: kb, after: 5 }, "after"],
+      ["kb/query.list", { kb_id: kb, limit: 0 }, "limit"],
+      ["kb/query.list", { kb_id: kb, limit: "10" }, "limit"],
+      ["kb/query.list", {}, "kb_id"],
+      ["kb/query.get", { kb_id: kb, node_id: 1 }, "node_id"],
+    ];
+    for (const [metodo, params, param] of casos) {
+      const e = await a.pedir(metodo, params).catch((x: unknown) => x);
+      expect(e, `${metodo} ${JSON.stringify(params)}`).toBeInstanceOf(ErrorDemonio);
+      const d = e as ErrorDemonio;
+      expect([d.codigo, d.tipo, d.datos?.["param"]], metodo).toEqual([
+        -32602,
+        "invalid_params",
+        param,
+      ]);
+    }
+  });
+
+  it("un nodo de la colección sin documento sale en kb/query.list como exactamente {id, unavailable: true} (contrato de MAE; ya era así en 0.14.139: lo que 0.14.141 cambia, un documento que existe y no se puede leer, no se puede provocar desde fuera)", async () => {
+    const a = await como("editor-a");
+    const kbu = `${kb}-sin-documento`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const n1 = { id: "n1", titulo: "Uno", cuerpo: "uno\n", creado: "0" };
+    const n2 = { id: "n2", titulo: "Dos", cuerpo: "dos\n", creado: "0" };
+    await a.pedir("kb/share", {
+      kb_id: kbu,
+      name: kbu,
+      creator: "editor-a",
+      // n2 está en la colección, pero su documento no se manda.
+      collection_state: estadoBase64(docColeccion(kbu, "editor-a", [n1, n2], id)),
+      nodes: [{ id: n1.id, state: estadoBase64(docNodo(n1, id)) }],
+    });
+    const r = (await a.pedir("kb/query.list", { kb_id: kbu })) as { nodes: unknown[] };
+    expect(r.nodes).toHaveLength(2);
+    expect(r.nodes[0]).toMatchObject({ id: "n1", title: "Uno" });
+    expect(r.nodes[1]).toStrictEqual({ id: "n2", unavailable: true });
   });
 
   it("un error del demonio llega como ErrorDemonio con su código", async () => {

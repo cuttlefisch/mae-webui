@@ -25,6 +25,7 @@
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
 //   etiqueta de su identidad en vez del nombre que diga, nunca de vuelta a quien la manda.
 // Con ganchos para retrasar, cortar y rechazar.
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../../src/comun/base64.ts";
 import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
@@ -73,8 +74,9 @@ export class DemonioFalso {
    */
   readonly fallarFetch = new Map<string, number>();
   readonly updates: { huella: string; nodo: string; bytes: number }[] = [];
-  /** Cada petición recibida: de qué huella, por qué conexión (1, 2, …) y qué método. */
-  readonly peticiones: { huella: string; conexion: number; metodo: string }[] = [];
+  /** Cada petición recibida: de qué huella, por qué conexión (1, 2, …), qué método y cuándo llegó
+   * (=performance.now()= al mandarla: el proveedor la manda sin esperar). */
+  readonly peticiones: { huella: string; conexion: number; metodo: string; en: number }[] = [];
   /** Cuántas conexiones se han abierto. */
   conexiones = 0;
   /** Cuántos kb/join más fallan con un error de MAE (como "failed to read collection"). */
@@ -128,6 +130,12 @@ export class DemonioFalso {
     this.quitados.add(huella);
   }
 
+  /** Un nodo nuevo, con su documento (título y cuerpo), en la colección. */
+  crearNodo(id: string, titulo: string, cuerpo = ""): void {
+    this.nodos.set(id, docNodo({ id, titulo, cuerpo, creado: "0" }, 1));
+    (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, titulo);
+  }
+
   /** Vuelve a poner un nodo (que ya existía) en la colección. */
   añadirNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, id);
@@ -137,6 +145,30 @@ export class DemonioFalso {
   inyectar(huella: string, m: Mensaje): void {
     for (const s of this.sesiones) if (s.huella === huella) s.recibir(m);
   }
+
+  /** Cambia el título en el documento del nodo (el que vale), no en la colección. */
+  renombrar(id: string, titulo: string): void {
+    const doc = this.nodos.get(id);
+    const t = doc?.getMap("node").get("title");
+    if (!(t instanceof Y.Text) || !doc) throw new Error(`sin nodo ${id}`);
+    doc.transact(() => {
+      t.delete(0, t.length);
+      t.insert(0, titulo);
+    });
+  }
+
+  /** Cambia el título que guarda la colección (solo una pista, en MAE), no el del nodo. */
+  tituloEnLaColeccion(id: string, titulo: string): void {
+    (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, titulo);
+  }
+
+  /** Nodos que kb/query.list da como no disponibles (como cuando MAE no puede leer su estado). */
+  readonly noDisponibles = new Set<string>();
+
+  /** Si está, kb/query.list espera a esta promesa antes de contestar (con la lista de cuando llegó). */
+  retenerLista: Promise<void> | undefined;
+  /** Cuántos kb/query.list más fallan con un error de MAE. */
+  fallarLista = 0;
 
   quitarNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).delete(id);
@@ -218,7 +250,12 @@ export class DemonioFalso {
     return Promise.resolve({
       enviar: (m) => {
         if (!s.abierta) return;
-        this.peticiones.push({ huella, conexion: numero, metodo: String(m["method"]) });
+        this.peticiones.push({
+          huella,
+          conexion: numero,
+          metodo: String(m["method"]),
+          en: performance.now(),
+        });
         void this.atender(s, m);
       },
       alRecibir: (o) => oyentes.push(o),
@@ -322,6 +359,67 @@ export class DemonioFalso {
             },
           });
         }
+        return;
+      }
+      case "kb/query.list": {
+        // Como MAE (0.14.141, #871): un parámetro mal formado es -32602 con el parámetro, nunca se
+        // lee como ausente (un after numérico daba otra vez la primera página: un bucle sin error).
+        // null cuenta como ausente; limit, entero de 1 o más (lo que pase del máximo se recorta).
+        const malParametro = (param: string) => {
+          mal(`invalid '${param}'`, -32602, { kind: "invalid_params", param });
+        };
+        if (typeof p["kb_id"] !== "string") {
+          malParametro("kb_id");
+          return;
+        }
+        if (p["after"] != null && typeof p["after"] !== "string") {
+          malParametro("after");
+          return;
+        }
+        if (
+          p["limit"] != null &&
+          (typeof p["limit"] !== "number" || !Number.isInteger(p["limit"]) || p["limit"] < 1)
+        ) {
+          malParametro("limit");
+          return;
+        }
+        if (!this.miembro(s.huella)) {
+          mal("not a member");
+          return;
+        }
+        if (this.fallarLista > 0) {
+          this.fallarLista--;
+          mal("failed to read collection");
+          return;
+        }
+        // Como MAE: los de la colección, en el orden de los bytes del identificador, por páginas.
+        const ids = [...(this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).keys()]
+          .filter((id) => this.nodos.has(id))
+          .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+        const after = typeof p["after"] === "string" ? p["after"] : undefined;
+        const limite = typeof p["limit"] === "number" ? Math.min(p["limit"], 500) : 500;
+        const resto =
+          after === undefined
+            ? ids
+            : ids.filter((id) => Buffer.compare(Buffer.from(id), Buffer.from(after)) > 0);
+        const pagina = resto.slice(0, limite);
+        // Como MAE: la respuesta es la de cuando llega la petición (aunque se retenga después).
+        const respuesta = {
+          kb_id: this.kb,
+          nodes: pagina.map((id) => {
+            if (this.noDisponibles.has(id)) return { id, unavailable: true };
+            const doc = this.nodos.get(id) as Y.Doc;
+            const titulo = doc.getMap("node").get("title");
+            return {
+              id,
+              version: createHash("sha256").update(Y.encodeStateAsUpdate(doc)).digest("hex"),
+              title: titulo instanceof Y.Text ? titulo.toJSON() : "",
+            };
+          }),
+          next_after: resto.length > limite ? (pagina.at(-1) ?? null) : null,
+        };
+        if (this.retenerLista) await this.retenerLista;
+        ok(respuesta);
         return;
       }
       case "kb/node_fetch": {

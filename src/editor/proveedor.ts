@@ -23,6 +23,8 @@
 //   antes de mandarlos.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
+import { datosDeError, tipoDeError } from "../demonio/errores.ts";
+import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import {
@@ -57,6 +59,14 @@ export interface OpcionesProveedor {
   maxBytesUpdate?: number;
   /** El tope del cuerpo de cada nodo, en bytes de UTF-8 (ADR-109 D6; 0, sin tope). */
   topeCuerpoNodo?: number;
+  /**
+   * Cada cuánto se vuelven a pedir los títulos de los nodos (kb/query.list), en milisegundos: un
+   * nodo que se renombra cambia su documento, no la colección, y no hay aviso de eso todavía (llegará
+   * con el aviso de cambios de MAE). Por omisión 30 s: renombrar es raro, el índice del editor no tiene un
+   * objetivo de frescura propio, y cada vuelta recorre la KB entera (una vez por navegador y KB: el
+   * SharedWorker). Si falla, se espera el doble cada vez, hasta 5 min.
+   */
+  refrescoTitulosMs?: number;
 }
 
 export class ErrorMae extends Error {
@@ -69,7 +79,7 @@ export class ErrorMae extends Error {
     super(mensaje);
     this.codigo = codigo;
     this.datos = datos;
-    this.tipo = typeof datos?.["kind"] === "string" ? datos["kind"] : undefined;
+    this.tipo = tipoDeError(datos);
   }
 }
 
@@ -94,8 +104,9 @@ export interface NodoDeLaKb {
 /** Lo que dice la colección: los nodos de la KB y, si es miembro, el rol y la época de `huella`. */
 export interface Coleccion {
   nodos: ReadonlySet<string>;
-  /** Los nodos con su título (el de "nodes"; si no es texto, el identificador). */
-  lista: readonly NodoDeLaKb[];
+  /** Los nodos, en el orden de la colección. Su título no sale de aquí: el de "nodes" es solo una
+   * pista de cuando se creó el nodo (MAE); vale el de su documento (kb/query.list). */
+  lista: readonly string[];
   miembro: { rol: string; epoca: bigint } | undefined;
 }
 
@@ -112,16 +123,9 @@ export function leerColeccion(doc: Y.Doc, huella: string): Coleccion {
         : undefined;
   const rol = campo("role");
   const epoca = campo("epoch");
-  const lista =
-    nodos instanceof Y.Map
-      ? [...nodos.entries()].map(([id, t]: [string, unknown]) => ({
-          id,
-          // Un título que no es texto, o solo espacios, no se vería: el identificador.
-          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,
-        }))
-      : [];
+  const lista = nodos instanceof Y.Map ? [...nodos.keys()] : [];
   return {
-    nodos: new Set(lista.map((n) => n.id)),
+    nodos: new Set(lista),
     lista,
     miembro:
       typeof rol === "string" && typeof epoca === "string" && /^[0-9]+$/.test(epoca)
@@ -177,6 +181,19 @@ export class ProveedorMae {
   private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
   private readonly oyentesNodos = new Set<(nodos: readonly NodoDeLaKb[]) => void>();
   private ultimaLista: readonly NodoDeLaKb[] | undefined;
+  /**
+   * El título de cada nodo, el de su propio documento (kb/query.list): el que vale (MAE).
+   * El de la colección es solo una pista de cuando se creó el nodo y se queda viejo al renombrarlo; el
+   * almacén de lectura usa este, y la vista previa tiene que componer con el mismo. Hasta tenerlos
+   * no se dice la lista de nodos.
+   */
+  private titulos: Map<string, string> | undefined;
+  private relojTitulos: ReturnType<typeof setTimeout> | undefined;
+  private pidiendoTitulos = false;
+  private otraVezTitulos = false;
+  /** Por qué no llegan los títulos (se dice en el estado), y cuántas veces seguidas. */
+  private errorTitulos: string | undefined;
+  private fallosTitulos = 0;
 
   constructor(op: OpcionesProveedor) {
     this.op = {
@@ -184,6 +201,7 @@ export class ProveedorMae {
       plazoMs: 15_000,
       maxBytesUpdate: 1024 * 1024,
       topeCuerpoNodo: TOPE_CUERPO_NODO,
+      refrescoTitulosMs: 30_000,
       ...op,
     };
     void this.conectar();
@@ -366,7 +384,14 @@ export class ProveedorMae {
   private estadoTrasCambio(): void {
     if (!this.listo || this.terminado) return;
     const falta = [...this.nodos.values()].filter((n) => n.hayPendiente && !n.bloqueado);
-    if (falta.length === 0) this.ponerEstado("en-linea");
+    if (falta.length === 0) {
+      this.ponerEstado(
+        "en-linea",
+        this.errorTitulos === undefined
+          ? undefined
+          : `los títulos de los nodos no llegan (${this.errorTitulos}): el índice y la vista previa esperan`,
+      );
+    }
     // Un lector guarda lo que tenía sin mandar (sale al volver a editor): no está al día, y se dice.
     else if (falta.every((n) => n.soloLectura)) {
       this.ponerEstado(
@@ -380,6 +405,9 @@ export class ProveedorMae {
   private soltar(motivo: Error): void {
     clearTimeout(this.temporizador);
     this.temporizador = undefined;
+    clearTimeout(this.relojTitulos);
+    this.relojTitulos = undefined;
+    this.otraVezTitulos = false;
     for (const r of this.reintentos.values()) clearTimeout(r.t);
     this.reintentos.clear();
     const c = this.conexion;
@@ -430,7 +458,14 @@ export class ProveedorMae {
   private revisarColeccion(): void {
     if (this.huella === undefined || this.terminado) return;
     const { nodos, miembro, lista } = leerColeccion(this.coleccion, this.huella);
-    this.avisarNodos(lista);
+    // El título de un nodo que se fue se olvida: si vuelve (quizá con otro), cuenta como nuevo.
+    for (const id of this.titulos?.keys() ?? []) if (!nodos.has(id)) this.titulos?.delete(id);
+    // Sin títulos aún (se están trayendo por primera vez), o con un nodo de la colección del que no
+    // se sabe el título (uno nuevo): se piden (si ya se están trayendo, otra vez justo después), y la
+    // lista sale con ellos. Si no, sale ya, con los que se saben.
+    const titulos = this.titulos;
+    if (!titulos || lista.some((id) => !titulos.has(id))) void this.refrescarTitulos();
+    else this.avisarNodos(lista, titulos);
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
       return;
@@ -451,8 +486,77 @@ export class ProveedorMae {
     for (const [id, nodo] of this.nodos) if (nodo.porReautorizar) this.mandar(id);
   }
 
-  /** A cada oyente de los nodos, solo si la lista cambió. */
-  private avisarNodos(lista: readonly NodoDeLaKb[]): void {
+  /**
+   * Pide los títulos de los nodos (kb/query.list) y vuelve a decir la lista de nodos con ellos. Uno a
+   * la vez; lo que se pida mientras, al acabar. Programa el siguiente. Un nodo que el demonio no puede
+   * leer ahora se queda con el título que tenía (el que llegue con él no vale: MAE).
+   */
+  private async refrescarTitulos(): Promise<void> {
+    if (this.pidiendoTitulos) {
+      this.otraVezTitulos = true;
+      return;
+    }
+    const c = this.conexion;
+    if (!c || !this.listo || this.cerrado || this.terminado) return;
+    this.pidiendoTitulos = true;
+    clearTimeout(this.relojTitulos);
+    try {
+      // Una página que tarda no corta la conexión: los títulos no valen eso (editar sigue).
+      const lista = await listarKb((m, p) => this.pedir(m, p, false), this.op.kb);
+      if (this.conexion !== c) return;
+      const nuevos = titulosDeLista(lista, this.titulos);
+      // Lo que se fue de la colección mientras se traían no vuelve con su título viejo.
+      if (this.huella !== undefined) {
+        const enLaColeccion = leerColeccion(this.coleccion, this.huella).nodos;
+        for (const id of nuevos.keys()) if (!enLaColeccion.has(id)) nuevos.delete(id);
+      }
+      this.titulos = nuevos;
+      if (this.errorTitulos !== undefined) {
+        this.errorTitulos = undefined;
+        this.estadoTrasCambio();
+      }
+      this.fallosTitulos = 0;
+      // (Un nodo que llegó mientras no sale todavía: no tiene título. Sale en la siguiente, que ya
+      // está pedida.)
+      if (this.huella !== undefined) {
+        this.avisarNodos(leerColeccion(this.coleccion, this.huella).lista, nuevos);
+      }
+    } catch (e) {
+      // Se intenta otra vez, cada vez más tarde; la lista que había (si la había) sigue, y el estado
+      // dice por qué no llega (sin conexión ya lo dice el estado de la conexión).
+      if (!(e instanceof SinConexion) && this.conexion === c) {
+        this.fallosTitulos++;
+        this.errorTitulos = e instanceof Error ? e.message : String(e);
+        this.estadoTrasCambio();
+      }
+    } finally {
+      this.pidiendoTitulos = false;
+      // La misma conexión: soltarla quita la conexión y el saludo a la vez.
+      if (this.conexion === c) {
+        if (this.otraVezTitulos) {
+          this.otraVezTitulos = false;
+          void this.refrescarTitulos();
+        } else {
+          const espera = Math.min(
+            300_000,
+            this.op.refrescoTitulosMs * 2 ** Math.min(this.fallosTitulos, 10),
+          );
+          this.relojTitulos = setTimeout(() => {
+            void this.refrescarTitulos();
+          }, espera);
+        }
+      }
+    }
+  }
+
+  /** A cada oyente de los nodos, solo si la lista cambió: los de la colección, con su título. */
+  private avisarNodos(coleccion: readonly string[], titulos: ReadonlyMap<string, string>): void {
+    // Solo los que la lista del demonio conoce: el almacén de lectura tampoco tiene página para los
+    // demás, y la vista previa enlaza lo mismo que el lector.
+    const lista = coleccion.flatMap((id) => {
+      const titulo = titulos.get(id);
+      return titulo === undefined ? [] : [{ id, titulo }];
+    });
     const antes = this.ultimaLista;
     if (
       antes?.length === lista.length &&
@@ -534,6 +638,8 @@ export class ProveedorMae {
       for (const id of this.nodos.keys()) await this.traerOtraVez(id);
       if (this.conexion !== c) return;
       this.listo = true;
+      // Los títulos de los nodos (la lista de nodos sale cuando están).
+      void this.refrescarTitulos();
       this.intentos = 0;
       for (const w of this.esperando.splice(0)) w.ok();
       this.estadoTrasCambio();
@@ -614,15 +720,21 @@ export class ProveedorMae {
     this.temporizador = setTimeout(() => void this.conectar(), this.op.espera(this.intentos));
   }
 
-  private pedir(method: string, params?: unknown): Promise<unknown> {
+  /**
+   * Una petición al demonio, con plazo. Pasado, por omisión la conexión se da por perdida y se cierra;
+   * con `cerrarAlVencer` en false (lo que no es esencial, como los títulos) solo falla esa petición.
+   */
+  private pedir(method: string, params?: unknown, cerrarAlVencer = true): Promise<unknown> {
     const c = this.conexion;
     if (c === undefined) return Promise.reject(new SinConexion("sin conexión"));
     const id = this.siguiente++;
     return new Promise((ok, mal) => {
       const plazo = setTimeout(() => {
         this.peticiones.delete(id);
-        mal(new SinConexion(`${method} no contestó a tiempo`));
-        c.cerrar();
+        if (cerrarAlVencer) {
+          mal(new SinConexion(`${method} no contestó a tiempo`));
+          c.cerrar();
+        } else mal(new Error(`${method} no contestó a tiempo`));
       }, this.op.plazoMs);
       this.peticiones.set(id, { ok, mal, plazo });
       c.enviar({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
@@ -639,15 +751,11 @@ export class ProveedorMae {
       const error = m["error"] as
         { code?: unknown; message?: unknown; data?: unknown } | null | undefined;
       if (error) {
-        const datos =
-          typeof error.data === "object" && error.data !== null && !Array.isArray(error.data)
-            ? (error.data as Record<string, unknown>)
-            : undefined;
         p.mal(
           new ErrorMae(
             typeof error.code === "number" ? error.code : 0,
             typeof error.message === "string" ? error.message : "error del demonio",
-            datos,
+            datosDeError(error.data),
           ),
         );
       } else p.ok(m["result"]);

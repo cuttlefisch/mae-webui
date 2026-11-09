@@ -19,19 +19,16 @@
 // La lógica no toca ni la red ni el disco: lee de una FuenteKb y escribe en un DestinoAlmacen.
 import type { Composicion, EntradaComposicion } from "../mae-org/componer.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
+import {
+  listarPaginas,
+  type NodoListado,
+  type PaginaLista,
+  titulosDeLista,
+} from "../demonio/lista-kb.ts";
 
-/** Un nodo, como lo da =kb/query.list=. */
-export interface NodoListado {
-  id: string;
-  version?: string;
-  title?: unknown;
-  unavailable?: boolean;
-}
-
-export interface PaginaLista {
-  nodes: NodoListado[];
-  next_after: string | null;
-}
+// Un nodo de =kb/query.list= y la regla de los títulos: las mismas que el índice y la vista previa
+// del editor, de un solo sitio.
+export type { NodoListado, PaginaLista };
 
 /** Un nodo, como lo da =kb/query.get= (lo que usa el almacén). */
 export interface NodoTraido {
@@ -87,30 +84,9 @@ export interface EstadoPasada extends Resumen {
   nodos: number;
 }
 
-/** El título de un nodo para el mapa de enlaces: el mismo criterio que el índice del editor. */
-export function tituloDe(n: NodoListado): string {
-  return typeof n.title === "string" && n.title.trim() !== "" ? n.title.trim() : n.id;
-}
-
-/**
- * Toda la lista, página a página, en el orden del demonio (nunca se reordena: el orden es el de los
- * bytes del identificador, no el de JavaScript). Si la lista no avanza (un `next_after` que se
- * repite), es un error y no un bucle sin fin.
- */
-export async function listarTodo(fuente: FuenteKb): Promise<NodoListado[]> {
-  const todos: NodoListado[] = [];
-  const vistos = new Set<string>();
-  let after: string | undefined;
-  for (;;) {
-    const pagina = await fuente.listar(after);
-    todos.push(...pagina.nodes);
-    if (pagina.next_after === null) return todos;
-    if (vistos.has(pagina.next_after) || pagina.next_after === after) {
-      throw new Error(`la lista del demonio no avanza (next_after: ${pagina.next_after})`);
-    }
-    vistos.add(pagina.next_after);
-    after = pagina.next_after;
-  }
+/** Toda la lista de la fuente (la misma paginación, con su guarda, que el índice del editor). */
+export function listarTodo(fuente: FuenteKb): Promise<NodoListado[]> {
+  return listarPaginas((after) => fuente.listar(after));
 }
 
 export class Almacen {
@@ -146,8 +122,9 @@ export class Almacen {
     // MAE; el de la colección es solo una pista de cuando se creó). Uno que el demonio no puede leer
     // ahora se queda con el que tenía, aunque llegue con alguno: ese es el de la colección, no fiable
     // (MAE). Si no, las páginas que lo enlazan cambiarían de texto y volverían al leerlo.
-    const titulos = new Map(
-      lista.map((n) => [n.id, n.unavailable ? (antes.get(n.id)?.titulo ?? n.id) : tituloDe(n)]),
+    const titulos = titulosDeLista(
+      lista,
+      new Map([...antes].map(([id, entrada]) => [id, entrada.titulo])),
     );
     // El mapa de enlaces, de la lista (el mismo que compone la vista previa).
     const enlaces = mapaDeEnlaces([...titulos].map(([id, titulo]) => ({ id, titulo })));

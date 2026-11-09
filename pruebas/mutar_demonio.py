@@ -6,9 +6,12 @@ Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demon
 suite del entorno y del navegador con un demonio de usar y tirar nuevo (scripts/entorno.sh pruebas):
 hace falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo. Las copias enlazan
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
-mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR.
+mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR. También
+como allí: la foto de la copia de trabajo, las pruebas unitarias del fichero primero, la línea base de
+las pruebas que pasan en cada suite, sin caché de módulos en disco, y --desde REF.
 
-Uso, desde la raíz: python3 pruebas/mutar_demonio.py [nombre-de-mutante ...]
+Uso, desde la raíz: python3 pruebas/mutar_demonio.py [--desde REF] [nombre-de-mutante ...]
+Antes de cada pull request, la pasada entera (sin --desde): docs/contribuir.org.
 """
 import hashlib
 import os
@@ -140,8 +143,6 @@ M = {
         "  if (d.cerrarEntorno) chmodSync(d.entorno, 0o700);\n", "  chmodSync(d.entorno, 0o700);\n"),
     "el lector, con un rol que escribe": ("desarrollo/semilla.ts",
         '    member: huellaEditor("lector"),\n    role: "viewer",', '    member: huellaEditor("lector"),\n    role: "editor",'),
-    "lo no disponible toma el título que llega": ("src/lector/almacen.ts",
-        "n.unavailable ? (antes.get(n.id)?.titulo ?? n.id) : tituloDe(n)", "tituloDe(n)"),
     "una página que no se escribe para la pasada": ("src/lector/almacen.ts",
         "      // Una página que no se puede escribir es un error de ese nodo, no de la pasada entera.\n",
         "      // Una página que no se puede escribir es un error de ese nodo, no de la pasada entera.\n      throw e;\n"),
@@ -149,12 +150,8 @@ M = {
         "    this.destino.podar(", "    void ("),
     "sin el estado de la pasada": ("src/lector/almacen.ts",
         "    this.destino.escribirEstado({", "    void ({"),
-    "el ciclo de la lista no se ve": ("src/lector/almacen.ts",
-        "if (vistos.has(pagina.next_after) || pagina.next_after === after)", "if (pagina.next_after === after)"),
     "truncado sin decir se da por entero": ("src/lector/fuente-mae.ts",
         'if (typeof r["body_truncated"] !== "boolean") {', "if (false) {"),
-    "la fuente no comprueba el id": ("src/lector/fuente-mae.ts",
-        'if (typeof o["id"] !== "string") throw', "if (false) throw"),
     "un nombre largo tal cual": ("src/lector/destino-ficheros.ts",
         "Buffer.byteLength(codificado) <= LARGO_MAXIMO", "true"),
     "lo que quedó a medias se queda": ("src/lector/destino-ficheros.ts",
@@ -527,8 +524,8 @@ M = {
     "una conexión que llega tarde se queda": ("src/editor/proveedor.ts",
         "        if (tarde) c.cerrar();\n        else ok(c);", "        ok(c);"),
     "una petición sin respuesta no corta": ("src/editor/proveedor.ts",
-        "        mal(new SinConexion(`${method} no contestó a tiempo`));\n        c.cerrar();\n",
-        "        mal(new SinConexion(`${method} no contestó a tiempo`));\n"),
+        "          mal(new SinConexion(`${method} no contestó a tiempo`));\n          c.cerrar();\n",
+        "          mal(new SinConexion(`${method} no contestó a tiempo`));\n"),
     "cerrar mientras conecta saluda igual": ("src/editor/proveedor.ts",
         "    if (this.detenido()) {\n      c.cerrar();\n      return;\n    }\n    this.conexion = c;",
         "    this.conexion = c;"),
@@ -542,10 +539,8 @@ M = {
     "cerrar no dice cerrado": ("src/editor/proveedor.ts",
         "    this.ponerEstado(\"cerrado\");\n", ""),
     # el índice
-    "el índice sin títulos": ("src/editor/proveedor.ts",
-        '          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,', "          titulo: id,"),
     "el índice no se pone al día": ("src/editor/proveedor.ts",
-        "    this.avisarNodos(lista);\n", ""),
+        "    else this.avisarNodos(lista, titulos);\n", "    else void 0;\n"),
     "el índice a todas las pestañas": ("src/editor/despacho.ts",
         "for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);",
         "for (const q of this.pestanas) this.enviarIndice(q);"),
@@ -561,8 +556,6 @@ M = {
         "/${encodeURIComponent(editor)}`", "/${editor}`"),
     "nombre del SharedWorker sin codificar": ("src/editor/parametros.ts",
         '.map(encodeURIComponent).join("/")', '.join("/")'),
-    "título sin recortar": ("src/editor/proveedor.ts",
-        't.trim() !== "" ? t.trim() : id', 't !== "" ? t : id'),
     "lista de una sesión terminada": ("src/editor/despacho.ts",
         '            if (estado === "bloqueado" || estado === "cerrado") this.listaNodos = undefined;\n', ""),
     "quien pide los nodos tarde no los tiene": ("src/editor/proveedor.ts",
@@ -622,7 +615,7 @@ M = {
     "quota_exceeded como un rechazo cualquiera": ("src/editor/proveedor.ts",
         '        if (e instanceof ErrorMae && e.tipo === "quota_exceeded") {', "        if (false) {"),
     "el error sin sus datos": ("src/editor/proveedor.ts",
-        "            datos,\n          ),", "          ),"),
+        "            datosDeError(error.data),\n          ),", "          ),"),
     # editor: conexión
     "la conexión pasa lo que no es un objeto": ("src/editor/conexion.ts",
         "      if (typeof m !== \"object\" || m === null || Array.isArray(m)) return;", "      if (m === null) return;"),
@@ -720,12 +713,6 @@ M = {
         "    if (nodo.body_truncated)\n", "    if (false)\n"),
     "un error olvida la página de antes": ("src/lector/almacen.ts",
         "        pagina: previa?.pagina ?? false,\n        estado: \"error\",", "        pagina: false,\n        estado: \"error\","),
-    "la lista que no avanza da vueltas": ("src/lector/almacen.ts",
-        "      throw new Error(`la lista del demonio no avanza", "      if (false) throw new Error(`la lista del demonio no avanza"),
-    "el título sin recortar": ("src/lector/almacen.ts",
-        'n.title.trim() !== "" ? n.title.trim() : n.id', 'n.title !== "" ? n.title : n.id'),
-    "la fuente no comprueba la versión": ("src/lector/fuente-mae.ts",
-        "      if (!unavailable && typeof o[\"version\"] !== \"string\") {", "      if (false) {"),
     "el nombre de página con puntos": ("src/lector/destino-ficheros.ts",
         '.replace(/\\./g, "%2E")', ""),
 
@@ -772,17 +759,69 @@ M = {
         "        this.pidiendo = false;\n        this.pedir();", "        this.pidiendo = false;"),
     "los avisos de mae-org repetidos": ("src/editor/vista-previa.ts",
         "[...new Set(c.diagnosticos.map((d) => d.kind))]", "c.diagnosticos.map((d) => d.kind)"),
+    # los títulos del índice y de la vista previa: los del documento del nodo (kb/query.list)
+    "el índice con nodos que la lista no tiene": ("src/editor/proveedor.ts",
+        "return titulo === undefined ? [] : [{ id, titulo }];", "return [{ id, titulo: titulo ?? id }];"),
+    "el primer refresco no apunta lo que llega mientras": ("src/editor/proveedor.ts",
+        "    if (!titulos || lista.some((id) => !titulos.has(id))) void this.refrescarTitulos();\n",
+        "    if (!titulos) {\n      // (mutante) lo que llega mientras se traen por primera vez no se apunta\n"
+        "    } else if (lista.some((id) => !titulos.has(id))) void this.refrescarTitulos();\n"),
+    "los títulos que no llegan no se dicen": ("src/editor/proveedor.ts",
+        "        this.errorTitulos = e instanceof Error ? e.message : String(e);\n", ""),
+    "los títulos sin espera creciente": ("src/editor/proveedor.ts",
+        "this.op.refrescoTitulosMs * 2 ** Math.min(this.fallosTitulos, 10)", "this.op.refrescoTitulosMs"),
+    "una petición de títulos que vence corta la conexión": ("src/editor/proveedor.ts",
+        "this.pedir(m, p, false)", "this.pedir(m, p)"),
+    "lo que se fue vuelve con su título viejo": ("src/editor/proveedor.ts",
+        "        for (const id of nuevos.keys()) if (!enLaColeccion.has(id)) nuevos.delete(id);\n", ""),
+    "los títulos no se refrescan": ("src/editor/proveedor.ts",
+        "          this.relojTitulos = setTimeout(() => {", "          this.relojTitulos = void (() => {"),
+    "el título sin recortar": ("src/demonio/lista-kb.ts",
+        'n.title.trim() !== "" ? n.title.trim() : n.id', 'n.title !== "" ? n.title : n.id'),
+    "lo no disponible toma el título que llega": ("src/demonio/lista-kb.ts",
+        "n.unavailable ? (anteriores?.get(n.id) ?? n.id) : tituloDe(n)", "tituloDe(n)"),
+    "el título de un nodo que se va no se olvida": ("src/editor/proveedor.ts",
+        "    for (const id of this.titulos?.keys() ?? []) if (!nodos.has(id)) this.titulos?.delete(id);\n", ""),
+    "un nodo nuevo sale sin pedir su título": ("src/editor/proveedor.ts",
+        "if (!titulos || lista.some((id) => !titulos.has(id))) void this.refrescarTitulos();",
+        "if (!titulos) void this.refrescarTitulos();"),
+    "lo pedido mientras se traen los títulos se pierde": ("src/editor/proveedor.ts",
+        "      this.otraVezTitulos = true;\n", ""),
+    "el error del demonio sin sus datos": ("src/demonio/conexion.ts",
+        "            datosDeError(error.data),", "            undefined,"),
+    "el tipo del error sin comprobar": ("src/demonio/errores.ts",
+        'return typeof tipo === "string" ? tipo : undefined;', "return tipo as string | undefined;"),
+    "el demonio de mentira lee un after mal formado como ausente": ("pruebas/comun/demonio-falso.ts",
+        'if (p["after"] != null && typeof p["after"] !== "string") {', "if (false) {"),
+    "el demonio de mentira acepta limit 0": ("pruebas/comun/demonio-falso.ts",
+        '!Number.isInteger(p["limit"]) || p["limit"] < 1)', '!Number.isInteger(p["limit"]) || p["limit"] < 0)'),
+    "la lista no comprueba el id": ("src/demonio/lista-kb.ts",
+        'if (typeof o["id"] !== "string") throw', "if (false) throw"),
+    "la lista no comprueba la versión": ("src/demonio/lista-kb.ts",
+        "    if (!unavailable && typeof o[\"version\"] !== \"string\") {", "    if (false) {"),
+    "el ciclo de la lista no se ve": ("src/demonio/lista-kb.ts",
+        "if (vistos.has(pagina.next_after) || pagina.next_after === after)", "if (pagina.next_after === after)"),
+    "la lista de la KB sin guarda": ("src/demonio/lista-kb.ts",
+        "if (vistos.has(pagina.next_after) || pagina.next_after === after) {", "if (false) {"),
+
 }
+
+
+def enlazar_entorno(d):
+    """Las identidades del entorno de esta copia de trabajo, en `d` (la foto o una copia). En una
+    recién hecha aún no existen: se crea el directorio (cerrado, 0700) para que el enlace no quede
+    colgando. La siembra corre desde la foto y las suites desde cada copia: las dos lo necesitan."""
+    os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
+    entorno = os.path.join(RAIZ, ".cache", "entorno")
+    os.makedirs(entorno, mode=0o700, exist_ok=True)
+    enlace = os.path.join(d, ".cache", "entorno")
+    if not os.path.islink(enlace):
+        os.symlink(entorno, enlace)
 
 
 def copia():
     d = base.copia()
-    os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
-    # Las copias comparten las identidades del entorno de esta copia de trabajo. En una recién
-    # hecha aún no existe: se crea (cerrada, 0700) para que el enlace no quede colgando.
-    entorno = os.path.join(RAIZ, ".cache", "entorno")
-    os.makedirs(entorno, mode=0o700, exist_ok=True)
-    os.symlink(entorno, os.path.join(d, ".cache", "entorno"))
+    enlazar_entorno(d)
     return d
 
 
@@ -810,14 +849,18 @@ def quitar_demonios(d):
                 print(f"aviso: no se pudo quitar {nombres}: {q.stderr.strip()}", flush=True)
 
 
-def correr(d, siembra_mutada=False):
+def correr(d, siembra_mutada=False, fichero=None):
     """La siembra de cada demonio es la del árbol sin mutar: si no, un mutante de lo que importa
     (entorno.ts, identidad.ts, conexion.ts…) rompería la siembra antes de las pruebas y saldría ERROR
     en vez de MUERTO. Solo un mutante de la propia siembra siembra con la suya."""
     anterior = os.environ.get("MAE_WEB_SEMILLA")
     if not siembra_mutada:
-        os.environ["MAE_WEB_SEMILLA"] = os.path.join(RAIZ, "desarrollo", "semilla.ts")
+        os.environ["MAE_WEB_SEMILLA"] = os.path.join(base.FOTO or RAIZ, "desarrollo", "semilla.ts")
     try:
+        if fichero:
+            caidas = base.relacionadas(d, fichero, dict(os.environ))
+            if caidas:
+                return caidas, []
         return correr_suites(d)
     finally:
         if anterior is None:
@@ -839,7 +882,8 @@ def correr_suites(d):
     caidas, errores = [], []
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
         salida = os.path.join(d, f"vitest-{suite}.json")
-        orden = ["npx", "vitest", "run", "--bail=1", "--reporter=json", "--reporter=verbose",
+        orden = ["npx", "vitest", "run", "--bail=1", base.SIN_CACHE, "--reporter=json",
+                 "--reporter=verbose",
                  f"--outputFile.json={salida}"]
         if suite == "entorno":
             orden = demonio(d, orden)
@@ -855,6 +899,8 @@ def correr_suites(d):
             return caidas, errores
         elif not v.get("success", False):
             errores.append(suite)
+        elif (menos := base.menos_pruebas(suite, base.pasaron_vitest(v, d))):
+            errores.append(menos)
     if errores:
         return caidas, errores
     salida = os.path.join(d, "playwright.json")
@@ -873,6 +919,8 @@ def correr_suites(d):
         errores.append("navegador")
     elif estad.get("expected", 0) == 0:
         errores.append("navegador")
+    elif (menos := base.menos_pruebas("navegador", base.pasaron_playwright(p))):
+        errores.append(menos)
     return caidas, errores
 
 
@@ -889,8 +937,33 @@ def guardar_registros(d, nombre):
     return destino
 
 
+REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-demonio.json")
+
+
 def main(argv):
-    elegidos = argv or list(M)
+    try:
+        elegidos = base.elegir(argv, M, REGISTRO)
+        _, _, modo = base.leer_argumentos(argv, M)
+    except base.Uso as e:
+        print(f"uso: {e}", flush=True)
+        return 2
+    if not elegidos:
+        print(base.final([], 0, len(M), modo), flush=True)
+        return 0
+    try:
+        enlazar_entorno(base.instantanea())
+        malos = mutar(elegidos)
+    finally:
+        base.quitar_instantanea()
+    if malos is None:
+        return 1
+    print(base.final(malos, len(elegidos), len(M), modo), flush=True)
+    return 1 if malos else 0
+
+
+def mutar(elegidos):
+    """Corre los mutantes `elegidos`: los que quedan vivos o con error, o None si la copia sin mutar
+    no pasa."""
     d = copia()
     caidas, errores = correr(d)
     if caidas or errores:
@@ -899,7 +972,7 @@ def main(argv):
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está construida "
               "la imagen del demonio (scripts/entorno.sh construir)?", flush=True)
-        return 1
+        return None
     print("sin mutar: todo pasa", flush=True)
     malos = []
     for nombre in elegidos:
@@ -910,25 +983,30 @@ def main(argv):
         if texto.count(a) != 1:
             print(f"FRAGMENTO no único o ausente: {nombre}", flush=True)
             malos.append(nombre)
+            base.olvidar_matanza(REGISTRO, nombre)
             shutil.rmtree(d)
             continue
-        open(ruta, "w", encoding="utf-8").write(texto.replace(a, b))
-        caidas, errores = correr(d, siembra_mutada=fichero == "desarrollo/semilla.ts")
+        with open(ruta, "w", encoding="utf-8") as fh:
+            fh.write(texto.replace(a, b))
+        caidas, errores = correr(d, siembra_mutada=fichero == "desarrollo/semilla.ts",
+                                 fichero=fichero)
         if errores:
             estado = "ERROR"
             malos.append(nombre)
         elif caidas:
             estado = "MUERTO"
+            base.apuntar_matanza(REGISTRO, nombre, base.ficheros_que_caen(d))
         else:
             estado = "VIVO"
             malos.append(nombre)
+        if estado != "MUERTO":
+            base.olvidar_matanza(REGISTRO, nombre)
         detalle = f"caen {', '.join(caidas) or 'ninguna'}"
         if errores:
             detalle += f"; no corren {', '.join(errores)}; registros: {guardar_registros(d, nombre)}"
         print(f"{estado:6} {nombre}: {detalle}", flush=True)
         shutil.rmtree(d)
-    print("vivos o con error:", malos, flush=True)
-    return 1 if malos else 0
+    return malos
 
 
 if __name__ == "__main__":
