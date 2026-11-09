@@ -64,7 +64,8 @@ export interface OpcionesProveedor {
    * nodo que se renombra cambia su documento, no la colección, y no hay aviso de eso todavía (llegará
    * con el aviso de cambios de MAE). Por omisión 30 s: renombrar es raro, el índice del editor no tiene un
    * objetivo de frescura propio, y cada vuelta recorre la KB entera (una vez por navegador y KB: el
-   * SharedWorker). Si falla, se espera el doble cada vez, hasta 5 min.
+   * SharedWorker). Si falla, se espera el doble cada vez, hasta 5 min. Además se piden cuando cambian
+   * los nodos de la colección, salvo si la última petición falló: entonces, en el siguiente intento.
    */
   refrescoTitulosMs?: number;
 }
@@ -95,7 +96,7 @@ const MAX_INTENTOS_ABRIR = 6;
 /** Los roles que pueden escribir (los demás, como "viewer", solo leen). */
 const ROLES_QUE_ESCRIBEN = new Set(["owner", "editor"]);
 
-/** Un nodo de la KB tal como lo lista la colección: su identificador y su título. */
+/** Un nodo de la KB tal como lo da la lista del demonio (kb/query.list): su identificador y su título. */
 export interface NodoDeLaKb {
   id: string;
   titulo: string;
@@ -103,10 +104,9 @@ export interface NodoDeLaKb {
 
 /** Lo que dice la colección: los nodos de la KB y, si es miembro, el rol y la época de `huella`. */
 export interface Coleccion {
+  /** Los nodos de la KB. Su título no sale de aquí: el de "nodes" es solo una pista de cuando se creó
+   * el nodo (MAE); vale el de su documento (kb/query.list). */
   nodos: ReadonlySet<string>;
-  /** Los nodos, en el orden de la colección. Su título no sale de aquí: el de "nodes" es solo una
-   * pista de cuando se creó el nodo (MAE); vale el de su documento (kb/query.list). */
-  lista: readonly string[];
   miembro: { rol: string; epoca: bigint } | undefined;
 }
 
@@ -123,10 +123,8 @@ export function leerColeccion(doc: Y.Doc, huella: string): Coleccion {
         : undefined;
   const rol = campo("role");
   const epoca = campo("epoch");
-  const lista = nodos instanceof Y.Map ? [...nodos.keys()] : [];
   return {
-    nodos: new Set(lista),
-    lista,
+    nodos: new Set(nodos instanceof Y.Map ? nodos.keys() : []),
     miembro:
       typeof rol === "string" && typeof epoca === "string" && /^[0-9]+$/.test(epoca)
         ? { rol, epoca: BigInt(epoca) }
@@ -182,12 +180,15 @@ export class ProveedorMae {
   private readonly oyentesNodos = new Set<(nodos: readonly NodoDeLaKb[]) => void>();
   private ultimaLista: readonly NodoDeLaKb[] | undefined;
   /**
-   * El título de cada nodo, el de su propio documento (kb/query.list): el que vale (MAE).
-   * El de la colección es solo una pista de cuando se creó el nodo y se queda viejo al renombrarlo; el
-   * almacén de lectura usa este, y la vista previa tiene que componer con el mismo. Hasta tenerlos
-   * no se dice la lista de nodos.
+   * El título de cada nodo de la última lista, el de su propio documento (kb/query.list): el que vale
+   * (MAE). El de la colección es solo una pista de cuando se creó el nodo y se queda viejo
+   * al renombrarlo; el almacén de lectura usa este, y la vista previa tiene que componer con el mismo.
+   * Son los anteriores de la siguiente lista, como en el almacén. Hasta tenerlos no se dice la
+   * lista de nodos.
    */
   private titulos: Map<string, string> | undefined;
+  /** Los nodos de la colección la última vez que se miró: si cambian, cambia la lista. */
+  private nodosDeLaColeccion: ReadonlySet<string> | undefined;
   private relojTitulos: ReturnType<typeof setTimeout> | undefined;
   private pidiendoTitulos = false;
   private otraVezTitulos = false;
@@ -275,8 +276,8 @@ export class ProveedorMae {
   }
 
   /**
-   * Los nodos de la KB (de la colección viva), cada vez que cambian; y, si ya se conocen, enseguida.
-   * Para el índice de la página.
+   * Los nodos de la KB (los de la lista del demonio, kb/query.list), cada vez que cambian; y, si ya se
+   * conocen, enseguida. Para el índice de la página y el mapa de enlaces de la vista previa.
    */
   alCambiarNodos(oyente: (nodos: readonly NodoDeLaKb[]) => void): () => void {
     this.oyentesNodos.add(oyente);
@@ -457,15 +458,19 @@ export class ProveedorMae {
    */
   private revisarColeccion(): void {
     if (this.huella === undefined || this.terminado) return;
-    const { nodos, miembro, lista } = leerColeccion(this.coleccion, this.huella);
-    // El título de un nodo que se fue se olvida: si vuelve (quizá con otro), cuenta como nuevo.
-    for (const id of this.titulos?.keys() ?? []) if (!nodos.has(id)) this.titulos?.delete(id);
-    // Sin títulos aún (se están trayendo por primera vez), o con un nodo de la colección del que no
-    // se sabe el título (uno nuevo): se piden (si ya se están trayendo, otra vez justo después), y la
-    // lista sale con ellos. Si no, sale ya, con los que se saben.
-    const titulos = this.titulos;
-    if (!titulos || lista.some((id) => !titulos.has(id))) void this.refrescarTitulos();
-    else this.avisarNodos(lista, titulos);
+    const { nodos, miembro } = leerColeccion(this.coleccion, this.huella);
+    // La lista del demonio es el conjunto de la colección (MAE): si cambian los nodos,
+    // cambia ella, y se pide otra vez (el índice sale con ella, nunca de esta copia de la colección).
+    // Si hay una petición en vuelo, otra al acabar (una sola, lleguen los cambios que lleguen); si la
+    // última falló, ninguna: el siguiente intento ya está programado con su espera, y traerá la lista
+    // de entonces.
+    const antes = this.nodosDeLaColeccion;
+    this.nodosDeLaColeccion = nodos;
+    const cambiaron =
+      antes === undefined || antes.size !== nodos.size || [...nodos].some((id) => !antes.has(id));
+    if (cambiaron && (this.pidiendoTitulos || this.fallosTitulos === 0)) {
+      void this.refrescarTitulos();
+    }
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
       return;
@@ -487,9 +492,10 @@ export class ProveedorMae {
   }
 
   /**
-   * Pide los títulos de los nodos (kb/query.list) y vuelve a decir la lista de nodos con ellos. Uno a
-   * la vez; lo que se pida mientras, al acabar. Programa el siguiente. Un nodo que el demonio no puede
-   * leer ahora se queda con el título que tenía (el que llegue con él no vale: MAE).
+   * Pide la lista de nodos (kb/query.list) y la dice a los oyentes: es el índice. Una petición a la
+   * vez; lo que se pida mientras, una vez al acabar (si no falló: entonces, con la espera). Programa
+   * la siguiente. Un nodo que el demonio no puede leer ahora se queda con el título que tenía (el que
+   * llegue con él no vale: MAE), o su identificador si no tenía.
    */
   private async refrescarTitulos(): Promise<void> {
     if (this.pidiendoTitulos) {
@@ -504,23 +510,18 @@ export class ProveedorMae {
       // Una página que tarda no corta la conexión: los títulos no valen eso (editar sigue).
       const lista = await listarKb((m, p) => this.pedir(m, p, false), this.op.kb);
       if (this.conexion !== c) return;
+      // La lista es el conjunto (MAE): sus nodos, en su orden y con la regla de los títulos, como
+      // el almacén de lectura (que la vista previa enlace lo mismo que el lector). No se cruza con esta
+      // copia de la colección: serían dos fotos distintas, y el índice se desviaría del almacén. Lo
+      // que se fue o llegó después de esta foto, lo trae la siguiente (ya pedida).
       const nuevos = titulosDeLista(lista, this.titulos);
-      // Lo que se fue de la colección mientras se traían no vuelve con su título viejo.
-      if (this.huella !== undefined) {
-        const enLaColeccion = leerColeccion(this.coleccion, this.huella).nodos;
-        for (const id of nuevos.keys()) if (!enLaColeccion.has(id)) nuevos.delete(id);
-      }
       this.titulos = nuevos;
       if (this.errorTitulos !== undefined) {
         this.errorTitulos = undefined;
         this.estadoTrasCambio();
       }
       this.fallosTitulos = 0;
-      // (Un nodo que llegó mientras no sale todavía: no tiene título. Sale en la siguiente, que ya
-      // está pedida.)
-      if (this.huella !== undefined) {
-        this.avisarNodos(leerColeccion(this.coleccion, this.huella).lista, nuevos);
-      }
+      this.avisarNodos([...nuevos].map(([id, titulo]) => ({ id, titulo })));
     } catch (e) {
       // Se intenta otra vez, cada vez más tarde; la lista que había (si la había) sigue, y el estado
       // dice por qué no llega (sin conexión ya lo dice el estado de la conexión).
@@ -531,12 +532,13 @@ export class ProveedorMae {
       }
     } finally {
       this.pidiendoTitulos = false;
+      const otraVez = this.otraVezTitulos;
+      this.otraVezTitulos = false;
       // La misma conexión: soltarla quita la conexión y el saludo a la vez.
       if (this.conexion === c) {
-        if (this.otraVezTitulos) {
-          this.otraVezTitulos = false;
-          void this.refrescarTitulos();
-        } else {
+        // Lo pedido mientras, enseguida; pero si esta falló, con la espera, como cualquier reintento.
+        if (otraVez && this.fallosTitulos === 0) void this.refrescarTitulos();
+        else {
           const espera = Math.min(
             300_000,
             this.op.refrescoTitulosMs * 2 ** Math.min(this.fallosTitulos, 10),
@@ -549,14 +551,8 @@ export class ProveedorMae {
     }
   }
 
-  /** A cada oyente de los nodos, solo si la lista cambió: los de la colección, con su título. */
-  private avisarNodos(coleccion: readonly string[], titulos: ReadonlyMap<string, string>): void {
-    // Solo los que la lista del demonio conoce: el almacén de lectura tampoco tiene página para los
-    // demás, y la vista previa enlaza lo mismo que el lector.
-    const lista = coleccion.flatMap((id) => {
-      const titulo = titulos.get(id);
-      return titulo === undefined ? [] : [{ id, titulo }];
-    });
+  /** A cada oyente de los nodos, solo si la lista cambió. */
+  private avisarNodos(lista: readonly NodoDeLaKb[]): void {
     const antes = this.ultimaLista;
     if (
       antes?.length === lista.length &&
