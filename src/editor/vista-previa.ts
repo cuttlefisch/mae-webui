@@ -177,10 +177,10 @@ export function documentoVistaPrevia(): string {
 
 /**
  * El sandbox del marco: sin allow-scripts, nada de lo que llegue se ejecuta; sin allow-forms, no se
- * envía nada; sin allow-popups, no abre ventanas (una abierta con rel="opener" llegaría a esta
- * página). allow-same-origin deja a la página escribir en su cuerpo (así no se recarga con cada
- * tecla y no pierde el desplazamiento) y llevar los clics; sin scripts dentro, el marco no puede
- * usarlo.
+ * envía nada; sin allow-popups, un enlace no abre ventanas por sí mismo (una abierta con
+ * rel="opener" llegaría a esta página). allow-same-origin deja a la página escribir en su cuerpo
+ * (así no se recarga con cada tecla y no pierde el desplazamiento) y llevar los clics; sin scripts
+ * dentro, el marco no puede usarlo.
  */
 export const SANDBOX_MARCO = "allow-same-origin";
 
@@ -190,7 +190,9 @@ export type DestinoDelClic = { tipo: "dentro"; id: string } | { tipo: "fuera"; u
  * Adónde lleva un clic en un enlace del marco: "#…" (notas al pie, encabezados), dentro del marco;
  * http(s), a otra pestaña; cualquier otra cosa (javascript:, data:…), a ninguna parte.
  */
-export function destinoDelClic(href: string | null, base: string): DestinoDelClic | undefined {
+export function destinoDelClic(enlace: string | null, base: string): DestinoDelClic | undefined {
+  // Como el navegador: los espacios de los extremos no cuentan.
+  const href = enlace?.trim();
   if (!href) return undefined;
   if (href.startsWith("#")) {
     try {
@@ -210,6 +212,30 @@ export function destinoDelClic(href: string | null, base: string): DestinoDelCli
     : undefined;
 }
 
+const XLINK = "http://www.w3.org/1999/xlink";
+
+/** Lo que hace falta de un nodo del marco (otro reino: instanceof no vale). */
+interface NodoDelMarco {
+  nodeType: number;
+  localName?: string;
+  parentNode: NodoDelMarco | null;
+  getAttribute?(nombre: string): string | null;
+  getAttributeNS?(ns: string, nombre: string): string | null;
+}
+
+/**
+ * El enlace en el que cae un clic, si lo hay: un <a> (HTML o SVG, con href o con el xlink:href de
+ * SVG 1.1) o un <area>, el objetivo o uno de sus antepasados. Su destino, tal cual.
+ */
+export function enlaceDelClic(objetivo: unknown): { href: string | null } | undefined {
+  for (let n = objetivo as NodoDelMarco | null; n; n = n.parentNode) {
+    if (n.nodeType !== 1 || (n.localName !== "a" && n.localName !== "area")) continue;
+    const href = n.getAttribute?.("href") ?? n.getAttributeNS?.(XLINK, "href") ?? null;
+    if (href !== null) return { href };
+  }
+  return undefined;
+}
+
 /**
  * El pintor de la página: crea el iframe dentro de `contenedor` (con el sandbox y el documento puestos
  * antes de entrar en la página, así su única carga es la suya), lleva los clics en sus enlaces y
@@ -225,29 +251,38 @@ export function pintorDeMarco(
   marco.setAttribute("referrerpolicy", "no-referrer");
   marco.srcdoc = documentoVistaPrevia();
   let ultimo: string | undefined;
-  const escribir = () => {
-    const cuerpo = marco.contentDocument?.body;
-    if (cuerpo && ultimo !== undefined) cuerpo.innerHTML = ultimo;
-  };
-  // Si el marco se carga otra vez, vuelve a tener lo último, y sus clics vuelven a llevarse.
-  marco.addEventListener("load", () => {
+  // Solo en su documento (el de srcdoc, con su CSP): si el marco se fue a otra parte (un enlace que
+  // escapó), ese no tiene la CSP, y lo de mae-org no se escribe ahí.
+  const suyo = () => {
     const doc = marco.contentDocument;
-    doc?.addEventListener(
-      "click",
-      (ev) => {
-        // El objetivo es del documento del marco (otro reino: instanceof no vale) y puede no ser
-        // un elemento.
-        const objetivo = ev.target as { closest?: (s: string) => Element | null } | null;
-        const enlace = objetivo?.closest?.("a[href]");
-        if (!enlace) return;
-        ev.preventDefault();
-        const d = destinoDelClic(enlace.getAttribute("href"), location.href);
-        if (d?.tipo === "dentro") doc.getElementById(d.id)?.scrollIntoView();
-        // Sin opener ni referer: la pestaña nueva no llega a esta página.
-        else if (d?.tipo === "fuera") window.open(d.url, "_blank", "noopener,noreferrer");
-      },
-      true,
-    );
+    return doc?.URL === "about:srcdoc" ? doc : undefined;
+  };
+  const escribir = () => {
+    const doc = suyo();
+    if (doc && ultimo !== undefined) doc.body.innerHTML = ultimo;
+  };
+  // Cada carga: si no es la suya, vuelve a su documento; si lo es, se llevan sus clics y vuelve a
+  // tener lo último.
+  marco.addEventListener("load", () => {
+    const doc = suyo();
+    if (!doc) {
+      marco.srcdoc = documentoVistaPrevia();
+      return;
+    }
+    const llevar = (ev: MouseEvent) => {
+      // De auxclick, solo el botón central (el derecho es el menú del navegador).
+      if (ev.type === "auxclick" && ev.button !== 1) return;
+      const enlace = enlaceDelClic(ev.target);
+      if (!enlace) return;
+      ev.preventDefault();
+      const d = destinoDelClic(enlace.href, location.href);
+      if (d?.tipo === "dentro") doc.getElementById(d.id)?.scrollIntoView();
+      // Sin opener ni referer: la pestaña nueva no llega a esta página.
+      else if (d?.tipo === "fuera") window.open(d.url, "_blank", "noopener,noreferrer");
+    };
+    // auxclick: el botón central abriría otra pestaña por su cuenta, sin pasar por aquí.
+    doc.addEventListener("click", llevar, true);
+    doc.addEventListener("auxclick", llevar, true);
     escribir();
   });
   contenedor.append(marco);

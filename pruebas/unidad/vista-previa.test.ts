@@ -6,6 +6,7 @@ import { hrefNodo, mapaDeEnlaces } from "../../src/mae-org/enlaces";
 import {
   ControlVistaPrevia,
   destinoDelClic,
+  enlaceDelClic,
   ESPERA_VISTA_PREVIA,
   type EstadoVistaPrevia,
   type Temporizador,
@@ -229,8 +230,9 @@ describe("la vista previa del editor", () => {
 
 describe("adónde lleva un clic en un enlace de la vista previa", () => {
   const base = "http://localhost:5179/src/editor/editor.html?nodo=n1";
-  it("#… (notas al pie, encabezados), dentro del marco", () => {
+  it("#… (notas al pie, encabezados), dentro del marco, aunque lleve espacios delante", () => {
     expect(destinoDelClic("#fn-1", base)).toEqual({ tipo: "dentro", id: "fn-1" });
+    expect(destinoDelClic(" \n#fn-1 ", base)).toEqual({ tipo: "dentro", id: "fn-1" });
     expect(destinoDelClic("#h-%C3%B1", base)).toEqual({ tipo: "dentro", id: "h-ñ" });
   });
   it("http(s), a otra pestaña, con la URL entera", () => {
@@ -245,6 +247,37 @@ describe("adónde lleva un clic en un enlace de la vista previa", () => {
       expect(destinoDelClic(h, base)).toBeUndefined();
     }
     expect(destinoDelClic("#%E0%A4%A", base)).toBeUndefined();
+  });
+});
+
+describe("el enlace en el que cae un clic de la vista previa", () => {
+  const XLINK = "http://www.w3.org/1999/xlink";
+  /** Un nodo de mentira: elemento (con sus atributos) o texto, con su padre. */
+  const nodo = (
+    localName: string | undefined,
+    atributos: Record<string, string> = {},
+    padre: unknown = null,
+  ) => ({
+    nodeType: localName === undefined ? 3 : 1,
+    localName,
+    parentNode: padre,
+    getAttribute: (n: string) => atributos[n] ?? null,
+    getAttributeNS: (ns: string, n: string) =>
+      ns === XLINK ? (atributos[`xlink:${n}`] ?? null) : null,
+  });
+  it("un <a> con href, el objetivo o un antepasado (el texto de dentro, un elemento anidado)", () => {
+    const a = nodo("a", { href: "/n2" });
+    expect(enlaceDelClic(a)).toEqual({ href: "/n2" });
+    expect(enlaceDelClic(nodo(undefined, {}, nodo("b", {}, a)))).toEqual({ href: "/n2" });
+  });
+  it("un <a> de SVG con solo xlink:href, y un <area>", () => {
+    expect(enlaceDelClic(nodo("a", { "xlink:href": "/svg" }))).toEqual({ href: "/svg" });
+    expect(enlaceDelClic(nodo("area", { href: "/area" }))).toEqual({ href: "/area" });
+  });
+  it("lo que no es un enlace, no (un <a> sin destino, un <link>, nada)", () => {
+    expect(enlaceDelClic(nodo("a"))).toBeUndefined();
+    expect(enlaceDelClic(nodo("link", { href: "/x" }))).toBeUndefined();
+    expect(enlaceDelClic(null)).toBeUndefined();
   });
 });
 
