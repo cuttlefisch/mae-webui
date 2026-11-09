@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Resaltado del documento entero con la operación `syntax` de mae-org (mae-org-v0.3.0): cada nodo
+// Resaltado del documento entero con la operación `syntax` de mae-org (desde mae-org-v0.2.0): cada nodo
 // y cada símbolo estructural del análisis, con su tipo, menos el texto llano, los espacios y los
 // finales de línea. El tipo da la clase CSS; nada de expresiones regulares propias (ADR-0003).
 //
