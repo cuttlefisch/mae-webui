@@ -329,9 +329,6 @@ M = {
     "un cambio demasiado grande se reintenta": ("src/editor/nodo.ts",
         "    if (primero.length > MAX_UPDATE_MAE) {", "    if (false) {"),
     # editor: proveedor
-    "subscribe sin sync_update tras unirse": ("src/editor/proveedor.ts",
-        'types: ["sync_update", "awareness_update"]', 'types: ["awareness_update"]'),
-    # presencia
     "sin pedir la presencia": ("src/editor/proveedor.ts",
         '      await this.pedir("notifications/subscribe", { types: ["sync_update", "awareness_update"] });\n',
         ""),

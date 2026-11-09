@@ -4,8 +4,9 @@
 // SharedWorker; no sabe de pestañas ni de CodeMirror.
 //
 // - Se une a la KB con kb/join, que es lo que suscribe la sesión a los cambios de otros. La
-//   presencia pide además awareness_update con notifications/subscribe, que *sustituye* la
-//   lista de tipos: siempre con sync_update en la misma petición, o dejaría de llegar lo de otros.
+//   presencia pide además awareness_update con notifications/subscribe, siempre con
+//   sync_update en la misma petición: hasta MAE 0.14.137 subscribe *sustituía* la lista, y sin él
+//   dejaría de llegar lo de otros (desde #867 añade; pedirlo igual no cuesta nada).
 // - El documento de colección de la KB (kbc:<kb>) es estado vivo: llega con kb/join y después con
 //   cada sync_update. De él salen los nodos que existen, el rol y la época de esta identidad.
 //   Lo que cambia ahí (un nodo quitado, un cambio de rol, dejar de ser miembro) se trata cuando

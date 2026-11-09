@@ -14,8 +14,13 @@
 //   quien la manda) y "role 'viewer' may not Edit";
 // - sync_update a las demás sesiones unidas, nunca de vuelta a quien manda;
 // - la presencia (sonda del 2026-11-08): cada sesión empieza sin tipos de evento; kb/join le
-//   da sync_update; notifications/subscribe *sustituye* la lista (sin sync_update en ella, deja de
-//   llegar lo de otros). sync/awareness (una notificación) llega como
+//   da sync_update; notifications/subscribe *añade* a la lista (desde MAE #867, 0.14.137; antes la
+//   sustituía, y sin sync_update en ella dejaba de llegar lo de otros). Los cambios de un
+//   documento solo llegan a las sesiones suscritas a él: la colección, a las unidas; un nodo, a las
+//   que se unieron cuando ya estaba en la colección (kb/join los suscribe todos) o que lo trajeron,
+//   lo escribieron o mandaron presencia en él (un nodo añadido después de unirse, no hasta eso).
+//   sync/awareness (una
+//   notificación) llega como
 //   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
 //   etiqueta de su identidad en vez del nombre que diga, nunca de vuelta a quien la manda.
@@ -31,7 +36,9 @@ interface Sesion {
   huella: string;
   numero: number;
   unida: boolean;
-  /** Los tipos de evento que recibe (kb/join añade sync_update; notifications/subscribe sustituye). */
+  /** No le llega nada repartido (ensordecer) hasta su siguiente kb/join. */
+  sorda: boolean;
+  /** Los tipos de evento que recibe (kb/join añade sync_update; notifications/subscribe añade). */
   tipos: Set<string>;
   /** Los documentos a los que está suscrita (por traerlos, escribirlos o mandar presencia en ellos). */
   docs: Set<string>;
@@ -140,6 +147,14 @@ export class DemonioFalso {
     return cuerpo.toJSON();
   }
 
+  /**
+   * Las sesiones de una huella dejan de recibir lo que se reparte (cambios de otros, de la colección y
+   * de los nodos), hasta que cada una vuelva a unirse (kb/join): un aviso que no llega.
+   */
+  ensordecer(huella: string): void {
+    for (const s of this.sesiones) if (s.huella === huella) s.sorda = true;
+  }
+
   /** Corta todas las sesiones de una huella (como si cayera la red). */
   cortar(huella: string): void {
     for (const s of this.sesiones) if (s.huella === huella) s.cerrar("cortada");
@@ -151,7 +166,9 @@ export class DemonioFalso {
 
   private repartir(nombre: string, update: Uint8Array, menos: Sesion | undefined): void {
     for (const otra of this.sesiones) {
-      if (otra !== menos && otra.unida && otra.tipos.has("sync_update")) {
+      // La colección, a quien se unió; un nodo, a quien está suscrito a él (ver kb/join).
+      const suscrita = nombre.startsWith("kbc:") ? otra.unida : otra.docs.has(nombre);
+      if (otra !== menos && suscrita && !otra.sorda && otra.tipos.has("sync_update")) {
         otra.recibir({
           jsonrpc: "2.0",
           method: "notifications/sync_update",
@@ -175,6 +192,7 @@ export class DemonioFalso {
       huella,
       numero,
       unida: false,
+      sorda: false,
       tipos: new Set(),
       docs: new Set(),
       abierta: true,
@@ -241,7 +259,14 @@ export class DemonioFalso {
           return;
         }
         s.unida = true;
+        s.sorda = false;
         s.tipos.add("sync_update");
+        // Como MAE: unirse suscribe a cada nodo que la colección tiene ahora (no a los de después).
+        for (const id of (
+          this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>
+        ).keys()) {
+          s.docs.add(`kbn:${this.kb}:${id}`);
+        }
         ok({
           kb_id: this.kb,
           collection_state: estadoBase64(this.coleccion),
@@ -251,7 +276,7 @@ export class DemonioFalso {
       }
       case "notifications/subscribe": {
         const tipos = p["types"];
-        s.tipos = new Set(Array.isArray(tipos) ? tipos.map(String) : []);
+        for (const t of Array.isArray(tipos) ? tipos.map(String) : []) s.tipos.add(t);
         ok(null);
         return;
       }
