@@ -28,7 +28,7 @@
 #                           copia; los mutantes ponen la del árbol sin mutar, salvo los de la siembra)
 #   MAE_WEB_PUERTO_PUENTE   puerto local del puente (por omisión 9474)
 #   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179)
-#   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo)
+#   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo-<puerto>)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
 #
 # Hace falta Docker sin privilegios (rootless: el contenedor corre sin capacidades y escribe en un
@@ -119,11 +119,13 @@ demo)
 servicios)
     puerto_vite="${MAE_WEB_PUERTO:-5179}"
     puerto_puente="${MAE_WEB_PUERTO_PUENTE:-9474}"
-    dir_lector="${MAE_WEB_DIR_LECTOR:-$raiz/.cache/lector/demo}"
+    # Uno por puerto de Vite: dos demos a la vez (en otros puertos) no comparten almacén ni estado.
+    dir_lector="${MAE_WEB_DIR_LECTOR:-$raiz/.cache/lector/demo-$puerto_vite}"
     export MAE_WEB_PUERTO="$puerto_vite" MAE_WEB_PUERTO_PUENTE="$puerto_puente"
     export MAE_WEB_DIR_LECTOR="$dir_lector"
     hijos=""
-    # Al salir, por lo que sea, se paran los tres y se espera a que acaben: no queda nada escuchando.
+    # Al salir (al acabar, con Ctrl-C, TERM o HUP; un KILL no se puede atender) se paran los tres y se
+    # espera a que acaben: no queda nada escuchando.
     # Con Ctrl-C, el SIGINT llega a todo el grupo, pero Vite lo atiende sin terminar; y con un TERM a
     # este proceso solo (por ejemplo, desde otra terminal), los hijos no reciben nada. En los dos
     # casos, lo que los para es esto.
@@ -136,6 +138,7 @@ servicios)
     trap 'parar_hijos' EXIT
     trap 'parar_hijos; exit 130' INT
     trap 'parar_hijos; exit 143' TERM
+    trap 'parar_hijos; exit 129' HUP
     escucha() {
         node -e 'const s = require("node:net").connect(Number(process.argv[1]), "127.0.0.1");
             s.on("connect", () => process.exit(0)); s.on("error", () => process.exit(1));' "$1"
@@ -260,6 +263,7 @@ pruebas)
     trap limpiar EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP
     # Un puerto libre ahora puede no estarlo al arrancar. Si lo tomó otro contenedor, el arranque
     # falla y se prueba con otro, unas pocas veces. Si lo tomó otro proceso, Docker no lo ve: la
     # siembra le habla y falla, porque no tiene la huella fijada del demonio (falla, nunca habla con

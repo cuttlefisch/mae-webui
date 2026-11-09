@@ -209,8 +209,8 @@ def escucha(puerto):
 @unittest.skipUnless(os.environ.get("MAE_WEB_ENTORNO") == "1", "necesita Docker y la imagen")
 class Servicios(unittest.TestCase):
     """`entorno.sh servicios` (lo que `demo` lanza tras arrancar), contra un demonio de usar y tirar:
-    los tres servicios arrancan, dice qué abrir con sus puertos, y al parar (Ctrl-C, o uno que se
-    cae) no queda ninguno escuchando ni corriendo."""
+    los tres servicios arrancan, dice qué abrir con sus puertos, y al parar (Ctrl-C, un TERM solo a
+    servicios, o uno que se cae) no queda ninguno escuchando ni corriendo."""
 
     def setUp(self):
         self.assertEqual(restos(), VACIO, "quedan restos de antes: no se puede saber qué deja esta")
@@ -227,13 +227,22 @@ class Servicios(unittest.TestCase):
         retraso = tempfile.mkdtemp(prefix="retraso-", dir=os.path.join(RAIZ, ".cache"))
         self.addCleanup(shutil.rmtree, retraso, ignore_errors=True)
         precarga = os.path.join(retraso, "retraso.mjs")
+        # Al aplicarse, deja la hora en una marca: la prueba comprueba que el retraso se aplicó.
+        self.marca = os.path.join(retraso, "marca")
         with open(precarga, "w", encoding="utf-8") as fh:
-            fh.write('if (process.argv[1]?.endsWith("/desarrollo/lector.ts"))\n'
-                     f'  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, {RETRASO_LECTOR_MS});\n')
+            fh.write('import { writeFileSync } from "node:fs";\n'
+                     'if (process.argv[1]?.endsWith("/desarrollo/lector.ts")) {\n'
+                     f'  writeFileSync({json.dumps(self.marca)}, String(Date.now()));\n'
+                     '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,'
+                     f' {RETRASO_LECTOR_MS});\n'
+                     '}\n')
         opciones = f"{os.environ.get('NODE_OPTIONS', '')} --import {pathlib.Path(precarga).as_uri()}"
         entorno = dict(os.environ, MAE_WEB_PUERTO=str(self.vite),
                        MAE_WEB_PUERTO_PUENTE=str(self.puente), MAE_WEB_DIR_LECTOR=self.lector,
-                       NODE_OPTIONS=opciones.strip())
+                       NODE_OPTIONS=opciones.strip(),
+                       # Una sola pasada: estado.json es entonces el de la pasada que dio «listo», no
+                       # el de una posterior (cada pasada lo reescribe).
+                       MAE_WEB_SONDEO_MS="3600000")
         self.p = subprocess.Popen([SCRIPT, "pruebas", SCRIPT, "servicios"], env=entorno,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   start_new_session=True)
@@ -256,6 +265,7 @@ class Servicios(unittest.TestCase):
 
         self.lector_hilo = threading.Thread(target=leer, daemon=True)
         self.lector_hilo.start()
+        self.listo_en = None
         fin = time.monotonic() + 240
         while not (self.salida and self.salida[-1].startswith("Ctrl-C para todo")):
             try:
@@ -269,6 +279,7 @@ class Servicios(unittest.TestCase):
             if linea.startswith("Listo."):
                 self.listo_en = time.time()
             self.salida.append(linea.rstrip("\n"))
+        self.assertIsNotNone(self.listo_en, f"no dijo «Listo.»: {self.salida[-15:]}")
 
     def parar(self):
         if self.p.poll() is None:
@@ -284,7 +295,14 @@ class Servicios(unittest.TestCase):
         # Lo que la ejecución dejara vivo ya lo juzgó la prueba (esperar_fin); aquí solo se quita. Sin
         # esto, uno que sobrevive (Vite atiende el SIGINT y no termina) tiene abierta la tubería: el
         # hilo no ve nunca el final, y cerrarla mientras lee se queda esperando su cerrojo.
-        for pid in self.procesos():
+        # Si ps falla, se sigue limpiando (si no, el demonio quedaría y la siguiente prueba fallaría
+        # por restos), y el error se da al final.
+        error = None
+        try:
+            vivos = self.procesos()
+        except AssertionError as e:
+            error, vivos = e, []
+        for pid in vivos:
             try:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -294,6 +312,8 @@ class Servicios(unittest.TestCase):
             self.p.stdout.close()
         if restos() != VACIO:  # un KILL no deja limpiar al envoltorio: lo quita la siguiente
             subprocess.run([SCRIPT, "pruebas", "true"], capture_output=True, timeout=180)
+        if error is not None:
+            raise error
 
     def procesos(self):
         """Lo que sigue corriendo en la sesión de la ejecución (sus pids)."""
@@ -308,6 +328,11 @@ class Servicios(unittest.TestCase):
         self.assertFalse(escucha(self.vite), "Vite sigue escuchando")
         self.assertFalse(escucha(self.puente), "el puente sigue escuchando")
         self.assertEqual(self.procesos(), [], "quedan procesos de la ejecución")
+        # Uno que se fue de la sesión (setsid, doble fork) no sale en ps -s, pero tendría la salida
+        # abierta: el hilo que la lee no vería el final.
+        self.lector_hilo.join(timeout=10)
+        self.assertFalse(self.lector_hilo.is_alive(),
+                         "alguien fuera de la sesión tiene la salida abierta")
         self.assertEqual(restos(), VACIO)
 
     def test_listos_dice_que_abrir_y_ctrl_c_lo_para_todo(self):
@@ -322,13 +347,16 @@ class Servicios(unittest.TestCase):
         # «Listo» salió de una pasada de esta ejecución, no del estado que había.
         with open(os.path.join(self.lector, "estado.json"), encoding="utf-8") as fh:
             ultima = json.load(fh)["ultimaPasada"]
-        # La pasada es de esta ejecución (después de empezar) y acabó ANTES de decir «listo».
+        # Con una sola pasada, es la que dio «listo»: de esta ejecución, y acabada ANTES de decirlo.
         from datetime import datetime
         acabo = datetime.fromisoformat(ultima.replace("Z", "+00:00")).timestamp()
         self.assertGreater(acabo, self.inicio - 1, ultima)
-        self.assertLessEqual(acabo, self.listo_en + 0.05, ultima)
-        # El retraso del almacén se aplicó (si no, esta prueba no distingue un estado viejo).
-        self.assertGreaterEqual(self.listo_en - self.inicio, RETRASO_LECTOR_MS / 1000)
+        self.assertLessEqual(acabo, self.listo_en, ultima)
+        # El retraso del almacén se aplicó: la pasada acabó al menos ese tiempo después de que la
+        # precarga empezara a esperar (si no, esta prueba no distingue un estado viejo).
+        with open(self.marca, encoding="utf-8") as fh:
+            espero_desde = int(fh.read()) / 1000
+        self.assertGreaterEqual(acabo - espero_desde, RETRASO_LECTOR_MS / 1000, ultima)
         self.assertTrue(os.listdir(os.path.join(self.lector, "paginas")))
         # (El 130 es el del envoltorio, `pruebas`; lo que prueba que servicios paró a los suyos es que
         # no queda nada, abajo.)
