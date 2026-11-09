@@ -27,12 +27,18 @@ function objeto(v: unknown, que: string): Record<string, unknown> {
   return v as Record<string, unknown>;
 }
 
+/** Una página de la lista. */
+export interface PaginaLista {
+  nodes: NodoListado[];
+  next_after: string | null;
+}
+
 /** Una página de la lista, comprobada. */
 export async function listarPagina(
   pedir: Pedir,
   kb: string,
   after: string | undefined,
-): Promise<{ nodes: NodoListado[]; next_after: string | null }> {
+): Promise<PaginaLista> {
   const r = objeto(
     await pedir("kb/query.list", {
       kb_id: kb,
@@ -64,12 +70,23 @@ export async function listarPagina(
 }
 
 /** Toda la lista. */
-export async function listarKb(pedir: Pedir, kb: string): Promise<NodoListado[]> {
+export function listarKb(pedir: Pedir, kb: string): Promise<NodoListado[]> {
+  return listarPaginas((after) => listarPagina(pedir, kb, after));
+}
+
+/**
+ * Todas las páginas, en el orden del demonio (nunca se reordena: el orden es el de los bytes del
+ * identificador, no el de JavaScript). Si la lista no avanza (un `next_after` que se repite), es un
+ * error y no un bucle sin fin.
+ */
+export async function listarPaginas(
+  traerPagina: (after: string | undefined) => Promise<PaginaLista>,
+): Promise<NodoListado[]> {
   const todos: NodoListado[] = [];
   const vistos = new Set<string>();
   let after: string | undefined;
   for (;;) {
-    const pagina = await listarPagina(pedir, kb, after);
+    const pagina = await traerPagina(after);
     todos.push(...pagina.nodes);
     if (pagina.next_after === null) return todos;
     if (vistos.has(pagina.next_after) || pagina.next_after === after) {

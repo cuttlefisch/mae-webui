@@ -1032,16 +1032,17 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.fallarLista = 1000;
     const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 10 });
     pestaña().pedirIndice();
-    // Cuándo sale cada petición: hasta que haya cinco (que haya reintentos lo exige la prueba).
-    const horas: number[] = [];
-    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
-    await hasta(() => {
-      while (horas.length < listas()) horas.push(performance.now());
-      return horas.length >= 5;
-    });
+    // Cuándo salió cada petición (lo apunta el demonio de mentira al recibirla, no quien mira): hasta
+    // que haya cinco (que haya reintentos lo exige la prueba).
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list");
+    await hasta(() => listas().length >= 5);
+    const horas = listas()
+      .slice(0, 5)
+      .map((x) => x.en);
     // Entre una y la siguiente, al menos el doble de espera cada vez: 20, 40, 80 ms tras la primera
-    // espera (10). Sin esperar más, unos 10 ms cada vez. Una máquina cargada solo alarga las esperas,
-    // así que no hace fallar la prueba; y con menos de cinco peticiones no pasa.
+    // espera (10). Sin esperar más, unos 10 ms cada vez. Una máquina cargada solo alarga las esperas
+    // (cada una cuenta desde que la anterior falló, después de mandarla), así que no hace fallar la
+    // prueba; y con menos de cinco peticiones no pasa.
     const esperas = horas.slice(1).map((h, i) => h - (horas[i] ?? 0));
     for (const [i, e] of esperas.slice(1).entries()) {
       expect(e).toBeGreaterThanOrEqual(10 * 2 ** (i + 1) - 5);
@@ -1086,7 +1087,8 @@ describe("el índice (la lista de nodos de la KB)", () => {
   it("un nodo que se va mientras un refresco de los títulos está en vuelo no vuelve con el título de esa respuesta", async () => {
     const d = demonio();
     // Un refresco corto: el que queda en vuelo lo pone el reloj (sin nada nuevo que pedir después).
-    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 300 });
+    // Un refresco de 1 s: margen de sobra entre la respuesta retenida y el siguiente.
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 1000 });
     const t = pestaña();
     const vistos: { id: string; titulo: string }[][] = [];
     t.alIndice = (nodos) => vistos.push(nodos);
@@ -1107,7 +1109,7 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.retenerLista = undefined;
     soltar();
     await hasta(() => vistos.at(-1)?.find((n) => n.id === "n2")?.titulo === "Dos bis");
-    // Procesada, y sin otra petición en vuelo (la siguiente, a los 300 ms): si n1 vuelve ahora, solo
+    // Procesada, y sin otra petición en vuelo (la siguiente, a 1 s): si n1 vuelve ahora, solo
     // puede salir con un título viejo si esa respuesta lo dejó guardado.
     expect(listas()).toBe(antes + 1);
     d.renombrar("n1", "Uno nuevo");

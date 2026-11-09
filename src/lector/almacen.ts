@@ -19,16 +19,16 @@
 // La lógica no toca ni la red ni el disco: lee de una FuenteKb y escribe en un DestinoAlmacen.
 import type { Composicion, EntradaComposicion } from "../mae-org/componer.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
-import { type NodoListado, titulosDeLista } from "../demonio/lista-kb.ts";
+import {
+  listarPaginas,
+  type NodoListado,
+  type PaginaLista,
+  titulosDeLista,
+} from "../demonio/lista-kb.ts";
 
 // Un nodo de =kb/query.list= y la regla de los títulos: las mismas que el índice y la vista previa
 // del editor, de un solo sitio.
-export type { NodoListado };
-
-export interface PaginaLista {
-  nodes: NodoListado[];
-  next_after: string | null;
-}
+export type { NodoListado, PaginaLista };
 
 /** Un nodo, como lo da =kb/query.get= (lo que usa el almacén). */
 export interface NodoTraido {
@@ -84,25 +84,9 @@ export interface EstadoPasada extends Resumen {
   nodos: number;
 }
 
-/**
- * Toda la lista, página a página, en el orden del demonio (nunca se reordena: el orden es el de los
- * bytes del identificador, no el de JavaScript). Si la lista no avanza (un `next_after` que se
- * repite), es un error y no un bucle sin fin.
- */
-export async function listarTodo(fuente: FuenteKb): Promise<NodoListado[]> {
-  const todos: NodoListado[] = [];
-  const vistos = new Set<string>();
-  let after: string | undefined;
-  for (;;) {
-    const pagina = await fuente.listar(after);
-    todos.push(...pagina.nodes);
-    if (pagina.next_after === null) return todos;
-    if (vistos.has(pagina.next_after) || pagina.next_after === after) {
-      throw new Error(`la lista del demonio no avanza (next_after: ${pagina.next_after})`);
-    }
-    vistos.add(pagina.next_after);
-    after = pagina.next_after;
-  }
+/** Toda la lista de la fuente (la misma paginación, con su guarda, que el índice del editor). */
+export function listarTodo(fuente: FuenteKb): Promise<NodoListado[]> {
+  return listarPaginas((after) => fuente.listar(after));
 }
 
 export class Almacen {

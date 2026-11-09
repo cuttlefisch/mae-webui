@@ -74,8 +74,9 @@ export class DemonioFalso {
    */
   readonly fallarFetch = new Map<string, number>();
   readonly updates: { huella: string; nodo: string; bytes: number }[] = [];
-  /** Cada petición recibida: de qué huella, por qué conexión (1, 2, …) y qué método. */
-  readonly peticiones: { huella: string; conexion: number; metodo: string }[] = [];
+  /** Cada petición recibida: de qué huella, por qué conexión (1, 2, …), qué método y cuándo llegó
+   * (=performance.now()= al mandarla: el proveedor la manda sin esperar). */
+  readonly peticiones: { huella: string; conexion: number; metodo: string; en: number }[] = [];
   /** Cuántas conexiones se han abierto. */
   conexiones = 0;
   /** Cuántos kb/join más fallan con un error de MAE (como "failed to read collection"). */
@@ -249,7 +250,12 @@ export class DemonioFalso {
     return Promise.resolve({
       enviar: (m) => {
         if (!s.abierta) return;
-        this.peticiones.push({ huella, conexion: numero, metodo: String(m["method"]) });
+        this.peticiones.push({
+          huella,
+          conexion: numero,
+          metodo: String(m["method"]),
+          en: performance.now(),
+        });
         void this.atender(s, m);
       },
       alRecibir: (o) => oyentes.push(o),
