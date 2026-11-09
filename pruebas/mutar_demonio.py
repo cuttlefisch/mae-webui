@@ -779,7 +779,7 @@ def correr_suites(d):
         if v is None or v.get("numTotalTests", 0) == 0:
             errores.append(suite)
         elif v.get("numFailedTests", 0) > 0:
-            caidas.append(suite)
+            caidas.append(base.caida(suite, base.fallidas_vitest(v)))
             return caidas, errores
         elif not v.get("success", False):
             errores.append(suite)
@@ -796,7 +796,7 @@ def correr_suites(d):
     p = base.leer_json(salida)
     estad = (p or {}).get("stats", {})
     if estad.get("unexpected", 0) > 0:
-        caidas.append("navegador")
+        caidas.append(base.caida("navegador", base.fallidas_playwright(p)))
     elif p is None or p.get("errors"):
         errores.append("navegador")
     elif estad.get("expected", 0) == 0:

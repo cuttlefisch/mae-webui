@@ -187,6 +187,38 @@ def ejecutar(args, cwd, env, plazo, registro=None):
         return False
 
 
+def fallidas_vitest(v):
+    """Las pruebas que fallaron en un informe JSON de Vitest: «fichero › prueba»."""
+    return [f"{os.path.basename(tf.get('name', ''))} › {a.get('title', '')}"
+            for tf in (v or {}).get("testResults", [])
+            for a in tf.get("assertionResults", []) if a.get("status") == "failed"]
+
+
+def fallidas_playwright(p):
+    """Las pruebas que fallaron en un informe JSON de Playwright: «fichero › prueba [navegador]»."""
+    fuera = []
+
+    def recorrer(s):
+        for spec in s.get("specs", []):
+            for t in spec.get("tests", []):
+                if t.get("status") == "unexpected":
+                    fuera.append(f"{os.path.basename(spec.get('file', ''))} › {spec.get('title', '')}"
+                                 f" [{t.get('projectName', '')}]")
+        for sub in s.get("suites", []):
+            recorrer(sub)
+
+    for s in (p or {}).get("suites", []):
+        recorrer(s)
+    return fuera
+
+
+def caida(suite, fallidas):
+    """Una suite que mató al mutante, con las pruebas que cayeron: así se ve *qué* lo mató (una
+    prueba que cae por otra cosa, por ejemplo un plazo con la máquina cargada, es una prueba
+    inestable que hay que arreglar, no una muerte)."""
+    return f"{suite} ({'; '.join(fallidas) or 'sin nombre'})"
+
+
 def correr(d):
     """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
 
@@ -205,7 +237,7 @@ def correr(d):
     if v is None or v.get("numTotalTests", 0) == 0:
         errores.append("unidad")
     elif v.get("numFailedTests", 0) > 0:
-        caidas.append("unidad")
+        caidas.append(caida("unidad", fallidas_vitest(v)))
         return caidas, errores
     elif not v.get("success", False):
         errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
@@ -217,12 +249,11 @@ def correr(d):
         return caidas, errores
     p = leer_json(salida)
     estad = (p or {}).get("stats", {})
-    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"). Con la máquina
-    # muy cargada eso puede matar un mutante por lentitud y no por su aserción: si un resultado
-    # parece raro, repite ese mutante a solas. Va antes que "errors": al parar en el primer fallo,
-    # Playwright puede dejar ahí el aviso de que paró.
+    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"): por eso se dice qué
+    # prueba cayó; si no es la del mecanismo mutado, es una prueba inestable. Va antes que "errors":
+    # al parar en el primer fallo, Playwright puede dejar ahí el aviso de que paró.
     if estad.get("unexpected", 0) > 0:
-        caidas.append("navegador")
+        caidas.append(caida("navegador", fallidas_playwright(p)))
     elif p is None or p.get("errors"):
         errores.append("navegador")  # p. ej., el servidor web no arrancó
     elif estad.get("expected", 0) == 0:
