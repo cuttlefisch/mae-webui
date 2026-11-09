@@ -103,8 +103,9 @@ export interface NodoDeLaKb {
 /** Lo que dice la colección: los nodos de la KB y, si es miembro, el rol y la época de `huella`. */
 export interface Coleccion {
   nodos: ReadonlySet<string>;
-  /** Los nodos con su título (el de "nodes"; si no es texto, el identificador). */
-  lista: readonly NodoDeLaKb[];
+  /** Los nodos, en el orden de la colección. Su título no sale de aquí: el de "nodes" es solo una
+   * pista de cuando se creó el nodo (MAE); vale el de su documento (kb/query.list). */
+  lista: readonly string[];
   miembro: { rol: string; epoca: bigint } | undefined;
 }
 
@@ -121,16 +122,9 @@ export function leerColeccion(doc: Y.Doc, huella: string): Coleccion {
         : undefined;
   const rol = campo("role");
   const epoca = campo("epoch");
-  const lista =
-    nodos instanceof Y.Map
-      ? [...nodos.entries()].map(([id, t]: [string, unknown]) => ({
-          id,
-          // Un título que no es texto, o solo espacios, no se vería: el identificador.
-          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,
-        }))
-      : [];
+  const lista = nodos instanceof Y.Map ? [...nodos.keys()] : [];
   return {
-    nodos: new Set(lista.map((n) => n.id)),
+    nodos: new Set(lista),
     lista,
     miembro:
       typeof rol === "string" && typeof epoca === "string" && /^[0-9]+$/.test(epoca)
@@ -469,7 +463,7 @@ export class ProveedorMae {
     // se sabe el título (uno nuevo): se piden (si ya se están trayendo, otra vez justo después), y la
     // lista sale con ellos. Si no, sale ya, con los que se saben.
     const titulos = this.titulos;
-    if (!titulos || lista.some((n) => !titulos.has(n.id))) void this.refrescarTitulos();
+    if (!titulos || lista.some((id) => !titulos.has(id))) void this.refrescarTitulos();
     else this.avisarNodos(lista, titulos);
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
@@ -555,15 +549,12 @@ export class ProveedorMae {
   }
 
   /** A cada oyente de los nodos, solo si la lista cambió: los de la colección, con su título. */
-  private avisarNodos(
-    coleccion: readonly NodoDeLaKb[],
-    titulos: ReadonlyMap<string, string>,
-  ): void {
+  private avisarNodos(coleccion: readonly string[], titulos: ReadonlyMap<string, string>): void {
     // Solo los que la lista del demonio conoce: el almacén de lectura tampoco tiene página para los
     // demás, y la vista previa enlaza lo mismo que el lector.
-    const lista = coleccion.flatMap((n) => {
-      const titulo = titulos.get(n.id);
-      return titulo === undefined ? [] : [{ id: n.id, titulo }];
+    const lista = coleccion.flatMap((id) => {
+      const titulo = titulos.get(id);
+      return titulo === undefined ? [] : [{ id, titulo }];
     });
     const antes = this.ultimaLista;
     if (

@@ -182,7 +182,7 @@ describe("NodoCompartido: oyentes", () => {
 });
 
 describe("leerColeccion: la lista de nodos", () => {
-  it("con su título; uno vacío, solo de espacios o que no es texto, con el identificador", () => {
+  it("todos los nodos, valga lo que valga su pista de título (el título no sale de la colección)", () => {
     const doc = new Y.Doc();
     const nodos = new Y.Map<unknown>();
     doc.getMap("collection").set("nodes", nodos);
@@ -190,19 +190,11 @@ describe("leerColeccion: la lista de nodos", () => {
     texto.insert(0, "no soy título");
     nodos.set("n1", "  Uno  ");
     nodos.set("n2", "");
-    nodos.set("n3", "   ");
-    nodos.set("n4", 7);
-    nodos.set("n5", texto);
-    nodos.set("n6", new Y.Map());
-    const { lista } = leerColeccion(doc, "SHA256:x");
-    expect(Object.fromEntries(lista.map((n) => [n.id, n.titulo]))).toEqual({
-      n1: "Uno",
-      n2: "n2",
-      n3: "n3",
-      n4: "n4",
-      n5: "n5",
-      n6: "n6",
-    });
+    nodos.set("n3", 7);
+    nodos.set("n4", texto);
+    const { lista, nodos: ids } = leerColeccion(doc, "SHA256:x");
+    expect(lista).toEqual(["n1", "n2", "n3", "n4"]);
+    expect([...ids]).toEqual(lista);
   });
 });
 
