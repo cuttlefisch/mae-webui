@@ -7,14 +7,20 @@ import type { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { NodoEnPestana } from "./pestana.ts";
 import { resaltado, type Resaltador } from "./resaltado-cm.ts";
+import { avisarCambiosDeTexto } from "./vista-previa.ts";
 
-/** Lo que se añade al estado de un nodo en la vista (se da al abrir, ClientePestana.abrir). */
-export function extensionesDeVista(resaltar: Resaltador) {
+/**
+ * Lo que se añade al estado de un nodo en la vista (se da al abrir, ClientePestana.abrir).
+ * `alCambiarTexto`, si se da, se llama con cada cambio del texto y con cada estado nuevo (la vista
+ * previa).
+ */
+export function extensionesDeVista(resaltar: Resaltador, alCambiarTexto?: () => void) {
   return [
     history(),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,
     resaltado(resaltar),
+    ...(alCambiarTexto ? [avisarCambiosDeTexto(alCambiarTexto)] : []),
   ];
 }
 

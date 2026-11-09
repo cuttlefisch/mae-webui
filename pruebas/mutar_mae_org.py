@@ -121,6 +121,16 @@ M = {
         "if (this.muerto) return Promise.reject(this.muerto);", ""),
     "un envío fallido queda pendiente": ("src/mae-org/cliente.ts",
         "        this.pendientes.delete(id);\n", ""),
+    # el mapa de enlaces (la misma entrada para la vista previa y el lector)
+    "el mapa de enlaces sin codificar el identificador": ("src/mae-org/enlaces.ts",
+        "return `/${encodeURIComponent(id)}`;", "return `/${id}`;"),
+    "el mapa de enlaces sin título": ("src/mae-org/enlaces.ts",
+        "{ href: hrefNodo(n.id), title: n.titulo }", "{ href: hrefNodo(n.id) }"),
+    # el marco de la vista previa del editor (src/editor/vista-previa.ts), en el navegador
+    "el marco pierde lo pintado antes de cargar": ("src/editor/vista-previa.ts",
+        '  marco.addEventListener("load", escribir);\n', ""),
+    "el sandbox del marco deja ejecutar": ("src/editor/vista-previa.ts",
+        'export const SANDBOX_MARCO = "allow-same-origin', 'export const SANDBOX_MARCO = "allow-scripts allow-same-origin'),
 }
 
 
