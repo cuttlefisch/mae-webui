@@ -1,37 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La medida del almacén de lectura: cuánto tarda el cuerpo
-// nuevo de una página en estar en el almacén tras una edición aceptada, sondeando =kb/query.list=, y
-// cuánto cuesta el sondeo al demonio. Solo contra el demonio de usar y tirar (datos en memoria): se
-// niega a correr si no es ese.
+// La medida del almacén de lectura: cuánto tarda el
+// cuerpo nuevo de una página en estar en el almacén tras una edición aceptada, sondeando
+// =kb/query.list=, y cuánto cuesta el sondeo al demonio. Solo contra el demonio de usar y tirar
+// (datos en memoria): se niega a correr si no es ese, antes de escribir nada.
 //
 //   scripts/entorno.sh pruebas node desarrollo/medir-lector.ts
 //
 // Qué hace, en orden:
 //   1. editor-a comparte una KB sintética de MAE_WEB_MEDIDA_NODOS nodos (1000): cuerpos org cortos
-//      (encabezados, párrafos, listas, marcado) con dos o tres enlaces id: a otros nodos; el lector
-//      entra como =viewer=.
-//   2. Coste del sondeo: MAE_WEB_MEDIDA_LISTAS (20) veces la lista entera (=kb/query.list=, todas las
-//      páginas, como el almacén), medida en el cliente, sin nada más hablando con el demonio. Y lo
-//      que cuesta recomponer un nodo, por partes: 50 =kb/query.get= sueltos y componer cada cuerpo
-//      con mae-org en este proceso.
+//      (encabezados, párrafos, listas, marcado) con dos o tres enlaces id: a otros nodos; el
+//      lector entra como =viewer=.
+//   2. Coste del sondeo: MAE_WEB_MEDIDA_LISTAS (20) veces la lista entera (=kb/query.list=, todas
+//      las páginas, como el almacén), medida en el cliente, sin nada más hablando con el demonio.
+//      Y lo que cuesta recomponer un nodo, por partes: 50 =kb/query.get= con 50 ms entre ellos,
+//      50 seguidos (cada uno sale al llegar la respuesta del anterior, como en el almacén) y
+//      componer cada cuerpo con mae-org en este proceso.
 //   3. La CPU del demonio sin nadie sondeando (referencia, unos 20 s): la del proceso mae-daemon
 //      (/proc, de punta a punta de la ventana) y muestras de =docker stats --no-stream= (el
 //      contenedor entero, con la comprobación de salud de compose cada 2 s).
-//   4. Arranca el almacén de verdad (=node desarrollo/lector.ts=, un proceso aparte) sobre esa KB, con
-//      MAE_WEB_SONDEO_MS (1000) entre pasadas, y espera a que componga todo. En reposo, unos 30 s: la
-//      CPU del demonio (igual que en 3), la del proceso del almacén y el ciclo del sondeo (cada
-//      cuánto cambia =ultimaPasada= de estado.json).
-//   5. Latencia del cuerpo: MAE_WEB_MEDIDA_EDICIONES (100) ediciones de una en una, cada una a un nodo
-//      al azar, con una pausa al azar de 0,2 a 1 s entre ellas (una medida de latencia, no de carga).
-//      Cada edición añade al cuerpo una marca única; el reloj empieza cuando el demonio acepta el
-//      =kb/node_update= (llega su respuesta) y para cuando la página del nodo en el almacén lleva la
-//      marca (se mira el fichero cada 10 ms).
+//   4. Arranca el almacén de verdad (=node desarrollo/lector.ts=, un proceso aparte) sobre esa
+//      KB, con MAE_WEB_SONDEO_MS (1000) entre pasadas, y espera a que componga todo. En reposo,
+//      unos 30 s: la CPU del demonio (igual que en 3), la del proceso del almacén y el ciclo del
+//      sondeo (cada cuánto cambia =ultimaPasada= de estado.json).
+//   5. Latencia del cuerpo: MAE_WEB_MEDIDA_EDICIONES (100) ediciones de una en una, cada una a un
+//      nodo al azar (una medida de latencia, no de carga). Cada edición añade al cuerpo una marca
+//      única. Dos relojes, desde que se envía el =kb/node_update= y desde que llega su respuesta
+//      (la edición aceptada), hasta que la página del nodo en el almacén lleva la marca. Se mira
+//      el fichero cada 10 ms: hasta 10 ms de más.
+//      La pausa entre ediciones no puede ir atada al ciclo del almacén: cada una empieza cuando se
+//      ve la página anterior, justo después de una pasada, y una pausa más corta que el ciclo
+//      haría caer todas las ediciones antes de la lista siguiente (latencias bajas de más). Es
+//      200 ms más un tiempo al azar uniforme entre 0 y tres ciclos (el p50 medido en 4): módulo
+//      el ciclo, la edición cae en cualquier punto de él con la misma probabilidad.
 //   6. Latencia de un cambio de título: MAE_WEB_MEDIDA_TITULOS (5; 0 para no medirla) cambios de
-//      título, igual, hasta que indice.json lo dice (se mira cada 20 ms). Un título cambia el mapa de enlaces: el almacén recompone todas las
-//      páginas (src/lector/almacen.ts).
-// Al final quita el almacén y su directorio, imprime un resumen y deja las muestras en
-// .cache/medidas/lector-<fecha>.json. Los percentiles son de rango más cercano (p95 de 100 muestras:
-// la 95.ª de menor a mayor).
+//      título, con la misma pausa, hasta que indice.json lo dice (se mira cada 20 ms). Un título
+//      cambia el mapa de enlaces: el almacén recompone todas las páginas (src/lector/almacen.ts).
+// Además: la carga media de la máquina (al empezar, al acabar y la de 1 min en cada edición) y la
+// versión del demonio (MAE_COMMIT de desarrollo/fijado.env y =mae-daemon --version=).
+// Al final, también con SIGINT o SIGTERM, para el almacén y quita su directorio; imprime un resumen
+// y deja las muestras en .cache/medidas/lector-<fecha>.json. Los percentiles son de rango más
+// cercano: con 100 muestras, p95 es la 95.ª de menor a mayor y p99 la 99.ª (la segunda mayor); con
+// 20, p95 es la 19.ª y p99 la mayor.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -77,6 +86,8 @@ const LISTAS = entero("MAE_WEB_MEDIDA_LISTAS", 20, 1);
 const EDICIONES = entero("MAE_WEB_MEDIDA_EDICIONES", 100, 1);
 const TITULOS = entero("MAE_WEB_MEDIDA_TITULOS", 5, 0);
 const GETS = 50;
+/** Lo que se espera a la primera pasada: el arranque y unos 60 ms por nodo, con holgura. */
+const PLAZO_PRIMERA_MS = 120_000 + NODOS * 150;
 const SONDEO = entero("MAE_WEB_SONDEO_MS", 1000, 100);
 /** Hasta cuándo se espera una página antes de darla por perdida. */
 const PLAZO_MS = 180_000;
@@ -186,7 +197,13 @@ async function contenedorDemonio(): Promise<string> {
   ]);
   const nombres = stdout.split("\n").filter((n) => n !== "");
   if (nombres.length !== 1) throw new Error(`no hay un solo contenedor del demonio: ${stdout}`);
-  return nombres[0] as string;
+  const nombre = nombres[0] as string;
+  // Y es al que hablan las conexiones: su puerto publicado es el de MAE_WEB_PUERTO_DEMONIO.
+  const puertos = (await ejecutar("docker", ["port", nombre, "9473"])).stdout;
+  if (!puertos.split("\n").includes(`127.0.0.1:${String(puertoDemonio())}`)) {
+    throw new Error(`el contenedor ${nombre} no publica el puerto ${String(puertoDemonio())}`);
+  }
+  return nombre;
 }
 
 /** Unas muestras de CPU del contenedor (docker stats --no-stream; cada una mide alrededor de 1 s). */
@@ -248,6 +265,17 @@ let almacen: ReturnType<typeof spawn> | undefined;
 
 async function medir() {
   const cargaAntes = loadavg();
+  // Antes de escribir nada: que el demonio sea el de usar y tirar de esta ejecución (su contenedor,
+  // con su puerto) y qué versión es.
+  const contenedor = await contenedorDemonio();
+  const pidDemonio = await pidDe(contenedor);
+  const fijado = /^MAE_COMMIT=([0-9a-f]{40})$/m.exec(
+    readFileSync(join(RAIZ, "desarrollo", "fijado.env"), "utf8"),
+  )?.[1];
+  if (fijado === undefined) throw new Error("desarrollo/fijado.env sin MAE_COMMIT");
+  const versionDemonio = (
+    await ejecutar("docker", ["exec", contenedor, "mae-daemon", "--version"])
+  ).stdout.trim();
   const a = await abrirComo("editor-a");
   conexiones.push(a);
   const lector = await abrirComo("lector");
@@ -314,9 +342,16 @@ async function medir() {
     composiciones.push(ahora() - t);
   }
 
+  // 2c. Peticiones seguidas: cada una sale al llegar la respuesta de la anterior.
+  const getsSeguidos: number[] = [];
+  for (let k = 0; k < GETS; k++) {
+    const id = idDe(1 + Math.floor(azarGet() * NODOS));
+    t = ahora();
+    await lector.pedir("kb/query.get", { kb_id: kb, node_id: id });
+    getsSeguidos.push(ahora() - t);
+  }
+
   // 3. El demonio sin nadie sondeando (referencia).
-  const contenedor = await contenedorDemonio();
-  const pidDemonio = await pidDe(contenedor);
   const tic = Number((await ejecutar("getconf", ["CLK_TCK"])).stdout.trim());
   let c0 = cpuProceso(pidDemonio, tic);
   let w0 = ahora();
@@ -354,7 +389,7 @@ async function medir() {
       return e !== "" && (JSON.parse(e) as { nodos: number }).nodos === NODOS;
     },
     50,
-    120_000,
+    PLAZO_PRIMERA_MS,
   );
   const entradas = JSON.parse(leer(indice)) as { estado: string }[];
   const noAlDia = entradas.filter((e) => e.estado !== "al-dia").length;
@@ -405,10 +440,19 @@ async function medir() {
     await a.pedir("kb/node_update", { kb_id: kb, node_id: id, update });
     return { enviado, aceptado: ahora() };
   };
+  const ciclo = percentil(
+    [...ciclos].sort((x, y) => x - y),
+    0.5,
+  );
+  if (!(ciclo > 0)) throw new Error("no se pudo medir el ciclo del sondeo");
+  const cargas: number[] = [];
+  const pausa = () => dormir(200 + Math.random() * 3 * ciclo);
   const cuerpo: number[] = [];
+  const cuerpoEnvio: number[] = [];
   const acuse: number[] = [];
   for (let k = 0; k < EDICIONES; k++) {
-    await dormir(200 + Math.floor(Math.random() * 800));
+    await pausa();
+    cargas.push(loadavg()[0] ?? Number.NaN);
     const id = idDe(1 + Math.floor(azar() * NODOS));
     const marca = `marca${randomBytes(6).toString("hex")}`;
     const pagina = join(dir, "paginas", ficheroDePagina(id));
@@ -416,13 +460,14 @@ async function medir() {
     const { enviado, aceptado } = await editar(id, "body", `\nCambio de la medida ${marca}.\n`);
     const visto = await esperar(() => leer(pagina).includes(marca), 10, PLAZO_MS);
     cuerpo.push(visto - aceptado);
+    cuerpoEnvio.push(visto - enviado);
     acuse.push(aceptado - enviado);
   }
 
   // 6. Latencia de un cambio de título (recompone todas las páginas).
   const titulo: number[] = [];
   for (let k = 0; k < TITULOS; k++) {
-    await dormir(200 + Math.floor(Math.random() * 800));
+    await pausa();
     const id = idDe(1 + Math.floor(azar() * NODOS));
     const marca = ` r${randomBytes(4).toString("hex")}`;
     const { aceptado } = await editar(id, "title", marca);
@@ -446,9 +491,12 @@ async function medir() {
   const cargaDespues = loadavg();
   const r = {
     fecha: new Date().toISOString(),
+    maeCommit: fijado,
+    versionDemonio,
     hilos: cpus().length,
     cargaAntes,
     cargaDespues,
+    cargasEnLasEdiciones: cargas,
     nodos: NODOS,
     sondeoMs: SONDEO,
     porPagina: POR_PAGINA,
@@ -457,6 +505,7 @@ async function medir() {
     paginasPorLista,
     listas,
     gets,
+    getsSeguidos,
     composiciones,
     cpuSinAlmacen,
     demonioSinAlmacen,
@@ -466,7 +515,9 @@ async function medir() {
     cpuAlmacen,
     segundosReposo,
     ciclos,
+    cicloMs: ciclo,
     cuerpo,
+    cuerpoEnvio,
     acuse,
     titulo,
     finalNoAlDia: finalMal,
@@ -480,9 +531,11 @@ async function medir() {
 
   const pct = (xs: readonly number[]) => xs.map((x) => `${x.toFixed(1)}%`).join(" ");
   const carga = (c: readonly number[]) => c.map((x) => x.toFixed(1)).join(" ");
+  const ordenadasCargas = [...cargas].sort((x, y) => x - y);
   console.log(`== medida del almacén de lectura (${r.fecha})`);
+  console.log(`demonio: ${versionDemonio}; MAE_COMMIT ${fijado}`);
   console.log(
-    `máquina: ${String(r.hilos)} hilos; carga media (1, 5, 15 min) al empezar ${carga(cargaAntes)}, al acabar ${carga(cargaDespues)}`,
+    `máquina: ${String(r.hilos)} hilos; carga media (1, 5, 15 min) al empezar ${carga(cargaAntes)}, al acabar ${carga(cargaDespues)}; la de 1 min en las ediciones: min ${(ordenadasCargas[0] ?? Number.NaN).toFixed(1)}, max ${(ordenadasCargas[ordenadasCargas.length - 1] ?? Number.NaN).toFixed(1)}`,
   );
   console.log(
     `KB: ${String(NODOS)} nodos, ${String(Math.round(bytesCuerpos / NODOS))} bytes de cuerpo de media; kb/share en ${ms(msCompartir)}; demonio en el puerto ${String(puertoDemonio())}`,
@@ -496,7 +549,8 @@ async function medir() {
   console.log(
     `ciclo del sondeo en reposo (MAE_WEB_SONDEO_MS=${String(SONDEO)}; entre dos ultimaPasada): ${linea(resumir(ciclos))}`,
   );
-  console.log(`kb/query.get de un nodo: ${linea(resumir(gets))}`);
+  console.log(`kb/query.get de un nodo, con 50 ms entre ellos: ${linea(resumir(gets))}`);
+  console.log(`kb/query.get seguidos: ${linea(resumir(getsSeguidos))}`);
   console.log(
     `componer un nodo con mae-org (en este proceso): ${linea(resumir(composiciones))}; todos: ${ms(composiciones.reduce((x, y) => x + y, 0))}`,
   );
@@ -510,7 +564,13 @@ async function medir() {
     `CPU del almacén en reposo: ${(cpuAlmacen * 100).toFixed(1)}% de un núcleo (${segundosReposo.toFixed(0)} s)`,
   );
   console.log(`acuse de kb/node_update: ${linea(resumir(acuse))}`);
+  const lentos = acuse.filter((x) => x > 100).map((x) => ms(x));
+  console.log(`acuses de más de 100 ms: ${lentos.length > 0 ? lentos.join(", ") : "ninguno"}`);
+  console.log(
+    `pausa entre ediciones: 200 ms + U(0, 3 × ${ms(ciclo)}) (el ciclo, p50 de lo medido en reposo)`,
+  );
   console.log(`CUERPO, del acuse a la página nueva en el almacén: ${linea(resumir(cuerpo))}`);
+  console.log(`CUERPO, del envío a la página nueva en el almacén: ${linea(resumir(cuerpoEnvio))}`);
   if (TITULOS > 0) {
     console.log(`TÍTULO, del acuse a indice.json con el título: ${linea(resumir(titulo))}`);
   }
@@ -520,6 +580,34 @@ async function medir() {
   console.log(`muestras: ${fichero}`);
 }
 
+/** Para el almacén (SIGTERM; si en 5 s no sale, SIGKILL), cierra las conexiones y quita el directorio. */
+async function limpiar(): Promise<void> {
+  for (const c of conexiones) c.cerrar();
+  const p = almacen;
+  if (p !== undefined && p.exitCode === null && p.signalCode === null) {
+    const salida = new Promise((r) => p.once("exit", r));
+    p.kill("SIGTERM");
+    if (!(await Promise.race([salida.then(() => true), dormir(5000).then(() => false)]))) {
+      p.kill("SIGKILL");
+      await Promise.race([salida, dormir(5000)]);
+    }
+  }
+  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+}
+
+// Cortada a mano (o por scripts/entorno.sh, que la para al salir): limpia igual y sale.
+let limpiando: Promise<void> | undefined;
+for (const [senal, salida] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+] as const) {
+  process.once(senal, () => {
+    console.error(`${senal}: se para la medida`);
+    limpiando ??= limpiar();
+    void limpiando.finally(() => process.exit(salida));
+  });
+}
+
 let codigo = 0;
 try {
   await medir();
@@ -527,12 +615,7 @@ try {
   console.error(`la medida falló: ${e instanceof Error ? e.message : String(e)}`);
   codigo = 1;
 } finally {
-  for (const c of conexiones) c.cerrar();
-  if (almacen !== undefined && almacen.exitCode === null) {
-    const salida = new Promise((r) => almacen?.once("exit", r));
-    almacen.kill("SIGTERM");
-    await Promise.race([salida, dormir(5000)]);
-  }
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  limpiando ??= limpiar();
+  await limpiando;
 }
 process.exit(codigo);
