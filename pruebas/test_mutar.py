@@ -66,11 +66,25 @@ class LineaBase(unittest.TestCase):
     def setUp(self):
         base.LINEA_BASE.clear()
 
-    def test_menos_pruebas_que_pasan_que_sin_mutar_es_un_error(self):
-        self.assertIsNone(base.menos_pruebas("unidad", 300))  # sin mutar: la apunta
-        self.assertIsNone(base.menos_pruebas("unidad", 300))
-        self.assertIn("pasaron 299", base.menos_pruebas("unidad", 299))
-        self.assertIsNone(base.menos_pruebas("navegador", 26))
+    def test_que_deje_de_pasar_una_prueba_de_sin_mutar_es_un_error(self):
+        self.assertIsNone(base.menos_pruebas("unidad", {"a", "b", "c"}))  # sin mutar: la apunta
+        self.assertIsNone(base.menos_pruebas("unidad", {"a", "b", "c"}))
+        self.assertIn("no pasaron 1", base.menos_pruebas("unidad", {"a", "b"}))
+        # Una que desaparece y otra que aparece: el número es el mismo, pero falta una.
+        self.assertIn("p. ej. c", base.menos_pruebas("unidad", {"a", "b", "d"}))
+        self.assertIsNone(base.menos_pruebas("navegador", {"x"}))
+
+    def test_las_pruebas_que_pasaron_en_los_informes(self):
+        d = "/copia"
+        v = {"testResults": [{"name": "/copia/pruebas/unidad/a.test.ts", "assertionResults": [
+            {"status": "passed", "fullName": "g uno"}, {"status": "failed", "fullName": "g dos"},
+            {"status": "skipped", "fullName": "g tres"}]}]}
+        self.assertEqual(base.pasaron_vitest(v, d), {"pruebas/unidad/a.test.ts › g uno"})
+        p = {"suites": [{"title": "", "specs": [], "suites": [{"title": "grupo", "specs": [
+            {"file": "e.spec.ts", "title": "t", "tests": [
+                {"status": "expected", "projectName": "chromium"},
+                {"status": "skipped", "projectName": "firefox"}]}]}]}]}
+        self.assertEqual(base.pasaron_playwright(p), {"e.spec.ts › grupo › t [chromium]"})
 
 
 class QuienLoMato(unittest.TestCase):
@@ -94,24 +108,32 @@ class QuienLoMato(unittest.TestCase):
 
 
 class Elegir(unittest.TestCase):
+    # Asesinos que existen en el árbol (asesino_vale los comprueba de verdad).
     M = {
         "uno": ("src/a.ts", "x", "y"),
         "dos": ("src/b.ts", "x", "y"),
         "tres": ("src/c.ts", "x", "y"),
         "cuatro": ("src/d.ts", "x", "y"),
         "nuevo": ("src/e.ts", "x", "y"),
+        "vacio": ("src/f.ts", "x", "y"),
+        "perdido": ("src/g.ts", "x", "y"),
     }
+    REGISTRO = {"uno": ["pruebas/unidad/almacen.test.ts"], "dos": ["pruebas/unidad/editor.test.ts"],
+                "tres": ["navegador:editor.spec.ts"], "cuatro": ["pruebas/unidad/lista-kb.test.ts"],
+                "vacio": [], "perdido": ["pruebas/unidad/no-existe.test.ts"]}
+    # Sin registro, vacío o con un asesino que ya no está: siempre.
+    SIEMPRE = ["nuevo", "vacio", "perdido"]
 
     def setUp(self):
-        self.registro = os.path.join(tempfile.mkdtemp(prefix="registro-"), "m.json")
+        self.dir = tempfile.mkdtemp(prefix="registro-")
+        self.registro = os.path.join(self.dir, "m.json")
         with open(self.registro, "w", encoding="utf-8") as fh:
-            json.dump({"uno": ["pruebas/unidad/a.test.ts"], "dos": ["pruebas/unidad/b.test.ts"],
-                       "tres": ["navegador:editor.spec.ts"], "cuatro": ["pruebas/unidad/d.test.ts"]},
-                      fh)
+            json.dump(self.REGISTRO, fh)
         self.antes = base.cambiados_desde
 
     def tearDown(self):
         base.cambiados_desde = self.antes
+        subprocess.run(["rm", "-rf", self.dir], check=True)
 
     def elegir(self, cambios, argv=("--desde", "origin/main")):
         base.cambiados_desde = lambda ref: set(cambios)
@@ -121,26 +143,105 @@ class Elegir(unittest.TestCase):
         self.assertEqual(base.elegir([], self.M, self.registro), list(self.M))
         self.assertEqual(base.elegir(["dos"], self.M, self.registro), ["dos"])
 
+    def test_sin_cambios_solo_los_que_no_tienen_un_registro_que_sirva(self):
+        self.assertEqual(self.elegir(set()), self.SIEMPRE)
+
     def test_el_fichero_mutado_cambio(self):
-        self.assertEqual(self.elegir({"src/a.ts"}), ["uno", "nuevo"])
+        self.assertEqual(self.elegir({"src/a.ts"}), ["uno"] + self.SIEMPRE)
 
     def test_cambio_la_prueba_que_lo_mato(self):
-        self.assertEqual(self.elegir({"pruebas/unidad/b.test.ts"}), ["dos", "nuevo"])
+        self.assertEqual(self.elegir({"pruebas/unidad/editor.test.ts"}), ["dos"] + self.SIEMPRE)
 
     def test_cambio_la_prueba_de_navegador_que_lo_mato(self):
         self.assertEqual(self.elegir({"pruebas/navegador/entorno/editor.spec.ts"}),
-                         ["tres", "nuevo"])
+                         ["tres"] + self.SIEMPRE)
 
-    def test_sin_registro_siempre(self):
-        self.assertEqual(self.elegir(set()), ["nuevo"])
+    def test_algo_comun_los_corre_todos(self):
+        for comun in ("package-lock.json", "vite.config.ts", "playwright.config.ts",
+                      "pruebas/comun/demonio-falso.ts", "pruebas/mutar_demonio.py",
+                      "desarrollo/semilla.ts", "pruebas/unidad/maeorg.ts",
+                      "pruebas/navegador/comun.ts", "pruebas/datos/id-cliente-kb/README.org"):
+            self.assertEqual(self.elegir({comun}), list(self.M), comun)
 
-    def test_algo_global_los_corre_todos(self):
-        for global_ in ("package-lock.json", "pruebas/comun/demonio-falso.ts",
-                        "pruebas/mutar_demonio.py", "desarrollo/semilla.ts"):
-            self.assertEqual(self.elegir({global_}), list(self.M), global_)
+    def test_cada_entrada_comun_existe(self):
+        for g in base.GLOBALES:
+            ruta = os.path.join(base.RAIZ, g)
+            existe = os.path.exists(ruta) or any(
+                f.startswith(os.path.basename(g)) for f in os.listdir(os.path.dirname(ruta)))
+            self.assertTrue(existe, g)
 
     def test_desde_con_nombres_solo_entre_esos(self):
         self.assertEqual(self.elegir({"src/a.ts"}, ["--desde", "x", "uno", "dos"]), ["uno"])
+
+    def test_argumentos_que_no_valen(self):
+        for argv in (["--desde"], ["--desde", "--otro"], ["no-existe"]):
+            with self.assertRaises(base.Uso, msg=str(argv)):
+                base.leer_argumentos(argv, self.M)
+
+
+class Registro(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="registro-")
+        self.registro = os.path.join(self.dir, "sub", "m.json")
+
+    def tearDown(self):
+        subprocess.run(["rm", "-rf", self.dir], check=True)
+
+    def leer(self):
+        return base.leer_json(self.registro) or {}
+
+    def test_apuntar_y_olvidar(self):
+        base.apuntar_matanza(self.registro, "uno", ["pruebas/unidad/almacen.test.ts"])
+        self.assertEqual(self.leer(), {"uno": ["pruebas/unidad/almacen.test.ts"]})
+        # Un mutante que no sale MUERTO pierde su registro: la siguiente pasada con --desde lo corre.
+        base.olvidar_matanza(self.registro, "uno")
+        self.assertEqual(self.leer(), {})
+
+    def test_sin_asesinos_no_queda_registro(self):
+        base.apuntar_matanza(self.registro, "uno", ["pruebas/unidad/almacen.test.ts"])
+        base.apuntar_matanza(self.registro, "uno", [])
+        self.assertEqual(self.leer(), {})
+
+    def test_la_ultima_linea_dice_que_se_corrio(self):
+        self.assertEqual(base.final([], 11, 336, "origin/main"),
+                         "vivos o con error: [] (11 de 336 mutantes; --desde origin/main)")
+        self.assertEqual(base.final(["x"], 336, 336, None),
+                         "vivos o con error: ['x'] (336 de 336 mutantes; pasada entera)")
+
+
+class CambiadosDesde(unittest.TestCase):
+    """Con git de verdad: lo de los commits, lo que no está en un commit, lo nuevo, y un renombrado
+    con su nombre viejo y el nuevo."""
+
+    def test_un_renombrado_sale_con_los_dos_nombres(self):
+        raiz = tempfile.mkdtemp(prefix="raiz-")
+        self.addCleanup(subprocess.run, ["rm", "-rf", raiz], check=True)
+        g = lambda *a: subprocess.run(["git", "-C", raiz, *a], check=True, capture_output=True)
+        g("init", "-q")
+        g("config", "user.email", "x@y.z")
+        g("config", "user.name", "x")
+        os.makedirs(os.path.join(raiz, "p"))
+        for rel in ("p/a.test.ts", "p/quieto.ts", "p/tocado.ts"):
+            with open(os.path.join(raiz, rel), "w", encoding="utf-8") as fh:
+                fh.write("".join(f"línea {i} de {rel}\n" for i in range(20)))
+        g("add", "-A")
+        g("commit", "-q", "-m", "base")
+        g("branch", "base")
+        g("mv", "p/a.test.ts", "p/b.test.ts")
+        with open(os.path.join(raiz, "p/b.test.ts"), "a", encoding="utf-8") as fh:
+            fh.write("una más\n")
+        g("commit", "-q", "-am", "renombrar")
+        with open(os.path.join(raiz, "p/tocado.ts"), "a", encoding="utf-8") as fh:
+            fh.write("sin commit\n")
+        with open(os.path.join(raiz, "p/nuevo.ts"), "w", encoding="utf-8") as fh:
+            fh.write("nuevo\n")
+        antes = base.RAIZ
+        base.RAIZ = raiz
+        try:
+            cambios = base.cambiados_desde("base")
+        finally:
+            base.RAIZ = antes
+        self.assertEqual(cambios, {"p/a.test.ts", "p/b.test.ts", "p/tocado.ts", "p/nuevo.ts"})
 
 
 if __name__ == "__main__":

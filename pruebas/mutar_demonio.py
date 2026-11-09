@@ -11,6 +11,7 @@ como allí: la foto de la copia de trabajo, las pruebas unitarias del fichero pr
 cuántas pruebas corre cada suite, sin caché de módulos en disco, y --desde REF.
 
 Uso, desde la raíz: python3 pruebas/mutar_demonio.py [--desde REF] [nombre-de-mutante ...]
+Antes de cada pull request, la pasada entera (sin --desde): docs/contribuir.org.
 """
 import hashlib
 import os
@@ -898,7 +899,7 @@ def correr_suites(d):
             return caidas, errores
         elif not v.get("success", False):
             errores.append(suite)
-        elif (menos := base.menos_pruebas(suite, v.get("numPassedTests", 0))):
+        elif (menos := base.menos_pruebas(suite, base.pasaron_vitest(v, d))):
             errores.append(menos)
     if errores:
         return caidas, errores
@@ -918,7 +919,7 @@ def correr_suites(d):
         errores.append("navegador")
     elif estad.get("expected", 0) == 0:
         errores.append("navegador")
-    elif (menos := base.menos_pruebas("navegador", estad.get("expected", 0))):
+    elif (menos := base.menos_pruebas("navegador", base.pasaron_playwright(p))):
         errores.append(menos)
     return caidas, errores
 
@@ -940,18 +941,29 @@ REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-demonio.json")
 
 
 def main(argv):
-    elegidos = base.elegir(argv, M, REGISTRO)
-    if not elegidos:
-        print("vivos o con error: []", flush=True)
-        return 0
-    enlazar_entorno(base.instantanea())
     try:
-        return mutar(elegidos)
+        elegidos = base.elegir(argv, M, REGISTRO)
+        _, ref = base.leer_argumentos(argv, M)
+    except base.Uso as e:
+        print(f"uso: {e}", flush=True)
+        return 2
+    if not elegidos:
+        print(base.final([], 0, len(M), ref), flush=True)
+        return 0
+    try:
+        enlazar_entorno(base.instantanea())
+        malos = mutar(elegidos)
     finally:
         base.quitar_instantanea()
+    if malos is None:
+        return 1
+    print(base.final(malos, len(elegidos), len(M), ref), flush=True)
+    return 1 if malos else 0
 
 
 def mutar(elegidos):
+    """Corre los mutantes `elegidos`: los que quedan vivos o con error, o None si la copia sin mutar
+    no pasa."""
     d = copia()
     caidas, errores = correr(d)
     if caidas or errores:
@@ -960,7 +972,7 @@ def mutar(elegidos):
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está construida "
               "la imagen del demonio (scripts/entorno.sh construir)?", flush=True)
-        return 1
+        return None
     print("sin mutar: todo pasa", flush=True)
     malos = []
     for nombre in elegidos:
@@ -971,6 +983,7 @@ def mutar(elegidos):
         if texto.count(a) != 1:
             print(f"FRAGMENTO no único o ausente: {nombre}", flush=True)
             malos.append(nombre)
+            base.olvidar_matanza(REGISTRO, nombre)
             shutil.rmtree(d)
             continue
         with open(ruta, "w", encoding="utf-8") as fh:
@@ -986,13 +999,14 @@ def mutar(elegidos):
         else:
             estado = "VIVO"
             malos.append(nombre)
+        if estado != "MUERTO":
+            base.olvidar_matanza(REGISTRO, nombre)
         detalle = f"caen {', '.join(caidas) or 'ninguna'}"
         if errores:
             detalle += f"; no corren {', '.join(errores)}; registros: {guardar_registros(d, nombre)}"
         print(f"{estado:6} {nombre}: {detalle}", flush=True)
         shutil.rmtree(d)
-    print("vivos o con error:", malos, flush=True)
-    return 1 if malos else 0
+    return malos
 
 
 if __name__ == "__main__":
