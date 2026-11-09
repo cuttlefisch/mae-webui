@@ -2,7 +2,8 @@
 // El almacén de lectura en un directorio: una página HTML por nodo (paginas/<nombre>.html), el índice
 // (indice.json) y el estado de la última pasada (estado.json). Todo se escribe en un fichero aparte y
 // se cambia de nombre: quien lee nunca ve un fichero a medias. Lo que dejó a medio escribir un
-// proceso que se cortó (*.nuevo) se quita al empezar.
+// proceso que se cortó (*.<pid>.nuevo, de un pid que ya no vive) se quita al empezar; el de un
+// proceso que sigue vivo (otro almacén en el mismo directorio) no se toca.
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +28,19 @@ export function ficheroDePagina(id: string): string {
 
 const TEMPORAL = ".nuevo";
 
+/** Si el proceso que escribía un temporal sigue vivo (entonces no es un resto). */
+function vivo(fichero: string): boolean {
+  const pid = /\.(\d+)\.nuevo$/.exec(fichero)?.[1];
+  if (pid === undefined) return false;
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (e) {
+    // EPERM: existe, pero es de otro usuario.
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 export class DestinoFicheros implements DestinoAlmacen {
   private readonly dir: string;
   private readonly paginas: string;
@@ -36,7 +50,9 @@ export class DestinoFicheros implements DestinoAlmacen {
     this.paginas = join(dir, "paginas");
     mkdirSync(this.paginas, { recursive: true });
     for (const d of [this.dir, this.paginas]) {
-      for (const f of readdirSync(d)) if (f.endsWith(TEMPORAL)) rmSync(join(d, f), { force: true });
+      for (const f of readdirSync(d)) {
+        if (f.endsWith(TEMPORAL) && !vivo(f)) rmSync(join(d, f), { force: true });
+      }
     }
   }
 

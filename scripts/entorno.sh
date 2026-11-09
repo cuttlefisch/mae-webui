@@ -88,8 +88,12 @@ arrancar)
         echo "no está la imagen $imagen: primero scripts/entorno.sh construir" >&2
         exit 1
     fi
-    mkdir -p "$raiz/.cache"
-    flock "$raiz/.cache/identidades.cerrojo" node "$raiz/desarrollo/identidades.ts"
+    # El cerrojo, en el directorio del entorno (así lo sigue en las copias de los mutantes, que lo
+    # enlazan); el directorio, cerrado (0700) si lo crea esto.
+    dir_entorno="${MAE_WEB_DIR_ENTORNO:-$raiz/.cache/entorno}"
+    mkdir -p "$(dirname "$dir_entorno")"
+    mkdir -p -m 700 "$dir_entorno"
+    flock "$dir_entorno/identidades.cerrojo" node "$raiz/desarrollo/identidades.ts"
     if ! compose up -d --wait; then
         compose logs --tail 20 demonio >&2
         echo "el demonio no arrancó (mira su registro, arriba). Si el puerto está ocupado, otro" >&2
@@ -122,9 +126,12 @@ pruebas)
     # Las que falten se generan (las que hay no se tocan), con un cerrojo: dos ejecuciones a la vez
     # nunca generan la misma a medias. Así una identidad nueva (el lector) llega también a
     # las copias que ya tenían las otras.
-    # (El cerrojo, en .cache: el directorio del entorno lo crea identidades.ts, cerrado a 0700.)
-    mkdir -p "$raiz/.cache"
-    flock "$raiz/.cache/identidades.cerrojo" node "$raiz/desarrollo/identidades.ts"
+    # El cerrojo, en el directorio del entorno (así lo sigue en las copias de los mutantes, que lo
+    # enlazan); el directorio, cerrado (0700) si lo crea esto.
+    dir_entorno="${MAE_WEB_DIR_ENTORNO:-$raiz/.cache/entorno}"
+    mkdir -p "$(dirname "$dir_entorno")"
+    mkdir -p -m 700 "$dir_entorno"
+    flock "$dir_entorno/identidades.cerrojo" node "$raiz/desarrollo/identidades.ts"
     # Lo que dejó una ejecución que no pudo limpiar (la mataron con SIGKILL, o Docker falló al
     # quitarlo): la que ya no vive. Las que siguen vivas (otra ejecución a la vez) no se tocan. Un
     # directorio sin pid (cortada justo al crearlo, o a medio limpiar) cuenta como dejado al minuto.

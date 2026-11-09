@@ -19,7 +19,8 @@ if (!Number.isInteger(espera) || espera < 100) {
   console.error("MAE_WEB_SONDEO_MS tiene que ser un entero de 100 o más (milisegundos)");
   process.exit(2);
 }
-const dir = join(RAIZ, ".cache", "lector", KB_DEMO);
+// Otro con MAE_WEB_DIR_LECTOR (las pruebas usan uno suyo: así no tocan el del entorno ni chocan).
+const dir = process.env["MAE_WEB_DIR_LECTOR"] ?? join(RAIZ, ".cache", "lector", KB_DEMO);
 const maeOrg = await cargarMaeOrgNode();
 const destino = new DestinoFicheros(dir);
 

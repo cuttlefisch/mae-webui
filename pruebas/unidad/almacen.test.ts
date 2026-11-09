@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El almacén de lectura, con una KB de mentira y mae-org de verdad: qué compone, cuándo, y qué
 // dice cuando no puede.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ import {
 } from "../../src/lector/almacen";
 import { DestinoFicheros, ficheroDePagina } from "../../src/lector/destino-ficheros";
 import { FuenteMae } from "../../src/lector/fuente-mae";
-import { COMPOSITOR, FORMATO_ALMACEN, MUESTRA_SHA256 } from "../../src/lector/compositor";
+import { COMPOSITOR, FORMATO_ALMACEN, MUESTRAS } from "../../src/lector/compositor";
 import { maeOrg } from "./maeorg";
 
 interface NodoFalso {
@@ -452,8 +453,11 @@ describe("la versión del compositor", () => {
       .update(componer(maeOrg, { texto, enlaces }).html)
       .digest("hex");
     expect(`${String(FORMATO_ALMACEN)} ${huella}`).toBe(
-      `${String(FORMATO_ALMACEN)} ${MUESTRA_SHA256}`,
+      `${String(FORMATO_ALMACEN)} ${MUESTRAS[FORMATO_ALMACEN] ?? "(sin huella para este formato)"}`,
     );
+    // Cada formato, una huella distinta: subir el número sin cambiar la salida, o volver a una
+    // salida de antes con otro número, no pasa desapercibido.
+    expect(new Set(Object.values(MUESTRAS)).size).toBe(Object.keys(MUESTRAS).length);
     expect(COMPOSITOR).toContain(`almacen:${String(FORMATO_ALMACEN)}`);
   });
 });
@@ -489,9 +493,15 @@ describe("el almacén en ficheros", () => {
     const antes = statSync(ruta).ino;
     d.escribirPagina("n1", "uno bis");
     expect(statSync(ruta).ino).not.toBe(antes);
-    writeFileSync(join(dir, "paginas", "x.html.123.nuevo"), "a medias");
+    // Uno de un proceso que ya no vive (se queda a medias) y otro del que sigue vivo (este).
+    const muerto = spawnSync(process.execPath, ["-e", ""]).pid;
+    writeFileSync(join(dir, "paginas", `x.html.${String(muerto)}.nuevo`), "a medias");
+    writeFileSync(join(dir, "paginas", `y.html.${String(process.pid)}.nuevo`), "escribiéndose");
     new DestinoFicheros(dir);
-    expect(readdirSync(join(dir, "paginas")).filter((f) => f.endsWith(".nuevo"))).toEqual([]);
+    expect(readdirSync(join(dir, "paginas")).filter((f) => f.endsWith(".nuevo"))).toEqual([
+      `y.html.${String(process.pid)}.nuevo`,
+    ]);
+    rmSync(join(dir, "paginas", `y.html.${String(process.pid)}.nuevo`));
   });
 
   it("escribe, lee el índice que escribió, borra, y no deja ficheros a medias", () => {

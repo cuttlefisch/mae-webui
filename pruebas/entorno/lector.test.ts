@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { abrirComo, huellaEditor, KB_DEMO, RAIZ } from "../../desarrollo/entorno.ts";
+import { abrirComo, huellaEditor, RAIZ } from "../../desarrollo/entorno.ts";
 import type { ConexionDemonio } from "../../src/demonio/conexion.ts";
 import {
   aplicarBase64,
@@ -161,13 +161,15 @@ describe("el almacén de lectura contra el demonio", () => {
   });
 
   it("el guion del entorno, una vez: deja el almacén de la KB sembrada, dice cuándo acabó y sale con 0", () => {
+    // En un directorio suyo: ni toca el del entorno ni choca con otra ejecución a la vez.
+    const base = mkdtempSync(join(RAIZ, ".cache", "lector-guion-"));
     const r = spawnSync(process.execPath, ["desarrollo/lector.ts", "--una-vez"], {
       cwd: RAIZ,
       encoding: "utf8",
+      env: { ...process.env, MAE_WEB_DIR_LECTOR: base },
       timeout: 60_000,
     });
     expect(r.status, r.stderr).toBe(0);
-    const base = join(RAIZ, ".cache", "lector", KB_DEMO);
     const indice = JSON.parse(readFileSync(join(base, "indice.json"), "utf8")) as {
       estado: string;
     }[];
@@ -179,6 +181,7 @@ describe("el almacén de lectura contra el demonio", () => {
     };
     expect(estado.nodos).toBe(12);
     expect(Date.now() - Date.parse(estado.ultimaPasada)).toBeLessThan(60_000);
+    rmSync(base, { recursive: true, force: true });
   }, 90_000);
 
   it("el guion rechaza una espera entre pasadas que no es un entero de 100 ms o más", () => {
@@ -186,7 +189,7 @@ describe("el almacén de lectura contra el demonio", () => {
       const r = spawnSync(process.execPath, ["desarrollo/lector.ts", "--una-vez"], {
         cwd: RAIZ,
         encoding: "utf8",
-        env: { ...process.env, MAE_WEB_SONDEO_MS: malo },
+        env: { ...process.env, MAE_WEB_SONDEO_MS: malo, MAE_WEB_DIR_LECTOR: dir },
         timeout: 60_000,
       });
       expect(r.status, malo).toBe(2);
