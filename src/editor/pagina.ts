@@ -3,9 +3,11 @@
 // (y &puente=9474 si el puente no está en su puerto). Las pestañas de un mismo editor y KB comparten
 // un SharedWorker (el nombre lo dice): uno por navegador (ADR-0004).
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
+import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
+import { ControlVistaPrevia, pintorDeMarco } from "./vista-previa.ts";
 
 const parametros = leerParametros(location.search);
 const { editor, kb, url } = parametros;
@@ -30,11 +32,33 @@ const maeOrg = new ClienteMaeOrg(
   new Worker(new URL("../mae-org/worker.ts", import.meta.url), { type: "module" }),
 );
 
+// La vista previa: la página tal como la compondrá el lector, con el mapa de enlaces de la KB.
+// (El texto se lee de la vista, que se crea al abrir: hasta entonces no se compone.)
+const creada: { vista?: ReturnType<typeof crearVista> } = {};
+const pintor = pintorDeMarco(
+  document.getElementById("vista-previa") as HTMLElement,
+  document.getElementById("vista-previa-estado") as HTMLElement,
+);
+const vistaPrevia = new ControlVistaPrevia({
+  componer: (e) => maeOrg.componer(e),
+  leerTexto: () => creada.vista?.state.sliceDoc() ?? "",
+  pintor,
+});
+cliente.alIndice = (nodos) => {
+  vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos));
+};
+cliente.pedirIndice();
+
 let abierto: Awaited<ReturnType<typeof cliente.abrir>>;
 try {
   abierto = await cliente.abrir(
     idNodo,
-    extensionesDeVista((t) => maeOrg.resaltar(t)),
+    extensionesDeVista(
+      (t) => maeOrg.resaltar(t),
+      () => {
+        vistaPrevia.cambioElTexto();
+      },
+    ),
   );
 } catch (e) {
   // No se pudo abrir (no está en la KB, no es miembro…): se dice, en vez de una página en blanco.
@@ -44,6 +68,7 @@ try {
 }
 const { nodo, estado } = abierto;
 const vista = crearVista(document.getElementById("editor") as HTMLElement, nodo, estado);
+creada.vista = vista;
 const pintarModo = () => {
   const m = nodo.modo;
   elModo.textContent = m.parado
@@ -69,5 +94,5 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Para las pruebas de navegador.
-Object.assign(globalThis, { editor: { vista, cliente, nodo } });
+Object.assign(globalThis, { editor: { vista, cliente, nodo, maeOrg, vistaPrevia: pintor } });
 document.body.dataset["listo"] = "1";

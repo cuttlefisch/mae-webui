@@ -14,6 +14,10 @@ const expect = expectBase.configure({ timeout: 30_000 });
 test.setTimeout(120_000);
 import * as Y from "yjs";
 import { abrirComo, huellaEditor, puertoVite, type Editor } from "../../../desarrollo/entorno.ts";
+import { componer } from "../../../src/mae-org/componer.ts";
+import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
+import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
+import { maeOrgNode } from "../comun.ts";
 import { arrancarPuente, origenesDeVite, type Puente } from "../../../desarrollo/puente.ts";
 import {
   aplicarBase64,
@@ -331,4 +335,141 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
     a.cerrar();
   }
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+});
+
+/** El HTML del cuerpo del marco de la vista previa, y `html` leído por el mismo analizador. */
+const vistaPreviaY = (page: Page, html: string) =>
+  page.evaluate((h) => {
+    const marco = document.querySelector("#vista-previa iframe") as HTMLIFrameElement;
+    const otro = document.implementation.createHTMLDocument("");
+    otro.body.innerHTML = h;
+    return { visto: marco.contentDocument?.body.innerHTML ?? "", esperado: otro.body.innerHTML };
+  }, html);
+
+test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Node con el texto del demonio (con sus \\r) y el mapa de enlaces de la KB; sigue lo que se escribe", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-vista-previa`;
+  await crearKb(nombre);
+  // n4: fin de línea \r\n y un \r suelto; la vista previa tiene que componer eso mismo.
+  await abrir(page, "editor-a", nombre, "n4");
+  const marco = page.frameLocator("#vista-previa iframe");
+  const estado = page.locator("#vista-previa-estado");
+  await expect(marco.locator("body")).toContainText("Cuatro");
+  await escribirAlFinal(page, "Ver [[id:n2]] y *más*.");
+  await expect(marco.locator('a[href="/n2"]')).toHaveCount(1);
+  await expect(estado).toHaveAttribute("data-estado", "al-dia");
+  // El texto de referencia es el del demonio (el que leerá el almacén de lectura), no el del editor.
+  await expect.poll(() => enElDemonio(nombre, "n4")).toContain("Ver [[id:n2]] y *más*.");
+  const texto = await enElDemonio(nombre, "n4");
+  expect(texto).toContain("\r\n");
+  expect(texto).toContain(" \r ");
+  const enlaces = mapaDeEnlaces(NODOS.map((n) => ({ id: n.id, titulo: n.titulo })));
+  const esperado = componer(maeOrgNode, { texto, enlaces }).html;
+  // Lo último que recibió el marco, tal cual (no releído), es lo de mae-org en Node...
+  const recibido = await page.evaluate(
+    () =>
+      (
+        globalThis as unknown as { editor: { vistaPrevia: { html(): string | undefined } } }
+      ).editor.vistaPrevia.html() ?? "",
+  );
+  expect(recibido).toBe(esperado);
+  // ...y es lo que se ve.
+  const { visto, esperado: releido } = await vistaPreviaY(page, recibido);
+  expect(visto).toBe(releido);
+  // Un enlace abre la página del nodo en otra pestaña, sin opener.
+  const [otra] = await Promise.all([
+    page.context().waitForEvent("page"),
+    marco.locator('a[href="/n2"]').click(),
+  ]);
+  await expect.poll(() => otra.url()).toMatch(/\/n2$/);
+  expect(await otra.evaluate(() => window.opener === null)).toBe(true);
+  await otra.close();
+});
+
+test("la vista previa sigue el texto cuando se recarga, y lo que escribe otro editor", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-vista-previa-sigue`;
+  await crearKb(nombre);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n3");
+    await abrir(pb, "editor-b", nombre, "n3");
+    const marco = pa.frameLocator("#vista-previa iframe");
+    await expect(marco.locator("body")).toContainText("Tres");
+    await escribirAlFinal(pb, "Lo escribe B.");
+    await expect(marco.locator("body")).toContainText("Lo escribe B.");
+    // Un estado nuevo (recargar sustituye el estado de la vista): la vista previa es la del texto nuevo.
+    await pa.evaluate(() => {
+      const g = globalThis as unknown as { editor: { nodo: { recibir(m: unknown): void } } };
+      g.editor.nodo.recibir({ t: "recargar", nodo: "n3", texto: "* Recargado\n", version: 0 });
+    });
+    await expect(marco.locator("body")).toContainText("Recargado");
+    await expect(marco.locator("body")).not.toContainText("Lo escribe B.");
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});
+
+test("el marco de la vista previa lleva el sandbox y la CSP (cada uno probado solo en ../vista-previa.spec.ts): lo que llega no se ejecuta, no pide nada ni se envía; un marco sin ellos, sí", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-vista-previa-aislada`;
+  await crearKb(nombre);
+  await abrir(page, "editor-a", nombre, "n2");
+  await expect(page.frameLocator("#vista-previa iframe").locator("body")).toContainText("Dos");
+  // El marco de la página lleva el sandbox y la CSP que se prueban solos en ../vista-previa.spec.ts.
+  await expect(page.locator("#vista-previa iframe")).toHaveAttribute("sandbox", SANDBOX_MARCO);
+  const csp = await page.evaluate(
+    () =>
+      (document.querySelector("#vista-previa iframe") as HTMLIFrameElement).contentDocument
+        ?.querySelector('meta[http-equiv="Content-Security-Policy"]')
+        ?.getAttribute("content") ?? "",
+  );
+  expect(csp).toBe(CSP_MARCO);
+  // Lo que sale de verdad, en todo el contexto (también lo que se abriera en otra pestaña): lo que
+  // el servidor contesta (Chromium da "request" también para lo que la CSP para antes de la red).
+  const pedidas: string[] = [];
+  page.context().on("response", (r) => pedidas.push(new URL(r.url()).pathname));
+  // Como si mae-org dejara pasar algo: una imagen (con un manejador) y un formulario que se envía.
+  // El control, un marco sin sandbox ni CSP con lo mismo: prueba que esto sí pasaría.
+  await page.evaluate(async () => {
+    const cebo = (n: string) =>
+      `<img src="/${n}-imagen.png" onerror="parent.document.body.dataset['${n}'] = 'ejecutado'">` +
+      `<form action="/${n}-formulario" method="get"><button id="enviar">x</button></form>`;
+    // La imagen primero (que acabe, o como mucho 2 s) y luego el formulario: enviarlo navega el
+    // marco y cortaría la imagen.
+    const enviar = async (d: Document | null | undefined, n: string) => {
+      if (!d) throw new Error("sin documento");
+      d.body.innerHTML = cebo(n);
+      const img = d.querySelector("img") as HTMLImageElement;
+      await new Promise((ok) => {
+        img.addEventListener("error", ok, { once: true });
+        img.addEventListener("load", ok, { once: true });
+        setTimeout(ok, 2000);
+      });
+      (d.getElementById("enviar") as HTMLButtonElement).click();
+    };
+    const marco = document.querySelector("#vista-previa iframe") as HTMLIFrameElement;
+    await enviar(marco.contentDocument, "sonda");
+    // El control, con su propio documento ya cargado (Firefox cambia el about:blank inicial de un
+    // iframe nuevo después: lo escrito en él se perdería).
+    const control = document.createElement("iframe");
+    control.srcdoc = "<!doctype html><html><body></body></html>";
+    const cargado = new Promise((ok) => {
+      control.addEventListener("load", ok, { once: true });
+    });
+    document.body.append(control);
+    await cargado;
+    await enviar(control.contentDocument, "control");
+  });
+  await expect.poll(() => pedidas).toContain("/control-imagen.png");
+  await expect.poll(() => pedidas).toContain("/control-formulario");
+  await expect(page.locator("body[data-control='ejecutado']")).toHaveCount(1);
+  expect(pedidas).not.toContain("/sonda-imagen.png");
+  expect(pedidas).not.toContain("/sonda-formulario");
+  await expect(page.locator("body[data-sonda]")).toHaveCount(0);
 });
