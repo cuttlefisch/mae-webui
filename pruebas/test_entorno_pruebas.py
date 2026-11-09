@@ -185,5 +185,100 @@ class EntornoPruebas(unittest.TestCase):
         self.assertEqual(restos(), VACIO)
 
 
+
+def puerto_local_libre():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+def escucha(puerto):
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", puerto), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(os.environ.get("MAE_WEB_ENTORNO") == "1", "necesita Docker y la imagen")
+class Servicios(unittest.TestCase):
+    """`entorno.sh servicios` (lo que `demo` lanza tras arrancar), contra un demonio de usar y tirar:
+    los tres servicios arrancan, dice qué abrir con sus puertos, y al parar (Ctrl-C, o uno que se
+    cae) no queda ninguno escuchando ni corriendo."""
+
+    def setUp(self):
+        self.assertEqual(restos(), VACIO, "quedan restos de antes: no se puede saber qué deja esta")
+        self.vite, self.puente = puerto_local_libre(), puerto_local_libre()
+        self.lector = tempfile.mkdtemp(prefix="lector-", dir=os.path.join(RAIZ, ".cache"))
+        self.addCleanup(shutil.rmtree, self.lector, ignore_errors=True)
+        entorno = dict(os.environ, MAE_WEB_PUERTO=str(self.vite),
+                       MAE_WEB_PUERTO_PUENTE=str(self.puente), MAE_WEB_DIR_LECTOR=self.lector)
+        self.p = subprocess.Popen([SCRIPT, "pruebas", SCRIPT, "servicios"], env=entorno,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  start_new_session=True)
+        self.salida = []
+        # Lo que escribe, en un hilo que pasa cada línea a una cola: así se espera con plazo (un
+        # readline sin plazo se quedaría esperando para siempre si el proceso calla, y select no ve
+        # lo que Python ya leyó a su búfer). Se lee hasta la última línea del aviso de «listo».
+        import queue
+        import threading
+        self.cola = queue.Queue()
+        self.lector_hilo = threading.Thread(
+            target=lambda: [self.cola.put(linea) for linea in self.p.stdout] and self.cola.put(None),
+            daemon=True)
+        self.lector_hilo.start()
+        fin = time.monotonic() + 240
+        while not (self.salida and self.salida[-1].startswith("Ctrl-C para todo")):
+            try:
+                linea = self.cola.get(timeout=max(fin - time.monotonic(), 0.01))
+            except queue.Empty:
+                os.killpg(self.p.pid, signal.SIGINT)
+                self.p.wait(timeout=120)
+                raise AssertionError(f"servicios no estuvo listo: {self.salida[-15:]}")
+            if linea is None:
+                raise AssertionError(f"servicios terminó antes de estar listo: {self.salida[-15:]}")
+            self.salida.append(linea.rstrip("\n"))
+
+    def procesos(self):
+        """Lo que sigue corriendo en la sesión de la ejecución (sus pids)."""
+        r = subprocess.run(["ps", "-o", "pid=", "-s", str(self.p.pid)], capture_output=True,
+                           text=True)
+        return [int(x) for x in r.stdout.split()]
+
+    def esperar_fin(self, codigo):
+        self.assertEqual(self.p.wait(timeout=120), codigo)
+        self.lector_hilo.join(timeout=10)
+        self.p.stdout.close()
+        self.assertFalse(escucha(self.vite), "Vite sigue escuchando")
+        self.assertFalse(escucha(self.puente), "el puente sigue escuchando")
+        self.assertEqual(self.procesos(), [], "quedan procesos de la ejecución")
+        self.assertEqual(restos(), VACIO)
+
+    def test_listos_dice_que_abrir_y_ctrl_c_lo_para_todo(self):
+        import urllib.request
+        texto = "\n".join(self.salida)
+        self.assertIn(f"http://127.0.0.1:{self.vite}/src/editor/indice.html?kb=demo&puente="
+                      f"{self.puente}&editor=editor-a", texto)
+        self.assertIn("&editor=editor-b", texto)
+        self.assertTrue(escucha(self.puente))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.vite}/src/editor/indice.html") as r:
+            self.assertEqual(r.status, 200)
+        self.assertTrue(os.path.isfile(os.path.join(self.lector, "estado.json")))
+        self.assertTrue(os.listdir(os.path.join(self.lector, "paginas")))
+        os.killpg(self.p.pid, signal.SIGINT)
+        self.esperar_fin(130)
+
+    def test_si_uno_se_cae_se_paran_los_demas(self):
+        r = subprocess.run(["pgrep", "-s", str(self.p.pid), "-f", "desarrollo/lector.ts"],
+                           capture_output=True, text=True)
+        pids = [int(x) for x in r.stdout.split()]
+        self.assertTrue(pids, "no encuentro el almacén de lectura")
+        for pid in pids:
+            os.kill(pid, signal.SIGKILL)
+        self.esperar_fin(1)
+
+
 if __name__ == "__main__":
     unittest.main()
