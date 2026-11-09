@@ -48,9 +48,13 @@ export type DeTrabajador =
   /**
    * Un empujón que no se aceptó (un fallo, no un conflicto: esos se rebasan). "modo": el nodo es de
    * solo lectura o está parado (la pestaña guarda lo suyo y espera al modo). "invalido": no se podrá
-   * aceptar nunca (detrás llega "recargar", y lo no enviado se pierde: la pestaña lo dice).
+   * aceptar nunca (detrás llega "recargar", y lo no enviado se pierde: la pestaña lo dice). "tope":
+   * igual, porque dejaría el nodo por encima de su tope de tamaño (ADR-109 D6), y la pestaña dice eso;
+   * pero los `aceptados` primeros cambios del empujón sí caben y se aceptaron (van en el texto de
+   * "recargar"): no se pierden, y el cursor se queda detrás de ellos.
    */
   | { t: "rechazado"; nodo: string; motivo: "modo" | "invalido"; mensaje: string }
+  | { t: "rechazado"; nodo: string; motivo: "tope"; mensaje: string; aceptados: number }
   /**
    * El cursor de otro (`quien`: su sesión del demonio), en posiciones del texto de la `version` del
    * nodo en el SharedWorker. Una pestaña que no está en esa versión lo deja pasar: llegará otro.

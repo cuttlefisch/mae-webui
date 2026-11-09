@@ -46,14 +46,10 @@ export class NodoEnPestana {
   private enVuelo = false;
   /** El último cursor que se mandó (para no mandar el mismo otra vez). */
   private ultimoCursor = "";
+  /** El último rechazo por el tope, hasta el "recargar" que lo sigue. */
+  private rechazoTope: { mensaje: string; aceptados: number } | undefined;
   /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
   private cursorPendiente: { forzar: boolean } | undefined;
-  /**
-   * Si es la pestaña activa (la última con el foco que no se ha ocultado ni lo ha perdido): solo esa
-   * manda su cursor cuando no lo pide la vista (el que esperaba, o tras recargar). Si no, le quitaría
-   * el cursor del navegador (uno) a la que de verdad se está usando.
-   */
-  private activa = true;
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
@@ -138,7 +134,6 @@ export class NodoEnPestana {
   trasCursor(forzar = false): void {
     const s = this.lienzo?.state;
     if (!s) return;
-    this.activa = true;
     if (sendableUpdates(s).length > 0) {
       this.cursorPendiente = { forzar: forzar || (this.cursorPendiente?.forzar ?? false) };
       return;
@@ -154,7 +149,6 @@ export class NodoEnPestana {
 
   /** La pestaña pierde el foco o deja de verse: un cursor que esperaba ya no sale. */
   sinFoco(): void {
-    this.activa = false;
     this.cursorPendiente = undefined;
   }
 
@@ -186,22 +180,47 @@ export class NodoEnPestana {
           if (nuevos.some((c) => c.clientID === mio)) this.enVuelo = false;
         }
         this.trasCambio();
-        // Un cursor que esperaba a que se aceptara lo suyo (sinFoco lo quita si deja de estar activa).
+        // Un cursor que esperaba a que se aceptara lo suyo (sinFoco lo quita si pierde el foco).
         if (this.cursorPendiente) this.trasCursor(this.cursorPendiente.forzar);
         return;
       }
       case "recargar": {
-        const perdidos = sendableUpdates(lienzo.state).length;
+        const tope = this.rechazoTope;
+        this.rechazoTope = undefined;
+        // Tras el tope, los primeros de lo suyo sin confirmar se aceptaron (y están en el texto
+        // nuevo); el resto se pierde.
+        const perdidos = sendableUpdates(lienzo.state).slice(tope?.aceptados ?? 0);
         this.enVuelo = false;
         this.cursorPendiente = undefined;
+        // El cursor se queda donde estaba (dentro del texto nuevo) y a la vista: un empujón rechazado
+        // (el tope) no debe mandar a quien escribe al principio del documento. (El deshacer empieza
+        // de cero: es otro estado.) No hace falta decírselo a los demás: el cursor que tienen es el
+        // del texto confirmado (con algo sin aceptar no sale), y el SharedWorker lo mueve con él.
+        // Se lleva hacia atrás por encima de lo que se pierde (no de lo que se aceptó: queda detrás
+        // de eso; y detrás de lo borrado que vuelve, donde estaba antes de borrarlo con la tecla de
+        // retroceso), y queda en el texto nuevo. Si la pestaña se había quedado atrás (se recarga porque
+        // le faltaba algo), su texto no es el nuevo: se ajusta a su largo y a no quedar entre las
+        // dos mitades de un par sustituto.
+        const atras = compuestos(perdidos);
+        const { anchor, head } = lienzo.state.selection.main;
         lienzo.setState(this.estadoInicial(m.texto, m.version));
+        const doc = lienzo.state.doc;
+        const poner = (pos: number) => {
+          const p = Math.min(atras ? atras.invertedDesc.mapPos(pos, 1) : pos, doc.length);
+          const par = p > 0 && p < doc.length ? doc.sliceString(p - 1, p + 1) : "";
+          const alta = par.charCodeAt(0);
+          const baja = par.charCodeAt(1);
+          return alta >= 0xd800 && alta <= 0xdbff && baja >= 0xdc00 && baja <= 0xdfff ? p - 1 : p;
+        };
+        lienzo.dispatch({
+          selection: { anchor: poner(anchor), head: poner(head) },
+          scrollIntoView: true,
+        });
         this.alCambiarModo(this.modo);
-        // El cursor vuelve al principio: si la pestaña es la activa y ya había mandado el suyo, el
-        // nuevo (si no, los demás seguirían viendo el de antes).
-        if (this.activa && this.ultimoCursor !== "") this.trasCursor(true);
-        if (perdidos > 0) {
+        if (perdidos.length > 0) {
           this.alAviso(
-            `el texto se volvió a cargar: ${String(perdidos)} cambio(s) sin aceptar se perdieron`,
+            `el texto se volvió a cargar: ${String(perdidos.length)} cambio(s) sin aceptar se perdieron` +
+              (tope ? ` (${tope.mensaje})` : ""),
           );
         }
         return;
@@ -219,7 +238,7 @@ export class NodoEnPestana {
         // pasa en el camino normal: el puerto lleva los mensajes en orden, y los cambios de esa
         // versión llegan antes). Si está, se llevan por encima de lo suyo sin aceptar.
         if (getSyncedVersion(lienzo.state) !== m.version) return;
-        const adelante = sinConfirmar(lienzo.state);
+        const adelante = compuestos(sendableUpdates(lienzo.state));
         const llevar = (p: number) => (adelante ? adelante.mapPos(p) : p);
         lienzo.dispatch({
           effects: ponerPresencia.of({
@@ -235,9 +254,10 @@ export class NodoEnPestana {
         lienzo.dispatch({ effects: quitarPresencia.of(m.quien) });
         return;
       case "rechazado":
-        // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido":
-        // detrás llega "recargar", que lo dice.
+        // "modo": lo suyo se queda y sale cuando el nodo vuelva a aceptar (ver "modo"). "invalido" y
+        // "tope": detrás llega "recargar", que lo dice (con el motivo, si es el tope).
         this.enVuelo = false;
+        if (m.motivo === "tope") this.rechazoTope = { mensaje: m.mensaje, aceptados: m.aceptados };
         return;
       default:
         return;
@@ -249,11 +269,10 @@ export class NodoEnPestana {
   }
 }
 
-/** Lo de la pestaña aún sin aceptar, como un solo cambio (del texto confirmado al de la pestaña). */
-function sinConfirmar(s: EditorState): ChangeSet | undefined {
-  const pendientes = sendableUpdates(s);
+/** Unos cambios seguidos, en uno (ninguno: undefined). */
+function compuestos(cambios: readonly { changes: ChangeSet }[]): ChangeSet | undefined {
   let c: ChangeSet | undefined;
-  for (const u of pendientes) c = c ? c.compose(u.changes) : u.changes;
+  for (const u of cambios) c = c ? c.compose(u.changes) : u.changes;
   return c;
 }
 

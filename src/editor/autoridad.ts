@@ -12,6 +12,62 @@ import { rebaseUpdates, type Update } from "@codemirror/collab";
 import { ChangeSet, Text } from "@codemirror/state";
 
 /** Un cambio aceptado: lo que la autoridad reparte, en orden, a todas las pestañas. */
+
+/**
+ * Un cambio de un empujón que dejaría el cuerpo por encima del tope (y más grande que antes): ni él
+ * ni los de detrás se aceptan. Los de delante, que caben, sí (`aceptados`, ya en la autoridad), como
+ * MAE, que mira cada cambio.
+ */
+export class TopeDelNodo extends RangeError {
+  override name = "TopeDelNodo";
+  readonly bytes: number;
+  readonly tope: number;
+  readonly aceptados: readonly CambioAceptado[];
+  constructor(bytes: number, tope: number, aceptados: readonly CambioAceptado[]) {
+    super(
+      `el nodo pasaría de ${String(tope)} bytes (quedaría en ${String(bytes)}): no se acepta lo que lo agranda`,
+    );
+    this.bytes = bytes;
+    this.tope = tope;
+    this.aceptados = aceptados;
+  }
+}
+
+/**
+ * Los bytes de UTF-8 de un texto de CodeMirror (con "\n" entre líneas; un sustituto suelto, 3, como
+ * U+FFFD). Sin crear nada: unidad a unidad (las líneas nunca parten un par sustituto).
+ */
+export function bytesUtf8(texto: Text): number {
+  let n = texto.lines - 1;
+  for (const linea of texto.iterLines()) {
+    for (let i = 0; i < linea.length; i++) {
+      const u = linea.charCodeAt(i);
+      if (u < 0x80) n += 1;
+      else if (u < 0x800) n += 2;
+      else if (u >= 0xd800 && u <= 0xdbff) {
+        const v = linea.charCodeAt(i + 1);
+        if (v >= 0xdc00 && v <= 0xdfff) {
+          n += 4;
+          i++;
+        } else n += 3;
+      } else n += 3;
+    }
+  }
+  return n;
+}
+
+/**
+ * Cuánto cambia en bytes un cambio sobre `antes`: lo insertado menos lo borrado, en proporción al
+ * cambio y no al texto. Exacto porque ningún cambio aceptado parte un par sustituto (parteUnCaracter).
+ */
+function deltaBytes(antes: Text, changes: ChangeSet): number {
+  let d = 0;
+  changes.iterChanges((desde, hasta, _desdeB, _hastaB, insertado) => {
+    d += bytesUtf8(insertado);
+    if (hasta > desde) d -= bytesUtf8(antes.slice(desde, hasta));
+  });
+  return d;
+}
 export interface CambioAceptado {
   changes: ChangeSet;
   /** La pestaña que lo hizo, o ID_EXTERNO si llegó de MAE. */
@@ -52,6 +108,8 @@ export class Autoridad {
   /** La versión del primer cambio que queda en `aceptados` (los de antes se recortaron). */
   private base = 0;
   private actual: Text;
+  /** Los bytes de UTF-8 de `actual`, si ya se contaron (se llevan al día con cada cambio). */
+  private bytes: number | undefined;
 
   constructor(texto: string) {
     this.actual = textoDe(texto);
@@ -97,7 +155,12 @@ export class Autoridad {
    */
   // Un cambio para un texto de otra longitud lo rechaza el propio ChangeSet al aplicarse (RangeError),
   // antes de aceptar nada.
-  empujar(version: number, cambios: readonly Update[]): CambioAceptado[] {
+  /**
+   * `topeBytes` (0, sin tope): el tope del cuerpo en bytes de UTF-8 (ADR-109 D6 de MAE). Un empujón
+   * que lo dejaría por encima *y* más grande que antes se rechaza entero (TopeDelNodo); uno que lo
+   * deja igual o lo achica, aunque ya pase del tope, se acepta.
+   */
+  empujar(version: number, cambios: readonly Update[], topeBytes = 0): CambioAceptado[] {
     if (!Number.isInteger(version) || version < this.base || version > this.version) {
       throw new RangeError(
         `versión ${String(version)} fuera de ${String(this.base)}..${String(this.version)}`,
@@ -112,16 +175,38 @@ export class Autoridad {
     // Todo o nada: se comprueban todos antes de aceptar ninguno (si no, la autoridad y el Y.Doc, al
     // que quien llama lleva solo lo devuelto, dejarían de coincidir).
     let texto = this.actual;
-    const nuevos: CambioAceptado[] = [];
     for (const c of rebasados) {
       if (parteUnCaracter(texto, c.changes)) {
         throw new RangeError("el cambio parte un carácter (un par sustituto)");
       }
       texto = c.changes.apply(texto);
+    }
+    // El tope, cambio a cambio: se aceptan los de delante que caben y se para en el primero que lo
+    // pasaría (y agrandaría). Una unidad UTF-16 son como mucho 3 bytes de UTF-8: si el resultado no
+    // llega al tope ni contando 3 por unidad, no hace falta contar.
+    const nuevos: CambioAceptado[] = [];
+    let bytes = this.bytes;
+    let parcial = this.actual;
+    let tope: TopeDelNodo | undefined;
+    for (const c of rebasados) {
+      const siguiente = c.changes.apply(parcial);
+      // Una vez contados, los bytes se llevan al día con cada cambio, haya tope o no.
+      if (bytes !== undefined || (topeBytes > 0 && siguiente.length * 3 > topeBytes)) {
+        bytes ??= bytesUtf8(parcial);
+        const despues = bytes + deltaBytes(parcial, c.changes);
+        if (topeBytes > 0 && despues > topeBytes && despues > bytes) {
+          tope = new TopeDelNodo(despues, topeBytes, nuevos);
+          break;
+        }
+        bytes = despues;
+      }
+      parcial = siguiente;
       nuevos.push({ changes: c.changes, clientID: c.clientID });
     }
-    this.actual = texto;
+    this.actual = parcial;
+    this.bytes = bytes;
     this.aceptados.push(...nuevos);
+    if (tope) throw tope;
     return nuevos;
   }
 
@@ -130,7 +215,9 @@ export class Autoridad {
     if (parteUnCaracter(this.actual, changes)) {
       throw new RangeError("el cambio externo parte un carácter (un par sustituto)");
     }
+    const delta = this.bytes === undefined ? 0 : deltaBytes(this.actual, changes);
     this.actual = changes.apply(this.actual);
+    if (this.bytes !== undefined) this.bytes += delta;
     this.aceptados.push({ changes, clientID: ID_EXTERNO });
   }
 

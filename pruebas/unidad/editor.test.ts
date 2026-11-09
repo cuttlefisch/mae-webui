@@ -221,10 +221,12 @@ describe("epocaDe", () => {
 });
 
 describe("NodoCompartido: lectura, época y lotes", () => {
+  // Sin el tope del cuerpo (0): estas pruebas son de lotes y transporte; el tope tiene las suyas.
   const nuevo = (cuerpo = "abc") =>
     new NodoCompartido(
       estadoBase64(docNodo({ id: "n", titulo: "n", cuerpo, creado: "0" }, 1)),
       ID_A,
+      0,
     );
 
   it("en solo lectura no acepta cambios de las pestañas, pero sigue recibiendo los de MAE", () => {
@@ -1224,6 +1226,27 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     await hasta(() => d.texto("n2") === esperado && p.estado === "en-linea");
     expect(nodo.bloqueado).toBeUndefined();
     expect(nodo.autoridad.texto).toBe(esperado);
+  });
+
+  it("si MAE dice que el documento pasaría de su tope (quota_exceeded), se para solo ese nodo, sin mirar la colección ni reenviar", async () => {
+    const d = demonio();
+    d.topeDocumento = 8;
+    const { p } = montar(d, HB, { topeCuerpoNodo: 0 });
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    const unionesAntes = d.peticiones.filter((x) => x.metodo === "kb/join").length;
+    escribir(n2, 3, "123456789");
+    await hasta(() => n2.bloqueado !== undefined);
+    expect(n2.bloqueado?.motivo).toBe("rechazado");
+    expect(n2.bloqueado?.message).toMatch(/tope de 8 bytes/);
+    // Lo dice el tipo del error: ni kb/join para mirar la colección, ni otro intento.
+    expect(d.peticiones.filter((x) => x.metodo === "kb/join").length).toBe(unionesAntes);
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+    expect(n2.autoridad.texto).toBe("dos123456789");
+    expect(d.texto("n2")).toBe("dos");
+    // El otro nodo sigue.
+    escribir(n1, 0, "x");
+    await hasta(() => d.texto("n1") === "xuno\r\n" && p.estado === "en-linea");
   });
 
   it("un nodo que está en la colección pero MAE nunca da: abrir se rinde tras unos intentos", async () => {

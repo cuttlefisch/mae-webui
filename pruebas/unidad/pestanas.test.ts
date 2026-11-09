@@ -20,7 +20,7 @@ import {
   type NodoEnPestana,
   type PuertoPestana,
 } from "../../src/editor/pestana.ts";
-import { ProveedorMae } from "../../src/editor/proveedor.ts";
+import { type OpcionesProveedor, ProveedorMae } from "../../src/editor/proveedor.ts";
 import { DemonioFalso } from "../comun/demonio-falso.ts";
 
 const HA = "SHA256:huella-de-a";
@@ -110,6 +110,7 @@ function navegador(
   editor = "editor-b",
   maxCambios?: number,
   tiempos?: Partial<TiemposPresencia>,
+  opciones: Partial<OpcionesProveedor> = {},
 ) {
   const despacho = new Despachador(
     (c) => {
@@ -117,6 +118,7 @@ function navegador(
         kb: c.kb,
         conectar: () => d.conectar(HUELLAS[c.editor] ?? "SHA256:nadie"),
         espera: () => 5,
+        ...opciones,
       });
       proveedores.push(p);
       return p;
@@ -761,13 +763,17 @@ describe("presencia", () => {
     expect(b.espia.enviados.filter((m) => m.t === "cursor")).toEqual([]);
   });
 
-  it("al recargar, la pestaña activa dice su cursor nuevo", async () => {
+  it("al recargar, el cursor se queda donde estaba, también para los demás", async () => {
     const { ta, tb } = await dos({ minimo: 10, repetir: 60_000, caducidad: 60_000 });
     tb.lienzo.dispatch({ selection: { anchor: 3 } });
     tb.nodo.trasCursor();
     await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 3);
+    const antes = tb.lienzo.state;
     tb.nodo.pedirRecarga();
-    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 0);
+    await hasta(() => tb.lienzo.state.doc !== antes.doc);
+    expect(tb.lienzo.state.selection.main.head).toBe(3);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(3);
   });
 
   it("un cursor que espera su turno (ritmo de entrada) se pone donde dijo, aunque el texto cambie entretanto", async () => {
@@ -970,5 +976,130 @@ describe("el índice (la lista de nodos de la KB)", () => {
     await hasta(() => estadoTarde === "bloqueado");
     await new Promise((r) => setTimeout(r, 30));
     expect(tardias).toBe(0);
+  });
+});
+
+describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
+  it("lo que lo pasaría no se acepta: la pestaña vuelve al texto de antes, dice por qué, y nada sale", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 10 });
+    const t = await abrir(pestaña(), "n2");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    const otra = await abrir(pestaña(), "n2");
+    // "dos" (3 bytes) más 10: 13, por encima del tope. El cursor, al final de lo escrito.
+    t.lienzo.dispatch({ selection: { anchor: 3 } });
+    escribir(t, 3, "0123456789");
+    await hasta(() => texto(t) === "dos" && avisos.length > 0);
+    expect(avisos.at(-1)).toMatch(/pasaría de 10 bytes/);
+    // Sigue donde estaba (dentro del texto), no al principio.
+    expect(t.lienzo.state.selection.main.head).toBe(3);
+    expect(texto(otra)).toBe("dos");
+    expect(d.texto("n2")).toBe("dos");
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toEqual([]);
+    // Y lo que cabe, sí.
+    escribir(t, 3, "1234567");
+    await hasta(() => d.texto("n2") === "dos1234567");
+  });
+
+  it("escribiendo deprisa cerca del tope, lo que cabe se queda (cambio a cambio, como MAE)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 5 });
+    const t = await abrir(pestaña(), "n2");
+    // Tres teclas seguidas: la primera sale sola, las otras dos juntas en el siguiente empujón; de
+    // esas, "2" cabe (5 bytes) y "3" no.
+    for (const c of ["1", "2", "3"]) escribir(t, t.lienzo.state.doc.length, c);
+    await hasta(() => d.texto("n2") === "dos12" && texto(t) === "dos12");
+  });
+
+  it("con lo que cabía aceptado y el resto rechazado, la pestaña no vuelve a mandar lo rechazado", async () => {
+    const d = demonio();
+    const b = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 5 }).espiada();
+    const t = await abrir(b.cliente, "n2");
+    // Tres teclas en un solo empujón: "1" y "2" caben (5 bytes), "3" no.
+    for (const c of ["1", "2", "3"]) {
+      const fin = t.lienzo.state.doc.length;
+      t.lienzo.dispatch({ changes: { from: fin, insert: c }, selection: { anchor: fin + 1 } });
+    }
+    t.nodo.trasCambio();
+    await hasta(() => d.texto("n2") === "dos12" && texto(t) === "dos12");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(t.lienzo.state.selection.main.head).toBe(5);
+    expect(b.espia.enviados.filter((m) => m.t === "empujar")).toHaveLength(1);
+    // El rechazo y la recarga llegan antes que los cambios de lo aceptado.
+    const tipos = b.espia.recibidos.map((m) => (m as { t: string }).t);
+    expect(tipos.indexOf("rechazado")).toBeLessThan(tipos.lastIndexOf("cambios"));
+  });
+
+  it("al recargar por el tope, el cursor vuelve a donde estaba antes de lo rechazado (no al final)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 10 });
+    const t = await abrir(pestaña(), "n2");
+    // Se pega en medio ("d|os"), y el cursor queda detrás de lo pegado: 13 bytes, no cabe.
+    t.lienzo.dispatch({ changes: { from: 1, insert: "0123456789" }, selection: { anchor: 11 } });
+    t.nodo.trasCambio();
+    await hasta(() => texto(t) === "dos" && sendableUpdates(t.lienzo.state).length === 0);
+    expect(t.lienzo.state.selection.main.head).toBe(1);
+  });
+
+  it("al recargar por el tope, lo aceptado no se pierde ni se dice perdido, y el cursor queda detrás de ello", async () => {
+    const d = new DemonioFalso("kb1", { n1: "abc" }, HA);
+    d.ponerMiembro(HB, "editor");
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 7 });
+    const t = await abrir(pestaña(), "n1");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    // Dos teclas en un empujón: "😀" (4 bytes: 7, cabe) y la Z (8: no).
+    t.lienzo.dispatch({ changes: { from: 0, insert: "😀" }, selection: { anchor: 2 } });
+    t.lienzo.dispatch({ changes: { from: 2, insert: "Z" }, selection: { anchor: 3 } });
+    t.nodo.trasCambio();
+    await hasta(() => texto(t) === "😀abc" && sendableUpdates(t.lienzo.state).length === 0);
+    // Detrás del "😀" (que se aceptó), no antes: solo la Z se lleva hacia atrás.
+    expect(t.lienzo.state.selection.main.head).toBe(2);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(
+      /: 1 cambio\(s\) sin aceptar se perdieron \(el nodo pasaría de 7 bytes/,
+    );
+    await hasta(() => d.texto("n1") === "😀abc");
+    // El rechazo por el tope era para esa recarga: la siguiente (otra cosa) no lo usa.
+    t.lienzo.dispatch({ changes: { from: 0, insert: "q" } });
+    const version = getSyncedVersion(t.lienzo.state);
+    t.nodo.recibir({ t: "recargar", nodo: "n1", texto: "😀abc", version });
+    expect(avisos).toEqual([
+      avisos[0],
+      "el texto se volvió a cargar: 1 cambio(s) sin aceptar se perdieron",
+    ]);
+  });
+
+  it("al recargar por el tope, lo borrado que se pierde vuelve delante del cursor (donde estaba antes de borrarlo)", async () => {
+    const d = new DemonioFalso("kb1", { n1: "abcd" }, HA);
+    d.ponerMiembro(HB, "editor");
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 4 });
+    const t = await abrir(pestaña(), "n1");
+    // En un empujón: una Q al principio (5 bytes: no cabe) y, al final, la tecla de retroceso.
+    t.lienzo.dispatch({ changes: { from: 0, insert: "Q" }, selection: { anchor: 5 } });
+    t.lienzo.dispatch({ changes: { from: 4, to: 5 }, selection: { anchor: 4 } });
+    t.nodo.trasCambio();
+    await hasta(() => texto(t) === "abcd" && sendableUpdates(t.lienzo.state).length === 0);
+    expect(t.lienzo.state.selection.main.head).toBe(4);
+  });
+
+  it("una pestaña que se había quedado atrás recarga con el cursor dentro del texto nuevo, nunca entre las mitades de un carácter", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n2");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    const version = t.nodo.estado ? getSyncedVersion(t.nodo.estado) : 0;
+    t.lienzo.dispatch({ selection: { anchor: 3 } });
+    // Su texto ("dos") no es el nuevo (como al recargar porque le faltaba algo): el 3 cae entre las
+    // dos mitades del segundo "😀".
+    t.nodo.recibir({ t: "recargar", nodo: "n2", texto: "😀😀", version });
+    expect(t.lienzo.state.selection.main.head).toBe(2);
+    // Y si el texto nuevo es más corto, al final.
+    t.nodo.recibir({ t: "recargar", nodo: "n2", texto: "x", version });
+    expect(t.lienzo.state.selection.main.head).toBe(1);
+    // Sin nada suyo sin aceptar, nada se perdió: no lo dice.
+    expect(avisos).toEqual([]);
   });
 });

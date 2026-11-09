@@ -14,6 +14,7 @@
 import { ChangeSet } from "@codemirror/state";
 import type { Autoridad } from "./autoridad.ts";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
+import { TopeDelNodo } from "./autoridad.ts";
 import { NodoBloqueado, type NodoCompartido, NodoSoloLectura } from "./nodo.ts";
 import { aFilaColumna, dePosicionMae, type FilaColumna, type PresenciaMae } from "./presencia.ts";
 import type { NodoDeLaKb, ProveedorMae } from "./proveedor.ts";
@@ -397,6 +398,17 @@ export class Despachador {
       // De solo lectura o parado: la pestaña guarda lo suyo y espera a que cambie el modo.
       if (e instanceof NodoSoloLectura || e instanceof NodoBloqueado) {
         this.enviar(p, { t: "rechazado", nodo: id, motivo: "modo", mensaje });
+        return;
+      }
+      // Agrandaría el nodo por encima de su tope: no se aceptará; texto de nuevo, diciendo por qué.
+      // Lo que cabía ya está aceptado: primero se rechaza y se recarga esta pestaña (con eso dentro),
+      // y después se anuncia a todos (y a MAE). Así esta pestaña nunca ve confirmado lo suyo antes
+      // del rechazo, y no vuelve a mandar lo rechazado.
+      if (e instanceof TopeDelNodo) {
+        const aceptados = e.aceptados.length;
+        this.enviar(p, { t: "rechazado", nodo: id, motivo: "tope", mensaje, aceptados });
+        this.recargar(p, id, nodo);
+        nodo.anunciar(e.aceptados);
         return;
       }
       // Cualquier otra cosa (sobre un texto que ya se olvidó, un cambio que parte un carácter, uno
