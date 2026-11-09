@@ -109,6 +109,8 @@ M = {
         'if (typeof m !== "object" || m === null || Array.isArray(m)) {', "if (m === null) {"),
     "sin TLS 1.3 como mínimo": ("src/demonio/conexion.ts",
         '        minVersion: "TLSv1.3",\n', ""),
+    "el reloj de siempre no quita el plazo": ("src/demonio/conexion.ts",
+        "    clearTimeout(t as ReturnType<typeof setTimeout>);", "    void t;"),
     "el plazo del saludo sigue corriendo": ("src/demonio/conexion.ts",
         "      socket.once(\"secureConnect\", () => {\n        reloj.quitar(plazo);\n",
         "      socket.once(\"secureConnect\", () => {\n"),

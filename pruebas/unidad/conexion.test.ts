@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { createServer as servidorTcp, type AddressInfo } from "node:net";
 import { createServer, type TLSSocket } from "node:tls";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ConexionDemonio,
   ErrorDemonio,
@@ -244,8 +244,27 @@ describe("conexión con mae-daemon", () => {
       c.cerrar();
     });
     expect(puestos).toHaveLength(1);
-    expect(quitados).toEqual(puestos);
+    expect(quitados).toHaveLength(1);
+    expect(quitados[0]).toBe(puestos[0]);
     await expect(c.pedir("x")).resolves.toBe("sí");
+  });
+
+  it("con los temporizadores de siempre (los de la conexión de verdad), al abrir no queda ningún plazo", async () => {
+    const f = await falso((m, s) => {
+      s.write(enmarcar({ jsonrpc: "2.0", id: m["id"], result: "sí" }));
+    });
+    // Solo los temporizadores globales, de mentira (el TLS es de verdad): sin depender del reloj, se ve
+    // que el plazo que pone la conexión por omisión se quita.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const c = await ConexionDemonio.abrir({ ...f.opciones, plazoMs: 50 });
+      cerrar.push(() => {
+        c.cerrar();
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("una petición que no cabe en un marco se rechaza, no se queda colgada", async () => {
