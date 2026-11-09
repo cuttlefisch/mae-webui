@@ -21,7 +21,8 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
 export default defineConfig({
   resolve: { alias: { "mae-org": maeOrg } },
   worker: { format: "es" },
-  server: { host: "127.0.0.1", port: puerto, strictPort: true },
+  // Lo de .cache (el almacén de lectura reescribe su estado cada segundo; la fuente de MAE) no se vigila.
+  server: { host: "127.0.0.1", port: puerto, strictPort: true, watch: { ignored: ["**/.cache/**"] } },
   // Las pruebas de pruebas/entorno/ van contra el demonio de verdad: solo con
   // `npm run test:entorno`, que arranca uno de usar y tirar.
   // Contra el demonio de verdad, con las pruebas en paralelo, un saludo TLS o una petición pueden

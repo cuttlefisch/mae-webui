@@ -124,7 +124,9 @@ servicios)
     export MAE_WEB_DIR_LECTOR="$dir_lector"
     hijos=""
     # Al salir, por lo que sea, se paran los tres y se espera a que acaben: no queda nada escuchando.
-    # (En un sh no interactivo, lo lanzado con & no recibe el SIGINT de Ctrl-C: lo para esto.)
+    # Con Ctrl-C, el SIGINT llega a todo el grupo, pero Vite lo atiende sin terminar; y con un TERM a
+    # este proceso solo (por ejemplo, desde otra terminal), los hijos no reciben nada. En los dos
+    # casos, lo que los para es esto.
     # shellcheck disable=SC2317  # la llaman las trampas
     parar_hijos() {
         for p in $hijos; do kill "$p" 2>/dev/null || true; done
@@ -149,6 +151,8 @@ servicios)
     hijos="$hijos $!"
     (cd "$raiz" && exec node node_modules/vite/bin/vite.js --clearScreen false) &
     hijos="$hijos $!"
+    # El estado de una ejecución anterior no vale: «listo» es que este almacén terminó su primera pasada.
+    rm -f "$dir_lector/estado.json"
     node "$raiz/desarrollo/lector.ts" &
     hijos="$hijos $!"
     # Listos: el puente y Vite escuchan, y el almacén terminó su primera pasada (estado.json).
