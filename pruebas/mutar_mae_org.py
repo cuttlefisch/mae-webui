@@ -16,7 +16,8 @@ comprueba que la copia sin mutar pasa entera.
 Sale con 1 si algún mutante sobrevive, si hay un ERROR o si un fragmento ya no está (el código
 cambió y la lista de mutantes también tiene que cambiar).
 
-Uso, desde la raíz: python3 pruebas/mutar_mae_org.py [--desde REF] [nombre-de-mutante ...]
+Uso, desde la raíz:
+  python3 pruebas/mutar_mae_org.py [--desde REF] [--trabajos N] [nombre-de-mutante ...]
 TMPDIR decide dónde van las copias.
 
 Para que cueste poco sin probar menos:
@@ -30,9 +31,19 @@ Para que cueste poco sin probar menos:
   solo crecía.
 - Varios mutantes a la vez (--trabajos N, o MAE_WEB_MUTANTES_TRABAJOS; por omisión 8:
   con nice y un tope de memoria, ver docs/contribuir.org). Cada uno en su
-  copia, con sus puertos.
+  copia, con sus puertos, y con los núcleos repartidos (`hilos_por_mutante`): cada Vitest y cada
+  Playwright, con --maxWorkers / --workers de su parte, también la copia sin mutar.
+- Entre los mutantes, copias sin mutar (canarios, `canarios_para`): al principio, en medio y al
+  final. Con la máquina cargada, una prueba con plazos puede caer sin que nada esté mal, y un VIVO
+  saldría MUERTO. Si un canario no pasa entero, la pasada no es fiable: se dice en la última línea,
+  se sale con 1 y los MUERTO de esta pasada no quedan en el registro.
 - Primero el fichero de prueba que lo mató la última vez (el registro), después los que importan su
-  fichero, después las suites enteras.
+  fichero, después las suites enteras. Eso da una segunda oportunidad a un asesino apuntado en falso
+  (una prueba que cayó por la carga, no por el mutante): si vuelve a caer igual, el mutante sale
+  MUERTO sin llegar a las suites. Lo atenúan los canarios, y cada MUERTO dice qué prueba cayó.
+- Un fallo o un Ctrl-C para la pasada en seguida: no empieza ningún mutante más, las suites en curso
+  reciben SIGTERM (y SIGKILL si siguen tras `GRACIA` segundos), y la foto se quita solo cuando los
+  hilos han parado.
 - Con --desde REF, solo los mutantes de lo que cambió desde REF (ver `elegir`): para ir rápido
   mientras se trabaja. Antes de cada pull request, la pasada entera (docs/contribuir.org).
 """
@@ -46,6 +57,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -243,10 +255,49 @@ def copia():
     if FOTO is None:
         raise RuntimeError("sin foto de la copia de trabajo: llama antes a instantanea()")
     d = tempfile.mkdtemp(prefix="mutante-", dir=os.environ.get("TMPDIR"))
-    shutil.copytree(FOTO, d, symlinks=True, dirs_exist_ok=True,
-                    ignore=lambda donde, _: ["node_modules"] if donde == FOTO else [])
-    os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
+    try:
+        shutil.copytree(FOTO, d, symlinks=True, dirs_exist_ok=True,
+                        ignore=lambda donde, _: ["node_modules"] if donde == FOTO else [])
+        os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)  # una copia a medias no se queda en TMPDIR
+        raise
     return d
+
+
+def nucleos():
+    """Los núcleos que puede usar este proceso: con Python 3.13 o más, los de su afinidad
+    (os.process_cpu_count); si no, los de la máquina."""
+    contar = getattr(os, "process_cpu_count", None) or os.cpu_count
+    return contar() or 1
+
+
+def hilos_por_mutante(trabajos):
+    """Cuántos procesos de prueba (Vitest, --maxWorkers) y navegadores a la vez (Playwright,
+    --workers) usa cada mutante: los núcleos repartidos entre los `trabajos` que corren a la vez, al
+    menos uno. Sin tope, cada suite toma casi todos los núcleos ella sola (Vitest, núcleos − 1
+    procesos; Playwright, varios navegadores), y con 8 mutantes a la vez serían más de cien: con la
+    máquina así, una prueba con plazos cae por la carga y un VIVO sale MUERTO."""
+    return max(1, nucleos() // trabajos)
+
+
+def canarios_para(trabajos, mutantes):
+    """Cuántas copias sin mutar corren entre los mutantes: hasta 3 (al principio, en medio y al
+    final), nunca más que los que corren a la vez ni que los mutantes."""
+    return min(trabajos, 3, mutantes)
+
+
+def con_canarios(elegidos, k):
+    """La cola: los mutantes `elegidos` con `k` canarios intercalados, (None, i) para el canario i
+    (desde 1) y (nombre, None) para cada mutante. Uno solo va al principio, con todos los huecos
+    llenos; dos, al principio y al final; tres, también en medio."""
+    cola = [(n, None) for n in elegidos]
+    if k <= 0:
+        return cola
+    posiciones = [0] if k == 1 else [round(i * len(elegidos) / (k - 1)) for i in range(k)]
+    for i, p in reversed(list(enumerate(posiciones, 1))):
+        cola.insert(p, (None, i))
+    return cola
 
 
 def menos_pruebas(suite, pasaron):
@@ -287,16 +338,25 @@ def pasaron_playwright(p):
     return fuera
 
 
-def asesinos_primero(d, asesinos, entorno):
+def vitest_hilos(hilos):
+    return f"--maxWorkers={hilos}"
+
+
+def playwright_hilos(hilos):
+    return f"--workers={hilos}"
+
+
+def asesinos_primero(d, asesinos, entorno, hilos):
     """Los ficheros de prueba unitaria que mataron al mutante la última vez, solos: [caída] si alguno
-    cae, [] si no (sin decidir nada: siguen las demás). Es lo más barato que suele matarlo."""
+    cae, [] si no (sin decidir nada: siguen las demás). Es lo más barato que suele matarlo.
+    `hilos`: los procesos de Vitest (`hilos_por_mutante`)."""
     ficheros = [q for q in (asesinos or []) if q.startswith("pruebas/unidad/")
                 and q.endswith(".test.ts") and os.path.isfile(os.path.join(d, q))]
     if not ficheros:
         return []
     salida = os.path.join(d, "vitest-asesinos.json")
-    if not ejecutar(["npx", "vitest", "run", *ficheros, "--bail=1", SIN_CACHE, "--reporter=json",
-                     f"--outputFile={salida}"], d, entorno, 300):
+    if not ejecutar(["npx", "vitest", "run", *ficheros, "--bail=1", SIN_CACHE, vitest_hilos(hilos),
+                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
         return []
     v = leer_json(salida)
     if v and v.get("numFailedTests", 0) > 0:
@@ -304,12 +364,13 @@ def asesinos_primero(d, asesinos, entorno):
     return []
 
 
-def relacionadas(d, fichero, entorno):
+def relacionadas(d, fichero, entorno, hilos):
     """Las pruebas unitarias que importan `fichero`, en la copia `d`: [caída] si alguna cae, [] si no
     (o si ninguna lo importa). Un fallo de la propia ejecución no decide nada: siguen las suites."""
     salida = os.path.join(d, "vitest-relacionadas.json")
     if not ejecutar(["npx", "vitest", "related", fichero, "--run", "--bail=1", SIN_CACHE,
-                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
+                     vitest_hilos(hilos), "--reporter=json", f"--outputFile={salida}"], d, entorno,
+                    300):
         return []
     v = leer_json(salida)
     if v and v.get("numFailedTests", 0) > 0:
@@ -374,15 +435,18 @@ def leer_argumentos(argv, mutantes):
     argv = list(argv)
     ref = None
     trabajos = os.environ.get("MAE_WEB_MUTANTES_TRABAJOS", "8")
+    if argv.count("--trabajos") > 1:
+        raise Uso("--trabajos dos veces")
     if "--trabajos" in argv:
         i = argv.index("--trabajos")
         if i + 1 >= len(argv):
             raise Uso("--trabajos necesita un número")
         trabajos = argv[i + 1]
         del argv[i:i + 2]
-    if not trabajos.isdigit() or int(trabajos) < 1:
+    # isdecimal, no isdigit: "²" es un dígito, pero int() no lo lee.
+    if not trabajos.isdecimal() or int(trabajos) < 1:
         raise Uso(f"--trabajos tiene que ser un entero de 1 o más, no {trabajos!r}")
-    trabajos = min(int(trabajos), os.cpu_count() or 1)
+    trabajos = min(int(trabajos), nucleos())
     if "--desde" in argv:
         i = argv.index("--desde")
         if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
@@ -467,11 +531,18 @@ def apuntar_matanza(registro, nombre, quien):
     escribir_registro(registro, datos)
 
 
-def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajos, al_error=None):
+def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajos, al_error=None,
+                      canarios=0):
     """Corre los mutantes `elegidos`, `trabajos` a la vez, cada uno en su copia (de `copia_fn`), con
-    `correr_fn(d, nombre, fichero, asesinos)` -> (caídas, errores). Cada resultado se imprime al
-    llegar, y el registro se escribe aquí, en un solo hilo. Devuelve los vivos o con error, en el
-    orden pedido."""
+    `correr_fn(d, nombre, fichero, asesinos)` -> (caídas, errores[, avisos]). Entre ellos, `canarios`
+    copias sin mutar (`con_canarios`), con `correr_fn(d, nombre, None, [])`: todas las suites. Cada
+    resultado (y sus avisos) se imprime al llegar, y el registro se escribe aquí, en un solo hilo.
+
+    Devuelve (los vivos o con error, en el orden pedido; los canarios que no pasaron). Si alguno no
+    pasó, los MUERTO de esta pasada se olvidan del registro: con la máquina así, no valen.
+
+    Un fallo (o Ctrl-C) para todo en seguida (`matar_grupos`) y sale de aquí cuando los hilos han
+    parado: hasta entonces pueden estar copiando de la foto."""
     matanzas = leer_json(registro) or {}
 
     def uno(nombre):
@@ -482,11 +553,11 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
             with open(ruta, encoding="utf-8") as fh:
                 texto = fh.read()
             if texto.count(a) != 1:
-                return nombre, "FRAGMENTO", f"FRAGMENTO no único o ausente: {nombre}", None
+                return nombre, "FRAGMENTO", f"FRAGMENTO no único o ausente: {nombre}", None, []
             with open(ruta, "w", encoding="utf-8") as fh:
                 fh.write(texto.replace(a, b))
             asesinos = [q for q in matanzas.get(nombre) or [] if asesino_vale(q)]
-            caidas, errores = correr_fn(d, nombre, fichero, asesinos)
+            caidas, errores, *avisos = correr_fn(d, nombre, fichero, asesinos)
             estado = "ERROR" if errores else "MUERTO" if caidas else "VIVO"
             detalle = f"caen {', '.join(caidas) or 'ninguna'}"
             if errores:
@@ -494,27 +565,103 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 if al_error:
                     detalle += al_error(d, nombre)
             quien = ficheros_que_caen(d) if estado == "MUERTO" else None
-            return nombre, estado, f"{estado:6} {nombre}: {detalle}", quien
+            linea = f"{estado:6} {nombre}: {detalle}"
+            return nombre, estado, linea, quien, avisos[0] if avisos else []
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    malos = set()
-    with ThreadPoolExecutor(max_workers=trabajos) as hilos:
-        for futuro in as_completed([hilos.submit(uno, n) for n in elegidos]):
-            nombre, estado, linea, quien = futuro.result()
+    def canario(i):
+        nombre = f"canario {i} de {canarios}"
+        d = copia_fn()
+        try:
+            caidas, errores, *avisos = correr_fn(d, nombre, None, [])
+            if not caidas and not errores:
+                linea = f"BIEN   {nombre} (sin mutar): pasa todo"
+            else:
+                linea = (f"MAL    {nombre} (sin mutar): caen {', '.join(caidas) or 'ninguna'}; "
+                         f"no corren {', '.join(errores) or 'ninguna'}")
+                if errores and al_error:
+                    linea += al_error(d, nombre)
+            return None, "BIEN" if linea.startswith("BIEN") else "MAL", linea, None, (
+                avisos[0] if avisos else [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def tarea(fn, arg):
+        # Un hilo que acaba uno coge el siguiente antes de que el principal pueda cancelar nada: por
+        # eso el que falla pone _PARANDO antes de que su futuro acabe, y nada empieza si está puesto.
+        # Lo parado da None, no Parado: así el principal ve el fallo que lo causó, no el de otro.
+        if _PARANDO.is_set():
+            return None
+        try:
+            return fn(arg)
+        except Parado:
+            return None
+        except BaseException:
+            _PARANDO.set()
+            raise
+
+    malos, canarios_mal, muertos = set(), [], []
+    hilos = ThreadPoolExecutor(max_workers=trabajos)
+    try:
+        futuros = [hilos.submit(tarea, canario, i) if nombre is None
+                   else hilos.submit(tarea, uno, nombre)
+                   for nombre, i in con_canarios(elegidos, canarios)]
+        for futuro in as_completed(futuros):
+            r = futuro.result()
+            if r is None:
+                continue  # parado: el fallo que lo paró llega por su futuro
+            nombre, estado, linea, quien, avisos = r
+            for aviso in avisos:
+                print(aviso, flush=True)
             print(linea, flush=True)
-            if estado == "MUERTO":
+            if nombre is None:
+                if estado != "BIEN":
+                    canarios_mal.append(linea)
+            elif estado == "MUERTO":
                 apuntar_matanza(registro, nombre, quien)
+                muertos.append(nombre)
             else:
                 olvidar_matanza(registro, nombre)
                 malos.add(nombre)
-    return [n for n in elegidos if n in malos]
+    except BaseException as e:
+        print(f"parando ({type(e).__name__}: {e}): se paran las suites en curso", flush=True)
+        _PARANDO.set()
+        hilos.shutdown(wait=False, cancel_futures=True)  # lo que espera en la cola ya no empieza
+        try:
+            matar_grupos()
+        except KeyboardInterrupt:
+            matar_grupos(gracia=0)  # otro Ctrl-C mientras daba tiempo: SIGKILL ya
+        raise
+    finally:
+        esperar_hilos(hilos)
+        _PARANDO.clear()
+        if canarios_mal:
+            for nombre in muertos:
+                olvidar_matanza(registro, nombre)
+    return [n for n in elegidos if n in malos], canarios_mal
 
 
-def final(malos, corridos, total, modo):
+def esperar_hilos(hilos):
+    """Espera a que paren los hilos (sus suites ya están matadas): hasta entonces no se puede quitar
+    la foto, de la que copian. Otro Ctrl-C mientras tanto mata ya con SIGKILL y sigue esperando."""
+    while True:
+        try:
+            hilos.shutdown(wait=True)
+            return
+        except KeyboardInterrupt:
+            matar_grupos(gracia=0)
+
+
+def final(malos, corridos, total, modo, canarios_mal=(), canarios=0):
     """La última línea, la que se pega en la solicitud: qué quedó, cuántos se corrieron y cómo
-    (pasada entera, nombrados o --desde REF)."""
-    return f"vivos o con error: {malos} ({corridos} de {total} mutantes; {modo})"
+    (pasada entera, nombrados o --desde REF). Si algún canario no pasó, empieza diciendo que la
+    pasada no es fiable."""
+    linea = f"vivos o con error: {malos} ({corridos} de {total} mutantes; {modo})"
+    if canarios_mal:
+        return (f"NO FIABLE: {len(canarios_mal)} de {canarios} copias sin mutar (canarios) no"
+                f" pasaron con la carga de la pasada, y los MUERTO no valen; {linea}")
+    return linea
 
 
 def leer_json(ruta):
@@ -525,25 +672,87 @@ def leer_json(ruta):
         return None
 
 
+# Los grupos de procesos de las suites en curso (cada una, en su sesión: un Ctrl-C de la terminal no
+# les llega), para pararlas si la pasada se para. Con el cerrojo, una suite o está aquí o no empieza:
+# matar_grupos pone _PARANDO antes de mirar, y ejecutar lo mira antes de lanzar.
+_GRUPOS = set()
+_CERROJO_GRUPOS = threading.Lock()
+_PARANDO = threading.Event()
+
+# Segundos entre SIGTERM y SIGKILL al parar: scripts/entorno.sh quita su demonio al recibir
+# SIGTERM (y el contenedor tiene 10 s para parar), y Playwright cierra sus navegadores, que van en
+# otro grupo.
+GRACIA = 15
+
+
+class Parado(Exception):
+    """La pasada se está parando: no se lanza ninguna suite más."""
+
+
+def _senal(grupos, senal):
+    for g in grupos:
+        try:
+            os.killpg(g, senal)
+        except ProcessLookupError:
+            pass
+
+
+def _vivo(grupo):
+    try:
+        os.killpg(grupo, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def matar_grupos(grupos=None, gracia=None):
+    """Para las suites: SIGTERM a cada grupo (`grupos`, o todos los que corren, y entonces ninguna
+    empieza ya), y SIGKILL a los que sigan tras `gracia` segundos (GRACIA)."""
+    if grupos is None:
+        _PARANDO.set()
+        with _CERROJO_GRUPOS:
+            grupos = set(_GRUPOS)
+    _senal(grupos, signal.SIGTERM)
+    limite = time.monotonic() + (GRACIA if gracia is None else gracia)
+    while grupos and time.monotonic() < limite:
+        time.sleep(0.1)
+        grupos = {g for g in grupos if _vivo(g)}
+    _senal({g for g in grupos if _vivo(g)}, signal.SIGKILL)
+
+
 def ejecutar(args, cwd, env, plazo, registro=None):
     """Corre una suite y espera. Si pasa el plazo, mata el grupo entero de procesos (npx, node y lo
     que hayan lanzado) y devuelve False: un mutante que cuelga una suite es un ERROR, no una muerte ni
     un corredor que se cae. Con `registro`, lo que escribe la suite queda en ese fichero (para saber,
-    si se cuelga o no corre, dónde)."""
+    si se cuelga o no corre, dónde). Si la pasada se para (`matar_grupos`), lanza Parado; un Ctrl-C
+    mientras espera (la copia sin mutar, en el hilo principal) para su grupo antes de seguir."""
     salida = open(registro, "w", encoding="utf-8") if registro else subprocess.DEVNULL
     try:
-        p = subprocess.Popen(args, cwd=cwd, env=env, stdout=salida, stderr=subprocess.STDOUT,
-                             start_new_session=True)
+        with _CERROJO_GRUPOS:
+            if _PARANDO.is_set():
+                raise Parado()
+            p = subprocess.Popen(args, cwd=cwd, env=env, stdout=salida, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
+            _GRUPOS.add(p.pid)
     finally:
         if registro:
             salida.close()
     try:
         p.wait(timeout=plazo)
-        return True
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
         return False
+    except BaseException:
+        matar_grupos({p.pid})
+        p.wait()
+        raise
+    finally:
+        with _CERROJO_GRUPOS:
+            _GRUPOS.discard(p.pid)
+    if _PARANDO.is_set():
+        raise Parado()
+    return True
 
 
 def fallidas_vitest(v):
@@ -578,26 +787,27 @@ def caida(suite, fallidas):
     return f"{suite} ({'; '.join(fallidas) or 'sin nombre'})"
 
 
-def correr(d, fichero=None, asesinos=None):
+def correr(d, fichero=None, asesinos=None, *, hilos):
     """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
 
     Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1)
-    y la de navegador, la cara, solo corre si las unitarias no mataron al mutante.
+    y la de navegador, la cara, solo corre si las unitarias no mataron al mutante. `hilos`: los de
+    cada Vitest y cada Playwright (`hilos_por_mutante`), los mismos sin mutar que con cada mutante.
     """
     entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()))
     caidas, errores = [], []
     if asesinos:
-        caidas = asesinos_primero(d, asesinos, entorno)
+        caidas = asesinos_primero(d, asesinos, entorno, hilos)
         if caidas:
             return caidas, errores
     if fichero:
-        caidas = relacionadas(d, fichero, entorno)
+        caidas = relacionadas(d, fichero, entorno, hilos)
         if caidas:
             return caidas, errores
 
     salida = os.path.join(d, "vitest.json")
-    if not ejecutar(["npx", "vitest", "run", "--bail=1", SIN_CACHE, "--reporter=json",
-                     f"--outputFile={salida}"], d, entorno, 300):
+    if not ejecutar(["npx", "vitest", "run", "--bail=1", SIN_CACHE, vitest_hilos(hilos),
+                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
         errores.append("unidad (colgada)")
         return caidas, errores
     v = leer_json(salida)
@@ -612,8 +822,8 @@ def correr(d, fichero=None, asesinos=None):
         errores.append(menos)
 
     salida = os.path.join(d, "playwright.json")
-    if not ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
-                    dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida), 600):
+    if not ejecutar(["npx", "playwright", "test", "--max-failures=1", playwright_hilos(hilos),
+                     "--reporter=json"], d, dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida), 600):
         errores.append("navegador (colgada)")
         return caidas, errores
     p = leer_json(salida)
@@ -647,28 +857,42 @@ def main(argv):
         return 0
     try:
         instantanea()
-        malos = mutar(elegidos, trabajos)
+        r = mutar(elegidos, trabajos)
     finally:
         quitar_instantanea()
-    if malos is None:
+    return cerrar(r, len(elegidos), len(M), modo, trabajos)
+
+
+def cerrar(r, corridos, total, modo, trabajos):
+    """La última línea y el código de salida, con el resultado de `mutar` (None si la copia sin mutar
+    no pasó): 1 si algo quedó vivo o con error, o si algún canario no pasó."""
+    if r is None:
         return 1
-    print(final(malos, len(elegidos), len(M), modo), flush=True)
-    return 1 if malos else 0
+    malos, canarios_mal = r
+    for c in canarios_mal:
+        print(f"canario que no pasó: {c}", flush=True)
+    print(final(malos, corridos, total, modo, canarios_mal, canarios_para(trabajos, corridos)),
+          flush=True)
+    return 1 if malos or canarios_mal else 0
 
 
 def mutar(elegidos, trabajos=1):
-    """Corre los mutantes `elegidos`: los que quedan vivos o con error, o None si la copia sin mutar
-    no pasa."""
+    """Corre los mutantes `elegidos`: (los que quedan vivos o con error, los canarios que no
+    pasan), o None si la copia sin mutar no pasa."""
+    hilos = hilos_por_mutante(trabajos)
     d = copia()
-    caidas, errores = correr(d)
+    caidas, errores = correr(d, hilos=hilos)
     shutil.rmtree(d)
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): no se puede mutar",
               flush=True)
         return None
-    print(f"sin mutar: todo pasa ({trabajos} a la vez)", flush=True)
-    return ejecutar_mutantes(elegidos, M, REGISTRO, lambda: copia(),
-                             lambda d, _n, f, a: correr(d, f, a), trabajos)
+    k = canarios_para(trabajos, len(elegidos))
+    print(f"sin mutar: todo pasa ({trabajos} a la vez, {hilos} hilos cada uno; canarios: {k})",
+          flush=True)
+    return ejecutar_mutantes(elegidos, M, REGISTRO, copia,
+                             lambda d, _n, f, a: correr(d, f, a, hilos=hilos), trabajos,
+                             canarios=k)
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
