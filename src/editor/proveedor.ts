@@ -468,8 +468,9 @@ export class ProveedorMae {
     // Sin títulos aún (se están trayendo por primera vez), o con un nodo de la colección del que no
     // se sabe el título (uno nuevo): se piden (si ya se están trayendo, otra vez justo después), y la
     // lista sale con ellos. Si no, sale ya, con los que se saben.
-    if (!this.titulos || lista.some((n) => !this.titulos?.has(n.id))) void this.refrescarTitulos();
-    else this.avisarNodos(lista);
+    const titulos = this.titulos;
+    if (!titulos || lista.some((n) => !titulos.has(n.id))) void this.refrescarTitulos();
+    else this.avisarNodos(lista, titulos);
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
       return;
@@ -520,10 +521,10 @@ export class ProveedorMae {
         this.estadoTrasCambio();
       }
       this.fallosTitulos = 0;
-      // Si ya se pidieron otros (un nodo nuevo mientras tanto), la lista sale con ellos: así nunca
-      // sale un nodo con su identificador en vez de su título.
-      if (this.huella !== undefined && !this.otraVezTitulos) {
-        this.avisarNodos(leerColeccion(this.coleccion, this.huella).lista);
+      // (Un nodo que llegó mientras no sale todavía: no tiene título. Sale en la siguiente, que ya
+      // está pedida.)
+      if (this.huella !== undefined) {
+        this.avisarNodos(leerColeccion(this.coleccion, this.huella).lista, nuevos);
       }
     } catch (e) {
       // Se intenta otra vez, cada vez más tarde; la lista que había (si la había) sigue, y el estado
@@ -553,13 +554,11 @@ export class ProveedorMae {
     }
   }
 
-  /**
-   * A cada oyente de los nodos, solo si la lista cambió: los de la colección, con el título de su
-   * documento. Sin títulos todavía, nada.
-   */
-  private avisarNodos(coleccion: readonly NodoDeLaKb[]): void {
-    const titulos = this.titulos;
-    if (!titulos) return;
+  /** A cada oyente de los nodos, solo si la lista cambió: los de la colección, con su título. */
+  private avisarNodos(
+    coleccion: readonly NodoDeLaKb[],
+    titulos: ReadonlyMap<string, string>,
+  ): void {
     // Solo los que la lista del demonio conoce: el almacén de lectura tampoco tiene página para los
     // demás, y la vista previa enlaza lo mismo que el lector.
     const lista = coleccion.flatMap((n) => {

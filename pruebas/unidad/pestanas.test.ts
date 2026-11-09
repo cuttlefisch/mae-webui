@@ -1075,6 +1075,34 @@ describe("el índice (la lista de nodos de la KB)", () => {
     ).toEqual(["n1", "n2"]);
   });
 
+  it("un nodo que se va mientras un refresco de los títulos está en vuelo no vuelve con el título de esa respuesta", async () => {
+    const d = demonio();
+    // Un refresco corto: el que queda en vuelo lo pone el reloj (sin nada nuevo que pedir después).
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 100 });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    let soltar: () => void = () => undefined;
+    d.retenerLista = new Promise<void>((r) => (soltar = r));
+    const antes = listas();
+    await hasta(() => listas() === antes + 1);
+    // La respuesta retenida tiene n1 (con su título de entonces). n1 se va, y después vuelve
+    // renombrado: tiene que salir con el nuevo, no con el de esa respuesta.
+    d.quitarNodo("n1");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n1") === false);
+    d.retenerLista = undefined;
+    soltar();
+    await new Promise((r) => setTimeout(r, 10));
+    d.renombrar("n1", "Uno nuevo");
+    d.añadirNodo("n1");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n1") === true);
+    const primera = vistos.find((l, i) => i > 1 && l.some((n) => n.id === "n1"));
+    expect(primera?.find((n) => n.id === "n1")?.titulo).toBe("Uno nuevo");
+  });
+
   it("un nodo que se va mientras se traen los títulos no vuelve con el viejo", async () => {
     const d = demonio();
     const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
