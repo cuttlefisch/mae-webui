@@ -270,8 +270,6 @@ export function pintorDeMarco(
       return;
     }
     const llevar = (ev: MouseEvent) => {
-      // De auxclick, solo el botón central (el derecho es el menú del navegador).
-      if (ev.type === "auxclick" && ev.button !== 1) return;
       const enlace = enlaceDelClic(ev.target);
       if (!enlace) return;
       ev.preventDefault();
@@ -280,9 +278,9 @@ export function pintorDeMarco(
       // Sin opener ni referer: la pestaña nueva no llega a esta página.
       else if (d?.tipo === "fuera") window.open(d.url, "_blank", "noopener,noreferrer");
     };
-    // auxclick: el botón central abriría otra pestaña por su cuenta, sin pasar por aquí.
+    // El botón central no pasa por aquí: el navegador abre otra pestaña por su cuenta, también sin
+    // opener ni sandbox, y no la abre para javascript: ni data: (lo fija vista-previa.spec.ts).
     doc.addEventListener("click", llevar, true);
-    doc.addEventListener("auxclick", llevar, true);
     escribir();
   });
   contenedor.append(marco);

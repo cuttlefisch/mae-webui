@@ -185,10 +185,9 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
   await f.locator("#js").click();
   await expect(page.locator("body[data-js]")).toHaveCount(0);
   expect(page.context().pages()).toHaveLength(antes);
-  // El botón central en data:: nada (sin llevarlo, el navegador abre otra pestaña por su cuenta).
+  // El botón central (no pasa por la página): en data: y javascript:, el navegador no abre nada.
   await f.locator("#datos").click({ button: "middle" });
-  // El derecho es el menú del navegador: no abre nada.
-  await f.locator("#fuera").click({ button: "right" });
+  await f.locator("#js").click({ button: "middle" });
   // El <area> (sin imagen donde pulsar: el clic se manda al elemento): a otra pestaña, no al marco.
   // (Si se fuera el marco, volvería solo a su documento: lo que lo prueba es la pestaña.)
   const [area] = await Promise.all([
@@ -205,6 +204,15 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
   await expect.poll(() => otra.url()).toMatch(/\/otra-pagina$/);
   expect(await otra.evaluate(() => window.opener === null)).toBe(true);
   await otra.close();
+  // Con el botón central, el navegador abre la pestaña por su cuenta: también sin opener, aunque el
+  // enlace lo pida.
+  const [central] = await Promise.all([
+    page.context().waitForEvent("page"),
+    f.locator("#fuera").click({ button: "middle" }),
+  ]);
+  await expect.poll(() => central.url()).toMatch(/\/otra-pagina$/);
+  expect(await central.evaluate(() => window.opener === null)).toBe(true);
+  await central.close();
   // El enlace de SVG: también a otra pestaña, no al marco.
   const [svg] = await Promise.all([
     page.context().waitForEvent("page"),
