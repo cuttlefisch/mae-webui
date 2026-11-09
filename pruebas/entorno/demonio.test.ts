@@ -212,6 +212,46 @@ describe("el demonio del entorno (key + mTLS)", () => {
     for (const t of ["a𝄞 ", " ñb", "\r\n"]) expect(cuerpoDe(servidor)).toContain(t);
   });
 
+  it("kb/query.list da el título del documento del nodo, no el de la colección; renombrar el nodo lo cambia (MAE)", async () => {
+    const a = await como("editor-a");
+    const kbt = `${kb}-titulos`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const nodos = [{ id: "n1", titulo: "Del nodo", cuerpo: "uno\n", creado: "0" }];
+    await a.pedir("kb/share", {
+      kb_id: kbt,
+      name: kbt,
+      creator: "editor-a",
+      // En la colección, otro título: el que vale es el del documento.
+      collection_state: estadoBase64(
+        docColeccion(
+          kbt,
+          "editor-a",
+          [{ ...nodos[0], titulo: "De la colección" }] as typeof nodos,
+          id,
+        ),
+      ),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+    });
+    const titulo = async () =>
+      ((await a.pedir("kb/query.list", { kb_id: kbt })) as { nodes: { title: string }[] }).nodes[0]
+        ?.title;
+    expect(await titulo()).toBe("Del nodo");
+    // Se renombra el nodo (su documento; la colección no se toca).
+    const r = (await a.pedir("kb/node_fetch", { kb_id: kbt, node_id: "n1" })) as { state: string };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    doc.clientID = id;
+    const antes = Y.encodeStateVector(doc);
+    const t = doc.getMap("node").get("title") as Y.Text;
+    doc.transact(() => {
+      t.delete(0, t.length);
+      t.insert(0, "Renombrado");
+    });
+    const update = Buffer.from(Y.encodeStateAsUpdate(doc, antes)).toString("base64");
+    await a.pedir("kb/node_update", { kb_id: kbt, node_id: "n1", update });
+    expect(await titulo()).toBe("Renombrado");
+  });
+
   it("kb/query.list da la versión de cada nodo, por páginas; cambia solo la del que cambió, también al borrar, y vuelve si vuelve el texto (MAE #869, para el almacén de lectura)", async () => {
     // En su propia KB: las demás pruebas escriben en la del entorno.
     const a = await como("editor-a");
