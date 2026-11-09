@@ -16,8 +16,20 @@ comprueba que la copia sin mutar pasa entera.
 Sale con 1 si algún mutante sobrevive, si hay un ERROR o si un fragmento ya no está (el código
 cambió y la lista de mutantes también tiene que cambiar).
 
-Uso, desde la raíz: python3 pruebas/mutar_mae_org.py [nombre-de-mutante ...]
-Tarda unos segundos por mutante. TMPDIR decide dónde van las copias.
+Uso, desde la raíz: python3 pruebas/mutar_mae_org.py [--desde REF] [nombre-de-mutante ...]
+TMPDIR decide dónde van las copias.
+
+Para que cueste poco sin probar menos:
+- La copia de trabajo se fotografía una vez al empezar, y cada mutante sale de esa foto: lo que cambie
+  en la copia de trabajo mientras corre no entra a medias.
+- Cada mutante corre primero solo las pruebas unitarias que importan su fichero (`vitest related`);
+  si ninguna cae, corren las suites enteras, como siempre. Un mutante solo sale VIVO si pasan todas.
+- Una suite en la que pasan menos pruebas que sin mutar es un ERROR, no un VIVO: alguna no corrió (o
+  se saltó).
+- Sin la caché de módulos de Vitest en disco: cada copia tiene su ruta, así que no se reaprovechaba y
+  solo crecía.
+- Con --desde REF, solo los mutantes de lo que cambió desde REF (ver `elegir`). Antes de fusionar, la
+  pasada entera.
 """
 import json
 import os
@@ -164,6 +176,16 @@ M = {
 }
 
 
+# Sin caché de módulos en disco (ver arriba): va detrás del subcomando de Vitest.
+SIN_CACHE = "--fsModuleCache=false"
+
+# La foto de la copia de trabajo de la que salen las copias (la hace `instantanea`).
+FOTO = None
+
+# Cuántas pruebas corre cada suite sin mutar: una copia mutada que pasa con menos no probó lo mismo.
+LINEA_BASE = {}
+
+
 def ficheros():
     salida = subprocess.run(
         ["git", "-C", RAIZ, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -178,14 +200,136 @@ def puerto_libre():
         return s.getsockname()[1]
 
 
-def copia():
-    d = tempfile.mkdtemp(prefix="mutante-", dir=os.environ.get("TMPDIR"))
+def instantanea():
+    """Fotografía la copia de trabajo una vez: cada mutante sale de aquí, no de la copia viva."""
+    global FOTO
+    d = tempfile.mkdtemp(prefix="foto-", dir=os.environ.get("TMPDIR"))
     for rel in ficheros():
         destino = os.path.join(d, rel)
         os.makedirs(os.path.dirname(destino), exist_ok=True)
-        shutil.copy2(os.path.join(RAIZ, rel), destino)
+        shutil.copy2(os.path.join(RAIZ, rel), destino, follow_symlinks=False)
+    # Para lo que corre desde la propia foto (la siembra del demonio, en pruebas/mutar_demonio.py).
+    os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
+    FOTO = d
+    return d
+
+
+def quitar_instantanea():
+    global FOTO
+    if FOTO:
+        shutil.rmtree(FOTO, ignore_errors=True)
+    FOTO = None
+
+
+def copia():
+    if FOTO is None:
+        raise RuntimeError("sin foto de la copia de trabajo: llama antes a instantanea()")
+    d = tempfile.mkdtemp(prefix="mutante-", dir=os.environ.get("TMPDIR"))
+    shutil.copytree(FOTO, d, symlinks=True, dirs_exist_ok=True,
+                    ignore=lambda donde, _: ["node_modules"] if donde == FOTO else [])
     os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
     return d
+
+
+def menos_pruebas(suite, n):
+    """Si en la suite `suite` pasaron `n` pruebas y sin mutar pasaron más, lo que se dice; si no,
+    None. Cuenta las que pasan, no las que hay: una prueba saltada también es una que no probó nada.
+    Sin mutar, apunta cuántas (la primera vez)."""
+    base = LINEA_BASE.setdefault(suite, n)
+    return f"{suite} (pasaron {n} pruebas; sin mutar, {base})" if n < base else None
+
+
+def relacionadas(d, fichero, entorno):
+    """Las pruebas unitarias que importan `fichero`, en la copia `d`: [caída] si alguna cae, [] si no
+    (o si ninguna lo importa). Un fallo de la propia ejecución no decide nada: siguen las suites."""
+    salida = os.path.join(d, "vitest-relacionadas.json")
+    if not ejecutar(["npx", "vitest", "related", fichero, "--run", "--bail=1", SIN_CACHE,
+                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
+        return []
+    v = leer_json(salida)
+    if v and v.get("numFailedTests", 0) > 0:
+        return [caida("unidad", fallidas_vitest(v))]
+    return []
+
+
+def ficheros_que_caen(d):
+    """Los ficheros de prueba que cayeron en la copia `d` (de sus informes JSON), relativos a la raíz."""
+    fuera = set()
+    for nombre in os.listdir(d):
+        if nombre.startswith("vitest") and nombre.endswith(".json"):
+            for tf in (leer_json(os.path.join(d, nombre)) or {}).get("testResults", []):
+                if any(a.get("status") == "failed" for a in tf.get("assertionResults", [])):
+                    fuera.add(os.path.relpath(tf.get("name", ""), d))
+        elif nombre.startswith("playwright") and nombre.endswith(".json"):
+            def recorrer(s):
+                for spec in s.get("specs", []):
+                    if any(t.get("status") == "unexpected" for t in spec.get("tests", [])):
+                        fuera.add("navegador:" + os.path.basename(spec.get("file", "")))
+                for sub in s.get("suites", []):
+                    recorrer(sub)
+            for s in (leer_json(os.path.join(d, nombre)) or {}).get("suites", []):
+                recorrer(s)
+    return sorted(fuera)
+
+
+# Lo que, si cambia, puede cambiar el resultado de cualquier mutante: con --desde, todos.
+GLOBALES = ("package.json", "package-lock.json", "vitest.config.ts", "playwright.config.ts",
+            "tsconfig.json", "pruebas/comun/", "pruebas/mutar_", "scripts/entorno.sh",
+            "desarrollo/", "vendor/")
+
+
+def cambiados_desde(ref):
+    """Los ficheros que cambiaron desde `ref`: los commits (ref...HEAD), lo que no está en un commit y
+    lo nuevo."""
+    salida = set()
+    for orden in (["git", "diff", "--name-only", f"{ref}...HEAD"], ["git", "diff", "--name-only",
+                  "HEAD"], ["git", "ls-files", "--others", "--exclude-standard"]):
+        r = subprocess.run(["git", "-C", RAIZ, *orden[1:]], check=True, capture_output=True,
+                           text=True)
+        salida.update(l for l in r.stdout.splitlines() if l)
+    return salida
+
+
+def elegir(argv, mutantes, registro):
+    """Los mutantes que se corren: los nombrados, o todos; con --desde REF, solo los de lo que cambió
+    desde REF: los de un fichero que cambió, los que mató alguna prueba que cambió (según `registro`,
+    lo que mató cada uno la última vez), y los que no tienen registro. Si cambió algo de GLOBALES,
+    todos. Es para ir rápido mientras se trabaja: antes de fusionar, la pasada entera."""
+    argv = list(argv)
+    ref = None
+    if "--desde" in argv:
+        i = argv.index("--desde")
+        ref = argv[i + 1]
+        del argv[i:i + 2]
+    nombres = argv or list(mutantes)
+    if ref is None:
+        return nombres
+    cambios = cambiados_desde(ref)
+    if any(c.startswith(GLOBALES) for c in cambios):
+        print(f"desde {ref}: cambió algo que afecta a todos; se corren todos", flush=True)
+        return nombres
+    matanzas = leer_json(registro) or {}
+    base_cambios = {os.path.basename(c) for c in cambios if c.startswith("pruebas/navegador/")}
+    elegidos = []
+    for n in nombres:
+        fichero = mutantes[n][0]
+        quien = matanzas.get(n)
+        if (fichero in cambios or quien is None
+                or any(q in cambios or (q.startswith("navegador:") and q[10:] in base_cambios)
+                       for q in quien)):
+            elegidos.append(n)
+    print(f"desde {ref}: {len(elegidos)} de {len(nombres)} mutantes", flush=True)
+    return elegidos
+
+
+def apuntar_matanza(registro, nombre, quien):
+    """Apunta en `registro` qué ficheros de prueba mataron al mutante `nombre`."""
+    datos = leer_json(registro) or {}
+    datos[nombre] = quien
+    os.makedirs(os.path.dirname(registro), exist_ok=True)
+    with open(registro + ".nuevo", "w", encoding="utf-8") as fh:
+        json.dump(datos, fh, ensure_ascii=False, indent=0, sort_keys=True)
+    os.replace(registro + ".nuevo", registro)
 
 
 def leer_json(ruta):
@@ -249,7 +393,7 @@ def caida(suite, fallidas):
     return f"{suite} ({'; '.join(fallidas) or 'sin nombre'})"
 
 
-def correr(d):
+def correr(d, fichero=None):
     """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
 
     Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1)
@@ -257,9 +401,13 @@ def correr(d):
     """
     entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()))
     caidas, errores = [], []
+    if fichero:
+        caidas = relacionadas(d, fichero, entorno)
+        if caidas:
+            return caidas, errores
 
     salida = os.path.join(d, "vitest.json")
-    if not ejecutar(["npx", "vitest", "run", "--bail=1", "--reporter=json",
+    if not ejecutar(["npx", "vitest", "run", "--bail=1", SIN_CACHE, "--reporter=json",
                      f"--outputFile={salida}"], d, entorno, 300):
         errores.append("unidad (colgada)")
         return caidas, errores
@@ -271,6 +419,8 @@ def correr(d):
         return caidas, errores
     elif not v.get("success", False):
         errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
+    elif (menos := menos_pruebas("unidad", v.get("numPassedTests", 0))):
+        errores.append(menos)
 
     salida = os.path.join(d, "playwright.json")
     if not ejecutar(["npx", "playwright", "test", "--max-failures=1", "--reporter=json"], d,
@@ -288,11 +438,27 @@ def correr(d):
         errores.append("navegador")  # p. ej., el servidor web no arrancó
     elif estad.get("expected", 0) == 0:
         errores.append("navegador")
+    elif (menos := menos_pruebas("navegador", estad.get("expected", 0))):
+        errores.append(menos)
     return caidas, errores
 
 
+REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-mae-org.json")
+
+
 def main(argv):
-    elegidos = argv or list(M)
+    elegidos = elegir(argv, M, REGISTRO)
+    if not elegidos:
+        print("vivos o con error: []", flush=True)
+        return 0
+    instantanea()
+    try:
+        return mutar(elegidos)
+    finally:
+        quitar_instantanea()
+
+
+def mutar(elegidos):
     d = copia()
     caidas, errores = correr(d)
     shutil.rmtree(d)
@@ -312,13 +478,15 @@ def main(argv):
             malos.append(nombre)
             shutil.rmtree(d)
             continue
-        open(ruta, "w", encoding="utf-8").write(texto.replace(a, b))
-        caidas, errores = correr(d)
+        with open(ruta, "w", encoding="utf-8") as fh:
+            fh.write(texto.replace(a, b))
+        caidas, errores = correr(d, fichero)
         if errores:
             estado = "ERROR"
             malos.append(nombre)
         elif caidas:
             estado = "MUERTO"
+            apuntar_matanza(REGISTRO, nombre, ficheros_que_caen(d))
         else:
             estado = "VIVO"
             malos.append(nombre)

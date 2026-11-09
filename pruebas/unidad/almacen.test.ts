@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { componer } from "../../src/mae-org/componer";
 import { mapaDeEnlaces } from "../../src/mae-org/enlaces";
 import {
@@ -462,7 +462,12 @@ describe("la versión del compositor", () => {
 });
 
 describe("el almacén en ficheros", () => {
-  const dir = mkdtempSync(join(process.env["TMPDIR"] ?? ".cache", "almacen-"));
+  // Se crea al empezar sus pruebas, no al recoger el fichero: si no corre ninguna (vitest related, un
+  // filtro), no queda un directorio sin borrar.
+  let dir = "";
+  beforeAll(() => {
+    dir = mkdtempSync(join(process.env["TMPDIR"] ?? ".cache", "almacen-"));
+  });
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
   });
