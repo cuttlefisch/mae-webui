@@ -1061,12 +1061,35 @@ describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
       /: 1 cambio\(s\) sin aceptar se perdieron \(el nodo pasaría de 7 bytes/,
     );
     await hasta(() => d.texto("n1") === "😀abc");
+    // El rechazo por el tope era para esa recarga: la siguiente (otra cosa) no lo usa.
+    t.lienzo.dispatch({ changes: { from: 0, insert: "q" } });
+    const version = getSyncedVersion(t.lienzo.state);
+    t.nodo.recibir({ t: "recargar", nodo: "n1", texto: "😀abc", version });
+    expect(avisos).toEqual([
+      avisos[0],
+      "el texto se volvió a cargar: 1 cambio(s) sin aceptar se perdieron",
+    ]);
+  });
+
+  it("al recargar por el tope, lo borrado que se pierde vuelve delante del cursor (donde estaba antes de borrarlo)", async () => {
+    const d = new DemonioFalso("kb1", { n1: "abcd" }, HA);
+    d.ponerMiembro(HB, "editor");
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { topeCuerpoNodo: 4 });
+    const t = await abrir(pestaña(), "n1");
+    // En un empujón: una Q al principio (5 bytes: no cabe) y, al final, la tecla de retroceso.
+    t.lienzo.dispatch({ changes: { from: 0, insert: "Q" }, selection: { anchor: 5 } });
+    t.lienzo.dispatch({ changes: { from: 4, to: 5 }, selection: { anchor: 4 } });
+    t.nodo.trasCambio();
+    await hasta(() => texto(t) === "abcd" && sendableUpdates(t.lienzo.state).length === 0);
+    expect(t.lienzo.state.selection.main.head).toBe(4);
   });
 
   it("una pestaña que se había quedado atrás recarga con el cursor dentro del texto nuevo, nunca entre las mitades de un carácter", async () => {
     const d = demonio();
     const { pestaña } = navegador(d);
     const t = await abrir(pestaña(), "n2");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
     const version = t.nodo.estado ? getSyncedVersion(t.nodo.estado) : 0;
     t.lienzo.dispatch({ selection: { anchor: 3 } });
     // Su texto ("dos") no es el nuevo (como al recargar porque le faltaba algo): el 3 cae entre las
@@ -1076,5 +1099,7 @@ describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
     // Y si el texto nuevo es más corto, al final.
     t.nodo.recibir({ t: "recargar", nodo: "n2", texto: "x", version });
     expect(t.lienzo.state.selection.main.head).toBe(1);
+    // Sin nada suyo sin aceptar, nada se perdió: no lo dice.
+    expect(avisos).toEqual([]);
   });
 });

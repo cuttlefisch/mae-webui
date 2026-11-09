@@ -46,7 +46,6 @@ export class NodoEnPestana {
   private enVuelo = false;
   /** El último cursor que se mandó (para no mandar el mismo otra vez). */
   private ultimoCursor = "";
-  /** Por qué se rechazó lo último (tope), para decirlo al recargar. */
   /** El último rechazo por el tope, hasta el "recargar" que lo sigue. */
   private rechazoTope: { mensaje: string; aceptados: number } | undefined;
   /** Un cursor que espera a que se acepte lo de la pestaña (ver trasCursor); si hay que forzarlo. */
@@ -198,7 +197,8 @@ export class NodoEnPestana {
         // de cero: es otro estado.) No hace falta decírselo a los demás: el cursor que tienen es el
         // del texto confirmado (con algo sin aceptar no sale), y el SharedWorker lo mueve con él.
         // Se lleva hacia atrás por encima de lo que se pierde (no de lo que se aceptó: queda detrás
-        // de eso), y queda en el texto nuevo. Si la pestaña se había quedado atrás (se recarga porque
+        // de eso; y detrás de lo borrado que vuelve, donde estaba antes de borrarlo con la tecla de
+        // retroceso), y queda en el texto nuevo. Si la pestaña se había quedado atrás (se recarga porque
         // le faltaba algo), su texto no es el nuevo: se ajusta a su largo y a no quedar entre las
         // dos mitades de un par sustituto.
         const atras = compuestos(perdidos);
@@ -206,7 +206,7 @@ export class NodoEnPestana {
         lienzo.setState(this.estadoInicial(m.texto, m.version));
         const doc = lienzo.state.doc;
         const poner = (pos: number) => {
-          const p = Math.min(atras ? atras.invertedDesc.mapPos(pos, -1) : pos, doc.length);
+          const p = Math.min(atras ? atras.invertedDesc.mapPos(pos, 1) : pos, doc.length);
           const par = p > 0 && p < doc.length ? doc.sliceString(p - 1, p + 1) : "";
           const alta = par.charCodeAt(0);
           const baja = par.charCodeAt(1);
@@ -269,7 +269,6 @@ export class NodoEnPestana {
   }
 }
 
-/** Lo de la pestaña aún sin aceptar, como un solo cambio (del texto confirmado al de la pestaña). */
 /** Unos cambios seguidos, en uno (ninguno: undefined). */
 function compuestos(cambios: readonly { changes: ChangeSet }[]): ChangeSet | undefined {
   let c: ChangeSet | undefined;
