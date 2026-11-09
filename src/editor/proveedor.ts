@@ -23,6 +23,7 @@
 //   antes de mandarlos.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
+import { datosDeError, tipoDeError } from "../demonio/errores.ts";
 import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
@@ -78,7 +79,7 @@ export class ErrorMae extends Error {
     super(mensaje);
     this.codigo = codigo;
     this.datos = datos;
-    this.tipo = typeof datos?.["kind"] === "string" ? datos["kind"] : undefined;
+    this.tipo = tipoDeError(datos);
   }
 }
 
@@ -750,15 +751,11 @@ export class ProveedorMae {
       const error = m["error"] as
         { code?: unknown; message?: unknown; data?: unknown } | null | undefined;
       if (error) {
-        const datos =
-          typeof error.data === "object" && error.data !== null && !Array.isArray(error.data)
-            ? (error.data as Record<string, unknown>)
-            : undefined;
         p.mal(
           new ErrorMae(
             typeof error.code === "number" ? error.code : 0,
             typeof error.message === "string" ? error.message : "error del demonio",
-            datos,
+            datosDeError(error.data),
           ),
         );
       } else p.ok(m["result"]);

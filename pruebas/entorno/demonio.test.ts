@@ -328,6 +328,47 @@ describe("el demonio del entorno (key + mTLS)", () => {
     await expect(c.pedir("kb/query.list", { kb_id: kbq })).rejects.toThrow(/not a member/);
   });
 
+  it("un parámetro mal formado de kb/query.* es -32602 con data.kind invalid_params y el parámetro, nunca se lee como ausente (MAE #871, 0.14.141)", async () => {
+    const a = await como("editor-a");
+    const casos: [string, Record<string, unknown>, string][] = [
+      ["kb/query.list", { kb_id: kb, after: 5 }, "after"],
+      ["kb/query.list", { kb_id: kb, limit: 0 }, "limit"],
+      ["kb/query.list", { kb_id: kb, limit: "10" }, "limit"],
+      ["kb/query.list", {}, "kb_id"],
+      ["kb/query.get", { kb_id: kb, node_id: 1 }, "node_id"],
+    ];
+    for (const [metodo, params, param] of casos) {
+      const e = await a.pedir(metodo, params).catch((x: unknown) => x);
+      expect(e, `${metodo} ${JSON.stringify(params)}`).toBeInstanceOf(ErrorDemonio);
+      const d = e as ErrorDemonio;
+      expect([d.codigo, d.tipo, d.datos?.["param"]], metodo).toEqual([
+        -32602,
+        "invalid_params",
+        param,
+      ]);
+    }
+  });
+
+  it("un nodo de la colección sin documento sale en kb/query.list como exactamente {id, unavailable: true} (contrato de MAE; ya era así en 0.14.139: lo que 0.14.141 cambia, un documento que existe y no se puede leer, no se puede provocar desde fuera)", async () => {
+    const a = await como("editor-a");
+    const kbu = `${kb}-sin-documento`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const n1 = { id: "n1", titulo: "Uno", cuerpo: "uno\n", creado: "0" };
+    const n2 = { id: "n2", titulo: "Dos", cuerpo: "dos\n", creado: "0" };
+    await a.pedir("kb/share", {
+      kb_id: kbu,
+      name: kbu,
+      creator: "editor-a",
+      // n2 está en la colección, pero su documento no se manda.
+      collection_state: estadoBase64(docColeccion(kbu, "editor-a", [n1, n2], id)),
+      nodes: [{ id: n1.id, state: estadoBase64(docNodo(n1, id)) }],
+    });
+    const r = (await a.pedir("kb/query.list", { kb_id: kbu })) as { nodes: unknown[] };
+    expect(r.nodes).toHaveLength(2);
+    expect(r.nodes[0]).toMatchObject({ id: "n1", title: "Uno" });
+    expect(r.nodes[1]).toStrictEqual({ id: "n2", unavailable: true });
+  });
+
   it("un error del demonio llega como ErrorDemonio con su código", async () => {
     const a = await como("editor-a");
     const e = await a.pedir("kb/join", { kb_id: "no-existe-nunca" }).catch((x: unknown) => x);

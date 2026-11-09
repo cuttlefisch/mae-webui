@@ -142,6 +142,44 @@ describe("conexión con mae-daemon", () => {
     expect((e as ErrorDemonio).codigo).toBe(-32603);
   });
 
+  it("un error con data lleva su tipo (data.kind) y sus datos; uno sin data o con data que no es un objeto, no", async () => {
+    const respuestas: Record<string, unknown> = {
+      param: { code: -32602, message: "x", data: { kind: "invalid_params", param: "after" } },
+      sin: { code: -32602, message: "x" },
+      lista: { code: -32602, message: "x", data: ["invalid_params"] },
+      texto: { code: -32602, message: "x", data: "invalid_params" },
+      otro: { code: -32602, message: "x", data: { kind: 7, param: "x" } },
+    };
+    const f = await falso((m, s) => {
+      s.write(enmarcar({ jsonrpc: "2.0", id: m["id"], error: respuestas[String(m["method"])] }));
+    });
+    const c = await ConexionDemonio.abrir(f.opciones);
+    cerrar.push(() => {
+      c.cerrar();
+    });
+    const error = (metodo: string): Promise<ErrorDemonio> =>
+      c.pedir(metodo).then(
+        () => {
+          throw new Error(`${metodo}: no falló`);
+        },
+        (e: unknown) => e as ErrorDemonio,
+      );
+    const e = await error("param");
+    expect(e).toBeInstanceOf(ErrorDemonio);
+    expect([e.codigo, e.tipo, e.datos]).toEqual([
+      -32602,
+      "invalid_params",
+      { kind: "invalid_params", param: "after" },
+    ]);
+    // Un data objeto con un kind que no es texto: se guardan los datos, pero no tiene tipo.
+    const o = await error("otro");
+    expect([o.tipo, o.datos]).toEqual([undefined, { kind: 7, param: "x" }]);
+    for (const m of ["sin", "lista", "texto"]) {
+      const o = await error(m);
+      expect([o.tipo, o.datos], m).toEqual([undefined, undefined]);
+    }
+  });
+
   it("si el demonio cierra, lo pendiente y lo nuevo se rechazan y alMorir avisa una vez", async () => {
     const f = await falso((_m, s) => {
       s.end();

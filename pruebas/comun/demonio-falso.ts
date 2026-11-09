@@ -362,6 +362,27 @@ export class DemonioFalso {
         return;
       }
       case "kb/query.list": {
+        // Como MAE (0.14.141, #871): un parámetro mal formado es -32602 con el parámetro, nunca se
+        // lee como ausente (un after numérico daba otra vez la primera página: un bucle sin error).
+        // null cuenta como ausente; limit, entero de 1 o más (lo que pase del máximo se recorta).
+        const malParametro = (param: string) => {
+          mal(`invalid '${param}'`, -32602, { kind: "invalid_params", param });
+        };
+        if (typeof p["kb_id"] !== "string") {
+          malParametro("kb_id");
+          return;
+        }
+        if (p["after"] != null && typeof p["after"] !== "string") {
+          malParametro("after");
+          return;
+        }
+        if (
+          p["limit"] != null &&
+          (typeof p["limit"] !== "number" || !Number.isInteger(p["limit"]) || p["limit"] < 1)
+        ) {
+          malParametro("limit");
+          return;
+        }
         if (!this.miembro(s.huella)) {
           mal("not a member");
           return;
@@ -376,7 +397,7 @@ export class DemonioFalso {
           .filter((id) => this.nodos.has(id))
           .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
         const after = typeof p["after"] === "string" ? p["after"] : undefined;
-        const limite = typeof p["limit"] === "number" ? Math.max(1, p["limit"]) : 500;
+        const limite = typeof p["limit"] === "number" ? Math.min(p["limit"], 500) : 500;
         const resto =
           after === undefined
             ? ids
