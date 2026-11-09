@@ -25,6 +25,7 @@
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
 //   etiqueta de su identidad en vez del nombre que diga, nunca de vuelta a quien la manda.
 // Con ganchos para retrasar, cortar y rechazar.
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../../src/comun/base64.ts";
 import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
@@ -137,6 +138,28 @@ export class DemonioFalso {
   inyectar(huella: string, m: Mensaje): void {
     for (const s of this.sesiones) if (s.huella === huella) s.recibir(m);
   }
+
+  /** Cambia el título en el documento del nodo (el que vale), no en la colección. */
+  renombrar(id: string, titulo: string): void {
+    const doc = this.nodos.get(id);
+    const t = doc?.getMap("node").get("title");
+    if (!(t instanceof Y.Text) || !doc) throw new Error(`sin nodo ${id}`);
+    doc.transact(() => {
+      t.delete(0, t.length);
+      t.insert(0, titulo);
+    });
+  }
+
+  /** Cambia el título que guarda la colección (solo una pista, en MAE), no el del nodo. */
+  tituloEnLaColeccion(id: string, titulo: string): void {
+    (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, titulo);
+  }
+
+  /** Nodos que kb/query.list da como no disponibles (como cuando MAE no puede leer su estado). */
+  readonly noDisponibles = new Set<string>();
+
+  /** Si está, kb/query.list espera a esta promesa antes de contestar. */
+  retenerLista: Promise<void> | undefined;
 
   quitarNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).delete(id);
@@ -322,6 +345,41 @@ export class DemonioFalso {
             },
           });
         }
+        return;
+      }
+      case "kb/query.list": {
+        if (!this.miembro(s.huella)) {
+          mal("not a member");
+          return;
+        }
+        // Como MAE: los de la colección, en el orden de los bytes del identificador, por páginas.
+        const ids = [...(this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).keys()]
+          .filter((id) => this.nodos.has(id))
+          .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+        const after = typeof p["after"] === "string" ? p["after"] : undefined;
+        const limite = typeof p["limit"] === "number" ? Math.max(1, p["limit"]) : 500;
+        const resto =
+          after === undefined
+            ? ids
+            : ids.filter((id) => Buffer.compare(Buffer.from(id), Buffer.from(after)) > 0);
+        const pagina = resto.slice(0, limite);
+        // Como MAE: la respuesta es la de cuando llega la petición (aunque se retenga después).
+        const respuesta = {
+          kb_id: this.kb,
+          nodes: pagina.map((id) => {
+            if (this.noDisponibles.has(id)) return { id, unavailable: true };
+            const doc = this.nodos.get(id) as Y.Doc;
+            const titulo = doc.getMap("node").get("title");
+            return {
+              id,
+              version: createHash("sha256").update(Y.encodeStateAsUpdate(doc)).digest("hex"),
+              title: titulo instanceof Y.Text ? titulo.toJSON() : "",
+            };
+          }),
+          next_after: resto.length > limite ? (pagina.at(-1) ?? null) : null,
+        };
+        if (this.retenerLista) await this.retenerLista;
+        ok(respuesta);
         return;
       }
       case "kb/node_fetch": {

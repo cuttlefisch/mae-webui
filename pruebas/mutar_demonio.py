@@ -513,7 +513,7 @@ M = {
     "el índice sin títulos": ("src/editor/proveedor.ts",
         '          titulo: typeof t === "string" && t.trim() !== "" ? t.trim() : id,', "          titulo: id,"),
     "el índice no se pone al día": ("src/editor/proveedor.ts",
-        "    this.avisarNodos(lista);\n", ""),
+        "    else this.avisarNodos(lista);\n", "    else void 0;\n"),
     "el índice a todas las pestañas": ("src/editor/despacho.ts",
         "for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);",
         "for (const q of this.pestanas) this.enviarIndice(q);"),
@@ -713,6 +713,27 @@ M = {
         "        this.pidiendo = false;\n        this.pedir();", "        this.pidiendo = false;"),
     "los avisos de mae-org repetidos": ("src/editor/vista-previa.ts",
         "[...new Set(c.diagnosticos.map((d) => d.kind))]", "c.diagnosticos.map((d) => d.kind)"),
+    # los títulos del índice y de la vista previa: los del documento del nodo (kb/query.list)
+    "el índice con los títulos de la colección": ("src/editor/proveedor.ts",
+        "titulo: titulos.get(n.id) ?? n.id", "titulo: n.titulo"),
+    "el índice sale antes de los títulos": ("src/editor/proveedor.ts",
+        "    const titulos = this.titulos;\n    if (!titulos) return;", "    const titulos = this.titulos ?? new Map<string, string>();"),
+    "los títulos no se refrescan": ("src/editor/proveedor.ts",
+        "          this.relojTitulos = setTimeout(() => {", "          this.relojTitulos = void (() => {"),
+    "el índice: lo no disponible toma el título que llega": ("src/editor/proveedor.ts",
+        "n.unavailable ? (this.titulos?.get(n.id) ?? n.id) : tituloDe(n)", "tituloDe(n)"),
+    "el título de un nodo que se va no se olvida": ("src/editor/proveedor.ts",
+        "    for (const id of this.titulos?.keys() ?? []) if (!nodos.has(id)) this.titulos?.delete(id);\n", ""),
+    "un nodo nuevo sale sin pedir su título": ("src/editor/proveedor.ts",
+        "if (this.titulos && lista.some((n) => !this.titulos?.has(n.id))) void this.refrescarTitulos();",
+        "if (false) void this.refrescarTitulos();"),
+    "lo pedido mientras se traen los títulos se pierde": ("src/editor/proveedor.ts",
+        "      this.otraVezTitulos = true;\n", ""),
+    "sale una lista a medias": ("src/editor/proveedor.ts",
+        "this.huella !== undefined && !this.otraVezTitulos", "this.huella !== undefined"),
+    "la lista de la KB sin guarda": ("src/demonio/lista-kb.ts",
+        "if (vistos.has(pagina.next_after) || pagina.next_after === after) {", "if (false) {"),
+
 }
 
 

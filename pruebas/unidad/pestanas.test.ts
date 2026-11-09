@@ -5,7 +5,6 @@
 import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
-import * as Y from "yjs";
 import { Despachador, type TiemposPresencia } from "../../src/editor/despacho.ts";
 import {
   cursoresDe,
@@ -907,9 +906,104 @@ describe("los cursores de los demás en el estado", () => {
 });
 
 describe("el índice (la lista de nodos de la KB)", () => {
-  it("llega con los títulos de la colección y se pone al día: un nodo nuevo, otro título, uno quitado", async () => {
+  it("no sale antes de tener los títulos de los nodos (no compone con las pistas de la colección)", async () => {
+    const d = demonio();
+    let soltarLista: () => void = () => undefined;
+    d.retenerLista = new Promise<void>((r) => (soltarLista = r));
+    d.renombrar("n1", "Uno de verdad");
+    const { pestaña } = navegador(d);
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => d.peticiones.some((x) => x.metodo === "kb/query.list"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vistos).toEqual([]);
+    soltarLista();
+    await hasta(() => vistos.length === 1);
+    expect(vistos[0]?.find((n) => n.id === "n1")?.titulo).toBe("Uno de verdad");
+  });
+
+  it("un nodo nuevo sale ya con su título (el de su documento), no con su identificador", async () => {
     const d = demonio();
     const { pestaña } = navegador(d);
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    d.quitarNodo("n2");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === false);
+    d.renombrar("n2", "Dos, de vuelta");
+    d.añadirNodo("n2");
+    await hasta(() => vistos.at(-1)?.some((n) => n.id === "n2") === true);
+    for (const l of vistos) {
+      const n2 = l.find((n) => n.id === "n2");
+      if (n2) expect(["n2", "Dos, de vuelta"]).toContain(n2.titulo);
+    }
+    // La primera lista con él de vuelta ya lo trae con su título.
+    const primera = vistos.findIndex((l, i) => i > 1 && l.some((n) => n.id === "n2"));
+    expect(vistos[primera]?.find((n) => n.id === "n2")?.titulo).toBe("Dos, de vuelta");
+  });
+
+  it("lo que se pide mientras se traen los títulos se trae justo después, sin esperar al siguiente refresco, y nunca sale un nodo con su identificador por título", async () => {
+    const d = demonio();
+    // Refresco largo: si se esperara a él, la prueba no lo vería.
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      refrescoTitulosMs: 600_000,
+    });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    d.renombrar("n1", "Uno");
+    d.renombrar("n2", "Dos");
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    d.quitarNodo("n1");
+    d.quitarNodo("n2");
+    await hasta(() => vistos.at(-1)?.length === 0);
+    // Vuelve n2: se piden los títulos, y la respuesta (la de ese momento, solo con n2) se retiene.
+    let soltar: () => void = () => undefined;
+    d.retenerLista = new Promise<void>((r) => (soltar = r));
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    const antes = listas();
+    d.añadirNodo("n2");
+    await hasta(() => listas() === antes + 1);
+    // Vuelve n1 renombrado mientras: se apunta para justo después.
+    d.renombrar("n1", "Uno nuevo");
+    d.añadirNodo("n1");
+    await new Promise((r) => setTimeout(r, 20));
+    d.retenerLista = undefined;
+    soltar();
+    await hasta(() => vistos.at(-1)?.length === 2);
+    // (En el orden de la colección: aquí no importa.)
+    expect([...(vistos.at(-1) ?? [])].sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual([
+      { id: "n1", titulo: "Uno nuevo" },
+      { id: "n2", titulo: "Dos" },
+    ]);
+    for (const l of vistos)
+      for (const n of l) expect(n.titulo, JSON.stringify(vistos)).not.toBe(n.id);
+  });
+
+  it("un nodo que el demonio no puede leer se queda con el título que tenía", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
+    const t = pestaña();
+    const vistos: { id: string; titulo: string }[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    d.renombrar("n1", "Uno");
+    t.pedirIndice();
+    await hasta(() => vistos.at(-1)?.find((n) => n.id === "n1")?.titulo === "Uno");
+    d.noDisponibles.add("n1");
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    const ahora = listas();
+    await hasta(() => listas() >= ahora + 2);
+    expect(vistos.at(-1)?.find((n) => n.id === "n1")?.titulo).toBe("Uno");
+  });
+
+  it("llega con los títulos de los nodos (no los de la colección) y se pone al día: un nodo nuevo, otro título, uno quitado", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
     const t = pestaña();
     const vistos: { id: string; titulo: string }[][] = [];
     t.alIndice = (nodos) => vistos.push(nodos);
@@ -919,9 +1013,12 @@ describe("el índice (la lista de nodos de la KB)", () => {
       { id: "n1", titulo: "n1" },
       { id: "n2", titulo: "n2" },
     ]);
-    const manifiesto = d.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>;
-    manifiesto.set("n1", "Uno");
+    // El título de la colección es solo una pista (MAE): cambiarlo no cambia el índice.
+    d.tituloEnLaColeccion("n1", "Pista vieja");
+    // Renombrar el nodo (su documento, no la colección) llega en el siguiente refresco.
+    d.renombrar("n1", "Uno");
     await hasta(() => vistos.at(-1)?.find((n) => n.id === "n1")?.titulo === "Uno");
+    expect(vistos.some((l) => l.some((n) => n.titulo === "Pista vieja"))).toBe(false);
     d.añadirNodo("n3");
     await hasta(() => vistos.at(-1)?.some((n) => n.id === "n3") === true);
     d.quitarNodo("n2");
@@ -935,9 +1032,9 @@ describe("el índice (la lista de nodos de la KB)", () => {
     expect(suyo?.map((n) => n.id).sort()).toEqual(["n1", "n3"]);
   });
 
-  it("solo a quien lo pidió, y no cada vez que cambia algo de la colección que no son los nodos", async () => {
+  it("solo a quien lo pidió, y no cada vez que cambia algo de la colección o se refrescan los títulos sin cambios", async () => {
     const d = demonio();
-    const { pestaña } = navegador(d);
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
     const [conIndice, sinIndice] = [pestaña(), pestaña()];
     let a = 0;
     let b = 0;
@@ -945,12 +1042,18 @@ describe("el índice (la lista de nodos de la KB)", () => {
     sinIndice.alIndice = () => b++;
     conIndice.pedirIndice();
     await hasta(() => a === 1);
-    // Un cambio de rol de otro (la colección cambia, los nodos no) y después un título: cuando llega
-    // el título, el cambio de rol ya pasó (van en orden), y no tuvo que mandar nada.
+    const listas = () => d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
+    // Un cambio de rol de otro (la colección cambia, los nodos no) y dos refrescos de los títulos sin
+    // cambios: nada que mandar.
     d.ponerMiembro("SHA256:otra", "viewer");
-    (d.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set("n1", "Uno");
-    await hasta(() => a >= 2);
-    await new Promise((r) => setTimeout(r, 20));
+    const ahora = listas();
+    await hasta(() => listas() >= ahora + 2);
+    expect(a).toBe(1);
+    // Un título que cambia, sí: una vez.
+    d.renombrar("n1", "Uno");
+    await hasta(() => a === 2);
+    const despues = listas();
+    await hasta(() => listas() >= despues + 2);
     expect(a).toBe(2);
     expect(b).toBe(0);
   });

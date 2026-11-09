@@ -68,7 +68,16 @@ async function crearKb(nombre: string): Promise<void> {
       kb_id: nombre,
       name: nombre,
       creator: "editor-a",
-      collection_state: estadoBase64(docColeccion(nombre, "editor-a", NODOS, id)),
+      // La colección con otros títulos que los nodos: el que vale es el del documento del nodo (MAE,
+      // 2026-11-09). El índice y la vista previa tienen que usar ese (el mismo que el lector).
+      collection_state: estadoBase64(
+        docColeccion(
+          nombre,
+          "editor-a",
+          NODOS.map((n) => ({ ...n, titulo: `Colección ${n.id}` })),
+          id,
+        ),
+      ),
       nodes: NODOS.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
     });
     await a.pedir("kb/add_member", {
@@ -359,6 +368,8 @@ test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Nod
   await escribirAlFinal(page, "Ver [[id:n2]] y *más*.");
   await expect(marco.locator('a[href="/n2"]')).toHaveCount(1);
   await expect(estado).toHaveAttribute("data-estado", "al-dia");
+  // El enlace dice el título del nodo, no el de la colección.
+  await expect(marco.locator('a[href="/n2"]')).toHaveText("Dos");
   // El texto de referencia es el del demonio (el que leerá el almacén de lectura), no el del editor.
   await expect.poll(() => enElDemonio(nombre, "n4")).toContain("Ver [[id:n2]] y *más*.");
   const texto = await enElDemonio(nombre, "n4");

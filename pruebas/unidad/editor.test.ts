@@ -566,14 +566,17 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     d.retenerJoin = undefined;
     soltar();
     await hasta(() => d.texto("n1") === "pronto uno\r\n");
-    expect(metodos(d, 2)).toEqual([
+    // El saludo entero, en orden, antes de escribir nada; después, lo suyo y los títulos de los nodos
+    // (kb/query.list), en cualquier orden.
+    const m = metodos(d, 2);
+    expect(m.slice(0, 4)).toEqual([
       "puente/identidad",
       "kb/join",
       // La presencia, con sync_update en la misma lista.
       "notifications/subscribe",
       "kb/node_fetch",
-      "kb/node_update",
     ]);
+    expect(m.slice(4).sort()).toEqual(["kb/node_update", "kb/query.list"]);
   });
 
   it("un nodo quitado de la KB se para solo él, con su texto; los demás siguen", async () => {

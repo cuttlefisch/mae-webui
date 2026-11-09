@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La lista de nodos de una KB por kb/query.list: páginas, comprobación de lo que llega y una lista que
+// no avanza.
+import { describe, expect, it } from "vitest";
+import { listarKb, listarPagina, type Pedir, tituloDe } from "../../src/demonio/lista-kb";
+
+const con =
+  (respuesta: unknown): Pedir =>
+  () =>
+    Promise.resolve(respuesta);
+
+describe("la lista de nodos de una KB", () => {
+  it("recorre todas las páginas con after, en el orden en que llegan", async () => {
+    const paginas = [
+      { nodes: [{ id: "a", version: "1", title: "A" }], next_after: "a" },
+      { nodes: [{ id: "b", version: "1", title: "B" }], next_after: null },
+    ];
+    const pedidas: unknown[] = [];
+    const pedir: Pedir = (m, p) => {
+      pedidas.push([m, p]);
+      return Promise.resolve(paginas[pedidas.length - 1]);
+    };
+    expect((await listarKb(pedir, "kb1")).map((n) => n.id)).toEqual(["a", "b"]);
+    expect(pedidas).toEqual([
+      ["kb/query.list", { kb_id: "kb1", limit: 200 }],
+      ["kb/query.list", { kb_id: "kb1", limit: 200, after: "a" }],
+    ]);
+  });
+
+  it("una lista que no avanza (la misma, o un ciclo) es un error, no un bucle sin fin", async () => {
+    let n = 0;
+    const atascada: Pedir = () => {
+      if (++n > 50) return Promise.reject(new Error("bucle sin fin"));
+      return Promise.resolve({ nodes: [], next_after: "a" });
+    };
+    await expect(listarKb(atascada, "kb1")).rejects.toThrow(/no avanza/);
+    n = 0;
+    const ciclo: Pedir = () => {
+      if (++n > 50) return Promise.reject(new Error("bucle sin fin"));
+      return Promise.resolve({ nodes: [], next_after: n % 2 === 1 ? "a" : "b" });
+    };
+    await expect(listarKb(ciclo, "kb1")).rejects.toThrow(/no avanza/);
+  });
+
+  it("lo que no tiene la forma que debe es un error, no un nodo a medias", async () => {
+    await expect(listarPagina(con({}), "kb1", undefined)).rejects.toThrow(/sin nodes/);
+    await expect(
+      listarPagina(con({ nodes: [{ version: "1" }], next_after: null }), "kb1", undefined),
+    ).rejects.toThrow(/sin id/);
+    await expect(
+      listarPagina(con({ nodes: [{ id: "a" }], next_after: null }), "kb1", undefined),
+    ).rejects.toThrow(/sin versión/);
+    await expect(listarPagina(con({ nodes: [], next_after: 3 }), "kb1", undefined)).rejects.toThrow(
+      /next_after/,
+    );
+    const p = await listarPagina(
+      con({ nodes: [{ id: "a", unavailable: true }], next_after: null }),
+      "kb1",
+      undefined,
+    );
+    expect(p.nodes).toEqual([{ id: "a", title: undefined, unavailable: true }]);
+  });
+
+  it("el título: sin espacios en los extremos; vacío o que no es texto, el identificador", () => {
+    expect(tituloDe({ id: "a", title: "  Uno  " })).toBe("Uno");
+    expect(tituloDe({ id: "a", title: "   " })).toBe("a");
+    expect(tituloDe({ id: "a", title: 3 })).toBe("a");
+  });
+});

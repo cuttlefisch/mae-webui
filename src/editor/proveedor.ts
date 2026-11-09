@@ -23,6 +23,7 @@
 //   antes de mandarlos.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
+import { listarKb, tituloDe } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import {
@@ -57,6 +58,11 @@ export interface OpcionesProveedor {
   maxBytesUpdate?: number;
   /** El tope del cuerpo de cada nodo, en bytes de UTF-8 (ADR-109 D6; 0, sin tope). */
   topeCuerpoNodo?: number;
+  /**
+   * Cada cuánto se vuelven a pedir los títulos de los nodos (kb/query.list), en milisegundos: un
+   * nodo que se renombra cambia su documento, no la colección, y no hay aviso de eso todavía.
+   */
+  refrescoTitulosMs?: number;
 }
 
 export class ErrorMae extends Error {
@@ -177,6 +183,16 @@ export class ProveedorMae {
   private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
   private readonly oyentesNodos = new Set<(nodos: readonly NodoDeLaKb[]) => void>();
   private ultimaLista: readonly NodoDeLaKb[] | undefined;
+  /**
+   * El título de cada nodo, el de su propio documento (kb/query.list): el que vale (MAE).
+   * El de la colección es solo una pista de cuando se creó el nodo y se queda viejo al renombrarlo; el
+   * almacén de lectura usa este, y la vista previa tiene que componer con el mismo. Hasta tenerlos
+   * no se dice la lista de nodos.
+   */
+  private titulos: Map<string, string> | undefined;
+  private relojTitulos: ReturnType<typeof setTimeout> | undefined;
+  private pidiendoTitulos = false;
+  private otraVezTitulos = false;
 
   constructor(op: OpcionesProveedor) {
     this.op = {
@@ -184,6 +200,7 @@ export class ProveedorMae {
       plazoMs: 15_000,
       maxBytesUpdate: 1024 * 1024,
       topeCuerpoNodo: TOPE_CUERPO_NODO,
+      refrescoTitulosMs: 5000,
       ...op,
     };
     void this.conectar();
@@ -380,6 +397,8 @@ export class ProveedorMae {
   private soltar(motivo: Error): void {
     clearTimeout(this.temporizador);
     this.temporizador = undefined;
+    clearTimeout(this.relojTitulos);
+    this.relojTitulos = undefined;
     for (const r of this.reintentos.values()) clearTimeout(r.t);
     this.reintentos.clear();
     const c = this.conexion;
@@ -430,7 +449,12 @@ export class ProveedorMae {
   private revisarColeccion(): void {
     if (this.huella === undefined || this.terminado) return;
     const { nodos, miembro, lista } = leerColeccion(this.coleccion, this.huella);
-    this.avisarNodos(lista);
+    // El título de un nodo que se fue se olvida: si vuelve (quizá con otro), cuenta como nuevo.
+    for (const id of this.titulos?.keys() ?? []) if (!nodos.has(id)) this.titulos?.delete(id);
+    // Un nodo de la colección del que aún no se sabe el título (uno nuevo): se piden, y la lista sale
+    // con ellos. Si no, sale ya, con los que se saben.
+    if (this.titulos && lista.some((n) => !this.titulos?.has(n.id))) void this.refrescarTitulos();
+    else this.avisarNodos(lista);
     if (!miembro) {
       this.terminar("esta identidad ya no es miembro de la KB");
       return;
@@ -451,8 +475,60 @@ export class ProveedorMae {
     for (const [id, nodo] of this.nodos) if (nodo.porReautorizar) this.mandar(id);
   }
 
-  /** A cada oyente de los nodos, solo si la lista cambió. */
-  private avisarNodos(lista: readonly NodoDeLaKb[]): void {
+  /**
+   * Pide los títulos de los nodos (kb/query.list) y vuelve a decir la lista de nodos con ellos. Uno a
+   * la vez; lo que se pida mientras, al acabar. Programa el siguiente. Un nodo que el demonio no puede
+   * leer ahora se queda con el título que tenía (el que llegue con él no vale: MAE).
+   */
+  async refrescarTitulos(): Promise<void> {
+    if (this.pidiendoTitulos) {
+      this.otraVezTitulos = true;
+      return;
+    }
+    const c = this.conexion;
+    if (!c || !this.listo || this.cerrado || this.terminado) return;
+    this.pidiendoTitulos = true;
+    clearTimeout(this.relojTitulos);
+    try {
+      const lista = await listarKb((m, p) => this.pedir(m, p), this.op.kb);
+      if (this.conexion !== c) return;
+      const nuevos = new Map<string, string>();
+      for (const n of lista) {
+        nuevos.set(n.id, n.unavailable ? (this.titulos?.get(n.id) ?? n.id) : tituloDe(n));
+      }
+      this.titulos = nuevos;
+      // Si ya se pidieron otros (un nodo nuevo mientras tanto), la lista sale con ellos: así nunca
+      // sale un nodo con su identificador en vez de su título.
+      if (this.huella !== undefined && !this.otraVezTitulos) {
+        this.avisarNodos(leerColeccion(this.coleccion, this.huella).lista);
+      }
+    } catch (e) {
+      // Se intenta en el siguiente refresco; la lista que había (si la había) sigue.
+      if (!(e instanceof SinConexion)) console.error("no se pudieron traer los títulos:", e);
+    } finally {
+      this.pidiendoTitulos = false;
+      // La misma conexión: soltarla quita la conexión y el saludo a la vez.
+      if (this.conexion === c) {
+        if (this.otraVezTitulos) {
+          this.otraVezTitulos = false;
+          void this.refrescarTitulos();
+        } else {
+          this.relojTitulos = setTimeout(() => {
+            void this.refrescarTitulos();
+          }, this.op.refrescoTitulosMs);
+        }
+      }
+    }
+  }
+
+  /**
+   * A cada oyente de los nodos, solo si la lista cambió: los de la colección, con el título de su
+   * documento. Sin títulos todavía, nada.
+   */
+  private avisarNodos(coleccion: readonly NodoDeLaKb[]): void {
+    const titulos = this.titulos;
+    if (!titulos) return;
+    const lista = coleccion.map((n) => ({ id: n.id, titulo: titulos.get(n.id) ?? n.id }));
     const antes = this.ultimaLista;
     if (
       antes?.length === lista.length &&
@@ -534,6 +610,8 @@ export class ProveedorMae {
       for (const id of this.nodos.keys()) await this.traerOtraVez(id);
       if (this.conexion !== c) return;
       this.listo = true;
+      // Los títulos de los nodos (la lista de nodos sale cuando están).
+      void this.refrescarTitulos();
       this.intentos = 0;
       for (const w of this.esperando.splice(0)) w.ok();
       this.estadoTrasCambio();
