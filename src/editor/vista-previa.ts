@@ -224,12 +224,13 @@ interface NodoDelMarco {
 }
 
 /**
- * El enlace en el que cae un clic, si lo hay: un <a> (HTML o SVG, con href o con el xlink:href de
- * SVG 1.1) o un <area>, el objetivo o uno de sus antepasados. Su destino, tal cual.
+ * El enlace en el que cae un clic, si lo hay: el objetivo o uno de sus antepasados con destino, sea
+ * lo que sea (un <a> de HTML o de SVG, con href o con el xlink:href de SVG 1.1, un <area>, o lo que
+ * siga un navegador: Firefox sigue el href de cualquier elemento de MathML). Su destino, tal cual.
  */
-export function enlaceDelClic(objetivo: unknown): { href: string | null } | undefined {
+export function enlaceDelClic(objetivo: unknown): { href: string } | undefined {
   for (let n = objetivo as NodoDelMarco | null; n; n = n.parentNode) {
-    if (n.nodeType !== 1 || (n.localName !== "a" && n.localName !== "area")) continue;
+    if (n.nodeType !== 1) continue;
     const href = n.getAttribute?.("href") ?? n.getAttributeNS?.(XLINK, "href") ?? null;
     if (href !== null) return { href };
   }
@@ -257,9 +258,10 @@ export function pintorDeMarco(
     const doc = marco.contentDocument;
     return doc?.URL === "about:srcdoc" ? doc : undefined;
   };
+  // Mientras el documento se carga, ya es el suyo pero aún sin cuerpo: entonces se espera a su load.
   const escribir = () => {
-    const doc = suyo();
-    if (doc && ultimo !== undefined) doc.body.innerHTML = ultimo;
+    const cuerpo = suyo()?.body as HTMLElement | null | undefined;
+    if (cuerpo && ultimo !== undefined) cuerpo.innerHTML = ultimo;
   };
   // Cada carga: si no es la suya, vuelve a su documento; si lo es, se llevan sus clics y vuelve a
   // tener lo último.

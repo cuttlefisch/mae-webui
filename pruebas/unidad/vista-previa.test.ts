@@ -270,13 +270,16 @@ describe("el enlace en el que cae un clic de la vista previa", () => {
     expect(enlaceDelClic(a)).toEqual({ href: "/n2" });
     expect(enlaceDelClic(nodo(undefined, {}, nodo("b", {}, a)))).toEqual({ href: "/n2" });
   });
-  it("un <a> de SVG con solo xlink:href, y un <area>", () => {
+  it("un <a> de SVG con solo xlink:href, un <area>, y cualquier elemento con href (MathML en Firefox)", () => {
     expect(enlaceDelClic(nodo("a", { "xlink:href": "/svg" }))).toEqual({ href: "/svg" });
     expect(enlaceDelClic(nodo("area", { href: "/area" }))).toEqual({ href: "/area" });
+    expect(enlaceDelClic(nodo("mi", {}, nodo("mrow", { href: "/mrow" })))).toEqual({
+      href: "/mrow",
+    });
   });
-  it("lo que no es un enlace, no (un <a> sin destino, un <link>, nada)", () => {
+  it("lo que no tiene destino, no (un <a> sin href, un <span>, nada)", () => {
     expect(enlaceDelClic(nodo("a"))).toBeUndefined();
-    expect(enlaceDelClic(nodo("link", { href: "/x" }))).toBeUndefined();
+    expect(enlaceDelClic(nodo("span", {}, nodo("p")))).toBeUndefined();
     expect(enlaceDelClic(null)).toBeUndefined();
   });
 });

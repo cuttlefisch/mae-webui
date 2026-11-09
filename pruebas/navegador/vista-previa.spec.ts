@@ -154,21 +154,33 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
         `<a id="js" href="javascript:parent.document.body.dataset.js = '1'">js</a>` +
         `<a id="datos" href="data:text/html,hola">datos</a>` +
         // Lo que no es un <a href> de HTML: un enlace de SVG con xlink:href y un <area>, los dos a
-        // este marco (target=_self): sin llevarlos, el marco se iría a otra parte.
+        // este marco (target=_self), y un href de MathML (Firefox lo sigue): sin llevarlos, el marco
+        // se iría a otra parte.
         `<svg width="60" height="20"><a id="svg" xlink:href="/svg-x" target="_self">` +
         `<text x="0" y="15">svg</text></a></svg>` +
-        `<map name="m"><area id="area" shape="rect" coords="0,0,10,10" href="/area-x" target="_self"></map>`,
+        `<map name="m"><area id="area" shape="rect" coords="0,0,10,10" href="/area-x" target="_self"></map>` +
+        `<math><mrow id="mrow" href="/mrow-x"><mi>x</mi></mrow></math>`,
     );
   });
+  const f = page.frameLocator('iframe[title="vista previa"]');
+  await expect(f.locator("#fn-1")).toHaveCount(1);
+  // Cada pestaña que se abre, por su URL (no "la siguiente": Firefox abre y cierra una vacía con el
+  // botón central en data:, y esa no es ninguna de las que se esperan).
+  const nuevas: Page[] = [];
+  page.context().on("page", (p) => nuevas.push(p));
+  const abierta = async (url: RegExp) => {
+    const viva = () => nuevas.find((p) => !p.isClosed() && url.test(p.url()));
+    await expect.poll(() => viva() !== undefined).toBe(true);
+    const p = viva() as Page;
+    expect(await p.evaluate(() => window.opener === null)).toBe(true);
+    await p.close();
+  };
   const enSuDocumento = () =>
     page.evaluate(
       () =>
         (document.querySelector('iframe[title="vista previa"]') as HTMLIFrameElement)
           .contentDocument?.URL,
     );
-  const f = page.frameLocator('iframe[title="vista previa"]');
-  await expect(f.locator("#fn-1")).toHaveCount(1);
-  const antes = page.context().pages().length;
   // La nota: el marco se desplaza, y no se abre nada.
   await f.locator("#nota").click();
   await expect
@@ -180,50 +192,65 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
       ),
     )
     .toBeGreaterThan(0);
-  expect(page.context().pages()).toHaveLength(antes);
+  expect(nuevas).toHaveLength(0);
   // javascript:: nada.
   await f.locator("#js").click();
-  await expect(page.locator("body[data-js]")).toHaveCount(0);
-  expect(page.context().pages()).toHaveLength(antes);
-  // El botón central (no pasa por la página): en data: y javascript:, el navegador no abre nada.
+  // Lo demás, a otra pestaña, sin opener aunque el enlace lo pida: el <a>, el <area> (sin imagen
+  // donde pulsar, el clic se manda al elemento), el de SVG y el de MathML; también con el botón
+  // central, que no pasa por la página (el navegador abre la pestaña por su cuenta).
+  await f.locator("#fuera").click();
+  await abierta(/\/otra-pagina$/);
+  await f.locator("#area").dispatchEvent("click");
+  await abierta(/\/area-x$/);
+  await f.locator("#svg text").click();
+  await abierta(/\/svg-x$/);
+  await f.locator("#mrow").click();
+  await abierta(/\/mrow-x$/);
+  await f.locator("#fuera").click({ button: "middle" });
+  await abierta(/\/otra-pagina$/);
+  // El botón central en data: y javascript:: no carga ni ejecuta nada. Después, uno que sí abre: lo
+  // de antes ya habría llegado.
   await f.locator("#datos").click({ button: "middle" });
   await f.locator("#js").click({ button: "middle" });
-  // El <area> (sin imagen donde pulsar: el clic se manda al elemento): a otra pestaña, no al marco.
-  // (Si se fuera el marco, volvería solo a su documento: lo que lo prueba es la pestaña.)
-  const [area] = await Promise.all([
-    page.context().waitForEvent("page"),
-    f.locator("#area").dispatchEvent("click"),
-  ]);
-  await expect.poll(() => area.url()).toMatch(/\/area-x$/);
-  await area.close();
-  // Fuera: otra pestaña, sin opener aunque el enlace lo pida.
-  const [otra] = await Promise.all([
-    page.context().waitForEvent("page"),
-    f.locator("#fuera").click(),
-  ]);
-  await expect.poll(() => otra.url()).toMatch(/\/otra-pagina$/);
-  expect(await otra.evaluate(() => window.opener === null)).toBe(true);
-  await otra.close();
-  // Con el botón central, el navegador abre la pestaña por su cuenta: también sin opener, aunque el
-  // enlace lo pida.
-  const [central] = await Promise.all([
-    page.context().waitForEvent("page"),
-    f.locator("#fuera").click({ button: "middle" }),
-  ]);
-  await expect.poll(() => central.url()).toMatch(/\/otra-pagina$/);
-  expect(await central.evaluate(() => window.opener === null)).toBe(true);
-  await central.close();
-  // El enlace de SVG: también a otra pestaña, no al marco.
-  const [svg] = await Promise.all([
-    page.context().waitForEvent("page"),
-    f.locator("#svg text").click(),
-  ]);
-  await expect.poll(() => svg.url()).toMatch(/\/svg-x$/);
-  await svg.close();
-  // Lo de antes ya habría pasado: solo se abrieron esas tres (ya cerradas), y el marco sigue en su
-  // documento.
-  expect(page.context().pages()).toHaveLength(antes);
+  await f.locator("#fuera").click();
+  await abierta(/\/otra-pagina$/);
+  expect(nuevas.filter((p) => !p.isClosed() && /^(data|javascript):/.test(p.url()))).toEqual([]);
+  await expect(page.locator("body[data-js]")).toHaveCount(0);
   expect(await enSuDocumento()).toBe("about:srcdoc");
+});
+
+test("lo que se pinta mientras el marco carga su documento (aún sin cuerpo) no falla, y se ve al cargar", async ({
+  page,
+}) => {
+  await abrir(page);
+  const r = await page.evaluate(async () => {
+    const { pintorDeMarco } = (globalThis as unknown as { pruebas: Pruebas }).pruebas;
+    const contenedor = document.createElement("div");
+    document.body.append(contenedor);
+    const pintor = pintorDeMarco(contenedor, document.createElement("div"));
+    const f = contenedor.querySelector("iframe") as HTMLIFrameElement;
+    await new Promise((ok) => {
+      f.addEventListener("load", ok, { once: true });
+    });
+    // Su documento, sin cuerpo todavía (como mientras se carga).
+    const doc = f.contentDocument as Document;
+    doc.documentElement.removeChild(doc.body);
+    let error = "";
+    try {
+      pintor.pintar("<p id='luego'>luego</p>");
+    } catch (e) {
+      error = String(e);
+    }
+    // Y al cargar otra vez (como al acabar de cargar), se ve.
+    const cargado = new Promise((ok) => {
+      f.addEventListener("load", ok, { once: true });
+    });
+    const documento = f.srcdoc;
+    f.srcdoc = documento;
+    await cargado;
+    return { error, visto: f.contentDocument?.getElementById("luego")?.textContent ?? "" };
+  });
+  expect(r).toEqual({ error: "", visto: "luego" });
 });
 
 test("si el marco se va de su documento, lo de mae-org no se escribe allí: vuelve al suyo, con su CSP", async ({
