@@ -11,6 +11,7 @@
 // Ojo: en TLS 1.3 el cliente da por hecho el saludo antes de que el demonio compruebe su certificado.
 // Que el demonio aceptó la clave solo se sabe con la primera respuesta.
 import { connect, type TLSSocket } from "node:tls";
+import { datosDeError, tipoDeError } from "./errores.ts";
 import { clavePublicaCruda, huella } from "./identidad.ts";
 import { enmarcar, LectorMarcos } from "./marcos.ts";
 
@@ -56,7 +57,7 @@ export class ErrorDemonio extends Error {
     super(mensaje);
     this.codigo = codigo;
     this.datos = datos;
-    this.tipo = typeof datos?.["kind"] === "string" ? datos["kind"] : undefined;
+    this.tipo = tipoDeError(datos);
   }
 }
 
@@ -210,15 +211,11 @@ export class ConexionDemonio {
         { code?: unknown; message?: unknown; data?: unknown } | null | undefined;
       if (error) {
         const codigo = typeof error.code === "number" ? error.code : 0;
-        const datos =
-          typeof error.data === "object" && error.data !== null && !Array.isArray(error.data)
-            ? (error.data as Record<string, unknown>)
-            : undefined;
         p.mal(
           new ErrorDemonio(
             codigo,
             typeof error.message === "string" ? error.message : "error del demonio",
-            datos,
+            datosDeError(error.data),
           ),
         );
       } else {

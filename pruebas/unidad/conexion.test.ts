@@ -148,6 +148,7 @@ describe("conexión con mae-daemon", () => {
       sin: { code: -32602, message: "x" },
       lista: { code: -32602, message: "x", data: ["invalid_params"] },
       texto: { code: -32602, message: "x", data: "invalid_params" },
+      otro: { code: -32602, message: "x", data: { kind: 7, param: "x" } },
     };
     const f = await falso((m, s) => {
       s.write(enmarcar({ jsonrpc: "2.0", id: m["id"], error: respuestas[String(m["method"])] }));
@@ -170,6 +171,9 @@ describe("conexión con mae-daemon", () => {
       "invalid_params",
       { kind: "invalid_params", param: "after" },
     ]);
+    // Un data objeto con un kind que no es texto: se guardan los datos, pero no tiene tipo.
+    const o = await error("otro");
+    expect([o.tipo, o.datos]).toEqual([undefined, { kind: 7, param: "x" }]);
     for (const m of ["sin", "lista", "texto"]) {
       const o = await error(m);
       expect([o.tipo, o.datos], m).toEqual([undefined, undefined]);
