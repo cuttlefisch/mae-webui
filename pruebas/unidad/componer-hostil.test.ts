@@ -60,8 +60,16 @@ function hrefSeguro(crudo: string): boolean {
   // eslint-disable-next-line no-control-regex
   const limpio = v.replace(/^[\u0000- ]+|[\u0000- ]+$/g, "").replace(/[\t\n\r]/g, "");
   if (/^(https?:|mailto:)/i.test(limpio)) return true;
-  // Lo demás solo si es una ruta propia o un ancla tal cual, sin nada que el navegador traduzca.
-  return RUTA_PROPIA.test(crudo) && !crudo.startsWith("//");
+  // Lo demás solo si es una ruta propia o un ancla tal cual, sin nada que el navegador traduzca, y
+  // sin un tramo "." o ".." (también %2E): el navegador lo quita, y "/.." es la raíz.
+  if (!RUTA_PROPIA.test(crudo) || crudo.startsWith("//")) return false;
+  if (crudo.startsWith("#")) return true;
+  return (
+    crudo
+      .split(/[?#]/)[0]
+      ?.split("/")
+      .every((t) => !/^(?:\.|%2e){1,2}$/i.test(t)) === true
+  );
 }
 
 /** Lanza si el HTML se sale de la lista; si no, devuelve cuántas etiquetas vio. */
@@ -91,7 +99,7 @@ export function comprobarHtml(html: string): number {
 
 // Enlaces a los nodos de identificador o título hostil (ENLACES, abajo), con el identificador tal
 // cual: el de las comillas también.
-const ENLACES_HOSTILES = '[[id:titulo-hostil]] [[id:nodo-raro"><script>]]\n';
+const ENLACES_HOSTILES = '[[id:titulo-hostil]] [[id:nodo-raro"><script>]] [[id:.]] [[id:..][d]]\n';
 
 // Trozos hostiles: HTML crudo en todas las formas que org conoce, esquemas peligrosos, atributos
 // de evento, entidades, controles, y enlaces a nodos con identificadores y títulos hostiles.
@@ -146,6 +154,9 @@ const ENLACES = mapaDeEnlaces([
   { id: "/\\x.example", titulo: "y" },
   { id: "titulo-hostil", titulo: "<img src=x onerror=alert(1)>" },
   { id: 'nodo-raro"><script>', titulo: "&amp;&lt;" },
+  // Sin URL posible: como tramo de ruta, el navegador los quita ("/.." sería la raíz).
+  { id: ".", titulo: "Punto" },
+  { id: "..", titulo: "Dos puntos" },
 ]);
 
 describe("componer() no deja salir nada fuera de la lista (la frontera de la página del lector)", () => {
@@ -169,6 +180,11 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
       '<a href="/&bsol;x.example">x</a>',
       '<a href="/&Tab;/x.example">x</a>',
       '<a href="/&#47x.example">x</a>',
+      // Tramos que el navegador quita: "/.." es la raíz.
+      '<a href="/.">x</a>',
+      '<a href="/..">x</a>',
+      '<a href="/%2E%2e">x</a>',
+      '<a href="/a/../b">x</a>',
       // Un id fuera de los prefijos de mae-org.
       '<p id="fetchData">x</p>',
       '<p id="id">x</p>',
@@ -176,6 +192,7 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
     for (const m of malos) expect(() => comprobarHtml(m), m).toThrow();
     expect(comprobarHtml('<p class="org-link"><a href="/n01">x</a> &lt;b&gt;</p>')).toBe(4);
     expect(comprobarHtml('<p id="fn-1"><a href="#fnr-1">1</a> <a href="/a%22b">y</a></p>')).toBe(6);
+    expect(comprobarHtml('<a href="/...">x</a> <a href="/a.b">y</a> <h1 id="h"></h1>')).toBe(6);
   });
 
   it("cada trozo hostil, solo, sale dentro de la lista", () => {
@@ -193,7 +210,15 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
     expect(html).toContain(`href="/javascript%3Aalert(1)"`);
     expect(html).toContain(`href="/titulo-hostil"`);
     expect(html).toContain(`href="/nodo-raro%22%3E%3Cscript%3E"`);
+    // "." y ".." no tienen URL: sus enlaces salen sin resolver, nunca hacia la raíz.
+    expect(html).not.toMatch(/href="\/\.\.?"/);
     expect(html).not.toContain("<script");
+  });
+
+  it("un encabezado sin título sale con id h, y la comprobación lo admite", () => {
+    const { html } = componer(maeOrg, { texto: "* \n", enlaces: {} });
+    expect(html).toContain('<h1 id="h">');
+    expect(() => comprobarHtml(html)).not.toThrow();
   });
 
   it("sin imágenes: un enlace a una imagen sale como enlace, nunca con src", () => {
