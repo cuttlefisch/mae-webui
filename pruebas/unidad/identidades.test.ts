@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { generarIdentidades } from "../../desarrollo/identidades.ts";
 
 const script = new URL("../../desarrollo/identidades.ts", import.meta.url).pathname;
 const TEMPORALES = new URL("../../.cache/pruebas/", import.meta.url).pathname;
@@ -17,16 +18,55 @@ afterEach(() => {
   for (const d of temporales.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function generar(dir: string): void {
-  // Con plazo: una llamada síncrona colgada pararía el bucle de eventos, y con él el plazo de vitest.
-  execFileSync(process.execPath, [script], {
-    env: { ...process.env, MAE_WEB_DIR_ENTORNO: dir },
-    timeout: 30_000,
+/**
+ * En el mismo proceso: lanzar Node en cada llamada (hasta tres por prueba) hacía que, con la máquina
+ * cargada, una prueba pasara del plazo de vitest sin que nada fallara de verdad. El guion se prueba
+ * una vez aparte (abajo).
+ */
+function generar(dir: string): string[] {
+  return generarIdentidades({
+    entorno: dir,
+    identidades: join(dir, "identidades"),
+    publico: join(dir, "publico"),
+    cerrarEntorno: true,
   });
 }
 
 describe("identidades del entorno de desarrollo", () => {
-  it("tres editores, claves 0600 en un directorio 0700, y su lista para el demonio", () => {
+  it("el guion las genera como la función, en .cache/entorno salvo que se diga otro", () => {
+    const base = temporal();
+    temporales.push(base);
+    const dir = join(base, "entorno");
+    // El único que lanza otro proceso: comprueba que el guion llama a la función.
+    execFileSync(process.execPath, [script], {
+      env: { ...process.env, MAE_WEB_DIR_ENTORNO: dir },
+      timeout: 60_000,
+    });
+    const lineas = readFileSync(join(dir, "identidades", "autorizadas.txt"), "utf8")
+      .trim()
+      .split("\n");
+    expect(lineas).toHaveLength(4);
+    // Con un directorio que se pasa de fuera, el guion no cambia sus permisos (solo el suyo).
+    expect(statSync(join(dir, "identidades")).mode & 0o777).toBe(0o700);
+  }, 90_000);
+
+  it("un directorio del entorno que se pasa de fuera no cambia de permisos", () => {
+    const base = temporal();
+    temporales.push(base);
+    const dir = join(base, "fuera");
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    generarIdentidades({
+      entorno: dir,
+      identidades: join(dir, "identidades"),
+      publico: join(dir, "publico"),
+      cerrarEntorno: false,
+    });
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
+    expect(statSync(join(dir, "identidades")).mode & 0o777).toBe(0o700);
+  });
+
+  it("tres editores y el lector, claves 0600 en un directorio 0700, y su lista para el demonio", () => {
     const base = temporal();
     temporales.push(base);
     const dir = join(base, "entorno");
@@ -35,12 +75,47 @@ describe("identidades del entorno de desarrollo", () => {
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(ids).mode & 0o777).toBe(0o700);
     const lineas = readFileSync(join(ids, "autorizadas.txt"), "utf8").trim().split("\n");
-    expect(lineas.map((l) => l.split(" ")[2])).toEqual(["editor-a", "editor-b", "editor-c"]);
-    for (const e of ["editor-a", "editor-b", "editor-c"]) {
+    expect(lineas.map((l) => l.split(" ")[2])).toEqual([
+      "editor-a",
+      "editor-b",
+      "editor-c",
+      "lector",
+    ]);
+    for (const e of ["editor-a", "editor-b", "editor-c", "lector"]) {
       expect(statSync(join(ids, `${e}.key`)).mode & 0o777, e).toBe(0o600);
       expect(readFileSync(join(ids, `${e}.key`), "utf8")).toMatch(new RegExp("^-----BEGIN " + "PRIVATE " + "KEY-----"));
       expect(lineas).toContain(readFileSync(join(ids, `${e}.linea`), "utf8").trim());
     }
+  });
+
+  it("un entorno que ya tenía los editores recibe el lector, sin tocar las claves que había", () => {
+    const base = temporal();
+    temporales.push(base);
+    const ids = join(base, "identidades");
+    generar(base);
+    const claveA = readFileSync(join(ids, "editor-a.key"), "utf8");
+    // Como un entorno de antes del lector.
+    for (const f of ["lector.key", "lector.crt", "lector.huella", "lector.linea"])
+      rmSync(join(ids, f));
+    generar(base);
+    expect(readFileSync(join(ids, "editor-a.key"), "utf8")).toBe(claveA);
+    const lineas = readFileSync(join(ids, "autorizadas.txt"), "utf8").trim().split("\n");
+    expect(lineas.map((l) => l.split(" ")[2])).toEqual([
+      "editor-a",
+      "editor-b",
+      "editor-c",
+      "lector",
+    ]);
+  });
+
+  it("un directorio del entorno que ya existía abierto se cierra a 0700", () => {
+    const base = temporal();
+    temporales.push(base);
+    const dir = join(base, "entorno");
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    generar(dir);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
   });
 
   it("un directorio de identidades que ya existía abierto se cierra a 0700", () => {

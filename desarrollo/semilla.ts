@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Siembra la KB nativa de prueba: editor-a la comparte con nodos sintéticos y hace editor a
-// editor-b. Si la KB ya existe no la vuelve a compartir, pero sí vuelve a dar el rol (por si una
+// Siembra la KB nativa de prueba: editor-a la comparte con nodos sintéticos, hace editor a
+// editor-b y lector (viewer) al principal del almacén de lectura. Si la KB ya existe no la vuelve a compartir, pero sí vuelve a dar el rol (por si una
 // siembra anterior se cortó entre las dos cosas). Los documentos se escriben con el identificador de
 // cliente de editor-a (época 0): son de editor-a, como si los hubiera escrito ella.
 import { documentoSintetico } from "../pruebas/comun/sinteticos.ts";
@@ -52,6 +52,14 @@ try {
     label: "editor-b",
   });
   console.log("editor-b es editor");
+  // El lector del almacén de lectura: solo lee.
+  await a.pedir("kb/add_member", {
+    kb_id: KB_DEMO,
+    member: huellaEditor("lector"),
+    role: "viewer",
+    label: "lector",
+  });
+  console.log("lector es lector (viewer)");
 } finally {
   a.cerrar();
 }

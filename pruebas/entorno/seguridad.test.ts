@@ -9,7 +9,12 @@ import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
 import { describe, expect, it } from "vitest";
 import { enmarcar } from "../../src/demonio/marcos.ts";
-import { DIR_ENTORNO, DIR_IDENTIDADES, EDITORES, puertoDemonio } from "../../desarrollo/entorno.ts";
+import {
+  DIR_ENTORNO,
+  DIR_IDENTIDADES,
+  IDENTIDADES,
+  puertoDemonio,
+} from "../../desarrollo/entorno.ts";
 
 /** Lo que devuelve el demonio en `ms` milisegundos a un `$/ping` sin TLS, o el error. */
 function pingEnClaro(host: string, ms = 1500): Promise<string> {
@@ -75,7 +80,7 @@ describe("seguridad del entorno de desarrollo", () => {
   it("las claves privadas solo las lee quien las creó", () => {
     expect(statSync(DIR_ENTORNO).mode & 0o777).toBe(0o700);
     expect(statSync(DIR_IDENTIDADES).mode & 0o777).toBe(0o700);
-    for (const e of EDITORES) {
+    for (const e of IDENTIDADES) {
       expect(statSync(join(DIR_IDENTIDADES, `${e}.key`)).mode & 0o777, e).toBe(0o600);
     }
   });
