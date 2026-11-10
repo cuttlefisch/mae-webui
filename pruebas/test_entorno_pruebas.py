@@ -12,7 +12,9 @@ MAE_WEB_ENTORNO=1 (en la integración continua, que no tiene Docker, se saltan).
 """
 
 import hashlib
+import json
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
@@ -24,6 +26,8 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(RAIZ, "scripts", "entorno.sh")
 PROYECTO = "mae-web-" + hashlib.sha256(RAIZ.encode()).hexdigest()[:8] + "-pruebas-"
 DIRS = os.path.join(RAIZ, ".cache", "pruebas-demonio")
+# Lo que Servicios retrasa el arranque del almacén de lectura (ver su setUp).
+RETRASO_LECTOR_MS = 6000
 
 
 def restos():
@@ -183,6 +187,200 @@ class EntornoPruebas(unittest.TestCase):
         r = pruebas("true")
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.assertEqual(restos(), VACIO)
+
+
+
+def puerto_local_libre():
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+def escucha(puerto):
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", puerto), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(os.environ.get("MAE_WEB_ENTORNO") == "1", "necesita Docker y la imagen")
+class Servicios(unittest.TestCase):
+    """`entorno.sh servicios` (lo que `demo` lanza tras arrancar), contra un demonio de usar y tirar:
+    los tres servicios arrancan, dice qué abrir con sus puertos, y al parar (Ctrl-C, un TERM solo a
+    servicios, o uno que se cae) no queda ninguno escuchando ni corriendo."""
+
+    def setUp(self):
+        self.assertEqual(restos(), VACIO, "quedan restos de antes: no se puede saber qué deja esta")
+        self.vite, self.puente = puerto_local_libre(), puerto_local_libre()
+        self.lector = tempfile.mkdtemp(prefix="lector-", dir=os.path.join(RAIZ, ".cache"))
+        self.addCleanup(shutil.rmtree, self.lector, ignore_errors=True)
+        # El estado de una ejecución anterior: «listo» no puede salir de él (se quita al empezar).
+        self.inicio = time.time()
+        with open(os.path.join(self.lector, "estado.json"), "w", encoding="utf-8") as fh:
+            json.dump({"ultimaPasada": "2000-01-01T00:00:00.000Z", "nodos": 0}, fh)
+        # Con la KB de prueba, el almacén acaba su primera pasada antes de que Vite escuche, y un
+        # estado viejo no adelantaría nada. Con una KB grande la pasada tarda (unos 48 s con 1000
+        # nodos): aquí se retrasa el arranque del almacén, y solo el suyo, para que lo de antes se vea.
+        retraso = tempfile.mkdtemp(prefix="retraso-", dir=os.path.join(RAIZ, ".cache"))
+        self.addCleanup(shutil.rmtree, retraso, ignore_errors=True)
+        precarga = os.path.join(retraso, "retraso.mjs")
+        # Al aplicarse, deja la hora en una marca: la prueba comprueba que el retraso se aplicó.
+        self.marca = os.path.join(retraso, "marca")
+        with open(precarga, "w", encoding="utf-8") as fh:
+            fh.write('import { writeFileSync } from "node:fs";\n'
+                     'if (process.argv[1]?.endsWith("/desarrollo/lector.ts")) {\n'
+                     f'  writeFileSync({json.dumps(self.marca)}, String(Date.now()));\n'
+                     '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,'
+                     f' {RETRASO_LECTOR_MS});\n'
+                     '}\n')
+        opciones = f"{os.environ.get('NODE_OPTIONS', '')} --import {pathlib.Path(precarga).as_uri()}"
+        entorno = dict(os.environ, MAE_WEB_PUERTO=str(self.vite),
+                       MAE_WEB_PUERTO_PUENTE=str(self.puente), MAE_WEB_DIR_LECTOR=self.lector,
+                       NODE_OPTIONS=opciones.strip(),
+                       # Una sola pasada: estado.json es entonces el de la pasada que dio «listo», no
+                       # el de una posterior (cada pasada lo reescribe).
+                       MAE_WEB_SONDEO_MS="3600000")
+        self.p = subprocess.Popen([SCRIPT, "pruebas", SCRIPT, "servicios"], env=entorno,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  start_new_session=True)
+        # Pase lo que pase en la prueba, la ejecución se para (Ctrl-C, y si no basta, KILL) y su
+        # demonio se quita: una prueba que falla no deja nada que haga fallar a la siguiente.
+        self.addCleanup(self.parar)
+        self.salida = []
+        # Lo que escribe, en un hilo que pasa cada línea a una cola: así se espera con plazo (un
+        # readline sin plazo se quedaría esperando para siempre si el proceso calla, y select no ve
+        # lo que Python ya leyó a su búfer). Se lee hasta la última línea del aviso de «listo».
+        import queue
+        import threading
+        self.cola = queue.Queue()
+        def leer():
+            try:
+                for linea in self.p.stdout:
+                    self.cola.put(linea)
+            finally:
+                self.cola.put(None)  # el final, también si no escribió nada
+
+        self.lector_hilo = threading.Thread(target=leer, daemon=True)
+        self.lector_hilo.start()
+        self.listo_en = None
+        fin = time.monotonic() + 240
+        while not (self.salida and self.salida[-1].startswith("Ctrl-C para todo")):
+            try:
+                linea = self.cola.get(timeout=max(fin - time.monotonic(), 0.01))
+            except queue.Empty:
+                os.killpg(self.p.pid, signal.SIGINT)
+                self.p.wait(timeout=120)
+                raise AssertionError(f"servicios no estuvo listo: {self.salida[-15:]}")
+            if linea is None:
+                raise AssertionError(f"servicios terminó antes de estar listo: {self.salida[-15:]}")
+            if linea.startswith("Listo."):
+                self.listo_en = time.time()
+            self.salida.append(linea.rstrip("\n"))
+        self.assertIsNotNone(self.listo_en, f"no dijo «Listo.»: {self.salida[-15:]}")
+
+    def parar(self):
+        if self.p.poll() is None:
+            try:
+                os.killpg(self.p.pid, signal.SIGINT)
+                self.p.wait(timeout=60)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.p.wait(timeout=30)
+        # Lo que la ejecución dejara vivo ya lo juzgó la prueba (esperar_fin); aquí solo se quita. Sin
+        # esto, uno que sobrevive (Vite atiende el SIGINT y no termina) tiene abierta la tubería: el
+        # hilo no ve nunca el final, y cerrarla mientras lee se queda esperando su cerrojo.
+        # Si ps falla, se sigue limpiando (si no, el demonio quedaría y la siguiente prueba fallaría
+        # por restos), y el error se da al final.
+        error = None
+        try:
+            vivos = self.procesos()
+        except AssertionError as e:
+            error, vivos = e, []
+        for pid in vivos:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.lector_hilo.join(timeout=10)
+        if not self.lector_hilo.is_alive():
+            self.p.stdout.close()
+        if restos() != VACIO:  # un KILL no deja limpiar al envoltorio: lo quita la siguiente
+            subprocess.run([SCRIPT, "pruebas", "true"], capture_output=True, timeout=180)
+        if error is not None:
+            raise error
+
+    def procesos(self):
+        """Lo que sigue corriendo en la sesión de la ejecución (sus pids)."""
+        r = subprocess.run(["ps", "-o", "pid=", "-s", str(self.p.pid)], capture_output=True,
+                           text=True)
+        # ps sale con 1 si no hay ninguno; otra cosa es un error, no «no queda nada».
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return [int(x) for x in r.stdout.split()]
+
+    def esperar_fin(self, codigo):
+        self.assertEqual(self.p.wait(timeout=120), codigo)
+        self.assertFalse(escucha(self.vite), "Vite sigue escuchando")
+        self.assertFalse(escucha(self.puente), "el puente sigue escuchando")
+        self.assertEqual(self.procesos(), [], "quedan procesos de la ejecución")
+        # Uno que se fue de la sesión (setsid, doble fork) no sale en ps -s, pero tendría la salida
+        # abierta: el hilo que la lee no vería el final.
+        self.lector_hilo.join(timeout=10)
+        self.assertFalse(self.lector_hilo.is_alive(),
+                         "alguien fuera de la sesión tiene la salida abierta")
+        self.assertEqual(restos(), VACIO)
+
+    def test_listos_dice_que_abrir_y_ctrl_c_lo_para_todo(self):
+        import urllib.request
+        texto = "\n".join(self.salida)
+        self.assertIn(f"http://127.0.0.1:{self.vite}/src/editor/indice.html?kb=demo&puente="
+                      f"{self.puente}&editor=editor-a", texto)
+        self.assertIn("&editor=editor-b", texto)
+        self.assertTrue(escucha(self.puente))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.vite}/src/editor/indice.html") as r:
+            self.assertEqual(r.status, 200)
+        # «Listo» salió de una pasada de esta ejecución, no del estado que había.
+        with open(os.path.join(self.lector, "estado.json"), encoding="utf-8") as fh:
+            ultima = json.load(fh)["ultimaPasada"]
+        # Con una sola pasada, es la que dio «listo»: de esta ejecución, y acabada ANTES de decirlo.
+        from datetime import datetime
+        acabo = datetime.fromisoformat(ultima.replace("Z", "+00:00")).timestamp()
+        self.assertGreater(acabo, self.inicio - 1, ultima)
+        self.assertLessEqual(acabo, self.listo_en, ultima)
+        # El retraso del almacén se aplicó: la pasada acabó al menos ese tiempo después de que la
+        # precarga empezara a esperar (si no, esta prueba no distingue un estado viejo).
+        with open(self.marca, encoding="utf-8") as fh:
+            espero_desde = int(fh.read()) / 1000
+        self.assertGreaterEqual(acabo - espero_desde, RETRASO_LECTOR_MS / 1000, ultima)
+        self.assertTrue(os.listdir(os.path.join(self.lector, "paginas")))
+        # (El 130 es el del envoltorio, `pruebas`; lo que prueba que servicios paró a los suyos es que
+        # no queda nada, abajo.)
+        os.killpg(self.p.pid, signal.SIGINT)
+        self.esperar_fin(130)
+
+    def test_un_term_solo_a_servicios_lo_para_todo(self):
+        # Sin Ctrl-C en el grupo: aquí sus hijos no reciben nada, solo los para su trampa.
+        # servicios es hijo directo del envoltorio (cuya línea de órdenes también lo nombra).
+        r = subprocess.run(["pgrep", "-P", str(self.p.pid), "-f", "entorno.sh servicios$"],
+                           capture_output=True, text=True)
+        pids = [int(x) for x in r.stdout.split()]
+        self.assertEqual(len(pids), 1, r.stdout)
+        os.kill(pids[0], signal.SIGTERM)
+        self.esperar_fin(143)
+
+    def test_si_uno_se_cae_se_paran_los_demas(self):
+        r = subprocess.run(["pgrep", "-s", str(self.p.pid), "-f", "desarrollo/lector.ts"],
+                           capture_output=True, text=True)
+        pids = [int(x) for x in r.stdout.split()]
+        self.assertTrue(pids, "no encuentro el almacén de lectura")
+        for pid in pids:
+            os.kill(pid, signal.SIGKILL)
+        self.esperar_fin(1)
 
 
 if __name__ == "__main__":
