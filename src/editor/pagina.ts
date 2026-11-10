@@ -4,7 +4,7 @@
 // un SharedWorker (el nombre lo dice): uno por navegador (ADR-0004).
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
-import { cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
+import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
@@ -51,7 +51,7 @@ cliente.alIndice = (nodos) => {
 cliente.pedirIndice();
 
 // El modo de formato a la vista: el que se eligió la última vez en este navegador.
-const preferencia = { formato: leerModo(globalThis.localStorage) };
+const preferencia = { formato: leerModo(almacenLocal()) };
 const botonFormato = document.getElementById("modo-formato") as HTMLButtonElement;
 const pintarBotonFormato = () => {
   botonFormato.setAttribute("aria-pressed", String(preferencia.formato));

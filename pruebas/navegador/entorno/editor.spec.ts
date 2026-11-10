@@ -496,9 +496,18 @@ const NODOS_FORMATO = [
 
 const botonFormato = (page: Page) => page.getByRole("button", { name: "Formato a la vista" });
 
+/** Con el formato a la vista puesto (lo está por omisión; si se quitó, se pone). */
 async function ponerFormato(page: Page): Promise<void> {
-  await botonFormato(page).click();
+  if ((await botonFormato(page).getAttribute("aria-pressed")) !== "true")
+    await botonFormato(page).click();
   await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "true");
+}
+
+/** Con el texto plano: el formato a la vista se quita (por omisión está puesto). */
+async function quitarFormato(page: Page): Promise<void> {
+  if ((await botonFormato(page).getAttribute("aria-pressed")) !== "false")
+    await botonFormato(page).click();
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
 }
 
 /** Pone la selección (en posiciones del texto) y el foco en el editor. */
@@ -517,17 +526,14 @@ async function seleccionar(page: Page, anchor: number, head = anchor): Promise<v
 
 const lineas = (page: Page) => page.locator(".cm-content .cm-line");
 
-test("formato a la vista: el botón lo pone y se recuerda; la negrita se ve sin sus estrellas, y con ellas donde está el cursor", async ({
+test("formato a la vista: puesto por omisión, el botón lo quita y se recuerda; la negrita se ve sin sus estrellas, y con ellas donde está el cursor", async ({
   page,
 }, info) => {
   const nombre = `${kb}-${info.project.name}-formato`;
   await crearKb(nombre, NODOS_FORMATO);
   await abrir(page, "editor-a", nombre, "f1");
-  // Por omisión, el texto plano de siempre: un botón de verdad, sin pulsar, y el marcado a la vista.
-  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
-  await expect(page.locator(".cm-fmt-negrita")).toHaveCount(0);
-  await ponerFormato(page);
+  // Por omisión, el formato a la vista (decisión del 2026-11-10): un botón de verdad, pulsado.
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "true");
   // El cursor, en la última línea: lejos de la negrita y de los encabezados.
   await seleccionar(page, CUERPO_FORMATO.length - 1);
   const negrita = lineas(page).nth(1).locator(".cm-fmt-negrita");
@@ -541,17 +547,20 @@ test("formato a la vista: el botón lo pone y se recuerda; la negrita se ve sin 
   await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
   await page.keyboard.press("End");
   await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
-  // Se recuerda en el navegador: al volver, sigue puesto.
-  await page.reload();
-  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
-  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "true");
-  await seleccionar(page, CUERPO_FORMATO.length - 1);
-  await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
-  // Y se quita: el texto plano otra vez, también lo que se ocultaba.
+  // Se quita: el texto plano otra vez, también lo que se ocultaba.
   await botonFormato(page).click();
   await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
   await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
   await expect(lineas(page).nth(0)).toHaveText("* Título uno");
+  await expect(page.locator(".cm-fmt-negrita")).toHaveCount(0);
+  // Se recuerda en el navegador: al volver, sigue quitado; y se puede poner otra vez.
+  await page.reload();
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
+  await ponerFormato(page);
+  await seleccionar(page, CUERPO_FORMATO.length - 1);
+  await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
 });
 
 test("formato a la vista: un encabezado se ve como encabezado, sin sus estrellas salvo en su línea", async ({
@@ -648,6 +657,7 @@ test("formato a la vista: las mismas teclas dan el mismo texto, byte a byte, que
     const [plano, formato] = [await ca.newPage(), await cb.newPage()];
     await abrir(plano, "editor-a", nombre, "f1");
     await abrir(formato, "editor-a", nombre, "f2");
+    await quitarFormato(plano);
     await ponerFormato(formato);
     // Antes de teclear, el formato está a la vista (si no, la prueba no probaría nada).
     await seleccionar(formato, CUERPO_FORMATO.length - 1);
@@ -707,6 +717,7 @@ test("formato a la vista: un editor con el formato y otro con el texto plano esc
     await abrir(pa, "editor-a", nombre, "f1");
     await abrir(pb, "editor-b", nombre, "f1");
     await ponerFormato(pa);
+    await quitarFormato(pb);
     await Promise.all([
       escribirAlFinal(pa, "A escribe *a*. "),
       escribirAlFinal(pb, "B escribe /b/. "),

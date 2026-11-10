@@ -112,15 +112,24 @@ header {
 .cm-fmt-cursiva {
   font-style: italic;
 }
+/* Más grueso que el de un enlace (que además es azul): no se confunden. */
 .cm-fmt-subrayado {
   text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 .cm-fmt-tachado {
   text-decoration: line-through;
 }
+/* Sin sus marcadores, el código y el texto literal se distinguen por un borde (no sólo por el
+   fondo, que apenas se ve): continuo el código, discontinuo el literal; #8d8d8d llega a 3:1. */
 .cm-fmt-codigo,
 .cm-fmt-literal {
   background: #f2f2f2;
+  border: 1px solid #8d8d8d;
+  border-radius: 2px;
+}
+.cm-fmt-literal {
+  border-style: dashed;
 }
 .cm-fmt-titulo {
   font-weight: bold;

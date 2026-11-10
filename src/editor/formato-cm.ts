@@ -74,7 +74,11 @@ export function moverElementos(
     const tocado = e.ocultos.some((o) => {
       let toca = false;
       cambios.iterChangedRanges((desdeA, hastaA) => {
-        if (desdeA === hastaA ? desdeA > o.desde && desdeA < o.hasta : desdeA < o.hasta && hastaA > o.desde)
+        if (
+          desdeA === hastaA
+            ? desdeA > o.desde && desdeA < o.hasta
+            : desdeA < o.hasta && hastaA > o.desde
+        )
           toca = true;
       });
       return toca;
@@ -154,14 +158,15 @@ export function recortarBorrado(
   ocultos: RangeSet<Decoration>,
 ): { desde: number; hasta: number } | null {
   const atras = cursor === hasta;
-  let recortado = false;
+  // En un objeto: lo cambia la función de abajo.
+  const visto = { recortado: false };
   ocultos.between(desde, hasta, (f, t) => {
     if (t <= desde || f >= hasta) return;
-    recortado = true;
+    visto.recortado = true;
     if (atras) desde = Math.max(desde, t);
     else hasta = Math.min(hasta, f);
   });
-  return recortado ? { desde, hasta } : null;
+  return visto.recortado ? { desde, hasta } : null;
 }
 
 const recorteDeBorrados = (c: StateField<EstadoFormato>) =>
@@ -175,7 +180,12 @@ const recorteDeBorrados = (c: StateField<EstadoFormato>) =>
     });
     const [unico] = cambios;
     if (cambios.length !== 1 || !unico || unico[2] !== 0) return tr;
-    const r = recortarBorrado(unico[0], unico[1], tr.startState.selection.main.head, estado.ocultos);
+    const r = recortarBorrado(
+      unico[0],
+      unico[1],
+      tr.startState.selection.main.head,
+      estado.ocultos,
+    );
     if (!r) return tr;
     if (r.desde >= r.hasta) return { selection: tr.startState.selection };
     return {
@@ -271,13 +281,27 @@ export const CLAVE_MODO = "mae-web.modo-edicion";
 
 type Almacen = Pick<Storage, "getItem" | "setItem">;
 
-/** El modo guardado: puesto solo si se guardó puesto (por omisión, el texto plano de siempre). */
+/**
+ * El modo guardado. Por omisión, el formato a la vista;
+ * el texto plano, solo si se eligió.
+ */
 export function leerModo(almacen: Almacen | undefined): boolean {
   try {
-    return almacen?.getItem(CLAVE_MODO) === "formato";
+    return almacen?.getItem(CLAVE_MODO) !== "texto";
   } catch {
-    // Un navegador que no deja usar localStorage: el modo de siempre.
-    return false;
+    // Un navegador que no deja usar localStorage: el modo por omisión.
+    return true;
+  }
+}
+
+/** localStorage, o undefined si leerlo falla (con los datos del sitio bloqueados, el propio acceso lanza). */
+export function almacenLocal(
+  g: { readonly localStorage?: Almacen } = globalThis,
+): Almacen | undefined {
+  try {
+    return g.localStorage;
+  } catch {
+    return undefined;
   }
 }
 

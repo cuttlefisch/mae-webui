@@ -14,6 +14,7 @@ import {
   formatoALaVista,
   guardarModo,
   leerModo,
+  almacenLocal,
   recortarBorrado,
   moverElementos,
   ponerElementos,
@@ -235,8 +236,8 @@ describe("moverElementos", () => {
     const [h] = formato(maeOrg, doc);
     const s = EditorState.create({ doc });
     const tr = s.update({ changes: { from: 2, to: 3, insert: "\n" } });
-    expect(h).toBeDefined();
-    expect(moverElementos([h!], tr.changes)).toEqual([]);
+    if (!h) throw new Error("mae-org no dio el encabezado");
+    expect(moverElementos([h], tr.changes)).toEqual([]);
   });
 });
 
@@ -252,19 +253,19 @@ describe("el modo recordado en el navegador", () => {
     };
   };
 
-  it("por omisión, el texto plano; se recuerda lo que se elige", () => {
+  it("por omisión, el formato a la vista; se recuerda lo que se elige", () => {
     const a = almacen();
-    expect(leerModo(a)).toBe(false);
-    guardarModo(a, true);
-    expect(a.m.get(CLAVE_MODO)).toBe("formato");
     expect(leerModo(a)).toBe(true);
     guardarModo(a, false);
+    expect(a.m.get(CLAVE_MODO)).toBe("texto");
     expect(leerModo(a)).toBe(false);
+    guardarModo(a, true);
+    expect(leerModo(a)).toBe(true);
     a.m.set(CLAVE_MODO, "otra cosa");
-    expect(leerModo(a)).toBe(false);
+    expect(leerModo(a)).toBe(true);
   });
 
-  it("sin localStorage (o uno que falla), el texto plano y sin error", () => {
+  it("sin localStorage (o uno que falla), el formato a la vista y sin error", () => {
     const roto = {
       getItem: () => {
         throw new Error("SecurityError");
@@ -273,16 +274,24 @@ describe("el modo recordado en el navegador", () => {
         throw new Error("QuotaExceededError");
       },
     };
-    expect(leerModo(roto)).toBe(false);
+    expect(leerModo(roto)).toBe(true);
     expect(() => {
       guardarModo(roto, true);
     }).not.toThrow();
-    expect(leerModo(undefined)).toBe(false);
+    expect(leerModo(undefined)).toBe(true);
+    // El propio acceso a localStorage puede lanzar (datos del sitio bloqueados).
+    const bloqueado = Object.defineProperty({}, "localStorage", {
+      get: () => {
+        throw new Error("SecurityError");
+      },
+    });
+    expect(almacenLocal(bloqueado)).toBeUndefined();
   });
 });
 
 describe("los borrados no se llevan un marcador oculto (Ctrl+Retroceso, Ctrl+Supr)", () => {
-  const oculto = (desde: number, hasta: number) => Decoration.set([Decoration.replace({}).range(desde, hasta)]);
+  const oculto = (desde: number, hasta: number) =>
+    Decoration.set([Decoration.replace({}).range(desde, hasta)]);
 
   it("hacia atrás: «*bar*, y» con el cursor tras la coma borra sólo la coma, no el «*» oculto", () => {
     expect(recortarBorrado(4, 6, 6, oculto(4, 5))).toEqual({ desde: 5, hasta: 6 });
@@ -303,7 +312,23 @@ describe("los borrados no se llevan un marcador oculto (Ctrl+Retroceso, Ctrl+Sup
     });
     s = s.update({ effects: ponerElementos.of(formato(maeOrg, doc)) }).state;
     expect(estadoFormato(s)?.ocultos.size).toBeGreaterThan(0);
-    const t = s.update({ changes: { from: 4, to: 6 }, selection: { anchor: 4 }, userEvent: "delete.backward" });
+    const t = s.update({
+      changes: { from: 4, to: 6 },
+      selection: { anchor: 4 },
+      userEvent: "delete.backward",
+    });
     expect(t.state.doc.toString()).toBe("*bar* y\n");
+  });
+});
+
+describe("la hoja: el código y el literal se distinguen sin depender del color", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../src/editor/estilos.css", import.meta.url), "utf8");
+  it("un borde continuo en el código y discontinuo en el literal, de al menos 3:1", () => {
+    expect(css).toMatch(/\.cm-fmt-codigo,\s*\.cm-fmt-literal \{[^}]*border: 1px solid #8d8d8d;/);
+    expect(css).toMatch(/\.cm-fmt-literal \{\s*border-style: dashed;/);
+  });
+  it("el subrayado, más grueso que un enlace", () => {
+    expect(css).toMatch(/\.cm-fmt-subrayado \{[^}]*text-decoration-thickness: 2px;/);
   });
 });
