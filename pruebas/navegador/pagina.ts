@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Página de pruebas: crea el Worker de mae-org como lo hará el editor y lo expone a Playwright.
+// Página de pruebas: crea el Worker de mae-org como lo hará el editor y lo expone a Playwright. Y
+// un CodeMirror con el formato a la vista cuyo análisis contesta la prueba cuando quiere.
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
 import { cargarMaeOrg } from "../../src/mae-org/cargar";
 import { ClienteMaeOrg } from "../../src/mae-org/cliente";
+import type { ElementoFormato } from "../../src/mae-org/formato";
+import { cambiarModo, formatoALaVista } from "../../src/editor/formato-cm";
 import { pintorDeMarco } from "../../src/editor/vista-previa";
 
 const cliente = new ClienteMaeOrg(
@@ -21,5 +26,48 @@ async function cargarAlterado(): Promise<string> {
   }
 }
 
-Object.assign(globalThis, { pruebas: { cliente, cargarAlterado, pintorDeMarco } });
+/** Un análisis pedido por el formato a la vista, que espera a que la prueba lo conteste. */
+export interface PedidoFormato {
+  texto: string;
+  contestar: (elementos: ElementoFormato[]) => void;
+}
+
+/**
+ * Un editor con el formato a la vista (puesto o no al empezar) sobre `texto`. Cada análisis que pide
+ * se apunta en `pedidos` y espera a que la prueba lo conteste (con mae-org de verdad: `cliente`).
+ */
+function montarFormato(texto: string, inicial: boolean) {
+  const pedidos: PedidoFormato[] = [];
+  const padre = document.createElement("div");
+  document.body.append(padre);
+  const estado = (doc: string) =>
+    EditorState.create({
+      doc,
+      selection: { anchor: doc.length },
+      extensions: [
+        formatoALaVista({
+          formatear: (t) =>
+            new Promise((contestar) => {
+              pedidos.push({ texto: t, contestar });
+            }),
+          inicial: () => inicial,
+        }),
+      ],
+    });
+  const vista = new EditorView({ parent: padre, state: estado(texto) });
+  /** Un estado nuevo, como al recargar el nodo (setState): los plugins se crean otra vez. */
+  const recargar = (doc: string) => {
+    vista.setState(estado(doc));
+  };
+  return { vista, pedidos, recargar };
+}
+
+Object.assign(globalThis, {
+  pruebas: {
+    cliente,
+    cargarAlterado,
+    pintorDeMarco,
+    formato: { montar: montarFormato, cambiarModo, EditorSelection },
+  },
+});
 document.body.dataset["listo"] = "1";

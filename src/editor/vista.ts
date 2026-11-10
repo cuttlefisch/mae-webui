@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La vista de CodeMirror de un nodo en una pestaña: liga el controlador de la pestaña (pestana.ts)
-// con una EditorView, con historial (deshacer) y el mapa de teclas de siempre, y el resaltado de
-// mae-org. Las decoraciones son solo de vista.
+// con una EditorView, con historial (deshacer) y el mapa de teclas de siempre, el resaltado de
+// mae-org y el modo de formato a la vista. Las decoraciones son solo de vista.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import type { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { formatoALaVista, type OpcionesFormato } from "./formato-cm.ts";
 import type { NodoEnPestana } from "./pestana.ts";
 import { resaltado, type Resaltador } from "./resaltado-cm.ts";
 import { avisarCambiosDeTexto } from "./vista-previa.ts";
@@ -12,14 +13,19 @@ import { avisarCambiosDeTexto } from "./vista-previa.ts";
 /**
  * Lo que se añade al estado de un nodo en la vista (se da al abrir, ClientePestana.abrir).
  * `alCambiarTexto`, si se da, se llama con cada cambio del texto y con cada estado nuevo (la vista
- * previa).
+ * previa). `formato`, si se da, añade el modo de formato a la vista (formato-cm.ts).
  */
-export function extensionesDeVista(resaltar: Resaltador, alCambiarTexto?: () => void) {
+export function extensionesDeVista(
+  resaltar: Resaltador,
+  alCambiarTexto?: () => void,
+  formato?: OpcionesFormato,
+) {
   return [
     history(),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,
     resaltado(resaltar),
+    ...(formato ? [formatoALaVista(formato)] : []),
     ...(alCambiarTexto ? [avisarCambiosDeTexto(alCambiarTexto)] : []),
   ];
 }

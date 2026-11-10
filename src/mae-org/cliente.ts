@@ -4,13 +4,14 @@
 // termina, las peticiones pendientes se rechazan y las nuevas se rechazan en el acto: ninguna
 // promesa se queda colgada para siempre.
 import type { Composicion, EntradaComposicion } from "./componer";
+import type { ElementoFormato } from "./formato";
 import type { Peticion, Respuesta } from "./protocolo";
 import type { Decoracion } from "./resaltado";
 
 type SinId<T> = T extends unknown ? Omit<T, "id"> : never;
 
 type Pendiente = {
-  resolver: (r: Composicion | Decoracion[]) => void;
+  resolver: (r: Composicion | Decoracion[] | ElementoFormato[]) => void;
   rechazar: (e: Error) => void;
 };
 
@@ -49,7 +50,9 @@ export class ClienteMaeOrg {
     this.pendientes.clear();
   }
 
-  private pedir(peticion: SinId<Peticion>): Promise<Composicion | Decoracion[]> {
+  private pedir(
+    peticion: SinId<Peticion>,
+  ): Promise<Composicion | Decoracion[] | ElementoFormato[]> {
     if (this.muerto) return Promise.reject(this.muerto);
     const id = this.siguiente++;
     return new Promise((resolver, rechazar) => {
@@ -70,6 +73,11 @@ export class ClienteMaeOrg {
 
   resaltar(texto: string): Promise<Decoracion[]> {
     return this.pedir({ op: "resaltar", texto }) as Promise<Decoracion[]>;
+  }
+
+  /** Los énfasis y encabezados de `texto`, para el formato a la vista. */
+  formato(texto: string): Promise<ElementoFormato[]> {
+    return this.pedir({ op: "formato", texto }) as Promise<ElementoFormato[]>;
   }
 
   terminar(): void {

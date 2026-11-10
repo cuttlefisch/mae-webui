@@ -40,10 +40,15 @@ export function aDecoraciones(decos: readonly Decoracion[]): DecorationSet {
   );
 }
 
-export class ControlResaltado {
-  private readonly resaltar: Resaltador;
+/**
+ * Pide a mae-org el análisis de un texto, una petición a la vez, y pone el resultado movido con lo
+ * escrito mientras tanto (`poner` recibe el resultado y esos cambios). Lo usan el resaltado y el
+ * formato a la vista (formato-cm.ts).
+ */
+export class ControlPeticiones<T> {
+  private readonly analizar: (texto: string) => Promise<T>;
   private readonly leer: () => { texto: string; longitud: number };
-  private readonly poner: (d: DecorationSet) => void;
+  private readonly poner: (resultado: T, cambios: ChangeSet) => void;
   private pidiendo = false;
   private sucio = true;
   private vivo = true;
@@ -51,11 +56,11 @@ export class ControlResaltado {
   private desdeLaPeticion: ChangeSet | undefined;
 
   constructor(
-    resaltar: Resaltador,
+    analizar: (texto: string) => Promise<T>,
     leer: () => { texto: string; longitud: number },
-    poner: (d: DecorationSet) => void,
+    poner: (resultado: T, cambios: ChangeSet) => void,
   ) {
-    this.resaltar = resaltar;
+    this.analizar = analizar;
     this.leer = leer;
     this.poner = poner;
   }
@@ -82,21 +87,34 @@ export class ControlResaltado {
     this.sucio = false;
     const { texto, longitud } = this.leer();
     this.desdeLaPeticion = ChangeSet.empty(longitud);
-    this.resaltar(texto)
-      .then((decos) => {
+    this.analizar(texto)
+      .then((resultado) => {
         const c = this.desdeLaPeticion;
         if (!this.vivo || !c) return;
-        // Lo escrito mientras mae-org analizaba: las decoraciones se mueven con ello.
-        this.poner(aDecoraciones(decos).map(c));
+        // Lo escrito mientras mae-org analizaba: el resultado se mueve con ello.
+        this.poner(resultado, c);
       })
       .catch((e: unknown) => {
-        console.error("el resaltado falló:", e);
+        console.error("el análisis de mae-org falló:", e);
       })
       .finally(() => {
         this.pidiendo = false;
         this.desdeLaPeticion = undefined;
         if (this.sucio) this.pedir();
       });
+  }
+}
+
+/** El resaltado: las decoraciones de mae-org, movidas con lo escrito mientras se analizaba. */
+export class ControlResaltado extends ControlPeticiones<Decoracion[]> {
+  constructor(
+    resaltar: Resaltador,
+    leer: () => { texto: string; longitud: number },
+    poner: (d: DecorationSet) => void,
+  ) {
+    super(resaltar, leer, (decos, c) => {
+      poner(aDecoraciones(decos).map(c));
+    });
   }
 }
 

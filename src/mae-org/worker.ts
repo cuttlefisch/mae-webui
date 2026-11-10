@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Worker de mae-org: compone (vista previa) y resalta fuera del hilo de la interfaz (ADR-0003).
+// Worker de mae-org: compone (vista previa), resalta y da el formato fuera del hilo de la interfaz (ADR-0003).
 // mae-org se carga una vez, con su huella comprobada, en la primera petición.
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
 import { cargarMaeOrg, HuellaIncorrecta } from "./cargar";
 import { componer } from "./componer";
+import { formato } from "./formato";
 import type { Peticion, Respuesta } from "./protocolo";
 import { resaltar } from "./resaltado";
 
@@ -32,6 +33,8 @@ async function atender(p: Peticion): Promise<Respuesta> {
         return { id: p.id, ok: true, resultado: componer(m, p.entrada) };
       case "resaltar":
         return { id: p.id, ok: true, resultado: resaltar(m, p.texto) };
+      case "formato":
+        return { id: p.id, ok: true, resultado: formato(m, p.texto) };
     }
   } catch (e) {
     return {

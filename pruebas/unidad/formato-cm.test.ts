@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El formato a la vista en CodeMirror (src/editor/formato-cm.ts), sin DOM: qué se oculta según
+// la selección, que con el modo quitado no se oculta nada, que lo oculto es atómico para el cursor,
+// cómo se mueven los elementos con lo escrito y dónde se recuerda el modo.
+import { EditorSelection, EditorState, Text } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
+import { describe, expect, it } from "vitest";
+import { formato } from "../../src/mae-org/formato";
+import {
+  cambiarModo,
+  CLAVE_MODO,
+  decorar,
+  estadoFormato,
+  formatoALaVista,
+  guardarModo,
+  leerModo,
+  almacenLocal,
+  recortarBorrado,
+  moverElementos,
+  ponerElementos,
+} from "../../src/editor/formato-cm";
+import { maeOrg } from "./maeorg";
+
+/** Lo que se oculta, como el texto que tapa cada tramo. */
+function ocultos(conjunto: DecorationSet, texto: string): string[] {
+  const r: string[] = [];
+  conjunto.between(0, texto.length, (desde, hasta, d) => {
+    const spec = d.spec as { widget?: unknown; class?: string; attributes?: unknown };
+    if (spec.widget === undefined && desde < hasta && !spec.class && !spec.attributes) {
+      r.push(`${String(desde)}:${texto.slice(desde, hasta)}`);
+    }
+  });
+  return r;
+}
+
+/** Todos los tramos de un conjunto, sean lo que sean. */
+function todos(conjunto: DecorationSet, texto: string): string[] {
+  const r: string[] = [];
+  conjunto.between(0, texto.length, (desde, hasta) => {
+    r.push(`${String(desde)}:${texto.slice(desde, hasta)}`);
+  });
+  return r;
+}
+
+/** Las clases que se pintan (marcas y líneas), con lo que cubren. */
+function clases(conjunto: DecorationSet, texto: string): string[] {
+  const r: string[] = [];
+  conjunto.between(0, texto.length, (desde, hasta, d) => {
+    const spec = d.spec as { class?: string; attributes?: Record<string, string> };
+    if (spec.class) r.push(`${spec.class}:${texto.slice(desde, hasta)}`);
+  });
+  return r;
+}
+
+const cursor = (p: number) => EditorSelection.single(p);
+
+describe("decorar: lo que se oculta según la selección", () => {
+  const texto = "x *negrita* y\n";
+  const es = formato(maeOrg, texto);
+  const doc = Text.of(texto.split("\n"));
+  const oculto = (sel: EditorSelection) => ocultos(decorar(es, sel, doc).decoraciones, texto);
+
+  it("lejos del cursor, el énfasis se pinta y sus marcadores se ocultan", () => {
+    const d = decorar(es, cursor(0), doc);
+    expect(clases(d.decoraciones, texto)).toEqual(["cm-fmt-negrita:*negrita*"]);
+    expect(ocultos(d.decoraciones, texto)).toEqual(["2:*", "10:*"]);
+  });
+
+  it("el cursor en el énfasis o en sus bordes lo revela; justo fuera, no", () => {
+    // El énfasis va de 2 a 11.
+    expect(oculto(cursor(1))).toEqual(["2:*", "10:*"]);
+    for (const p of [2, 3, 10, 11]) expect(oculto(cursor(p)), `cursor en ${String(p)}`).toEqual([]);
+    expect(oculto(cursor(12))).toEqual(["2:*", "10:*"]);
+  });
+
+  it("una selección lo revela si uno de sus extremos cae en él; si lo cubre entero, no", () => {
+    expect(oculto(EditorSelection.single(0, 5))).toEqual([]);
+    expect(oculto(EditorSelection.single(5, 13))).toEqual([]);
+    expect(oculto(EditorSelection.single(0, 13))).toEqual(["2:*", "10:*"]);
+    // Varios rangos: basta uno.
+    expect(oculto(EditorSelection.create([cursor(0).main, cursor(6).main]))).toEqual([]);
+  });
+
+  it("anidados: el cursor en el de dentro revela los dos (está en ambos); en el de fuera, solo ese", () => {
+    const t = "*a /b/ c* z\n";
+    const fs = formato(maeOrg, t);
+    const d = Text.of(t.split("\n"));
+    expect(ocultos(decorar(fs, cursor(11), d).decoraciones, t)).toEqual([
+      "0:*",
+      "3:/",
+      "5:/",
+      "8:*",
+    ]);
+    expect(ocultos(decorar(fs, cursor(4), d).decoraciones, t)).toEqual([]);
+    expect(ocultos(decorar(fs, cursor(1), d).decoraciones, t)).toEqual(["3:/", "5:/"]);
+  });
+
+  it("un encabezado: su línea, con su nivel y su papel; las estrellas, reveladas en su línea", () => {
+    const t = "* Uno\ntexto\n** Dos\n";
+    const fs = formato(maeOrg, t);
+    const d = Text.of(t.split("\n"));
+    const lejos = decorar(fs, cursor(8), d);
+    expect(clases(lejos.decoraciones, t)).toEqual([
+      "cm-fmt-titulo cm-fmt-titulo-1:",
+      "cm-fmt-titulo cm-fmt-titulo-2:",
+    ]);
+    const lineas: Record<string, string>[] = [];
+    lejos.decoraciones.between(0, t.length, (_a, _b, v) => {
+      const at = (v.spec as { attributes?: Record<string, string> }).attributes;
+      if (at) lineas.push(at);
+    });
+    expect(lineas).toEqual([
+      { role: "heading", "aria-level": "1" },
+      { role: "heading", "aria-level": "2" },
+    ]);
+    expect(ocultos(lejos.decoraciones, t)).toEqual(["0:* ", "12:** "]);
+    // En cualquier punto de su línea, también al final.
+    expect(ocultos(decorar(fs, cursor(5), d).decoraciones, t)).toEqual(["12:** "]);
+    expect(ocultos(decorar(fs, cursor(18), d).decoraciones, t)).toEqual(["0:* "]);
+  });
+
+  it("más allá del nivel 6, el estilo del 6 y el nivel de verdad para la accesibilidad", () => {
+    const t = "******** Ocho\nx\n";
+    const d = decorar(formato(maeOrg, t), cursor(t.length), Text.of(t.split("\n")));
+    const vistos: unknown[] = [];
+    d.decoraciones.between(0, t.length, (_a, _b, v) => {
+      vistos.push(v.spec);
+    });
+    expect(vistos).toContainEqual({
+      class: "cm-fmt-titulo cm-fmt-titulo-6",
+      attributes: { role: "heading", "aria-level": "8" },
+    });
+  });
+
+  it("lo atómico para el cursor es exactamente lo que se oculta", () => {
+    const d = decorar(es, cursor(0), doc);
+    expect(todos(d.ocultos, texto)).toEqual(ocultos(d.decoraciones, texto));
+    expect(ocultos(decorar(es, cursor(3), doc).ocultos, texto)).toEqual([]);
+  });
+});
+
+describe("el campo del modo en un estado de CodeMirror", () => {
+  const texto = "x *negrita* y\n* Título\n";
+  const nuevo = (inicial: boolean) =>
+    EditorState.create({
+      doc: texto,
+      selection: { anchor: 0 },
+      extensions: [
+        formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => inicial }),
+      ],
+    });
+  const conElementos = (s: EditorState) =>
+    s.update({ effects: ponerElementos.of(formato(maeOrg, texto)) }).state;
+  const decoraciones = (s: EditorState): DecorationSet[] =>
+    s
+      .facet(EditorView.decorations)
+      .map((f) => (typeof f === "function" ? f({ state: s } as unknown as EditorView) : f));
+  const atomicos = (s: EditorState) =>
+    s
+      .facet(EditorView.atomicRanges)
+      .flatMap((f) => todos(f({ state: s } as unknown as EditorView) as DecorationSet, texto));
+
+  it("con el modo quitado (el texto plano), ninguna decoración y nada atómico", () => {
+    const s = conElementos(nuevo(false));
+    expect(estadoFormato(s)?.activo).toBe(false);
+    expect(decoraciones(s).flatMap((d) => ocultos(d, texto))).toEqual([]);
+    expect(decoraciones(s).flatMap((d) => clases(d, texto))).toEqual([]);
+    expect(atomicos(s)).toEqual([]);
+  });
+
+  it("con el modo puesto, lo oculto se pinta y es atómico; al quitarlo, nada", () => {
+    let s = conElementos(nuevo(true));
+    expect(decoraciones(s).flatMap((d) => ocultos(d, texto))).toEqual(["2:*", "10:*", "14:* "]);
+    expect(atomicos(s)).toEqual(["2:*", "10:*", "14:* "]);
+    s = s.update({ effects: cambiarModo.of(false) }).state;
+    expect(decoraciones(s).flatMap((d) => ocultos(d, texto))).toEqual([]);
+    expect(atomicos(s)).toEqual([]);
+    // Al volver a ponerlo no queda nada de antes: hasta el próximo análisis, nada que ocultar.
+    s = s.update({ effects: cambiarModo.of(true) }).state;
+    expect(estadoFormato(s)?.elementos).toEqual([]);
+  });
+
+  it("al mover el cursor, se revela y se vuelve a ocultar", () => {
+    let s = conElementos(nuevo(true));
+    s = s.update({ selection: { anchor: 5 } }).state;
+    expect(decoraciones(s).flatMap((d) => ocultos(d, texto))).toEqual(["14:* "]);
+    s = s.update({ selection: { anchor: 16 } }).state;
+    expect(decoraciones(s).flatMap((d) => ocultos(d, texto))).toEqual(["2:*", "10:*"]);
+  });
+
+  it("lo que no toca el texto, la selección ni el modo deja las mismas decoraciones", () => {
+    const s = conElementos(nuevo(true));
+    const otro = s.update({ effects: cambiarModo.of(true) }).state;
+    expect(estadoFormato(otro)?.decoraciones).toBe(estadoFormato(s)?.decoraciones);
+    expect(estadoFormato(s.update({}).state)?.decoraciones).toBe(estadoFormato(s)?.decoraciones);
+  });
+
+  it("lo escrito mueve los elementos con el texto", () => {
+    let s = conElementos(nuevo(true));
+    s = s.update({ changes: { from: 0, insert: "ññ " } }).state;
+    const t = s.doc.toString();
+    expect(decoraciones(s).flatMap((d) => ocultos(d, t))).toEqual(["5:*", "13:*", "17:* "]);
+  });
+});
+
+describe("moverElementos", () => {
+  const texto = "a *b* c\n";
+  const es = formato(maeOrg, texto);
+  const tras = (from: number, to: number, insert: string) => {
+    const s = EditorState.create({ doc: texto });
+    const tr = s.update({ changes: { from, to, insert } });
+    const t = tr.state.doc.toString();
+    return moverElementos(es, tr.changes).map((e) => t.slice(e.desde, e.hasta));
+  };
+
+  it("lo escrito en un borde queda fuera del elemento", () => {
+    expect(tras(2, 2, "x")).toEqual(["*b*"]);
+    expect(tras(5, 5, "x")).toEqual(["*b*"]);
+    expect(tras(3, 3, "x")).toEqual(["*xb*"]);
+  });
+
+  it("un elemento al que se le borra un marcador se quita hasta el próximo análisis", () => {
+    expect(tras(2, 3, "")).toEqual([]);
+    expect(tras(4, 5, "")).toEqual([]);
+    expect(tras(0, 7, "")).toEqual([]);
+    expect(tras(3, 4, "")).toEqual(["**"]);
+  });
+
+  it("un marcador cambiado por otro del mismo largo también lo quita (un coeditor cambia «*» por «/»)", () => {
+    expect(tras(2, 3, "/")).toEqual([]);
+    expect(tras(4, 5, "/")).toEqual([]);
+  });
+
+  it("un encabezado cuyo espacio oculto se cambia por un salto de línea se quita (no oculta un salto)", () => {
+    const doc = "** Dos\n";
+    const [h] = formato(maeOrg, doc);
+    const s = EditorState.create({ doc });
+    const tr = s.update({ changes: { from: 2, to: 3, insert: "\n" } });
+    if (!h) throw new Error("mae-org no dio el encabezado");
+    expect(moverElementos([h], tr.changes)).toEqual([]);
+  });
+});
+
+describe("el modo recordado en el navegador", () => {
+  const almacen = () => {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        m.set(k, v);
+      },
+      m,
+    };
+  };
+
+  it("por omisión, el formato a la vista; se recuerda lo que se elige", () => {
+    const a = almacen();
+    expect(leerModo(a)).toBe(true);
+    guardarModo(a, false);
+    expect(a.m.get(CLAVE_MODO)).toBe("texto");
+    expect(leerModo(a)).toBe(false);
+    guardarModo(a, true);
+    expect(leerModo(a)).toBe(true);
+    a.m.set(CLAVE_MODO, "otra cosa");
+    expect(leerModo(a)).toBe(true);
+  });
+
+  it("sin localStorage (o uno que falla), el formato a la vista y sin error", () => {
+    const roto = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(leerModo(roto)).toBe(true);
+    expect(() => {
+      guardarModo(roto, true);
+    }).not.toThrow();
+    expect(leerModo(undefined)).toBe(true);
+    // El propio acceso a localStorage puede lanzar (datos del sitio bloqueados).
+    const bloqueado = Object.defineProperty({}, "localStorage", {
+      get: () => {
+        throw new Error("SecurityError");
+      },
+    });
+    expect(almacenLocal(bloqueado)).toBeUndefined();
+  });
+});
+
+describe("los borrados no se llevan un marcador oculto (Ctrl+Retroceso, Ctrl+Supr)", () => {
+  const oculto = (desde: number, hasta: number) =>
+    Decoration.set([Decoration.replace({}).range(desde, hasta)]);
+
+  it("hacia atrás: «*bar*, y» con el cursor tras la coma borra sólo la coma, no el «*» oculto", () => {
+    expect(recortarBorrado(4, 6, 6, oculto(4, 5))).toEqual({ desde: 5, hasta: 6 });
+  });
+  it("hacia delante: «x *bar*» con el cursor tras la x borra sólo el espacio", () => {
+    expect(recortarBorrado(1, 3, 1, oculto(2, 3))).toEqual({ desde: 1, hasta: 2 });
+  });
+  it("sin nada oculto en medio, el borrado no se toca", () => {
+    expect(recortarBorrado(0, 2, 2, oculto(4, 5))).toBeNull();
+  });
+
+  it("en un estado con el modo puesto: el borrado que pide CodeMirror se recorta", () => {
+    const doc = "*bar*, y\n";
+    let s = EditorState.create({
+      doc,
+      selection: { anchor: 6 },
+      extensions: [formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => true })],
+    });
+    s = s.update({ effects: ponerElementos.of(formato(maeOrg, doc)) }).state;
+    expect(estadoFormato(s)?.ocultos.size).toBeGreaterThan(0);
+    const t = s.update({
+      changes: { from: 4, to: 6 },
+      selection: { anchor: 4 },
+      userEvent: "delete.backward",
+    });
+    expect(t.state.doc.toString()).toBe("*bar* y\n");
+  });
+});
+
+describe("la hoja: el código y el literal se distinguen sin depender del color", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../src/editor/estilos.css", import.meta.url), "utf8");
+  it("un borde continuo en el código y discontinuo en el literal, de al menos 3:1", () => {
+    expect(css).toMatch(/\.cm-fmt-codigo,\s*\.cm-fmt-literal \{[^}]*border: 1px solid #8d8d8d;/);
+    expect(css).toMatch(/\.cm-fmt-literal \{\s*border-style: dashed;/);
+  });
+  it("el subrayado, más grueso que un enlace", () => {
+    expect(css).toMatch(/\.cm-fmt-subrayado \{[^}]*text-decoration-thickness: 2px;/);
+  });
+});

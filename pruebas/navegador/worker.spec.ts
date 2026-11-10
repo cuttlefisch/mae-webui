@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, test } from "@playwright/test";
+import { formato } from "../../src/mae-org/formato";
 import { resaltar } from "../../src/mae-org/resaltado";
 import { documentoSintetico } from "../comun/sinteticos";
 import { abrir, maeOrgNode, type Pruebas } from "./comun";
@@ -26,6 +27,25 @@ test("el resaltado del Worker es el de Node, en unidades UTF-16 del navegador", 
       t,
     );
     expect(enNavegador, `semilla ${String(semilla)}`).toEqual(resaltar(maeOrgNode, t));
+  }
+});
+
+test("el formato a la vista del Worker es el de Node, en unidades UTF-16 del navegador", async ({
+  page,
+}) => {
+  await abrir(page);
+  const pedir = (t: string) =>
+    page.evaluate(
+      (x: string) => (globalThis as unknown as { pruebas: Pruebas }).pruebas.cliente.formato(x),
+      t,
+    );
+  const texto = "𝄞 ñ *b* y\n";
+  const [negrita] = await pedir(texto);
+  expect(negrita?.ocultos.map((o) => texto.slice(o.desde, o.hasta))).toEqual(["*", "*"]);
+  expect(negrita && texto.slice(negrita.desde, negrita.hasta)).toBe("*b*");
+  for (let semilla = 1; semilla <= 15; semilla++) {
+    const t = documentoSintetico(semilla).texto;
+    expect(await pedir(t), `semilla ${String(semilla)}`).toEqual(formato(maeOrgNode, t));
   }
 });
 

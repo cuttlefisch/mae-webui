@@ -4,7 +4,9 @@
 // mismo navegador (un solo SharedWorker) escriben a la vez y convergen con el demonio, y dos
 // navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual; sin
 // conexión se sigue escribiendo, la página lo dice, y al volver llega aunque el rol haya cambiado
-// mientras. Con npm run test:navegador:entorno (con su propio demonio).
+// mientras; y el formato a la vista: se ve el formato, el marcado solo donde está el cursor,
+// y el texto, la copia y la coedición son los del texto plano. Con
+// npm run test:navegador:entorno (con su propio demonio).
 import { randomBytes } from "node:crypto";
 import { expect as expectBase, test, type Page } from "@playwright/test";
 
@@ -60,7 +62,7 @@ test.afterAll(async () => {
   await puente.cerrar();
 });
 
-async function crearKb(nombre: string): Promise<void> {
+async function crearKb(nombre: string, nodos = NODOS): Promise<void> {
   const a = await abrirComo("editor-a");
   try {
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
@@ -74,11 +76,11 @@ async function crearKb(nombre: string): Promise<void> {
         docColeccion(
           nombre,
           "editor-a",
-          NODOS.map((n) => ({ ...n, titulo: `Colección ${n.id}` })),
+          nodos.map((n) => ({ ...n, titulo: `Colección ${n.id}` })),
           id,
         ),
       ),
-      nodes: NODOS.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
     });
     await a.pedir("kb/add_member", {
       kb_id: nombre,
@@ -483,4 +485,267 @@ test("el marco de la vista previa lleva el sandbox y la CSP (cada uno probado so
   expect(pedidas).not.toContain("/sonda-imagen.png");
   expect(pedidas).not.toContain("/sonda-formulario");
   await expect(page.locator("body[data-sonda]")).toHaveCount(0);
+});
+
+// El formato a la vista (ADR-0014), primer paso: énfasis y encabezados.
+const CUERPO_FORMATO = "* Título uno\nTexto con *negrita* y más.\n** Dos\nfin\n";
+const NODOS_FORMATO = [
+  { id: "f1", titulo: "F1", cuerpo: CUERPO_FORMATO, creado: "0" },
+  { id: "f2", titulo: "F2", cuerpo: CUERPO_FORMATO, creado: "0" },
+];
+
+const botonFormato = (page: Page) => page.getByRole("button", { name: "Formato a la vista" });
+
+/** Con el formato a la vista puesto (lo está por omisión; si se quitó, se pone). */
+async function ponerFormato(page: Page): Promise<void> {
+  if ((await botonFormato(page).getAttribute("aria-pressed")) !== "true")
+    await botonFormato(page).click();
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "true");
+}
+
+/** Con el texto plano: el formato a la vista se quita (por omisión está puesto). */
+async function quitarFormato(page: Page): Promise<void> {
+  if ((await botonFormato(page).getAttribute("aria-pressed")) !== "false")
+    await botonFormato(page).click();
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
+}
+
+/** Pone la selección (en posiciones del texto) y el foco en el editor. */
+async function seleccionar(page: Page, anchor: number, head = anchor): Promise<void> {
+  await page.evaluate(
+    ({ anchor, head }) => {
+      const g = globalThis as unknown as {
+        editor: { vista: { dispatch(s: unknown): void; focus(): void } };
+      };
+      g.editor.vista.focus();
+      g.editor.vista.dispatch({ selection: { anchor, head } });
+    },
+    { anchor, head },
+  );
+}
+
+const lineas = (page: Page) => page.locator(".cm-content .cm-line");
+
+test("formato a la vista: puesto por omisión, el botón lo quita y se recuerda; la negrita se ve sin sus estrellas, y con ellas donde está el cursor", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-formato`;
+  await crearKb(nombre, NODOS_FORMATO);
+  await abrir(page, "editor-a", nombre, "f1");
+  // Por omisión, el formato a la vista (decisión del 2026-11-10): un botón de verdad, pulsado.
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "true");
+  // El cursor, en la última línea: lejos de la negrita y de los encabezados.
+  await seleccionar(page, CUERPO_FORMATO.length - 1);
+  const negrita = lineas(page).nth(1).locator(".cm-fmt-negrita");
+  await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
+  await expect(negrita).toHaveText("negrita");
+  expect(Number(await negrita.evaluate((el) => getComputedStyle(el).fontWeight))).toBeGreaterThan(
+    500,
+  );
+  // Un clic en la palabra la revela; al irse el cursor (Fin de línea), se oculta otra vez.
+  await negrita.click();
+  await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
+  await page.keyboard.press("End");
+  await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
+  // Se quita: el texto plano otra vez, también lo que se ocultaba.
+  await botonFormato(page).click();
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
+  await expect(lineas(page).nth(0)).toHaveText("* Título uno");
+  await expect(page.locator(".cm-fmt-negrita")).toHaveCount(0);
+  // Se recuerda en el navegador: al volver, sigue quitado; y se puede poner otra vez.
+  await page.reload();
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(botonFormato(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(lineas(page).nth(1)).toHaveText("Texto con *negrita* y más.");
+  await ponerFormato(page);
+  await seleccionar(page, CUERPO_FORMATO.length - 1);
+  await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
+});
+
+test("formato a la vista: un encabezado se ve como encabezado, sin sus estrellas salvo en su línea", async ({
+  page,
+  browserName,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-formato-encabezado`;
+  await crearKb(nombre, NODOS_FORMATO);
+  await abrir(page, "editor-a", nombre, "f1");
+  await ponerFormato(page);
+  await seleccionar(page, CUERPO_FORMATO.length - 1);
+  const [uno, texto, dos] = [lineas(page).nth(0), lineas(page).nth(1), lineas(page).nth(2)];
+  await expect(uno).toHaveText("Título uno");
+  await expect(dos).toHaveText("Dos");
+  await expect(uno).toHaveAttribute("role", "heading");
+  await expect(uno).toHaveAttribute("aria-level", "1");
+  await expect(dos).toHaveAttribute("aria-level", "2");
+  await expect(texto).not.toHaveAttribute("role", "heading");
+  const tamano = (l: typeof uno) => l.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const [t1, tt, t2] = [await tamano(uno), await tamano(texto), await tamano(dos)];
+  expect(t1).toBeGreaterThan(t2);
+  expect(t2).toBeGreaterThan(tt);
+  // El cursor en su línea (un clic en el título) revela sus estrellas, y solo las suyas.
+  await uno.click();
+  await expect(uno).toHaveText("* Título uno");
+  await expect(dos).toHaveText("Dos");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(dos).toHaveText("** Dos");
+  await expect(uno).toHaveText("Título uno");
+  // En el árbol de accesibilidad del navegador (Chromium, por CDP), un encabezado con su nivel.
+  if (browserName === "chromium") {
+    const cdp = await page.context().newCDPSession(page);
+    const { nodes } = (await cdp.send("Accessibility.getFullAXTree")) as {
+      nodes: { role?: { value?: string }; name?: { value?: string }; properties?: unknown[] }[];
+    };
+    const encabezados = nodes
+      .filter((n) => n.role?.value === "heading")
+      .map((n) => n.name?.value ?? "");
+    expect(encabezados).toContain("Título uno");
+  }
+});
+
+/** Las mismas teclas, en una página: palabras, flechas por encima del marcado, borrar, deshacer. */
+async function teclear(page: Page): Promise<void> {
+  const k = page.keyboard;
+  await seleccionar(page, 0);
+  // Por encima de la estrella del encabezado, carácter a carácter.
+  await k.press("ArrowRight");
+  await k.insertText("a");
+  await k.press("ArrowRight");
+  await k.insertText("b");
+  // Al final del encabezado y a la línea siguiente, por encima de la negrita.
+  await k.press("End");
+  await k.press("ArrowRight");
+  for (let i = 0; i < 11; i++) await k.press("ArrowRight");
+  await k.insertText("c");
+  for (let i = 0; i < 9; i++) await k.press("ArrowRight");
+  await k.insertText("d");
+  await k.press("Backspace");
+  await k.press("Backspace");
+  await k.press("ControlOrMeta+ArrowRight");
+  await k.press("ControlOrMeta+ArrowRight");
+  await k.insertText("e");
+  // Seleccionar hacia atrás por encima de la estrella de cierre y escribir encima.
+  for (let i = 0; i < 4; i++) await k.press("Shift+ArrowLeft");
+  await k.insertText("F");
+  // Deshacer y rehacer.
+  await k.press("ControlOrMeta+z");
+  await k.press("ControlOrMeta+z");
+  await k.press("ControlOrMeta+y");
+  // Un encabezado y un énfasis nuevos, y por encima de ellos.
+  await k.press("End");
+  await k.press("Enter");
+  await k.insertText("** Otro con =lit= x");
+  for (let i = 0; i < 4; i++) await k.press("ArrowLeft");
+  await k.press("Delete");
+  await k.press("Home");
+  await k.press("ArrowRight");
+  await k.insertText("g");
+  await k.press("ArrowLeft");
+  await k.press("ArrowLeft");
+  await k.press("Backspace");
+  await k.insertText("h");
+}
+
+test("formato a la vista: las mismas teclas dan el mismo texto, byte a byte, que en el texto plano", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-formato-e3`;
+  await crearKb(nombre, NODOS_FORMATO);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [plano, formato] = [await ca.newPage(), await cb.newPage()];
+    await abrir(plano, "editor-a", nombre, "f1");
+    await abrir(formato, "editor-a", nombre, "f2");
+    await quitarFormato(plano);
+    await ponerFormato(formato);
+    // Antes de teclear, el formato está a la vista (si no, la prueba no probaría nada).
+    await seleccionar(formato, CUERPO_FORMATO.length - 1);
+    await expect(lineas(formato).nth(0)).toHaveText("Título uno");
+    await expect(lineas(formato).nth(1)).toHaveText("Texto con negrita y más.");
+    await teclear(plano);
+    await teclear(formato);
+    const esperado = await textoDe(plano);
+    expect(esperado).not.toBe(CUERPO_FORMATO);
+    expect(JSON.stringify(await textoDe(formato))).toBe(JSON.stringify(esperado));
+    // Y es lo que guarda el demonio, en los dos.
+    await expect.poll(() => enElDemonio(nombre, "f1")).toBe(esperado);
+    await expect.poll(() => enElDemonio(nombre, "f2")).toBe(esperado);
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});
+
+test("formato a la vista: copiar lo seleccionado copia el org, con el marcado oculto incluido", async ({
+  page,
+  context,
+  browserName,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-formato-copiar`;
+  await crearKb(nombre, NODOS_FORMATO);
+  await abrir(page, "editor-a", nombre, "f1");
+  await ponerFormato(page);
+  // La segunda línea entera: la negrita queda dentro, sin que la toque un extremo, y oculta.
+  const desde = CUERPO_FORMATO.indexOf("Texto");
+  const hasta = CUERPO_FORMATO.indexOf("\n", desde);
+  await seleccionar(page, desde, hasta);
+  await expect(lineas(page).nth(1)).toHaveText("Texto con negrita y más.");
+  if (browserName === "chromium") {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
+  await page.keyboard.press("ControlOrMeta+c");
+  // Se pega en un área de texto de la página, con el portapapeles de verdad.
+  await page.evaluate(() => {
+    const area = document.createElement("textarea");
+    area.id = "pegado";
+    document.body.append(area);
+    area.focus();
+  });
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(page.locator("#pegado")).toHaveValue("Texto con *negrita* y más.");
+});
+
+test("formato a la vista: un editor con el formato y otro con el texto plano escriben a la vez y convergen", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-formato-e2`;
+  await crearKb(nombre, NODOS_FORMATO);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "f1");
+    await abrir(pb, "editor-b", nombre, "f1");
+    await ponerFormato(pa);
+    await quitarFormato(pb);
+    await Promise.all([
+      escribirAlFinal(pa, "A escribe *a*. "),
+      escribirAlFinal(pb, "B escribe /b/. "),
+    ]);
+    // Dentro de la negrita, cada uno por su lado.
+    await seleccionar(pa, CUERPO_FORMATO.indexOf("negrita") + 3);
+    await pa.keyboard.insertText("A");
+    await seleccionar(pb, CUERPO_FORMATO.indexOf("negrita") + 3);
+    await pb.keyboard.insertText("B");
+    await expect
+      .poll(async () => {
+        const [a, b, d] = [await textoDe(pa), await textoDe(pb), await enElDemonio(nombre, "f1")];
+        return (
+          a === b &&
+          b === d &&
+          d.includes("A escribe *a*. ") &&
+          d.includes("B escribe /b/. ") &&
+          /\*negA?B?A?rita\*/.test(d)
+        );
+      })
+      .toBe(true);
+    // Lo de B se ve con formato en A: la cursiva de B, sin sus barras (el cursor de A, lejos).
+    await seleccionar(pa, 0);
+    await expect(pa.locator(".cm-fmt-cursiva")).toHaveText("b");
+    await expect(pa.locator(".cm-content")).not.toContainText("/b/");
+    await expect(pb.locator(".cm-content")).toContainText("/b/");
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
 });
