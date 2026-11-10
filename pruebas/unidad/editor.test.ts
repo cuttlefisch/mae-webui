@@ -192,9 +192,8 @@ describe("leerColeccion: la lista de nodos", () => {
     nodos.set("n2", "");
     nodos.set("n3", 7);
     nodos.set("n4", texto);
-    const { lista, nodos: ids } = leerColeccion(doc, "SHA256:x");
-    expect(lista).toEqual(["n1", "n2", "n3", "n4"]);
-    expect([...ids]).toEqual(lista);
+    const { nodos: ids } = leerColeccion(doc, "SHA256:x");
+    expect([...ids]).toEqual(["n1", "n2", "n3", "n4"]);
   });
 });
 
