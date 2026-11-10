@@ -81,7 +81,7 @@ const vista = crearVista(document.getElementById("editor") as HTMLElement, nodo,
 creada.vista = vista;
 botonFormato.addEventListener("click", () => {
   preferencia.formato = !preferencia.formato;
-  guardarModo(globalThis.localStorage, preferencia.formato);
+  guardarModo(almacenLocal(), preferencia.formato);
   pintarBotonFormato();
   vista.dispatch({ effects: cambiarModo.of(preferencia.formato) });
 });
