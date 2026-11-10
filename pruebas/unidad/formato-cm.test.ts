@@ -3,7 +3,7 @@
 // la selección, que con el modo quitado no se oculta nada, que lo oculto es atómico para el cursor,
 // cómo se mueven los elementos con lo escrito y dónde se recuerda el modo.
 import { EditorSelection, EditorState, Text } from "@codemirror/state";
-import { type DecorationSet, EditorView } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { formato } from "../../src/mae-org/formato";
 import {
@@ -14,6 +14,7 @@ import {
   formatoALaVista,
   guardarModo,
   leerModo,
+  recortarBorrado,
   moverElementos,
   ponerElementos,
 } from "../../src/editor/formato-cm";
@@ -277,5 +278,32 @@ describe("el modo recordado en el navegador", () => {
       guardarModo(roto, true);
     }).not.toThrow();
     expect(leerModo(undefined)).toBe(false);
+  });
+});
+
+describe("los borrados no se llevan un marcador oculto (Ctrl+Retroceso, Ctrl+Supr)", () => {
+  const oculto = (desde: number, hasta: number) => Decoration.set([Decoration.replace({}).range(desde, hasta)]);
+
+  it("hacia atrás: «*bar*, y» con el cursor tras la coma borra sólo la coma, no el «*» oculto", () => {
+    expect(recortarBorrado(4, 6, 6, oculto(4, 5))).toEqual({ desde: 5, hasta: 6 });
+  });
+  it("hacia delante: «x *bar*» con el cursor tras la x borra sólo el espacio", () => {
+    expect(recortarBorrado(1, 3, 1, oculto(2, 3))).toEqual({ desde: 1, hasta: 2 });
+  });
+  it("sin nada oculto en medio, el borrado no se toca", () => {
+    expect(recortarBorrado(0, 2, 2, oculto(4, 5))).toBeNull();
+  });
+
+  it("en un estado con el modo puesto: el borrado que pide CodeMirror se recorta", () => {
+    const doc = "*bar*, y\n";
+    let s = EditorState.create({
+      doc,
+      selection: { anchor: 6 },
+      extensions: [formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => true })],
+    });
+    s = s.update({ effects: ponerElementos.of(formato(maeOrg, doc)) }).state;
+    expect(estadoFormato(s)?.ocultos.size).toBeGreaterThan(0);
+    const t = s.update({ changes: { from: 4, to: 6 }, selection: { anchor: 4 }, userEvent: "delete.backward" });
+    expect(t.state.doc.toString()).toBe("*bar* y\n");
   });
 });

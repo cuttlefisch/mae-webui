@@ -15,8 +15,11 @@
 import {
   type ChangeDesc,
   type EditorSelection,
-  type EditorState,
+  EditorState,
   type Extension,
+  type RangeSet,
+  type TransactionSpec,
+  Transaction,
   Facet,
   StateEffect,
   StateField,
@@ -138,6 +141,51 @@ interface EstadoFormato extends Decorado {
 
 const APAGADO = { decoraciones: Decoration.none, ocultos: Decoration.none };
 
+/**
+ * Un borrado (por ejemplo Ctrl+Retroceso, que borra un grupo de caracteres) que se llevaría parte
+ * de un marcador oculto se recorta en su borde: sólo se borra lo que se ve, desde el cursor hasta el
+ * marcador. Con un solo cambio de borrado; lo demás, tal cual. Devuelve el tramo a borrar, o null si
+ * no hay que tocarlo.
+ */
+export function recortarBorrado(
+  desde: number,
+  hasta: number,
+  cursor: number,
+  ocultos: RangeSet<Decoration>,
+): { desde: number; hasta: number } | null {
+  const atras = cursor === hasta;
+  let recortado = false;
+  ocultos.between(desde, hasta, (f, t) => {
+    if (t <= desde || f >= hasta) return;
+    recortado = true;
+    if (atras) desde = Math.max(desde, t);
+    else hasta = Math.min(hasta, f);
+  });
+  return recortado ? { desde, hasta } : null;
+}
+
+const recorteDeBorrados = (c: StateField<EstadoFormato>) =>
+  EditorState.transactionFilter.of((tr): Transaction | TransactionSpec => {
+    if (!tr.docChanged || !tr.isUserEvent("delete")) return tr;
+    const estado = tr.startState.field(c, false);
+    if (!estado?.activo) return tr;
+    const cambios: [number, number, number][] = [];
+    tr.changes.iterChanges((desdeA, hastaA, _desdeB, _hastaB, puesto) => {
+      cambios.push([desdeA, hastaA, puesto.length]);
+    });
+    const [unico] = cambios;
+    if (cambios.length !== 1 || !unico || unico[2] !== 0) return tr;
+    const r = recortarBorrado(unico[0], unico[1], tr.startState.selection.main.head, estado.ocultos);
+    if (!r) return tr;
+    if (r.desde >= r.hasta) return { selection: tr.startState.selection };
+    return {
+      changes: { from: r.desde, to: r.hasta },
+      selection: { anchor: r.desde },
+      userEvent: tr.annotation(Transaction.userEvent) ?? "delete",
+      scrollIntoView: true,
+    };
+  });
+
 /** Si el modo empieza puesto: se lee cada vez que se crea un estado (al abrir y al recargar). */
 const modoInicial = Facet.define<() => boolean, () => boolean>({
   combine: (vs) => vs[0] ?? (() => false),
@@ -168,6 +216,7 @@ const campo = StateField.define<EstadoFormato>({
   provide: (c) => [
     EditorView.decorations.from(c, (v) => v.decoraciones),
     EditorView.atomicRanges.of((vista) => vista.state.field(c).ocultos),
+    recorteDeBorrados(c),
   ],
 });
 
