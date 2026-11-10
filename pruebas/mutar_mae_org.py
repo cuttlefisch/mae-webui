@@ -69,7 +69,7 @@ M = {
     "huella sin comprobar": ("src/mae-org/cargar.ts",
         "if (huella !== WASM_SHA256) {", "if (false) {"),
     "huella fijada distinta": ("src/mae-org/huella.ts",
-        '"cc1b6cb4', '"0c1b6cb4'),
+        '"57f72814', '"07f72814'),
     "instancia los bytes de quien llama": ("src/mae-org/cargar.ts",
         "return instantiate(copia);", "return instantiate(bytes);"),
     "el Worker instancia sin comprobar": ("src/mae-org/worker.ts",
