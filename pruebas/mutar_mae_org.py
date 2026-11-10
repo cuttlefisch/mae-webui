@@ -326,15 +326,15 @@ M = {
         "      destroy(): void {\n        this.control?.destruir();\n      }",
         "      destroy(): void {\n        void this.control;\n      }"),
     "formato: el modo recordado no se lee": ("src/editor/formato-cm.ts",
-        'return almacen?.getItem(CLAVE_MODO) === "formato";', "return false;"),
+        'return almacen?.getItem(CLAVE_MODO) !== "texto";', "return true;"),
     "formato: el modo se recuerda al revés": ("src/editor/formato-cm.ts",
         'activo ? "formato" : "texto"', 'activo ? "texto" : "formato"'),
     "formato: guardar sin localStorage, un error": ("src/editor/formato-cm.ts",
         '    almacen?.setItem(CLAVE_MODO, activo ? "formato" : "texto");\n  } catch {',
         '    almacen?.setItem(CLAVE_MODO, activo ? "formato" : "texto");\n  } catch (e) {\n    if (e) throw e;'),
     "formato: sin localStorage, un error": ("src/editor/formato-cm.ts",
-        "    return almacen?.getItem(CLAVE_MODO) === \"formato\";\n  } catch {",
-        "    return almacen?.getItem(CLAVE_MODO) === \"formato\";\n  } catch (e) {\n    if (e) throw e;"),
+        "    return almacen?.getItem(CLAVE_MODO) !== \"texto\";\n  } catch {",
+        "    return almacen?.getItem(CLAVE_MODO) !== \"texto\";\n  } catch (e) {\n    if (e) throw e;"),
 }
 
 
