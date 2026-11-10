@@ -836,25 +836,55 @@ def demonio(d, orden):
     return [os.path.join(d, "scripts", "entorno.sh"), "pruebas", *orden]
 
 
-def quitar_demonios(d):
+# Lo más que puede tardar cada orden de docker al quitar los demonios: va al terminar cada mutante y
+# al parar, y un docker colgado no puede colgar la pasada.
+PLAZO_DOCKER = 60
+
+
+def _docker(args):
+    """(lo que escribió, None) o (None, aviso): con plazo, y en su sesión (un Ctrl-C de la terminal
+    no la corta a medias)."""
+    orden = " ".join(["docker", *args[:2]])
+    try:
+        r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=PLAZO_DOCKER,
+                           start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return None, f"{orden} no acabó en {PLAZO_DOCKER} s"
+    except OSError as e:
+        return None, f"{orden} no se pudo lanzar ({e})"
+    if r.returncode != 0:
+        return None, f"{orden} salió con {r.returncode} ({r.stderr.strip()})"
+    return r.stdout, None
+
+
+def quitar_demonios(d, interrumpido=False):
     """Quita los demonios de usar y tirar de la copia `d` que sigan ahí: los de una suite colgada (el
     corredor mata su grupo de procesos con SIGKILL y el envoltorio no puede limpiar) se quedarían, y
     el directorio que los recordaría se va con la copia. Devuelve los avisos de lo que no se pudo
-    quitar (no los imprime: corre en los hilos de los mutantes, y se imprimen en el principal)."""
+    quitar o no se sabe (no los imprime: corre en los hilos de los mutantes, y se imprimen en el
+    principal). Con `interrumpido` (se está parando), una lista vacía tampoco se sabe si es que no
+    queda nada: se avisa."""
     avisos = []
     prefijo = "mae-web-" + hashlib.sha256(os.path.normpath(d).encode()).hexdigest()[:8] + "-pruebas-"
     for tipo, formato in (("ps -a", "{{.Names}}"), ("network ls", "{{.Name}}"),
                           ("volume ls", "{{.Name}}")):
-        # Sin check: va en un finally, y un fallo de Docker aquí taparía el de verdad. Se avisa.
-        r = subprocess.run(["docker", *tipo.split(), "--format", formato], capture_output=True,
-                           text=True)
-        nombres = [n for n in r.stdout.split() if n.startswith(prefijo)]
+        # Sin lanzar: va al terminar o al parar, y un fallo de Docker aquí taparía el de verdad.
+        salida, aviso = _docker([*tipo.split(), "--format", formato])
+        if aviso is not None:
+            avisos.append(f"aviso: {aviso}: no se sabe si quedan demonios de pruebas de {d}"
+                          f" (míralo con docker {tipo})")
+            continue
+        if interrumpido and not salida.strip():
+            avisos.append(f"aviso: tras parar, docker {tipo} no listó nada: no se sabe si quedan"
+                          f" demonios de pruebas de {d} (míralo con docker {tipo})")
+            continue
+        nombres = [n for n in salida.split() if n.startswith(prefijo)]
         if nombres:
             quitar = {"ps -a": ["rm", "-f"], "network ls": ["network", "rm"],
                       "volume ls": ["volume", "rm"]}[tipo]
-            q = subprocess.run(["docker", *quitar, *nombres], capture_output=True, text=True)
-            if q.returncode != 0:
-                avisos.append(f"aviso: no se pudo quitar {nombres}: {q.stderr.strip()}")
+            _, aviso = _docker([*quitar, *nombres])
+            if aviso is not None:
+                avisos.append(f"aviso: no se pudo quitar {nombres}: {aviso}")
     return avisos
 
 
@@ -866,7 +896,7 @@ def correr(d, siembra_mutada=False, fichero=None, asesinos=None, *, hilos):
     en vez de MUERTO. Solo un mutante de la propia siembra siembra con la suya. El entorno es de esta
     llamada, no del proceso: con varios mutantes a la vez, uno no puede cambiar la siembra de otro.
     `hilos`: los de cada Vitest y cada Playwright (base.hilos_por_mutante)."""
-    entorno = dict(os.environ)
+    entorno = dict(os.environ, **base.cache_vite(d))
     if siembra_mutada:
         entorno.pop("MAE_WEB_SEMILLA", None)  # la de la copia (entorno.sh toma la de su raíz)
     else:
@@ -875,7 +905,7 @@ def correr(d, siembra_mutada=False, fichero=None, asesinos=None, *, hilos):
         caidas, errores = _correr(d, fichero, asesinos, entorno, hilos)
     except BaseException:
         # Se está parando: no hay resultado que lleve los avisos al hilo principal.
-        for aviso in quitar_demonios(d):
+        for aviso in quitar_demonios(d, interrumpido=True):
             print(aviso, flush=True)
         raise
     return caidas, errores, quitar_demonios(d)
@@ -977,20 +1007,22 @@ def main(argv):
         r = mutar(elegidos, trabajos)
     finally:
         base.quitar_instantanea()
-    return base.cerrar(r, len(elegidos), len(M), modo, trabajos)
+    return base.cerrar(r, len(elegidos), len(M), modo)
 
 
 def mutar(elegidos, trabajos=1):
-    """Corre los mutantes `elegidos`: (los que quedan vivos o con error, los canarios que no
-    pasan), o None si la copia sin mutar no pasa."""
+    """Corre los mutantes `elegidos`: (los que quedan vivos o con error, por qué la pasada no es
+    fiable), o None si la copia sin mutar no pasa."""
     hilos = base.hilos_por_mutante(trabajos)
     d = copia()
-    caidas, errores, avisos = correr(d, hilos=hilos)
-    for aviso in avisos:
-        print(aviso, flush=True)
-    if caidas or errores:
-        print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
-    shutil.rmtree(d)
+    try:
+        caidas, errores, avisos = correr(d, hilos=hilos)
+        for aviso in avisos:
+            print(aviso, flush=True)
+        if caidas or errores:
+            print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está construida "
               "la imagen del demonio (scripts/entorno.sh construir)?", flush=True)
