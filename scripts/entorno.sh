@@ -7,6 +7,11 @@
 #   scripts/entorno.sh construir   # compila mae-daemon en el commit fijado y arma su imagen
 #   scripts/entorno.sh arrancar    # identidades, demonio (127.0.0.1) y KB sembrada
 #   scripts/entorno.sh puente      # el puente WebSocket para el navegador, hasta Ctrl-C
+#   scripts/entorno.sh demo        # todo con una orden: arrancar, y después servicios
+#   scripts/entorno.sh servicios   # el puente, el servidor de Vite y el almacén de lectura contra el
+#                                  # demonio que haya (el del entorno, o el de `pruebas`), hasta
+#                                  # Ctrl-C; cuando los tres están listos, dice qué abrir. Si uno se
+#                                  # cae, para los otros y sale con 1
 #   scripts/entorno.sh estado      # contenedores y huellas
 #   scripts/entorno.sh parar       # para el demonio; los datos quedan
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
@@ -23,6 +28,7 @@
 #                           copia; los mutantes ponen la del árbol sin mutar, salvo los de la siembra)
 #   MAE_WEB_PUERTO_PUENTE   puerto local del puente (por omisión 9474)
 #   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179)
+#   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo-<puerto>)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
 #
 # Hace falta Docker sin privilegios (rootless: el contenedor corre sin capacidades y escribe en un
@@ -105,6 +111,72 @@ arrancar)
     ;;
 puente)
     exec node "$raiz/desarrollo/arrancar-puente.ts"
+    ;;
+demo)
+    "$raiz/scripts/entorno.sh" arrancar
+    exec "$raiz/scripts/entorno.sh" servicios
+    ;;
+servicios)
+    puerto_vite="${MAE_WEB_PUERTO:-5179}"
+    puerto_puente="${MAE_WEB_PUERTO_PUENTE:-9474}"
+    # Uno por puerto de Vite: dos demos a la vez (en otros puertos) no comparten almacén ni estado.
+    dir_lector="${MAE_WEB_DIR_LECTOR:-$raiz/.cache/lector/demo-$puerto_vite}"
+    export MAE_WEB_PUERTO="$puerto_vite" MAE_WEB_PUERTO_PUENTE="$puerto_puente"
+    export MAE_WEB_DIR_LECTOR="$dir_lector"
+    hijos=""
+    # Al salir (al acabar, con Ctrl-C, TERM o HUP; un KILL no se puede atender) se paran los tres y se
+    # espera a que acaben: no queda nada escuchando.
+    # Con Ctrl-C, el SIGINT llega a todo el grupo, pero Vite lo atiende sin terminar; y con un TERM a
+    # este proceso solo (por ejemplo, desde otra terminal), los hijos no reciben nada. En los dos
+    # casos, lo que los para es esto.
+    # shellcheck disable=SC2317  # la llaman las trampas
+    parar_hijos() {
+        for p in $hijos; do kill "$p" 2>/dev/null || true; done
+        for p in $hijos; do wait "$p" 2>/dev/null || true; done
+        hijos=""
+    }
+    trap 'parar_hijos' EXIT
+    trap 'parar_hijos; exit 130' INT
+    trap 'parar_hijos; exit 143' TERM
+    trap 'parar_hijos; exit 129' HUP
+    escucha() {
+        node -e 'const s = require("node:net").connect(Number(process.argv[1]), "127.0.0.1");
+            s.on("connect", () => process.exit(0)); s.on("error", () => process.exit(1));' "$1"
+    }
+    vivos() { for p in $hijos; do kill -0 "$p" 2>/dev/null || return 1; done; }
+    for p in "$puerto_puente" "$puerto_vite"; do
+        if escucha "$p"; then
+            echo "el puerto $p ya está ocupado (¿otra demo?): MAE_WEB_PUERTO_PUENTE o MAE_WEB_PUERTO" >&2
+            exit 1
+        fi
+    done
+    node "$raiz/desarrollo/arrancar-puente.ts" &
+    hijos="$hijos $!"
+    (cd "$raiz" && exec node node_modules/vite/bin/vite.js --clearScreen false) &
+    hijos="$hijos $!"
+    # El estado de una ejecución anterior no vale: «listo» es que este almacén terminó su primera pasada.
+    rm -f "$dir_lector/estado.json"
+    node "$raiz/desarrollo/lector.ts" &
+    hijos="$hijos $!"
+    # Listos: el puente y Vite escuchan, y el almacén terminó su primera pasada (estado.json).
+    limite=$(($(date +%s) + 120))
+    until escucha "$puerto_puente" && escucha "$puerto_vite" && [ -f "$dir_lector/estado.json" ]; do
+        if ! vivos; then echo "algo no arrancó (mira arriba)" >&2; exit 1; fi
+        if [ "$(date +%s)" -gt "$limite" ]; then echo "no estuvo listo en 120 s" >&2; exit 1; fi
+        sleep 1
+    done
+    base="http://127.0.0.1:$puerto_vite/src/editor/indice.html?kb=demo&puente=$puerto_puente"
+    cat <<FIN
+
+Listo. En el navegador:
+  como editor-a: $base&editor=editor-a
+  como editor-b: $base&editor=editor-b   (en otro navegador o en una ventana privada)
+Las páginas del almacén de lectura: $dir_lector/paginas/ (índice en indice.json)
+Ctrl-C para todo. El demonio sigue en marcha: scripts/entorno.sh parar.
+FIN
+    while vivos; do sleep 1; done
+    echo "uno de los servicios se paró: se paran los demás" >&2
+    exit 1
     ;;
 estado)
     compose ps
@@ -191,6 +263,7 @@ pruebas)
     trap limpiar EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP
     # Un puerto libre ahora puede no estarlo al arrancar. Si lo tomó otro contenedor, el arranque
     # falla y se prueba con otro, unas pocas veces. Si lo tomó otro proceso, Docker no lo ve: la
     # siembra le habla y falla, porque no tiene la huella fijada del demonio (falla, nunca habla con
@@ -236,7 +309,7 @@ borrar)
     compose down -v
     ;;
 *)
-    echo "uso: $0 construir|arrancar|puente|estado|pruebas|parar|borrar" >&2
+    echo "uso: $0 construir|arrancar|puente|demo|servicios|estado|pruebas|parar|borrar" >&2
     exit 2
     ;;
 esac

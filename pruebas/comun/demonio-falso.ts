@@ -74,8 +74,9 @@ export class DemonioFalso {
    */
   readonly fallarFetch = new Map<string, number>();
   readonly updates: { huella: string; nodo: string; bytes: number }[] = [];
-  /** Cada petición recibida: de qué huella, por qué conexión (1, 2, …), qué método y cuándo llegó
-   * (=performance.now()= al mandarla: el proveedor la manda sin esperar). */
+  /** Cada petición, apuntada cuando el proveedor la manda (en =enviar=, antes de que el demonio la
+   * atienda): de qué huella, por qué conexión (1, 2, …), qué método y cuándo salió (=en=,
+   * =performance.now()= al mandarla, no al llegar). */
   readonly peticiones: { huella: string; conexion: number; metodo: string; en: number }[] = [];
   /** Cuántas conexiones se han abierto. */
   conexiones = 0;
@@ -165,10 +166,25 @@ export class DemonioFalso {
   /** Nodos que kb/query.list da como no disponibles (como cuando MAE no puede leer su estado). */
   readonly noDisponibles = new Set<string>();
 
-  /** Si está, kb/query.list espera a esta promesa antes de contestar (con la lista de cuando llegó). */
+  /** Si está, kb/query.list espera a esta promesa antes de contestar (con la lista de cuando llegó, o
+   * con el error, si tocaba fallar al llegar). */
   retenerLista: Promise<void> | undefined;
   /** Cuántos kb/query.list más fallan con un error de MAE. */
   fallarLista = 0;
+
+  /**
+   * Quita un nodo de la colección y pone otro nuevo (con su documento) en el mismo cambio: un solo
+   * sync_update, como MAE puede mandar (aquí cada operación suelta es un cambio aparte). El número de
+   * nodos no cambia.
+   */
+  cambiarNodo(quitar: string, id: string, titulo: string): void {
+    this.nodos.set(id, docNodo({ id, titulo, cuerpo: "", creado: "0" }, 1));
+    const nodos = this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>;
+    this.coleccion.transact(() => {
+      nodos.delete(quitar);
+      nodos.set(id, titulo);
+    });
+  }
 
   quitarNodo(id: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).delete(id);
@@ -389,13 +405,16 @@ export class DemonioFalso {
         }
         if (this.fallarLista > 0) {
           this.fallarLista--;
+          if (this.retenerLista) await this.retenerLista;
           mal("failed to read collection");
           return;
         }
-        // Como MAE: los de la colección, en el orden de los bytes del identificador, por páginas.
-        const ids = [...(this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).keys()]
-          .filter((id) => this.nodos.has(id))
-          .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+        // Como MAE: exactamente los de la colección (las claves de "nodes", en los dos sentidos), en
+        // el orden de los bytes del identificador, por páginas; uno cuyo documento no se puede leer
+        // (aquí, el que no tiene), {id, unavailable: true} (MAE).
+        const ids = [
+          ...(this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).keys(),
+        ].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
         const after = typeof p["after"] === "string" ? p["after"] : undefined;
         const limite = typeof p["limit"] === "number" ? Math.min(p["limit"], 500) : 500;
         const resto =
@@ -407,8 +426,8 @@ export class DemonioFalso {
         const respuesta = {
           kb_id: this.kb,
           nodes: pagina.map((id) => {
-            if (this.noDisponibles.has(id)) return { id, unavailable: true };
-            const doc = this.nodos.get(id) as Y.Doc;
+            const doc = this.nodos.get(id);
+            if (this.noDisponibles.has(id) || !doc) return { id, unavailable: true };
             const titulo = doc.getMap("node").get("title");
             return {
               id,
