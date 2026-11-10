@@ -534,11 +534,18 @@ def escribir_registro(registro, datos):
 def apuntar_matanza(registro, nombre, quien):
     """Apunta en `registro` qué ficheros de prueba mataron al mutante `nombre` (sin ninguno, nada:
     un registro vacío no serviría para saltárselo)."""
-    if not quien:
-        olvidar_matanza(registro, nombre)
-        return
+    apuntar_matanzas(registro, {nombre: quien})
+
+
+def apuntar_matanzas(registro, matanzas):
+    """Apunta de una vez, en `registro`, qué ficheros de prueba mataron a cada mutante de
+    `matanzas` (nombre: ficheros); uno sin ficheros pierde su registro."""
     datos = leer_json(registro) or {}
-    datos[nombre] = quien
+    for nombre, quien in matanzas.items():
+        if quien:
+            datos[nombre] = quien
+        else:
+            datos.pop(nombre, None)
     escribir_registro(registro, datos)
 
 
@@ -595,9 +602,13 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
     resultado (y sus avisos) se imprime al llegar, y el registro se escribe aquí, en un solo hilo.
 
     Devuelve (los vivos o con error, en el orden pedido; por qué la pasada no es fiable: los
-    canarios que no pasaron y los procesos que el núcleo mató por falta de memoria). Si no es
-    fiable, o si se paró antes de que todos los canarios dijeran BIEN, los MUERTO de esta pasada se
-    olvidan del registro: así, no valen.
+    canarios que no pasaron y los procesos que el núcleo mató por falta de memoria).
+
+    El registro: un VIVO, ERROR o FRAGMENTO pierde el suyo en cuanto llega (así --desde lo vuelve a
+    correr aunque la pasada no acabe; olvidar nunca hace saltarse nada). Los MUERTO de esta pasada
+    se guardan aquí y se escriben de una vez, al final, solo si la pasada es fiable: todos los
+    canarios BIEN, ningún oom_kill y sin pararse. Si muere antes (SIGKILL, SIGHUP, el núcleo por
+    falta de memoria, un Ctrl-C en cualquier momento), no queda ninguno a medias.
 
     Un fallo (o Ctrl-C) para todo en seguida (`matar_grupos`) y sale de aquí cuando los hilos han
     parado: hasta entonces pueden estar copiando de la foto."""
@@ -669,7 +680,7 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
             _PARANDO.set()
             raise
 
-    malos, no_fiable, muertos = set(), [], []
+    malos, no_fiable, muertos = set(), [], {}
     canarios_bien = 0
     hilos = ThreadPoolExecutor(max_workers=trabajos)
     try:
@@ -690,8 +701,7 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 else:
                     no_fiable.append(linea)
             elif estado == "MUERTO":
-                apuntar_matanza(registro, nombre, quien)
-                muertos.append(nombre)
+                muertos[nombre] = quien  # se escribe al final, si la pasada es fiable
             else:
                 olvidar_matanza(registro, nombre)
                 malos.add(nombre)
@@ -715,9 +725,9 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
             print(no_fiable[-1], flush=True)
         if (pico := pico_memoria(cg)) is not None:
             print(f"memoria: pico de {pico // 2**20} MiB en el cgroup de este proceso", flush=True)
-        if no_fiable or canarios_bien < canarios:
-            for nombre in muertos:
-                olvidar_matanza(registro, nombre)
+    # Aquí solo se llega sin excepción: la pasada acabó entera.
+    if muertos and not no_fiable and canarios_bien == canarios:
+        apuntar_matanzas(registro, muertos)
     return [n for n in elegidos if n in malos], no_fiable
 
 

@@ -841,15 +841,19 @@ def demonio(d, orden):
 PLAZO_DOCKER = 60
 
 
+class _Colgado(Exception):
+    pass
+
+
 def _docker(args):
     """(lo que escribió, None) o (None, aviso): con plazo, y en su sesión (un Ctrl-C de la terminal
-    no la corta a medias)."""
+    no la corta a medias). Si no acaba a tiempo, (None, _Colgado(aviso))."""
     orden = " ".join(["docker", *args[:2]])
     try:
         r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=PLAZO_DOCKER,
                            start_new_session=True)
     except subprocess.TimeoutExpired:
-        return None, f"{orden} no acabó en {PLAZO_DOCKER} s"
+        return None, _Colgado(f"{orden} no acabó en {PLAZO_DOCKER} s")
     except OSError as e:
         return None, f"{orden} no se pudo lanzar ({e})"
     if r.returncode != 0:
@@ -862,8 +866,10 @@ def quitar_demonios(d, interrumpido=False):
     corredor mata su grupo de procesos con SIGKILL y el envoltorio no puede limpiar) se quedarían, y
     el directorio que los recordaría se va con la copia. Devuelve los avisos de lo que no se pudo
     quitar o no se sabe (no los imprime: corre en los hilos de los mutantes, y se imprimen en el
-    principal). Con `interrumpido` (se está parando), una lista vacía tampoco se sabe si es que no
-    queda nada: se avisa."""
+    principal). Una lista vacía de una orden que acabó bien (salió con 0) vale: corre en su sesión,
+    así que un Ctrl-C de la terminal no la corta a medias. Con `interrumpido` (se está parando), si
+    una orden no acaba a tiempo no se prueban las demás: con el servicio de Docker colgado, cada una
+    serían otros PLAZO_DOCKER segundos que un Ctrl-C no acorta."""
     avisos = []
     prefijo = "mae-web-" + hashlib.sha256(os.path.normpath(d).encode()).hexdigest()[:8] + "-pruebas-"
     for tipo, formato in (("ps -a", "{{.Names}}"), ("network ls", "{{.Name}}"),
@@ -873,10 +879,10 @@ def quitar_demonios(d, interrumpido=False):
         if aviso is not None:
             avisos.append(f"aviso: {aviso}: no se sabe si quedan demonios de pruebas de {d}"
                           f" (míralo con docker {tipo})")
-            continue
-        if interrumpido and not salida.strip():
-            avisos.append(f"aviso: tras parar, docker {tipo} no listó nada: no se sabe si quedan"
-                          f" demonios de pruebas de {d} (míralo con docker {tipo})")
+            if interrumpido and isinstance(aviso, _Colgado):
+                avisos.append("aviso: Docker no contesta: no se prueba a quitar lo demás de"
+                              f" {d} (míralo con docker ps -a, network ls y volume ls)")
+                break
             continue
         nombres = [n for n in salida.split() if n.startswith(prefijo)]
         if nombres:
@@ -885,6 +891,8 @@ def quitar_demonios(d, interrumpido=False):
             _, aviso = _docker([*quitar, *nombres])
             if aviso is not None:
                 avisos.append(f"aviso: no se pudo quitar {nombres}: {aviso}")
+                if interrumpido and isinstance(aviso, _Colgado):
+                    break
     return avisos
 
 

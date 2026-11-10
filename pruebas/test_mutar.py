@@ -633,6 +633,29 @@ class Mutantes(unittest.TestCase):
         self.assertEqual((malos, no_fiable), ([], []))
         self.assertEqual(sorted(base.leer_json(self.registro)), sorted(self.M))
 
+    def test_los_muerto_solo_al_final_y_los_vivo_en_seguida(self):
+        # Mientras corre el último, lo que hay en el registro es lo que dejaría un SIGKILL ahí: ningún
+        # MUERTO de esta pasada, y el VIVO ya sin el suyo (si no, --desde se lo saltaría).
+        import time
+        base.escribir_registro(self.registro, {"m1": ["pruebas/unidad/almacen.test.ts"]})
+        visto = []
+
+        def correr(d, nombre, fichero, asesinos):
+            if nombre == "m1":
+                return [], []  # VIVO
+            if nombre == "m3":
+                # El principal recoge lo de m0..m2 a su paso: se espera a que haya recogido m1.
+                limite = time.monotonic() + 5
+                while "m1" in (base.leer_json(self.registro) or {}) and time.monotonic() < limite:
+                    time.sleep(0.01)
+                visto.append(base.leer_json(self.registro))
+            return self.matar(d)
+
+        M = {n: self.M[n] for n in ("m0", "m1", "m2", "m3")}
+        base.ejecutar_mutantes(list(M), M, self.registro, self.copia, correr, 1)
+        self.assertEqual(visto, [{}])
+        self.assertEqual(sorted(base.leer_json(self.registro)), ["m0", "m2", "m3"])
+
     def test_parada_antes_de_que_todos_los_canarios_digan_bien(self):
         # Un hilo, dos canarios (al principio y con 1 detrás): m0 y m1 mueren, m2 se interrumpe
         # antes del segundo canario. No se sabe si la pasada era fiable: sus MUERTO no quedan.
@@ -1281,6 +1304,22 @@ class Memoria(unittest.TestCase):
         self.assertTrue(any(m.startswith("MAL    canario 1 de 1") and "falta de memoria" in m
                             for m in no_fiable), no_fiable)
 
+    def test_un_ctrl_c_mientras_dice_la_memoria_no_deja_muertos(self):
+        # La pasada acabó y se para al decir el pico: aún no se sabía si era fiable.
+        import contextlib
+        import io
+
+        class Salida(io.StringIO):
+            def write(self, t):
+                if t.startswith("memoria: pico"):
+                    raise KeyboardInterrupt()
+                return super().write(t)
+
+        with contextlib.redirect_stdout(Salida()), self.assertRaises(KeyboardInterrupt):
+            base.ejecutar_mutantes(list(self.M), self.M, self.registro, self.copia,
+                                   self.correr(None), 1)
+        self.assertEqual(base.leer_json(self.registro) or {}, {})
+
     def test_sin_memory_events_se_avisa(self):
         os.remove(self.eventos)
         (_, no_fiable), salida = self.pasar(None)
@@ -1383,10 +1422,35 @@ class Docker(unittest.TestCase):
         self.assertEqual(len(avisos), 1)
         self.assertIn(self.prefijo + "x", avisos[0])
 
-    def test_nada_listado_tras_parar_no_se_sabe(self):
+    def test_nada_listado_por_una_orden_que_acabo_bien_vale_tambien_tras_parar(self):
+        # Corre en su sesión: un Ctrl-C de la terminal no la corta, y salió con 0.
         self.docker(lambda a: self.R())
         self.assertEqual(self.demonio.quitar_demonios(self.d), [])
-        self.assertEqual(len(self.demonio.quitar_demonios(self.d, interrumpido=True)), 3)
+        self.assertEqual(self.demonio.quitar_demonios(self.d, interrumpido=True), [])
+
+    def test_tras_parar_un_docker_colgado_no_se_espera_tres_veces(self):
+        def responder(a):
+            raise subprocess.TimeoutExpired(a, 60)
+        self.docker(responder)
+        avisos = self.demonio.quitar_demonios(self.d, interrumpido=True)
+        self.assertEqual(len(self.llamadas), 1)
+        self.assertTrue(any("no contesta" in a for a in avisos), avisos)
+
+    def test_tras_parar_un_borrado_colgado_corta_tambien(self):
+        def responder(a):
+            if a[1] == "ps":
+                return self.R(stdout=self.prefijo + "x\n")
+            raise subprocess.TimeoutExpired(a, 60)
+        self.docker(responder)
+        self.demonio.quitar_demonios(self.d, interrumpido=True)
+        self.assertEqual([a[1] for a, _ in self.llamadas], ["ps", "rm"])
+
+    def test_tras_parar_un_docker_que_sale_mal_no_corta_lo_demas(self):
+        # Solo el plazo vencido corta: una salida distinta de 0 es rápida, y lo demás se intenta.
+        self.docker(lambda a: self.R(returncode=1, stderr="no"))
+        avisos = self.demonio.quitar_demonios(self.d, interrumpido=True)
+        self.assertEqual(len(self.llamadas), 3)
+        self.assertEqual(len(avisos), 3)
 
     def test_correr_interrumpido_lo_dice(self):
         vistos = []
