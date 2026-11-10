@@ -65,12 +65,18 @@ export function moverElementos(
   for (const e of elementos) {
     const ocultos = e.ocultos.map(mover);
     const movido = { ...e, ...mover(e), ocultos };
-    const enteros = e.ocultos.every((o, i) => {
-      const m = ocultos[i];
-      return m !== undefined && m.hasta - m.desde === o.hasta - o.desde;
+    // Un cambio dentro de un marcador oculto (borrarlo, o cambiarlo por otro del mismo largo,
+    // como «*» por «/») quita el elemento hasta el próximo análisis: si no, quedaría oculto algo
+    // que ya no es su marcador. Lo escrito justo en un borde no lo toca.
+    const tocado = e.ocultos.some((o) => {
+      let toca = false;
+      cambios.iterChangedRanges((desdeA, hastaA) => {
+        if (desdeA === hastaA ? desdeA > o.desde && desdeA < o.hasta : desdeA < o.hasta && hastaA > o.desde)
+          toca = true;
+      });
+      return toca;
     });
-    // Con los marcadores enteros, el elemento no queda vacío: los lleva dentro.
-    if (enteros) fuera.push(movido);
+    if (!tocado) fuera.push(movido);
   }
   return fuera;
 }

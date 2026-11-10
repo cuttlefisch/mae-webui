@@ -223,6 +223,20 @@ describe("moverElementos", () => {
     expect(tras(0, 7, "")).toEqual([]);
     expect(tras(3, 4, "")).toEqual(["**"]);
   });
+
+  it("un marcador cambiado por otro del mismo largo también lo quita (un coeditor cambia «*» por «/»)", () => {
+    expect(tras(2, 3, "/")).toEqual([]);
+    expect(tras(4, 5, "/")).toEqual([]);
+  });
+
+  it("un encabezado cuyo espacio oculto se cambia por un salto de línea se quita (no oculta un salto)", () => {
+    const doc = "** Dos\n";
+    const [h] = formato(maeOrg, doc);
+    const s = EditorState.create({ doc });
+    const tr = s.update({ changes: { from: 2, to: 3, insert: "\n" } });
+    expect(h).toBeDefined();
+    expect(moverElementos([h!], tr.changes)).toEqual([]);
+  });
 });
 
 describe("el modo recordado en el navegador", () => {
