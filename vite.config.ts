@@ -8,6 +8,10 @@ import { defineConfig } from "vitest/config";
 // los mutantes, no choquen.
 const puerto = Number(process.env["MAE_WEB_PUERTO"] ?? "5179");
 const maeOrg = fileURLToPath(new URL("./vendor/mae-org/mae-org.mjs", import.meta.url));
+// La caché de Vite, en otro sitio si se pide (MAE_WEB_VITE_CACHE): las copias de los mutantes
+// enlazan el node_modules de la copia de trabajo, y en node_modules/.vite, la de varias a la vez,
+// cada una con otra raíz, se pisarían. Sin la variable, la de siempre.
+const cacheVite = process.env["MAE_WEB_VITE_CACHE"];
 
 // Las pruebas contra el demonio de verdad, solo contra uno de usar y tirar (scripts/entorno.sh
 // pruebas, que pone MAE_WEB_DEMONIO_EFIMERO): el de desarrollo guarda todas las KB de prueba y se
@@ -19,6 +23,7 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
 }
 
 export default defineConfig({
+  ...(cacheVite ? { cacheDir: cacheVite } : {}),
   resolve: { alias: { "mae-org": maeOrg } },
   worker: { format: "es" },
   server: { host: "127.0.0.1", port: puerto, strictPort: true },

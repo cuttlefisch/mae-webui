@@ -8,9 +8,11 @@ hace falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
 mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR. También
 como allí: la foto de la copia de trabajo, las pruebas unitarias del fichero primero, la línea base de
-las pruebas que pasan en cada suite, sin caché de módulos en disco, y --desde REF.
+las pruebas que pasan en cada suite, sin caché de módulos en disco, --desde REF, varios a la vez con
+los núcleos repartidos, los canarios y cómo se para.
 
-Uso, desde la raíz: python3 pruebas/mutar_demonio.py [--desde REF] [nombre-de-mutante ...]
+Uso, desde la raíz:
+  python3 pruebas/mutar_demonio.py [--desde REF] [--trabajos N] [nombre-de-mutante ...]
 Antes de cada pull request, la pasada entera (sin --desde): docs/contribuir.org.
 """
 import hashlib
@@ -832,7 +834,11 @@ def enlazar_entorno(d):
 
 def copia():
     d = base.copia()
-    enlazar_entorno(d)
+    try:
+        enlazar_entorno(d)
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)  # una copia a medias no se queda en TMPDIR
+        raise
     return d
 
 
@@ -841,47 +847,102 @@ def demonio(d, orden):
     return [os.path.join(d, "scripts", "entorno.sh"), "pruebas", *orden]
 
 
-def quitar_demonios(d):
+# Lo más que puede tardar cada orden de docker al quitar los demonios: va al terminar cada mutante y
+# al parar, y un docker colgado no puede colgar la pasada.
+PLAZO_DOCKER = 60
+
+
+class _Colgado(Exception):
+    pass
+
+
+def _docker(args):
+    """(lo que escribió, None) o (None, aviso): con plazo, y en su sesión (un Ctrl-C de la terminal
+    no la corta a medias). Si no acaba a tiempo, (None, _Colgado(aviso))."""
+    orden = " ".join(["docker", *args[:2]])
+    try:
+        r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=PLAZO_DOCKER,
+                           start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return None, _Colgado(f"{orden} no acabó en {PLAZO_DOCKER} s")
+    except OSError as e:
+        return None, f"{orden} no se pudo lanzar ({e})"
+    if r.returncode != 0:
+        return None, f"{orden} salió con {r.returncode} ({r.stderr.strip()})"
+    return r.stdout, None
+
+
+def quitar_demonios(d, interrumpido=False):
     """Quita los demonios de usar y tirar de la copia `d` que sigan ahí: los de una suite colgada (el
     corredor mata su grupo de procesos con SIGKILL y el envoltorio no puede limpiar) se quedarían, y
-    el directorio que los recordaría se va con la copia."""
+    el directorio que los recordaría se va con la copia. Devuelve los avisos de lo que no se pudo
+    quitar o no se sabe (no los imprime: corre en los hilos de los mutantes, y se imprimen en el
+    principal). Una lista vacía de una orden que acabó bien (salió con 0) vale: corre en su sesión,
+    así que un Ctrl-C de la terminal no la corta a medias. Con `interrumpido` (se está parando), si
+    una orden no acaba a tiempo no se prueban las demás: con el servicio de Docker colgado, cada una
+    serían otros PLAZO_DOCKER segundos que un Ctrl-C no acorta."""
+    avisos = []
     prefijo = "mae-web-" + hashlib.sha256(os.path.normpath(d).encode()).hexdigest()[:8] + "-pruebas-"
     for tipo, formato in (("ps -a", "{{.Names}}"), ("network ls", "{{.Name}}"),
                           ("volume ls", "{{.Name}}")):
-        # Sin check: va en un finally, y un fallo de Docker aquí taparía el de verdad. Se avisa.
-        r = subprocess.run(["docker", *tipo.split(), "--format", formato], capture_output=True,
-                           text=True)
-        nombres = [n for n in r.stdout.split() if n.startswith(prefijo)]
+        # Sin lanzar: va al terminar o al parar, y un fallo de Docker aquí taparía el de verdad.
+        salida, aviso = _docker([*tipo.split(), "--format", formato])
+        if aviso is not None:
+            avisos.append(f"aviso: {aviso}: no se sabe si quedan demonios de pruebas de {d}"
+                          f" (míralo con docker {tipo})")
+            if interrumpido and isinstance(aviso, _Colgado):
+                avisos.append("aviso: Docker no contesta: no se prueba a quitar lo demás de"
+                              f" {d} (míralo con docker ps -a, network ls y volume ls)")
+                break
+            continue
+        nombres = [n for n in salida.split() if n.startswith(prefijo)]
         if nombres:
             quitar = {"ps -a": ["rm", "-f"], "network ls": ["network", "rm"],
                       "volume ls": ["volume", "rm"]}[tipo]
-            q = subprocess.run(["docker", *quitar, *nombres], capture_output=True, text=True)
-            if q.returncode != 0:
-                print(f"aviso: no se pudo quitar {nombres}: {q.stderr.strip()}", flush=True)
+            _, aviso = _docker([*quitar, *nombres])
+            if aviso is not None:
+                avisos.append(f"aviso: no se pudo quitar {nombres}: {aviso}")
+                if interrumpido and isinstance(aviso, _Colgado):
+                    break
+    return avisos
 
 
-def correr(d, siembra_mutada=False, fichero=None):
-    """La siembra de cada demonio es la del árbol sin mutar: si no, un mutante de lo que importa
+def correr(d, siembra_mutada=False, fichero=None, asesinos=None, *, hilos):
+    """(caídas, errores, avisos), como base.correr más los avisos de `quitar_demonios`.
+
+    La siembra de cada demonio es la del árbol sin mutar: si no, un mutante de lo que importa
     (entorno.ts, identidad.ts, conexion.ts…) rompería la siembra antes de las pruebas y saldría ERROR
-    en vez de MUERTO. Solo un mutante de la propia siembra siembra con la suya."""
-    anterior = os.environ.get("MAE_WEB_SEMILLA")
-    if not siembra_mutada:
-        os.environ["MAE_WEB_SEMILLA"] = os.path.join(base.FOTO or RAIZ, "desarrollo", "semilla.ts")
+    en vez de MUERTO. Solo un mutante de la propia siembra siembra con la suya. El entorno es de esta
+    llamada, no del proceso: con varios mutantes a la vez, uno no puede cambiar la siembra de otro.
+    `hilos`: los de cada Vitest y cada Playwright (base.hilos_por_mutante)."""
+    entorno = dict(os.environ, **base.cache_vite(d))
+    if siembra_mutada:
+        entorno.pop("MAE_WEB_SEMILLA", None)  # la de la copia (entorno.sh toma la de su raíz)
+    else:
+        entorno["MAE_WEB_SEMILLA"] = os.path.join(base.FOTO or RAIZ, "desarrollo", "semilla.ts")
     try:
-        if fichero:
-            caidas = base.relacionadas(d, fichero, dict(os.environ))
-            if caidas:
-                return caidas, []
-        return correr_suites(d)
-    finally:
-        if anterior is None:
-            os.environ.pop("MAE_WEB_SEMILLA", None)
-        else:
-            os.environ["MAE_WEB_SEMILLA"] = anterior
-        quitar_demonios(d)
+        caidas, errores = _correr(d, fichero, asesinos, entorno, hilos)
+    except BaseException:
+        # Se está parando: no hay resultado que lleve los avisos al hilo principal.
+        for aviso in quitar_demonios(d, interrumpido=True):
+            print(aviso, flush=True)
+        raise
+    return caidas, errores, quitar_demonios(d)
 
 
-def correr_suites(d):
+def _correr(d, fichero, asesinos, entorno, hilos):
+    if asesinos:
+        caidas = base.asesinos_primero(d, asesinos, entorno, hilos)
+        if caidas:
+            return caidas, []
+    if fichero:
+        caidas = base.relacionadas(d, fichero, entorno, hilos)
+        if caidas:
+            return caidas, []
+    return correr_suites(d, entorno, hilos)
+
+
+def correr_suites(d, entorno_base, hilos):
     """(suites con pruebas que fallan, suites que no llegaron a correr).
 
     Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1) y
@@ -893,12 +954,11 @@ def correr_suites(d):
     caidas, errores = [], []
     for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
         salida = os.path.join(d, f"vitest-{suite}.json")
-        orden = ["npx", "vitest", "run", "--bail=1", base.SIN_CACHE, "--reporter=json",
-                 "--reporter=verbose",
-                 f"--outputFile.json={salida}"]
+        orden = ["npx", "vitest", "run", "--bail=1", base.SIN_CACHE, base.vitest_hilos(hilos),
+                 "--reporter=json", "--reporter=verbose", f"--outputFile.json={salida}"]
         if suite == "entorno":
             orden = demonio(d, orden)
-        if not base.ejecutar(orden, d, dict(os.environ, **extra), 300,
+        if not base.ejecutar(orden, d, dict(entorno_base, **extra), 300,
                              os.path.join(d, f"{suite}.log")):
             errores.append(f"{suite} (colgada)")
             return caidas, errores
@@ -915,10 +975,10 @@ def correr_suites(d):
     if errores:
         return caidas, errores
     salida = os.path.join(d, "playwright.json")
-    entorno = dict(os.environ, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
+    entorno = dict(entorno_base, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
                    PLAYWRIGHT_JSON_OUTPUT_NAME=salida)
     if not base.ejecutar(demonio(d, ["npx", "playwright", "test", "--max-failures=1",
-                                     "--reporter=json,list"]),
+                                     base.playwright_hilos(hilos), "--reporter=json,list"]),
                          d, entorno, 600, os.path.join(d, "navegador.log")):
         errores.append("navegador (colgada)")
         return caidas, errores
@@ -954,7 +1014,7 @@ REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-demonio.json")
 def main(argv):
     try:
         elegidos = base.elegir(argv, M, REGISTRO)
-        _, _, modo = base.leer_argumentos(argv, M)
+        _, _, modo, trabajos = base.leer_argumentos(argv, M)
     except base.Uso as e:
         print(f"uso: {e}", flush=True)
         return 2
@@ -963,62 +1023,37 @@ def main(argv):
         return 0
     try:
         enlazar_entorno(base.instantanea())
-        malos = mutar(elegidos)
+        r = mutar(elegidos, trabajos)
     finally:
         base.quitar_instantanea()
-    if malos is None:
-        return 1
-    print(base.final(malos, len(elegidos), len(M), modo), flush=True)
-    return 1 if malos else 0
+    return base.cerrar(r, len(elegidos), len(M), modo)
 
 
-def mutar(elegidos):
-    """Corre los mutantes `elegidos`: los que quedan vivos o con error, o None si la copia sin mutar
-    no pasa."""
+def mutar(elegidos, trabajos=1):
+    """Corre los mutantes `elegidos`: (los que quedan vivos o con error, por qué la pasada no es
+    fiable), o None si la copia sin mutar no pasa."""
+    hilos = base.hilos_por_mutante(trabajos)
     d = copia()
-    caidas, errores = correr(d)
-    if caidas or errores:
-        print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
-    shutil.rmtree(d)
+    try:
+        caidas, errores, avisos = correr(d, hilos=hilos)
+        for aviso in avisos:
+            print(aviso, flush=True)
+        if caidas or errores:
+            print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     if caidas or errores:
         print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está construida "
               "la imagen del demonio (scripts/entorno.sh construir)?", flush=True)
         return None
-    print("sin mutar: todo pasa", flush=True)
-    malos = []
-    for nombre in elegidos:
-        fichero, a, b = M[nombre]
-        d = copia()
-        ruta = os.path.join(d, fichero)
-        texto = open(ruta, encoding="utf-8").read()
-        if texto.count(a) != 1:
-            print(f"FRAGMENTO no único o ausente: {nombre}", flush=True)
-            malos.append(nombre)
-            base.olvidar_matanza(REGISTRO, nombre)
-            shutil.rmtree(d)
-            continue
-        with open(ruta, "w", encoding="utf-8") as fh:
-            fh.write(texto.replace(a, b))
-        caidas, errores = correr(d, siembra_mutada=fichero == "desarrollo/semilla.ts",
-                                 fichero=fichero)
-        if errores:
-            estado = "ERROR"
-            malos.append(nombre)
-        elif caidas:
-            estado = "MUERTO"
-            base.apuntar_matanza(REGISTRO, nombre, base.ficheros_que_caen(d))
-        else:
-            estado = "VIVO"
-            malos.append(nombre)
-        if estado != "MUERTO":
-            base.olvidar_matanza(REGISTRO, nombre)
-        detalle = f"caen {', '.join(caidas) or 'ninguna'}"
-        if errores:
-            detalle += f"; no corren {', '.join(errores)}; registros: {guardar_registros(d, nombre)}"
-        print(f"{estado:6} {nombre}: {detalle}", flush=True)
-        shutil.rmtree(d)
-    return malos
-
+    k = base.canarios_para(trabajos, len(elegidos))
+    print(f"sin mutar: todo pasa ({trabajos} a la vez, {hilos} hilos cada uno; canarios: {k})",
+          flush=True)
+    return base.ejecutar_mutantes(
+        elegidos, M, REGISTRO, copia,
+        lambda d, _n, f, a: correr(d, siembra_mutada=f == "desarrollo/semilla.ts", fichero=f,
+                                   asesinos=a, hilos=hilos),
+        trabajos, al_error=lambda d, n: f"; registros: {guardar_registros(d, n)}", canarios=k)
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
