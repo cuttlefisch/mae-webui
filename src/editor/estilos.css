@@ -98,6 +98,46 @@ header {
   color: #8a3ffc;
 }
 
+/* El formato a la vista: las clases cm-fmt-* las pone formato-cm.ts, solo con el modo puesto.
+   La negrita y la cursiva ya las pinta también el resaltado (org-bold, org-italic). */
+#modo-formato {
+  margin-left: auto;
+}
+#modo-formato[aria-pressed="true"] {
+  background: #d0e2ff;
+}
+.cm-fmt-negrita {
+  font-weight: bold;
+}
+.cm-fmt-cursiva {
+  font-style: italic;
+}
+.cm-fmt-subrayado {
+  text-decoration: underline;
+}
+.cm-fmt-tachado {
+  text-decoration: line-through;
+}
+.cm-fmt-codigo,
+.cm-fmt-literal {
+  background: #f2f2f2;
+}
+.cm-fmt-titulo {
+  font-weight: bold;
+}
+.cm-fmt-titulo-1 {
+  font-size: 1.6em;
+}
+.cm-fmt-titulo-2 {
+  font-size: 1.4em;
+}
+.cm-fmt-titulo-3 {
+  font-size: 1.25em;
+}
+.cm-fmt-titulo-4 {
+  font-size: 1.1em;
+}
+
 /* Los cursores de los demás (presencia): un cursor con el nombre encima y la selección. */
 .cm-presencia-0 {
   --presencia: #0f62fe;

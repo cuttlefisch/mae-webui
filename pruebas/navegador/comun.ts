@@ -6,11 +6,23 @@ import { expect, type Page } from "@playwright/test";
 import type * as ModuloMaeOrg from "mae-org";
 import type { ClienteMaeOrg } from "../../src/mae-org/cliente";
 import type { pintorDeMarco } from "../../src/editor/vista-previa";
+import type { cambiarModo } from "../../src/editor/formato-cm";
+import type { EditorSelection } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import type { PedidoFormato } from "./pagina";
 
 export interface Pruebas {
   cliente: ClienteMaeOrg;
   cargarAlterado(): Promise<string>;
   pintorDeMarco: typeof pintorDeMarco;
+  formato: {
+    montar(
+      texto: string,
+      inicial: boolean,
+    ): { vista: EditorView; pedidos: PedidoFormato[]; recargar(texto: string): void };
+    cambiarModo: typeof cambiarModo;
+    EditorSelection: typeof EditorSelection;
+  };
 }
 
 export async function abrir(page: Page): Promise<void> {

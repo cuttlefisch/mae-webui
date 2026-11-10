@@ -4,6 +4,7 @@
 // un SharedWorker (el nombre lo dice): uno por navegador (ADR-0004).
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
+import { cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
@@ -49,6 +50,14 @@ cliente.alIndice = (nodos) => {
 };
 cliente.pedirIndice();
 
+// El modo de formato a la vista: el que se eligió la última vez en este navegador.
+const preferencia = { formato: leerModo(globalThis.localStorage) };
+const botonFormato = document.getElementById("modo-formato") as HTMLButtonElement;
+const pintarBotonFormato = () => {
+  botonFormato.setAttribute("aria-pressed", String(preferencia.formato));
+};
+pintarBotonFormato();
+
 let abierto: Awaited<ReturnType<typeof cliente.abrir>>;
 try {
   abierto = await cliente.abrir(
@@ -58,6 +67,7 @@ try {
       () => {
         vistaPrevia.cambioElTexto();
       },
+      { formatear: (t) => maeOrg.formato(t), inicial: () => preferencia.formato },
     ),
   );
 } catch (e) {
@@ -69,6 +79,13 @@ try {
 const { nodo, estado } = abierto;
 const vista = crearVista(document.getElementById("editor") as HTMLElement, nodo, estado);
 creada.vista = vista;
+botonFormato.addEventListener("click", () => {
+  preferencia.formato = !preferencia.formato;
+  guardarModo(globalThis.localStorage, preferencia.formato);
+  pintarBotonFormato();
+  vista.dispatch({ effects: cambiarModo.of(preferencia.formato) });
+});
+botonFormato.disabled = false;
 const pintarModo = () => {
   const m = nodo.modo;
   elModo.textContent = m.parado
