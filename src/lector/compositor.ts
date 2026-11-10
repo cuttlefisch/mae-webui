@@ -11,11 +11,13 @@
 import { WASM_SHA256 } from "../mae-org/huella.ts";
 
 /** Súbase cuando cambie lo que el almacén escribe por página o cómo compone. */
-export const FORMATO_ALMACEN = 1;
+export const FORMATO_ALMACEN = 2;
 
 /** La huella de la muestra con cada formato (ver pruebas/unidad/almacen.test.ts). Solo se añade. */
 export const MUESTRAS: Readonly<Record<number, string>> = {
   1: "53430c5351cea5bc2edfe556c393d2b4cac45a342d22c44e6458753d0ea9a5b3",
+  // 2: "." y ".." sin URL (fuera del mapa de enlaces); la muestra enlaza a "..".
+  2: "4754715a3f3616ae9b7bb8c4e8ca0f05880c129f46f2cc7ccfe8e69006509ff5",
 };
 
 export const COMPOSITOR = `mae-org:${WASM_SHA256.slice(0, 16)}/almacen:${String(FORMATO_ALMACEN)}`;

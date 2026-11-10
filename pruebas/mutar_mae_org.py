@@ -108,6 +108,10 @@ M = {
     "sin el último límite": ("src/mae-org/posiciones.ts",
         "  tabla[total] = texto.length;\n", ""),
     # composición
+    # La página del lector no pide imágenes (la frontera): con ellas, un src de fuera.
+    "imágenes en la composición": ("src/mae-org/componer.ts",
+        "resolver: { targets: entrada.enlaces },",
+        'resolver: { targets: entrada.enlaces },\n    render: { images: true },'),
     "sin mapa de enlaces": ("src/mae-org/componer.ts",
         "resolver: { targets: entrada.enlaces },", "resolver: { targets: {} },"),
     "el Worker compone con otras entradas": ("src/mae-org/worker.ts",
@@ -157,6 +161,8 @@ M = {
     # el mapa de enlaces (la misma entrada para la vista previa y el lector)
     "el mapa de enlaces sin codificar el identificador": ("src/mae-org/enlaces.ts",
         "return `/${encodeURIComponent(id)}`;", "return `/${id}`;"),
+    "el mapa de enlaces con los nodos sin URL": ("src/mae-org/enlaces.ts",
+        "      .filter((n) => tieneUrl(n.id))\n", ""),
     "el mapa de enlaces sin título": ("src/mae-org/enlaces.ts",
         "{ href: hrefNodo(n.id), title: n.titulo }", "{ href: hrefNodo(n.id) }"),
     # el marco de la vista previa del editor (src/editor/vista-previa.ts), en el navegador

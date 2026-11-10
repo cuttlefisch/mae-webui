@@ -443,10 +443,12 @@ describe("la versión del compositor", () => {
     const enlaces = mapaDeEnlaces([
       { id: "n2", titulo: "Dos" },
       { id: "a b/c", titulo: "Raro" },
+      // Desde el formato 2: un nodo sin URL posible (src/mae-org/enlaces.ts, tieneUrl).
+      { id: "..", titulo: "Dos puntos" },
     ]);
     const texto =
       "* Muestra :etiqueta:\nTexto con *negrita*, /cursiva/ y =código=.\n" +
-      "Enlaces: [[id:n2]], [[id:a b/c][con descripción]] y [[id:nada]].\n" +
+      "Enlaces: [[id:n2]], [[id:a b/c][con descripción]], [[id:..]] y [[id:nada]].\n" +
       "| a | b |\n|---+---|\n| 1 | 2 |\n#+transclude: [[id:n2]]\n";
     const huella = createHash("sha256")
       .update(componer(maeOrg, { texto, enlaces }).html)

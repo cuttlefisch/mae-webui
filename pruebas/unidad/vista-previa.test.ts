@@ -296,5 +296,17 @@ describe("el mapa de enlaces de una KB", () => {
       "a b/c?d": { href: "/a%20b%2Fc%3Fd", title: "Raro" },
     });
     expect(hrefNodo("n1")).toBe("/n1");
+    expect(hrefNodo("...")).toBe("/...");
+    // "." y ".." no pueden ser un tramo de ruta (el navegador los quita, también como %2E): sin URL,
+    // y fuera del mapa.
+    expect(() => hrefNodo(".")).toThrow(RangeError);
+    expect(() => hrefNodo("..")).toThrow(RangeError);
+    expect(
+      mapaDeEnlaces([
+        { id: ".", titulo: "Punto" },
+        { id: "..", titulo: "Dos" },
+        { id: "a.b", titulo: "Con punto" },
+      ]),
+    ).toEqual({ "a.b": { href: "/a.b", title: "Con punto" } });
   });
 });
