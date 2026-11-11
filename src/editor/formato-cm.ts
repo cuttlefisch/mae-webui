@@ -238,7 +238,7 @@ export function decorar(
           attributes: { role: "heading", "aria-level": String(e.nivel) },
         }).range(linea.from),
       );
-      revelado = tocaLaSeleccion(seleccion, linea.from, linea.to);
+      revelado = enSuLinea(e);
     }
     if (revelado) continue;
     for (const o of e.ocultos) ocultos.push(OCULTAR.range(o.desde, o.hasta));
