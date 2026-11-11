@@ -952,6 +952,7 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                     linea += f"; mientras, {oom} procesos matados por falta de memoria (oom_kill)"
                 if errores and al_error:
                     linea += al_error(d, nombre)
+                linea += f"; informes: {guardar_informes(d, nombre)}"
             return None, "BIEN" if linea.startswith("BIEN") else "MAL", linea, None, (
                 avisos[0] if avisos else [])
         finally:
@@ -1251,6 +1252,24 @@ def correr(d, fichero=None, asesinos=None, *, hilos):
     elif (menos := menos_pruebas("navegador", pasaron_playwright(p))):
         errores.append(menos)
     return caidas, errores
+
+
+# Los informes de un canario que no pasó: la copia se borra al acabar, y el canario sólo dice qué
+# prueba cayó, no por qué (pruebas/test_mutar.py lo fija).
+CANARIOS_FALLIDOS = os.path.join(RAIZ, ".cache", "canarios-fallidos")
+
+
+def guardar_informes(d, nombre):
+    """Los informes de las suites (vitest*.json, playwright*.json) y los registros (.log) de la copia
+    `d`, en CANARIOS_FALLIDOS; dice dónde. No los .json del proyecto (la copia es el árbol entero)."""
+    destino = os.path.join(CANARIOS_FALLIDOS,
+                           f"{nombre.replace('/', '_').replace(' ', '_')}-{time.strftime('%Y%m%d-%H%M%S')}")
+    os.makedirs(destino, exist_ok=True)
+    for f in os.listdir(d):
+        informe = f.endswith(".json") and f.startswith(("vitest", "playwright"))
+        if (informe or f.endswith(".log")) and os.path.isfile(os.path.join(d, f)):
+            shutil.copy2(os.path.join(d, f), destino)
+    return destino
 
 
 REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-mae-org.json")

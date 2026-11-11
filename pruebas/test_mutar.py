@@ -626,6 +626,38 @@ class Mutantes(unittest.TestCase):
         self.assertTrue(linea.startswith("NO FIABLE (1:"), linea)
         self.assertTrue(linea.endswith("vivos o con error: [] (6 de 6 mutantes; pasada entera)"))
 
+    def test_el_canario_que_cae_deja_sus_informes(self):
+        # Por qué: el canario dice qué prueba cayó, no por qué; la copia se borra al acabar, y con
+        # ella el informe con el error. Sin él, una prueba inestable no se arregla de raíz.
+        guardados = os.path.join(self.dir, "canarios-fallidos")
+        antes = base.CANARIOS_FALLIDOS
+        base.CANARIOS_FALLIDOS = guardados
+        self.addCleanup(setattr, base, "CANARIOS_FALLIDOS", antes)
+
+        def correr(d, nombre, fichero, asesinos):
+            if fichero is None:
+                with open(os.path.join(d, "playwright.json"), "w", encoding="utf-8") as fh:
+                    fh.write('{"errores": "el de verdad"}')
+                with open(os.path.join(d, "f.txt.log"), "w", encoding="utf-8") as fh:
+                    fh.write("lo que escribió\n")
+                with open(os.path.join(d, "package.json"), "w", encoding="utf-8") as fh:
+                    fh.write("{}")  # del proyecto: no es un informe
+                return (["navegador (x)"], []) if nombre.startswith("canario 2") else ([], [])
+            return self.matar(d)
+
+        malos, no_fiable = base.ejecutar_mutantes(list(self.M), self.M, self.registro, self.copia,
+                                                  correr, 3, canarios=3)
+        self.assertEqual(len(no_fiable), 1)
+        dirs = os.listdir(guardados)
+        self.assertEqual(len(dirs), 1, dirs)  # sólo el que cayó
+        self.assertTrue(dirs[0].startswith("canario_2_de_3"), dirs)
+        destino = os.path.join(guardados, dirs[0])
+        self.assertEqual(sorted(os.listdir(destino)), ["f.txt.log", "playwright.json"])
+        with open(os.path.join(destino, "playwright.json"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), '{"errores": "el de verdad"}')
+        # La línea dice dónde.
+        self.assertIn(f"; informes: {destino}", no_fiable[0])
+
     def test_con_los_canarios_bien_el_registro_queda(self):
         malos, no_fiable = base.ejecutar_mutantes(
             list(self.M), self.M, self.registro, self.copia,
