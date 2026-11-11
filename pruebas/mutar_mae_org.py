@@ -161,6 +161,11 @@ M = {
         'b.disabled = soloLectura;', 'b.disabled = false;'),
     'barra: el atajo de aria sin Control': ('src/editor/barra.ts',
         'p === "Mod" ? "Control"', 'p === "Mod" ? "Mod"'),
+    # el guion de tramas de C (pruebas/datos/c-guion-v1.json)
+    'guion C: otra identidad cierra con 4401': ('pruebas/datos/c-guion-v1.json',
+        '"codigo": 4403', '"codigo": 4401'),
+    'guion C: ticket_invalid sin kind': ('pruebas/datos/c-guion-v1.json',
+        '"kind": "ticket_invalid"', '"tipo": "ticket_invalid"'),
     # carga y huella
     "huella sin comprobar": ("src/mae-org/cargar.ts",
         "if (huella !== WASM_SHA256) {", "if (false) {"),
