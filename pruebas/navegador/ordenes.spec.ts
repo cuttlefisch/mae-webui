@@ -133,10 +133,12 @@ const ponerNodos = (page: Page, nodos: { id: string; titulo: string }[]) =>
     g.pruebas.formato.nodos.splice(0, Infinity, ...nodos);
   }, nodos);
 
+const ID_APUNTES = "0f000000-0000-4000-8000-0000000000b2";
+const ID_VIAJE = "0f000000-0000-4000-8000-0000000000c3";
 const NODOS = [
   { id: "0f000000-0000-4000-8000-0000000000a1", titulo: "Receta de galletas" },
-  { id: "0f000000-0000-4000-8000-0000000000b2", titulo: "Apuntes: receta del pan" },
-  { id: "0f000000-0000-4000-8000-0000000000c3", titulo: "Viaje a Lisboa" },
+  { id: ID_APUNTES, titulo: "Apuntes: receta del pan" },
+  { id: ID_VIAJE, titulo: "Viaje a Lisboa" },
 ];
 
 test("enlace: Ctrl+K abre el buscador; se busca, se elige con las flechas e Intro, y el enlace envuelve lo seleccionado", async ({
@@ -162,7 +164,7 @@ test("enlace: Ctrl+K abre el buscador; se busca, se elige con las flechas e Intr
   await page.keyboard.press("Enter");
   await expect(dialogo).toHaveCount(0);
   // El <dialog> avisa del cierre en otra tarea (Chromium): se espera al texto.
-  await expect.poll(() => texto(page)).toBe(`Ver [[id:${NODOS[1]!.id}][esto]] ya\n`);
+  await expect.poll(() => texto(page)).toBe(`Ver [[id:${ID_APUNTES}][esto]] ya\n`);
   expect(await page.evaluate(() => (globalThis as unknown as Global).ed.vista.hasFocus)).toBe(true);
 });
 
@@ -182,7 +184,7 @@ test("enlace: Escape cierra el buscador sin escribir nada; el botón de la barra
   await page.locator("#orden-enlace").click();
   await dialogo.getByRole("option", { name: "Viaje a Lisboa" }).click();
   // El <dialog> avisa del cierre en otra tarea (Chromium): se espera al texto.
-  await expect.poll(() => texto(page)).toBe(`uno[[id:${NODOS[2]!.id}][Viaje a Lisboa]]\n`);
+  await expect.poll(() => texto(page)).toBe(`uno[[id:${ID_VIAJE}][Viaje a Lisboa]]\n`);
 });
 
 test("enlace: con el modo quitado, Ctrl+K no abre el buscador", async ({ page }) => {
