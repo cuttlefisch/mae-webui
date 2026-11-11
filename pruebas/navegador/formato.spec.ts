@@ -187,3 +187,63 @@ test("formato: en solo lectura, la casilla se ve desactivada y un clic no escrib
     await page.evaluate(() => (globalThis as unknown as Global).ed.vista.state.doc.line(1).text),
   ).toBe("- [ ] uno");
 });
+
+/**
+ * Una composición de IME de verdad (CDP, solo Chromium): primero la tecla muerta «´» como composición
+ * en curso, después el carácter compuesto. Es lo que hace un teclado con tecla muerta o un IME.
+ *
+ * Lo que comprueba es que la composición escribe lo compuesto donde está el cursor, junto a lo que
+ * se oculta, sin desordenar el texto (lo pedía el primer paso). No vigila cómo se revela el
+ * marcado: con el marcado oculto siempre, la composición escribe igual (CodeMirror la lleva al
+ * texto por su cuenta); eso lo vigilan las pruebas unitarias de formato-cm.
+ */
+async function componer(page: Page, enCurso: string, final: string): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: enCurso, selectionStart: 1, selectionEnd: 1 });
+  await cdp.send("Input.insertText", { text: final });
+  await cdp.detach();
+}
+
+const ponerCursor = (page: Page, en: number) =>
+  page.evaluate((en) => {
+    const g = globalThis as unknown as Global;
+    g.ed.vista.focus();
+    g.ed.vista.dispatch({ selection: { anchor: en } });
+  }, en);
+
+const textoDelEditor = (page: Page) =>
+  page.evaluate(() => (globalThis as unknown as Global).ed.vista.state.doc.toString());
+
+test("formato: una composición (tecla muerta o IME) junto a un marcador oculto escribe lo que se compone, sin tocar los marcadores", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "la composición de IME va por CDP, solo en Chromium");
+  const texto = "* Título\nx *negrita* y [[id:a][enlace]] z\nfin\n";
+  await montar(page, true, texto);
+  await contestar(page, 0);
+  // Dentro de la negrita, justo antes de su marcador de cierre (oculto hasta que llega el cursor).
+  await ponerCursor(page, texto.indexOf("negrita") + "negrita".length);
+  await componer(page, "´", "é");
+  await expect.poll(() => textoDelEditor(page)).toBe(texto.replace("negrita*", "negritaé*"));
+  // Justo detrás del marcador de cierre.
+  let t = await textoDelEditor(page);
+  await ponerCursor(page, t.indexOf("* y") + 1);
+  await componer(page, "´", "á");
+  await expect.poll(() => textoDelEditor(page)).toBe(t.replace("* y", "*á y"));
+  // En un encabezado, tras sus estrellas (ocultas fuera de su línea).
+  t = await textoDelEditor(page);
+  await ponerCursor(page, 2);
+  await componer(page, "~", "ñ");
+  await expect.poll(() => textoDelEditor(page)).toBe(t.replace("* Título", "* ñTítulo"));
+  // Junto a un enlace cuyos corchetes y destino se ocultan.
+  t = await textoDelEditor(page);
+  await ponerCursor(page, t.indexOf("]] z") + 2);
+  await componer(page, "´", "ó");
+  await expect.poll(() => textoDelEditor(page)).toBe(t.replace("]] z", "]]ó z"));
+  // Con el cursor fuera, y otro análisis, todo vuelve a verse con su formato.
+  await ponerCursor(page, (await textoDelEditor(page)).indexOf("fin"));
+  await contestar(page, (await pedidos(page)) - 1);
+  await expect(linea(page, 1)).toHaveText("x negritaéá y enlaceó z");
+  await expect(linea(page, 0)).toHaveText("ñTítulo");
+});
