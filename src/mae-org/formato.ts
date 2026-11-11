@@ -42,7 +42,21 @@ export type ElementoFormato =
   | ElementoEnlace
   | ({ tipo: "vineta"; ocultos: Tramo[] } & Tramo)
   | ({ tipo: "casilla"; ocultos: Tramo[] } & Tramo)
-  | ({ tipo: "termino"; ocultos: Tramo[] } & Tramo);
+  | ({ tipo: "termino"; ocultos: Tramo[] } & Tramo)
+  | ElementoFila
+  | ({ tipo: "barra"; ocultos: Tramo[] } & Tramo);
+
+/**
+ * Una fila de una tabla, sin su salto de línea: la regla (=|---+---|=), una de cabecera (antes de la
+ * primera regla de su tabla) o una del cuerpo. Las barras (=|=) de las filas van aparte, como
+ * elementos =barra=. No ocultan nada: en monoespaciada, la tabla sigue alineada.
+ */
+export type ElementoFila = {
+  tipo: "fila";
+  regla: boolean;
+  cabecera: boolean;
+  ocultos: Tramo[];
+} & Tramo;
 
 /**
  * Un enlace, de su primer carácter al último. Con descripción, se ocultan los corchetes y el destino
@@ -140,6 +154,44 @@ export function formato(maeOrg: MaeOrg, texto: string): ElementoFormato[] {
       ocultos,
     };
   };
+  /** Las filas de una tabla y sus barras: las de cabecera, las que van antes de la primera regla. */
+  const filas = (t: TramoBytes, i: number): ElementoFormato[] => {
+    const deLaTabla: { fila: TramoBytes; regla: boolean; barras: TramoBytes[] }[] = [];
+    for (let j = i + 1; j < tramos.length; j++) {
+      const h = tramos[j];
+      if (!h || h.inicio >= t.fin) break;
+      if (h.tipo === "TABLE_ROW") {
+        deLaTabla.push({ fila: h, regla: true, barras: [] });
+      } else if (h.tipo === "TABLE_CELL") {
+        const ultima = deLaTabla.at(-1);
+        if (ultima) ultima.regla = false;
+      } else if (h.tipo === "MARKUP") {
+        const ultima = deLaTabla.at(-1);
+        // Las barras de la fila: las de su tramo que no son de un énfasis dentro de una celda.
+        if (
+          ultima &&
+          h.fin <= ultima.fila.fin &&
+          texto.slice(aUtf16(h.inicio), aUtf16(h.fin)) === "|"
+        )
+          ultima.barras.push(h);
+      }
+    }
+    const primeraRegla = deLaTabla.findIndex((f) => f.regla);
+    return deLaTabla.flatMap(({ fila, regla, barras }, k) => {
+      const hasta = texto[aUtf16(fila.fin) - 1] === "\n" ? aUtf16(fila.fin) - 1 : aUtf16(fila.fin);
+      return [
+        {
+          tipo: "fila" as const,
+          desde: aUtf16(fila.inicio),
+          hasta,
+          regla,
+          cabecera: primeraRegla > 0 && k < primeraRegla,
+          ocultos: [],
+        },
+        ...barras.map((b) => ({ tipo: "barra" as const, ...tramo(b.inicio, b.fin), ocultos: [] })),
+      ];
+    });
+  };
   const elementos: ElementoFormato[] = [];
   tramos.forEach((t, i) => {
     const clase = CLASES.get(t.tipo);
@@ -171,6 +223,8 @@ export function formato(maeOrg: MaeOrg, texto: string): ElementoFormato[] {
         ...tramo(t.inicio, t.fin),
         ocultos: [tramo(t.inicio, t.fin)],
       });
+    } else if (t.tipo === "TABLE") {
+      elementos.push(...filas(t, i));
     } else if (t.tipo === "ITEM_TAG_CONTENT") {
       elementos.push({ tipo: "termino", ...tramo(t.inicio, t.fin), ocultos: [] });
     } else if (t.tipo === "STARS") {

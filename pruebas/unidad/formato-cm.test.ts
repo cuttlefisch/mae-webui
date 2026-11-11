@@ -508,3 +508,40 @@ describe("la hoja: el código y el literal se distinguen sin depender del color"
     expect(css).toMatch(/\.cm-fmt-subrayado \{[^}]*text-decoration-thickness: 2px;/);
   });
 });
+
+describe("decorar: las tablas", () => {
+  const texto = "| Nombre | Código |\n|--------+--------|\n| a      | b      |\nfin\n";
+  const es = formato(maeOrg, texto);
+  const doc = Text.of(texto.split("\n"));
+  const lineas = (d: DecorationSet) => {
+    const r: string[] = [];
+    d.between(0, texto.length, (desde, hasta, deco) => {
+      const c = (deco.spec as { class?: string }).class ?? "";
+      if (c.startsWith("cm-fmt-tabla") || c === "cm-fmt-barra") r.push(`${String(desde)}:${c}`);
+    });
+    return r;
+  };
+  it("la cabecera en negrita, la regla dibujada y las barras tenues, lejos del cursor", () => {
+    const r = lineas(decorar(es, cursor(texto.indexOf("fin")), doc).decoraciones);
+    expect(r).toContain("0:cm-fmt-tabla cm-fmt-tabla-cabecera");
+    expect(r).toContain("20:cm-fmt-tabla-regla");
+    expect(r.filter((x) => x.endsWith(":cm-fmt-barra"))).toHaveLength(6);
+  });
+  it("con el cursor en la regla, se ve tal cual", () => {
+    expect(lineas(decorar(es, cursor(22), doc).decoraciones)).not.toContain(
+      "20:cm-fmt-tabla-regla",
+    );
+  });
+});
+
+describe("moverElementos: lo que un cambio deja vacío", () => {
+  it("reescribir una tabla entera (alinearla) quita sus filas y barras hasta el próximo análisis", () => {
+    const t = "| a | b |\n|-\n";
+    const es = formato(maeOrg, t);
+    const s = EditorState.create({ doc: t });
+    const cambio = s.update({
+      changes: { from: 0, to: t.length - 1, insert: "| a | b |\n|---+---|" },
+    }).changes;
+    expect(moverElementos(es, cambio)).toEqual([]);
+  });
+});

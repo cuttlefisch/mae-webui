@@ -192,3 +192,30 @@ describe("formato: lo que se le pide a mae-org y lo que devuelve", () => {
     expect(() => formato(falso(["X"], [0, 3, 2]).m, "abc")).toThrow(/al revés/);
   });
 });
+
+describe("las tablas", () => {
+  it("las filas (la cabecera antes de la regla), la regla, y las barras, sin las de un énfasis", () => {
+    const texto = "| Nombre | Código |\n|--------+--------|\n| ñandú  | *A1*   |\n";
+    const es = formato(maeOrg, texto);
+    const filas = es.flatMap((e) =>
+      e.tipo === "fila"
+        ? [
+            `${texto.slice(e.desde, e.hasta)}:${e.regla ? "regla" : e.cabecera ? "cabecera" : "cuerpo"}`,
+          ]
+        : [],
+    );
+    expect(filas).toEqual([
+      "| Nombre | Código |:cabecera",
+      "|--------+--------|:regla",
+      "| ñandú  | *A1*   |:cuerpo",
+    ]);
+    expect(es.filter((e) => e.tipo === "barra").map((e) => texto.slice(e.desde, e.hasta))).toEqual(
+      Array(6).fill("|"),
+    );
+    expect(es.filter((e) => e.tipo === "enfasis")).toHaveLength(1);
+  });
+  it("sin regla, ninguna fila es de cabecera", () => {
+    const es = formato(maeOrg, "| a | b |\n| c | d |\n");
+    expect(es.filter((e) => e.tipo === "fila" && e.cabecera)).toEqual([]);
+  });
+});
