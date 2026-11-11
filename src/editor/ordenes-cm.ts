@@ -192,6 +192,139 @@ export const alternarCasilla: StateCommand = porLinea((doc, desde, texto) => {
 });
 
 /**
+ * Una línea de una tabla de org: empieza, tras la sangría, por «|». Es la definición de org, de una
+ * línea, como el prefijo de un encabezado; las pruebas la comparan con las filas de mae-org.
+ */
+export function esLineaDeTabla(linea: string): boolean {
+  return /^[ \t]*\|/.test(linea);
+}
+
+/** Una regla (=|---+---|=): tras la sangría, «|-». */
+export function esRegla(linea: string): boolean {
+  return /^[ \t]*\|-/.test(linea);
+}
+
+/** Las celdas de una fila, sin las barras de los bordes y recortadas (en org, una celda no lleva «|»). */
+export function celdas(linea: string): string[] {
+  let interior = linea.trim().slice(1);
+  // «|» sola es una fila sin celdas.
+  if (interior === "") return [];
+  if (interior.endsWith("|")) interior = interior.slice(0, -1);
+  return interior.split("|").map((c) => c.trim());
+}
+
+/** El ancho de un texto en una monoespaciada: sus grafemas («ñ» compuesta, o con su tilde aparte, es uno). */
+const grafemas = new Intl.Segmenter("es", { granularity: "grapheme" });
+const largo = (s: string) => Array.from(grafemas.segment(s)).length;
+
+/**
+ * Las líneas de una tabla, alineadas como las alinea org: todas las filas con el mismo número de
+ * celdas, cada columna tan ancha como su celda más larga (en grafemas; los de ancho doble del CJK
+ * cuentan uno), y las reglas a la medida. La sangría, la de la primera línea.
+ */
+export function alinearTabla(lineas: readonly string[]): string[] {
+  const sangria = /^[ \t]*/.exec(lineas[0] ?? "")?.[0] ?? "";
+  const filas = lineas.map((l) => (esRegla(l) ? null : celdas(l)));
+  const n = Math.max(1, ...filas.map((f) => f?.length ?? 0));
+  const anchos = Array.from({ length: n }, (_, c) =>
+    Math.max(1, ...filas.map((f) => (f ? largo(f[c] ?? "") : 0))),
+  );
+  return filas.map(
+    (f) =>
+      sangria +
+      (f === null
+        ? `|${anchos.map((w) => "-".repeat(w + 2)).join("+")}|`
+        : `| ${anchos.map((w, c) => (f[c] ?? "") + " ".repeat(w - largo(f[c] ?? ""))).join(" | ")} |`),
+  );
+}
+
+/** Dónde empieza el texto de la celda `c` de una fila alineada (tras «| »), en unidades UTF-16. */
+function inicioDeCelda(fila: string, c: number): number {
+  let barras = -1;
+  for (let i = 0; i < fila.length; i++) {
+    if (fila[i] === "|" && ++barras === c) return i + 2;
+  }
+  return fila.length;
+}
+
+/**
+ * Tab (sentido 1) y Mayús+Tab (-1) en una tabla: la alinea y lleva el cursor a la celda siguiente o
+ * a la anterior. Desde la última celda, Tab añade una fila. Fuera de una tabla, false: la tecla sigue
+ * a CodeMirror.
+ */
+export function celdaSiguiente(sentido: 1 | -1): StateCommand {
+  return ({ state, dispatch }) => {
+    if (!puede(state)) return false;
+    const doc = state.doc;
+    const cursor = state.selection.main.head;
+    const actual = doc.lineAt(cursor);
+    if (!esLineaDeTabla(actual.text)) return false;
+    let primera = actual.number;
+    let ultima = actual.number;
+    while (primera > 1 && esLineaDeTabla(doc.line(primera - 1).text)) primera--;
+    while (ultima < doc.lines && esLineaDeTabla(doc.line(ultima + 1).text)) ultima++;
+    const lineas: string[] = [];
+    for (let n = primera; n <= ultima; n++) lineas.push(doc.line(n).text);
+    // La celda del cursor: cuántas barras hay antes de él en su línea.
+    const fila0 = actual.number - primera;
+    const antes = actual.text.slice(0, cursor - actual.from);
+    const celda0 = Math.max(0, antes.split("|").length - 2);
+    // Las celdas en orden: (fila, celda) de las filas que no son regla.
+    let alineadas = alinearTabla(lineas);
+    const columnas = (alineadas.find((l) => !esRegla(l)) ?? "").split("|").length - 2;
+    const datos = alineadas.flatMap((l, f) => (esRegla(l) ? [] : [f]));
+    const orden: (readonly [number, number])[] = datos.flatMap((f) =>
+      Array.from({ length: columnas }, (_, c) => [f, c] as const),
+    );
+    // La posición del cursor en ese orden (en una regla, justo antes de la fila siguiente).
+    let k = orden.findIndex(([f, c]) => f === fila0 && c === Math.min(celda0, columnas - 1));
+    if (k < 0) {
+      const siguiente = orden.findIndex(([f]) => f > fila0);
+      k = (siguiente < 0 ? orden.length : siguiente) - (sentido === 1 ? 1 : 0);
+    }
+    let destino = k + sentido;
+    if (destino >= orden.length) {
+      alineadas = alinearTabla([...lineas, "|"]);
+      destino = orden.length;
+      orden.push([alineadas.length - 1, 0]);
+    }
+    destino = Math.max(0, destino);
+    const [f, c] = orden[destino] ?? [0, 0];
+    const desdeTabla = doc.line(primera).from;
+    const inicioFila = alineadas.slice(0, f).reduce((s, l) => s + l.length + 1, 0);
+    dispatch(
+      state.update({
+        changes: { from: desdeTabla, to: doc.line(ultima).to, insert: alineadas.join("\n") },
+        selection: { anchor: desdeTabla + inicioFila + inicioDeCelda(alineadas[f] ?? "", c) },
+        scrollIntoView: true,
+        userEvent: "input.formato",
+      }),
+    );
+    return true;
+  };
+}
+
+/** Una tabla de partida (dos columnas, cabecera y una fila), con el cursor en su primera celda. */
+export const insertarTabla: StateCommand = ({ state, dispatch }) => {
+  if (!puede(state)) return false;
+  const linea = state.doc.lineAt(state.selection.main.head);
+  const tabla = alinearTabla(["| Columna 1 | Columna 2 |", "|-", "| |"]);
+  const vacia = linea.text.trim() === "";
+  const desde = vacia ? linea.from : linea.to;
+  const insertar = (vacia ? "" : "\n") + tabla.join("\n");
+  const inicioCuerpo = (vacia ? 0 : 1) + (tabla[0]?.length ?? 0) + 1 + (tabla[1]?.length ?? 0) + 1;
+  dispatch(
+    state.update({
+      changes: { from: desde, to: vacia ? linea.to : desde, insert: insertar },
+      selection: { anchor: desde + inicioCuerpo + 2 },
+      scrollIntoView: true,
+      userEvent: "input.formato",
+    }),
+  );
+  return true;
+};
+
+/**
  * Las órdenes y sus atajos, los de un editor de documentos.
  * `atajo` es para CodeMirror; `rotulo`, para enseñarlo (la barra lo pone de título).
  */
@@ -252,6 +385,7 @@ export const ORDENES = [
     rotulo: "Ctrl+Mayús+9",
     orden: alternarCasilla,
   },
+  { id: "tabla", texto: "Tabla", atajo: "Mod-Alt-t", rotulo: "Ctrl+Alt+T", orden: insertarTabla },
 ] as const;
 
 /**
@@ -260,7 +394,12 @@ export const ORDENES = [
  * el modo quitado, las órdenes devuelven false y la tecla sigue a CodeMirror.
  */
 export const atajosFormato: Extension = Prec.high(
-  keymap.of(ORDENES.map((o) => ({ key: o.atajo, run: o.orden }))),
+  keymap.of([
+    ...ORDENES.map((o) => ({ key: o.atajo, run: o.orden })),
+    // En una tabla, Tab y Mayús+Tab van de celda en celda (y la alinean); fuera, siguen a CodeMirror.
+    { key: "Tab", run: celdaSiguiente(1) },
+    { key: "Shift-Tab", run: celdaSiguiente(-1) },
+  ]),
 );
 
 /** Un nodo al que se puede enlazar: su ID y su título (los del índice de la KB). */
