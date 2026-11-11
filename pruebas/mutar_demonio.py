@@ -27,6 +27,13 @@ import mutar_mae_org as base  # noqa: E402
 RAIZ = base.RAIZ
 
 M = {
+    # la vuelta de la prueba de la siembra de MAE (desarrollo/comparar-exportado.ts)
+    'comparación de la siembra: sin comparar los bytes': ('desarrollo/comparar-exportado.ts',
+        'if (!readFileSync(join(dir, r)).equals(Buffer.from(v.n, "utf-8")))', 'if (false)'),
+    'comparación de la siembra: sin los ficheros de más': ('desarrollo/comparar-exportado.ts',
+        'for (const r of vistos) if (!esperados.has(r)) problemas.push(', 'for (const r of vistos) if (false) problemas.push('),
+    'comparación de la siembra: sin los que faltan': ('desarrollo/comparar-exportado.ts',
+        '    if (!vistos.includes(r)) {\n', '    if (false) {\n'),
     # la barra de formato en la página del editor
     'barra: el botón de formato no la pinta': ('src/editor/pagina.ts',
         '  pintarBotonFormato();\n  pintarBarra();\n', '  pintarBotonFormato();\n'),

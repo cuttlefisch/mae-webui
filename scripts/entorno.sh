@@ -244,9 +244,19 @@ pruebas)
     mkdir "$dir/publico"
     MAE_WEB_DIR_PUBLICO="$dir/publico"
     export MAE_WEB_DIR_PUBLICO
+    # Con MAE_WEB_SIEMBRA_ORG=1, la prueba de la siembra de MAE: los datos en un volumen
+    # (desarrollo/compose.siembra.yml), porque sembrar y exportar van con el demonio parado.
+    siembra=()
+    [ "${MAE_WEB_SIEMBRA_ORG:-}" != 1 ] || siembra=(-f "$raiz/desarrollo/compose.siembra.yml")
     pruebas() {
         docker compose -p "$efimero" -f "$raiz/desarrollo/compose.yml" \
-            -f "$raiz/desarrollo/compose.pruebas.yml" "$@"
+            -f "$raiz/desarrollo/compose.pruebas.yml" "${siembra[@]}" "$@"
+    }
+    # mae-daemon en un contenedor aparte, con los datos del demonio (parado) y el repositorio.
+    mae_aparte() {
+        pruebas run --rm --no-deps -T --entrypoint mae-daemon \
+            -v "$dir/repo:/semilla:ro,Z" -v "$dir/exportado:/exportado:Z" demonio \
+            --config /etc/mae-web/daemon.toml --data-dir /datos/kb "$@"
     }
     # Se quita al salir, también si algo falla o se interrumpe (los datos están en memoria: con el
     # contenedor se van).
@@ -295,11 +305,37 @@ pruebas)
     MAE_WEB_DEMONIO_EFIMERO=1
     export MAE_WEB_DEMONIO_EFIMERO
     node "${MAE_WEB_SEMILLA:-$raiz/desarrollo/semilla.ts}"
+    if [ "${MAE_WEB_SIEMBRA_ORG:-}" = 1 ]; then
+        # La siembra de MAE (DAEMON_ADMIN §7b) de los vectores de org-literal-v1: el plan en seco
+        # (JSON), aplicarlo con su plan_hash (la KB es de la identidad del demonio), y otra vez (no
+        # escribe nada). Lo que dice cada paso queda en $dir para la prueba.
+        node "$raiz/desarrollo/repo-org-literal.ts" "$dir/repo"
+        mkdir -m 777 "$dir/exportado"
+        pruebas stop demonio
+        mae_aparte kb seed --dry-run --json --git /semilla --rev HEAD > "$dir/plan.json"
+        plan_hash=$(node -e '
+            const p = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf-8"));
+            if (!p.ok || p.refusals.length) { console.error("el plan rechaza:", JSON.stringify(p.refusals)); process.exit(1); }
+            console.log(p.plan_hash);' "$dir/plan.json")
+        mae_aparte kb seed --git /semilla --rev HEAD --kb-id org-literal --plan-hash "$plan_hash" \
+            > "$dir/aplicar.txt" 2>&1 || { cat "$dir/aplicar.txt" >&2; exit 1; }
+        mae_aparte kb seed --git /semilla --rev HEAD --kb-id org-literal --plan-hash "$plan_hash" \
+            > "$dir/aplicar-otra-vez.txt" 2>&1 || { cat "$dir/aplicar-otra-vez.txt" >&2; exit 1; }
+        pruebas up -d --wait
+        MAE_WEB_SIEMBRA_DIR="$dir"
+        export MAE_WEB_SIEMBRA_DIR
+    fi
     # Sin exec: la limpieza tiene que correr al terminar. El código de salida es el de ORDEN.
     set +e
     "$@"
     codigo=$?
     set -e
+    if [ "${MAE_WEB_SIEMBRA_ORG:-}" = 1 ]; then
+        # La vuelta: exportar con el demonio parado y comparar byte a byte con N(F) de cada vector.
+        pruebas stop demonio
+        mae_aparte kb export --kb-id org-literal --out /exportado --force
+        node "$raiz/desarrollo/comparar-exportado.ts" "$dir/exportado" || codigo=1
+    fi
     exit "$codigo"
     ;;
 parar)

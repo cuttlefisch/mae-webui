@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# La prueba de la siembra de MAE (scripts/entorno.sh pruebas con MAE_WEB_SIEMBRA_ORG=1), sobre
+# compose.pruebas.yml: los datos del demonio en un volumen, no en memoria, porque `kb seed` y `kb
+# export` corren con el demonio parado, en otro contenedor (DAEMON_ADMIN §7b). El volumen es del
+# proyecto de usar y tirar: se quita con él (down -v).
+services:
+  demonio:
+    volumes: !override
+      - ../.cache/entorno/identidades/autorizadas.txt:/identidades/autorizadas.txt:ro,Z
+      - ${MAE_WEB_DIR_PUBLICO:?usa scripts/entorno.sh pruebas}:/publico:Z
+      - datos:/datos
+    tmpfs: !override
+      - /run/mae
+      - /tmp
+
+volumes:
+  datos:
