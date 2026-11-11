@@ -115,6 +115,30 @@ header {
 #barra-formato[hidden] {
   display: none;
 }
+/* El buscador del enlace: un diálogo modal con el cuadro y la lista. */
+.buscador-nodos {
+  width: min(32rem, 90vw);
+}
+.buscador-nodos input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.buscador-nodos ul {
+  list-style: none;
+  margin: 0.5em 0 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.buscador-nodos li {
+  padding: 0.25em 0.5em;
+  cursor: pointer;
+}
+/* La opción activa, con fondo y con borde: no depende sólo del color. */
+.buscador-nodos li[aria-selected="true"] {
+  background: #d0e2ff;
+  outline: 2px solid #0f62fe;
+}
 .cm-fmt-negrita {
   font-weight: bold;
 }

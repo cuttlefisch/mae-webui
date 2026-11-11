@@ -5,6 +5,7 @@
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { montarBarra } from "./barra.ts";
+import { abrirBuscador } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
@@ -46,7 +47,11 @@ const vistaPrevia = new ControlVistaPrevia({
   leerTexto: () => creada.vista?.state.sliceDoc() ?? "",
   pintor,
 });
+// Los nodos de la KB, para el buscador del enlace.
+let nodosIndice: readonly { id: string; titulo: string }[] = [];
+const elegirNodo = () => abrirBuscador(document.body, () => nodosIndice);
 cliente.alIndice = (nodos) => {
+  nodosIndice = nodos;
   vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos));
 };
 cliente.pedirIndice();
@@ -69,6 +74,7 @@ try {
         vistaPrevia.cambioElTexto();
       },
       { formatear: (t) => maeOrg.formato(t), inicial: () => preferencia.formato },
+      elegirNodo,
     ),
   );
 } catch (e) {
@@ -84,6 +90,7 @@ creada.vista = vista;
 const barra = montarBarra(
   document.getElementById("barra-formato") as HTMLElement,
   () => creada.vista,
+  elegirNodo,
 );
 const pintarBarra = () => {
   barra.pintar(preferencia.formato, nodo.modo.soloLectura || nodo.modo.parado !== undefined);
