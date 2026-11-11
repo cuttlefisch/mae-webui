@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La edición con el formato a la vista en CodeMirror (ADR-0014), primer paso: énfasis y
-// encabezados. Con el modo puesto, un énfasis se ve con su formato y sin sus marcadores, y un
-// encabezado, con su tamaño y sin sus estrellas; el marcado se ve solo en el elemento donde está el
-// cursor o un extremo de la selección (ese énfasis, la línea de ese encabezado). Con el modo quitado,
-// nada: el editor es el de siempre.
+// La edición con el formato a la vista en CodeMirror (ADR-0014), pasos 1 y 2. Con el modo puesto,
+// un énfasis se ve con su formato y sin sus marcadores; un encabezado, con su tamaño y sin sus
+// estrellas; un enlace, como enlace, con su descripción (o su destino, si no la tiene) y el destino al
+// pasar por encima; una viñeta, como «•», y una casilla, como una casilla que se marca con un clic
+// (escribe la «X» en el texto, como si se tecleara). El marcado se ve solo en el elemento donde está
+// el cursor o un extremo de la selección (ese énfasis o enlace; la línea de ese encabezado o elemento
+// de lista). Con el modo quitado, nada: el editor es el de siempre.
 //
 // Todo son decoraciones: el texto no cambia, así que copiar, deshacer y la coedición son
 // los de siempre. Lo oculto es atómico para el cursor (EditorView.atomicRanges): las flechas no se
@@ -31,6 +33,7 @@ import {
   EditorView,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
 import type { ElementoFormato, Tramo } from "../mae-org/formato.ts";
 import { ControlPeticiones } from "./resaltado-cm.ts";
@@ -51,6 +54,79 @@ export const ponerElementos = StateEffect.define<readonly ElementoFormato[]>();
 
 const OCULTAR = Decoration.replace({});
 
+/** Las casillas que se dibujan: lo que hay entre los corchetes, y cómo se ve. */
+const CASILLAS = new Map([
+  ["[ ]", "sin marcar"],
+  ["[X]", "marcada"],
+  ["[-]", "a medias"],
+] as const);
+
+/**
+ * El cambio que marca o desmarca la casilla que empieza en `pos`: una «X» por el espacio o por el
+ * guion, y un espacio por la «X». null si ahí no hay una casilla.
+ */
+export function cambioCasilla(
+  doc: Text,
+  pos: number,
+): { from: number; to: number; insert: string } | null {
+  if (pos < 0 || pos + 3 > doc.length) return null;
+  const casilla = doc.sliceString(pos, pos + 3);
+  if (!CASILLAS.has(casilla as "[ ]")) return null;
+  return { from: pos + 1, to: pos + 2, insert: casilla === "[X]" ? " " : "X" };
+}
+
+class Vineta extends WidgetType {
+  override eq(otra: WidgetType): boolean {
+    return otra instanceof Vineta;
+  }
+  toDOM(): HTMLElement {
+    const s = document.createElement("span");
+    s.className = "cm-fmt-vineta";
+    s.textContent = "•";
+    return s;
+  }
+}
+const VINETA = Decoration.replace({ widget: new Vineta() });
+
+class Casilla extends WidgetType {
+  readonly casilla: string;
+  readonly soloLectura: boolean;
+  constructor(casilla: string, soloLectura: boolean) {
+    super();
+    this.casilla = casilla;
+    this.soloLectura = soloLectura;
+  }
+  override eq(otra: WidgetType): boolean {
+    return (
+      otra instanceof Casilla &&
+      otra.casilla === this.casilla &&
+      otra.soloLectura === this.soloLectura
+    );
+  }
+  toDOM(vista: EditorView): HTMLElement {
+    const c = document.createElement("input");
+    c.type = "checkbox";
+    c.className = "cm-fmt-casilla";
+    c.checked = this.casilla === "[X]";
+    c.indeterminate = this.casilla === "[-]";
+    c.disabled = this.soloLectura;
+    // Sin quitar el foco al editor ni mover el cursor; el clic cambia el texto, y el texto, la casilla.
+    c.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+    });
+    c.addEventListener("click", (e) => {
+      e.preventDefault();
+      // En solo lectura la casilla está desactivada (disabled): el navegador no da el clic.
+      const cambio = cambioCasilla(vista.state.doc, vista.posAtDOM(c));
+      if (cambio) vista.dispatch({ changes: cambio, userEvent: "input.casilla" });
+    });
+    return c;
+  }
+  override ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /**
  * Los elementos movidos con unos cambios. Lo escrito en un borde queda fuera del elemento (no crece
  * por los lados). Un elemento al que se le borró algo de lo que se oculta se quita hasta el próximo
@@ -67,13 +143,19 @@ export function moverElementos(
   const fuera: ElementoFormato[] = [];
   for (const e of elementos) {
     const ocultos = e.ocultos.map(mover);
-    const movido = { ...e, ...mover(e), ocultos };
+    const movido: ElementoFormato =
+      e.tipo === "enlace"
+        ? { ...e, ...mover(e), ocultos, destino: e.destino && mover(e.destino) }
+        : { ...e, ...mover(e), ocultos };
     // Un cambio dentro de un marcador oculto (borrarlo, o cambiarlo por otro del mismo largo,
     // como «*» por «/») quita el elemento hasta el próximo análisis: si no, quedaría oculto algo
-    // que ya no es su marcador. Lo escrito justo en un borde no lo toca.
+    // que ya no es su marcador. Lo escrito justo en un borde no lo toca. Una casilla es la
+    // excepción: lo de dentro de sus corchetes se cambia al marcarla, y lo que se dibuja se lee del
+    // texto (decorar), así que no se quita y no parpadea.
     const tocado = e.ocultos.some((o) => {
       let toca = false;
       cambios.iterChangedRanges((desdeA, hastaA) => {
+        if (e.tipo === "casilla" && desdeA > o.desde && hastaA < o.hasta) return;
         if (
           desdeA === hastaA
             ? desdeA > o.desde && desdeA < o.hasta
@@ -111,14 +193,43 @@ export function decorar(
   elementos: readonly ElementoFormato[],
   seleccion: EditorSelection,
   doc: Text,
+  soloLectura = false,
 ): Decorado {
   const formato = [];
   const ocultos = [];
+  const enSuLinea = (e: Tramo) => {
+    const linea = doc.lineAt(e.desde);
+    return tocaLaSeleccion(seleccion, linea.from, linea.to);
+  };
   for (const e of elementos) {
     let revelado: boolean;
     if (e.tipo === "enfasis") {
       formato.push(Decoration.mark({ class: `cm-fmt-${e.clase}` }).range(e.desde, e.hasta));
       revelado = tocaLaSeleccion(seleccion, e.desde, e.hasta);
+    } else if (e.tipo === "enlace") {
+      const destino = e.destino ? doc.sliceString(e.destino.desde, e.destino.hasta) : "";
+      formato.push(
+        Decoration.mark({
+          class: "cm-fmt-enlace",
+          attributes: destino ? { title: destino } : {},
+        }).range(e.desde, e.hasta),
+      );
+      revelado = tocaLaSeleccion(seleccion, e.desde, e.hasta);
+    } else if (e.tipo === "termino") {
+      formato.push(Decoration.mark({ class: "cm-fmt-termino" }).range(e.desde, e.hasta));
+      continue;
+    } else if (e.tipo === "vineta") {
+      if (!enSuLinea(e)) ocultos.push(VINETA.range(e.desde, e.hasta));
+      continue;
+    } else if (e.tipo === "casilla") {
+      // Lo que se dibuja se lee del texto: tras marcarla, antes del próximo análisis, ya es la nueva.
+      const casilla = doc.sliceString(e.desde, e.hasta);
+      if (CASILLAS.has(casilla as "[ ]") && !enSuLinea(e)) {
+        ocultos.push(
+          Decoration.replace({ widget: new Casilla(casilla, soloLectura) }).range(e.desde, e.hasta),
+        );
+      }
+      continue;
     } else {
       const linea = doc.lineAt(e.desde);
       formato.push(
@@ -127,7 +238,7 @@ export function decorar(
           attributes: { role: "heading", "aria-level": String(e.nivel) },
         }).range(linea.from),
       );
-      revelado = tocaLaSeleccion(seleccion, linea.from, linea.to);
+      revelado = enSuLinea(e);
     }
     if (revelado) continue;
     for (const o of e.ocultos) ocultos.push(OCULTAR.range(o.desde, o.hasta));
@@ -205,7 +316,9 @@ const campo = StateField.define<EstadoFormato>({
   create: (estado) => ({ activo: estado.facet(modoInicial)(), elementos: [], ...APAGADO }),
   update(valor, tr) {
     let { activo, elementos } = valor;
-    let cambio = tr.docChanged || tr.selection !== undefined;
+    // También si cambia el solo lectura: las casillas se dibujan sin poder marcarse.
+    let cambio =
+      tr.docChanged || tr.selection !== undefined || tr.startState.readOnly !== tr.state.readOnly;
     if (tr.docChanged) elementos = moverElementos(elementos, tr.changes);
     for (const e of tr.effects) {
       if (e.is(cambiarModo)) {
@@ -221,7 +334,11 @@ const campo = StateField.define<EstadoFormato>({
     if (!cambio) return valor;
     // Con el modo quitado no se guarda nada: al ponerlo, se pide otra vez.
     if (!activo) return { activo, elementos: [], ...APAGADO };
-    return { activo, elementos, ...decorar(elementos, tr.newSelection, tr.newDoc) };
+    return {
+      activo,
+      elementos,
+      ...decorar(elementos, tr.newSelection, tr.newDoc, tr.state.readOnly),
+    };
   },
   provide: (c) => [
     EditorView.decorations.from(c, (v) => v.decoraciones),

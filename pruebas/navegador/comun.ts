@@ -7,7 +7,7 @@ import type * as ModuloMaeOrg from "mae-org";
 import type { ClienteMaeOrg } from "../../src/mae-org/cliente";
 import type { pintorDeMarco } from "../../src/editor/vista-previa";
 import type { cambiarModo } from "../../src/editor/formato-cm";
-import type { EditorSelection } from "@codemirror/state";
+import type { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { PedidoFormato } from "./pagina";
 
@@ -22,6 +22,8 @@ export interface Pruebas {
     ): { vista: EditorView; pedidos: PedidoFormato[]; recargar(texto: string): void };
     cambiarModo: typeof cambiarModo;
     EditorSelection: typeof EditorSelection;
+    EditorState: typeof EditorState;
+    StateEffect: typeof StateEffect;
   };
 }
 

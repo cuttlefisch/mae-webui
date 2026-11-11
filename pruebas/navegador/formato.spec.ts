@@ -10,14 +10,14 @@ import { abrir, type Pruebas } from "./comun";
 const TEXTO = "* Uno\nx *negrita* y\n";
 
 /** Monta el editor de la página de pruebas (queda en globalThis.ed). */
-async function montar(page: Page, inicial: boolean): Promise<void> {
+async function montar(page: Page, inicial: boolean, texto = TEXTO): Promise<void> {
   await abrir(page);
   await page.evaluate(
     ({ texto, inicial }) => {
       const g = globalThis as unknown as { pruebas: Pruebas; ed: unknown };
       g.ed = g.pruebas.formato.montar(texto, inicial);
     },
-    { texto: TEXTO, inicial },
+    { texto, inicial },
   );
 }
 
@@ -126,4 +126,64 @@ test("formato: lo oculto es atómico para el cursor de CodeMirror; lo revelado, 
   });
   await expect(linea(page, 0)).toHaveText("* Uno");
   expect(await paso()).toBe(1);
+});
+
+test("formato: un enlace se ve con su descripción y su destino de título; una casilla se marca con un clic, escribe la «X» y no mueve el cursor", async ({
+  page,
+}) => {
+  const texto = "Ver [[id:abc][la nota]] y\n- [ ] uno\n- [X] dos\nfin\n";
+  await montar(page, true, texto);
+  await contestar(page, 0);
+  await expect(linea(page, 0)).toHaveText("Ver la nota y");
+  await expect(page.locator(".cm-fmt-enlace")).toHaveAttribute("title", "id:abc");
+  await expect(linea(page, 1).locator(".cm-fmt-vineta")).toHaveText("•");
+  const casilla = linea(page, 1).locator("input.cm-fmt-casilla");
+  await expect(casilla).not.toBeChecked();
+  await expect(linea(page, 2).locator("input.cm-fmt-casilla")).toBeChecked();
+  const lineaDelTexto = (n: number) =>
+    page.evaluate((n) => (globalThis as unknown as Global).ed.vista.state.doc.line(n).text, n);
+  const cursor = () =>
+    page.evaluate(() => (globalThis as unknown as Global).ed.vista.state.selection.main.head);
+  const antes = await pedidos(page);
+  // El foco, en el editor: el clic en la casilla no se lo quita.
+  await page.evaluate(() => {
+    (globalThis as unknown as Global).ed.vista.focus();
+  });
+  const cursorAntes = await cursor();
+  await casilla.click();
+  expect(await page.evaluate(() => (globalThis as unknown as Global).ed.vista.hasFocus)).toBe(true);
+  expect(await lineaDelTexto(2)).toBe("- [X] uno");
+  // Sin esperar a otro análisis: lo que se dibuja se lee del texto.
+  expect(await pedidos(page)).toBe(antes + 1);
+  await expect(linea(page, 1).locator("input.cm-fmt-casilla")).toBeChecked();
+  expect(await cursor()).toBe(cursorAntes);
+  await linea(page, 1).locator("input.cm-fmt-casilla").click();
+  expect(await lineaDelTexto(2)).toBe("- [ ] uno");
+  await expect(linea(page, 1).locator("input.cm-fmt-casilla")).not.toBeChecked();
+  // Con el cursor en su línea, el texto tal cual.
+  await page.evaluate(() => {
+    const g = globalThis as unknown as Global;
+    g.ed.vista.dispatch({ selection: { anchor: g.ed.vista.state.doc.line(2).to } });
+  });
+  await expect(linea(page, 1)).toHaveText("- [ ] uno");
+});
+
+test("formato: en solo lectura, la casilla se ve desactivada y un clic no escribe", async ({
+  page,
+}) => {
+  const texto = "- [ ] uno\nfin\n";
+  await montar(page, true, texto);
+  await contestar(page, 0);
+  const casilla = linea(page, 0).locator("input.cm-fmt-casilla");
+  await expect(casilla).toBeEnabled();
+  await page.evaluate(() => {
+    const g = globalThis as unknown as Global;
+    const { EditorState, StateEffect } = g.pruebas.formato;
+    g.ed.vista.dispatch({ effects: StateEffect.appendConfig.of(EditorState.readOnly.of(true)) });
+  });
+  await expect(casilla).toBeDisabled();
+  await casilla.click({ force: true });
+  expect(
+    await page.evaluate(() => (globalThis as unknown as Global).ed.vista.state.doc.line(1).text),
+  ).toBe("- [ ] uno");
 });
