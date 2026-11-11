@@ -29,6 +29,7 @@ export interface Pruebas {
     EditorSelection: typeof EditorSelection;
     EditorState: typeof EditorState;
     StateEffect: typeof StateEffect;
+    nodos: { id: string; titulo: string }[];
   };
 }
 

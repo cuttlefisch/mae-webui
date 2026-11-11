@@ -126,3 +126,72 @@ test("órdenes: en solo lectura, los botones de la barra, desactivados", async (
   });
   await expect(page.locator("#orden-negrita")).toBeDisabled();
 });
+
+const ponerNodos = (page: Page, nodos: { id: string; titulo: string }[]) =>
+  page.evaluate((nodos) => {
+    const g = globalThis as unknown as Global;
+    g.pruebas.formato.nodos.splice(0, Infinity, ...nodos);
+  }, nodos);
+
+const ID_APUNTES = "0f000000-0000-4000-8000-0000000000b2";
+const ID_VIAJE = "0f000000-0000-4000-8000-0000000000c3";
+const NODOS = [
+  { id: "0f000000-0000-4000-8000-0000000000a1", titulo: "Receta de galletas" },
+  { id: ID_APUNTES, titulo: "Apuntes: receta del pan" },
+  { id: ID_VIAJE, titulo: "Viaje a Lisboa" },
+];
+
+test("enlace: Ctrl+K abre el buscador; se busca, se elige con las flechas e Intro, y el enlace envuelve lo seleccionado", async ({
+  page,
+}) => {
+  await montar(page, "Ver esto ya\n");
+  await ponerNodos(page, NODOS);
+  await seleccionar(page, 4, 8);
+  await page.keyboard.press("Control+k");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  await expect(dialogo).toBeVisible();
+  const cuadro = dialogo.getByRole("combobox");
+  await expect(cuadro).toBeFocused();
+  await cuadro.fill("RECETA");
+  await expect(dialogo.getByRole("option")).toHaveText([
+    "Receta de galletas",
+    "Apuntes: receta del pan",
+  ]);
+  await expect(dialogo.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(dialogo.getByRole("option").nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(cuadro).toHaveAttribute("aria-activedescendant", /-1$/);
+  await page.keyboard.press("Enter");
+  await expect(dialogo).toHaveCount(0);
+  // El <dialog> avisa del cierre en otra tarea (Chromium): se espera al texto.
+  await expect.poll(() => texto(page)).toBe(`Ver [[id:${ID_APUNTES}][esto]] ya\n`);
+  expect(await page.evaluate(() => (globalThis as unknown as Global).ed.vista.hasFocus)).toBe(true);
+});
+
+test("enlace: Escape cierra el buscador sin escribir nada; el botón de la barra también lo abre", async ({
+  page,
+}) => {
+  await montar(page, "uno\n");
+  await ponerNodos(page, NODOS);
+  await seleccionar(page, 3, 3);
+  await page.locator("#orden-enlace").click();
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  await expect(dialogo).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialogo).toHaveCount(0);
+  expect(await texto(page)).toBe("uno\n");
+  // Otra vez, eligiendo con el ratón: sin selección, el título del nodo en el cursor.
+  await page.locator("#orden-enlace").click();
+  await dialogo.getByRole("option", { name: "Viaje a Lisboa" }).click();
+  // El <dialog> avisa del cierre en otra tarea (Chromium): se espera al texto.
+  await expect.poll(() => texto(page)).toBe(`uno[[id:${ID_VIAJE}][Viaje a Lisboa]]\n`);
+});
+
+test("enlace: con el modo quitado, Ctrl+K no abre el buscador", async ({ page }) => {
+  await montar(page, "uno\n", false);
+  await ponerNodos(page, NODOS);
+  await seleccionar(page, 0, 3);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await texto(page)).toBe("uno\n");
+});

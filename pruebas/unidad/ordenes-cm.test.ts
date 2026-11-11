@@ -11,11 +11,14 @@ import {
   alternarCasilla,
   alternarEnfasis,
   alternarLista,
+  descripcionDeEnlace,
+  insertarEnlace,
   estrellas,
   ponerNivel,
   vineta,
 } from "../../src/editor/ordenes-cm";
 import { ariaDeAtajo } from "../../src/editor/barra";
+import { filtrarNodos } from "../../src/editor/buscador-nodos";
 import { documentoSintetico } from "../comun/sinteticos";
 import { maeOrg } from "./maeorg";
 
@@ -244,5 +247,56 @@ describe("la barra", () => {
     expect(ariaDeAtajo("Mod-b")).toBe("Control+B");
     expect(ariaDeAtajo("Mod-Shift-8")).toBe("Control+Shift+8");
     expect(ariaDeAtajo("Mod-Alt-0")).toBe("Control+Alt+0");
+  });
+});
+
+describe("el enlace a otro nodo", () => {
+  const nodo = { id: "0f000000-0000-4000-8000-0000000000a1", titulo: "La [otra] página" };
+  it("la descripción, sin corchetes y en una línea", () => {
+    expect(descripcionDeEnlace("a [b] c\n d")).toBe("a (b) c d");
+  });
+  it("una selección de una línea pasa a ser la descripción; el cursor, tras el enlace", () => {
+    expect(tras(insertarEnlace(nodo), "Ver [esto] ya\n")).toBe(`Ver [[id:${nodo.id}][esto]]| ya\n`);
+  });
+  it("sin selección, el título del nodo (sin corchetes) en el cursor", () => {
+    expect(tras(insertarEnlace(nodo), "Ver | ya\n")).toBe(
+      `Ver [[id:${nodo.id}][La (otra) página]]| ya\n`,
+    );
+  });
+  it("una selección de varias líneas no se toca: el enlace va en el cursor", () => {
+    expect(tras(insertarEnlace(nodo), "[a\nb]\n")).toBe(
+      `a\nb[[id:${nodo.id}][La (otra) página]]|\n`,
+    );
+  });
+  it("un nodo sin título: la descripción es su ID", () => {
+    expect(tras(insertarEnlace({ id: "x", titulo: "" }), "|\n")).toBe("[[id:x][x]]|\n");
+  });
+  it("con el modo quitado o en solo lectura, nada", () => {
+    expect(correr(insertarEnlace(nodo), estado("|\n", { activo: false }))).toEqual({
+      hecho: false,
+      texto: "|\n",
+    });
+    expect(correr(insertarEnlace(nodo), estado("|\n", { soloLectura: true }))).toEqual({
+      hecho: false,
+      texto: "|\n",
+    });
+  });
+});
+
+describe("filtrarNodos", () => {
+  const nodos = [
+    { id: "n1", titulo: "Receta de galletas" },
+    { id: "n2", titulo: "Viaje a Lisboa" },
+    { id: "n3", titulo: "Apuntes: receta del pan" },
+    { id: "abc-mapas", titulo: "Mapas" },
+  ];
+  it("sin mayúsculas ni acentos, todas las palabras, y primero lo que empieza por lo escrito", () => {
+    expect(filtrarNodos(nodos, "RECETA").map((n) => n.id)).toEqual(["n1", "n3"]);
+    expect(filtrarNodos(nodos, "receta pan").map((n) => n.id)).toEqual(["n3"]);
+    expect(filtrarNodos(nodos, "map").map((n) => n.id)).toEqual(["abc-mapas"]);
+  });
+  it("sin consulta, por título; y como mucho `maximo`", () => {
+    expect(filtrarNodos(nodos, "").map((n) => n.id)).toEqual(["n3", "abc-mapas", "n1", "n2"]);
+    expect(filtrarNodos(nodos, "", 2)).toHaveLength(2);
   });
 });
