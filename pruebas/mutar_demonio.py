@@ -27,6 +27,15 @@ import mutar_mae_org as base  # noqa: E402
 RAIZ = base.RAIZ
 
 M = {
+    # la barra de formato en la página del editor
+    'barra: el botón de formato no la pinta': ('src/editor/pagina.ts',
+        '  pintarBotonFormato();\n  pintarBarra();\n', '  pintarBotonFormato();\n'),
+    'barra: un cambio de rol no la pinta': ('src/editor/pagina.ts',
+        '  pintarModo();\n  pintarBarra();\n};', '  pintarModo();\n};'),
+    'barra: no se pinta al abrir': ('src/editor/pagina.ts',
+        '\npintarModo();\npintarBarra();\n', '\npintarModo();\n'),
+    'barra: activa en solo lectura': ('src/editor/pagina.ts',
+        'nodo.modo.soloLectura || nodo.modo.parado !== undefined);', 'nodo.modo.parado !== undefined);'),
     # marcos
     "longitud en unidades UTF-16": ("src/demonio/marcos.ts",
         "`Content-Length: ${String(cuerpo.length)}\\r\\n\\r\\n`",
@@ -698,11 +707,13 @@ M = {
         "        this.control.actualizar(u.docChanged, u.changes);", "        void u;"),
     # el formato a la vista en la página del editor (formato-cm.ts, en pruebas/mutar_mae_org.py)
     "la vista sin el formato": ("src/editor/vista.ts",
-        "    ...(formato ? [formatoALaVista(formato)] : []),\n", ""),
+        "    ...(formato ? [formatoALaVista(formato), atajosFormato] : []),\n", ""),
+    "la vista sin los atajos del formato": ("src/editor/vista.ts",
+        "[formatoALaVista(formato), atajosFormato]", "[formatoALaVista(formato)]"),
     "el botón no pone el formato": ("src/editor/pagina.ts",
         "  vista.dispatch({ effects: cambiarModo.of(preferencia.formato) });\n", ""),
     "el botón no dice si está pulsado": ("src/editor/pagina.ts",
-        "  pintarBotonFormato();\n  vista.dispatch", "  vista.dispatch"),
+        "  pintarBotonFormato();\n  pintarBarra();\n", "  pintarBarra();\n"),
     "el botón no dice el modo recordado": ("src/editor/pagina.ts",
         "pintarBotonFormato();\n\nlet abierto", "\nlet abierto"),
     "el botón no recuerda el modo": ("src/editor/pagina.ts",
