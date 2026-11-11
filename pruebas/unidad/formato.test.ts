@@ -10,9 +10,12 @@ import { maeOrg } from "./maeorg";
 /** Cada elemento como texto: «clase[lo que cubre] oculto: a|b». */
 function leer(texto: string, es: ElementoFormato[]): string[] {
   return es.map((e) => {
-    const nombre = e.tipo === "enfasis" ? e.clase : `h${String(e.nivel)}`;
+    const nombre =
+      e.tipo === "enfasis" ? e.clase : e.tipo === "encabezado" ? `h${String(e.nivel)}` : e.tipo;
     const ocultos = e.ocultos.map((o) => texto.slice(o.desde, o.hasta)).join("|");
-    return `${nombre}[${texto.slice(e.desde, e.hasta)}] oculto: ${ocultos}`;
+    const destino =
+      e.tipo === "enlace" && e.destino ? ` a ${texto.slice(e.destino.desde, e.destino.hasta)}` : "";
+    return `${nombre}[${texto.slice(e.desde, e.hasta)}]${destino} oculto: ${ocultos}`;
   });
 }
 
@@ -75,8 +78,41 @@ describe("formato con mae-org real", () => {
     ]);
   });
 
-  it("lo que no es énfasis ni encabezado no da elementos (un enlace, un bloque, una lista)", () => {
-    expect(de("[[id:x][d]] y\n- a\n#+begin_src\n*b*\n#+end_src\n")).toEqual([]);
+  it("los enlaces: con descripción se ocultan los corchetes y el destino; sin ella, los corchetes", () => {
+    expect(
+      de("Ver [[id:abc][la *nota*]] y [[https://x.org]] y <https://y.org> y https://z.org.\n"),
+    ).toEqual([
+      "enlace[[[id:abc][la *nota*]]] a id:abc oculto: [[id:abc][|]]",
+      "negrita[*nota*] oculto: *|*",
+      "enlace[[[https://x.org]]] a https://x.org oculto: [[|]]",
+      "enlace[<https://y.org>] a https://y.org oculto: <|>",
+      // Suelto: nada que ocultar.
+      "enlace[https://z.org] a https://z.org oculto: ",
+    ]);
+    // Un destino con «::» y una descripción que empieza por un énfasis.
+    expect(de("[[file:a.org::*T][*d*]]\n")).toEqual([
+      "enlace[[[file:a.org::*T][*d*]]] a file:a.org::*T oculto: [[file:a.org::*T][|]]",
+      "negrita[*d*] oculto: *|*",
+    ]);
+  });
+
+  it("las listas: la viñeta sin orden, la casilla y el término; las viñetas con número, no", () => {
+    expect(
+      de("- uno\n- [ ] dos\n  1. tres\n  2) [X] cuatro\n+ término :: def\n  * [-] a\n"),
+    ).toEqual([
+      "vineta[-] oculto: -",
+      "vineta[-] oculto: -",
+      "casilla[[ ]] oculto: [ ]",
+      "casilla[[X]] oculto: [X]",
+      "vineta[+] oculto: +",
+      "termino[término] oculto: ",
+      "vineta[*] oculto: *",
+      "casilla[[-]] oculto: [-]",
+    ]);
+  });
+
+  it("un bloque no da elementos, ni lo de dentro", () => {
+    expect(de("#+begin_src\n*b* [[x]]\n- a\n#+end_src\n")).toEqual([]);
   });
 
   it("en los documentos sintéticos: cada oculto dentro de su elemento y del texto", () => {
@@ -87,7 +123,7 @@ describe("formato con mae-org real", () => {
         for (const o of e.ocultos) {
           expect(o.desde).toBeLessThan(o.hasta);
           expect(o.hasta).toBeLessThanOrEqual(texto.length);
-          if (e.tipo === "enfasis") {
+          if (e.tipo !== "encabezado") {
             expect(o.desde).toBeGreaterThanOrEqual(e.desde);
             expect(o.hasta).toBeLessThanOrEqual(e.hasta);
           }
@@ -128,6 +164,17 @@ describe("formato: lo que se le pide a mae-org y lo que devuelve", () => {
     expect(formato(falso(["BOLD", "MARKUP"], [0, 0, 3, 1, 0, 1, 1, 2, 3]).m, "*b*\n")).toHaveLength(
       1,
     );
+  });
+
+  it("un enlace sin sus dos marcadores de borde no oculta nada; sin destino, destino null", () => {
+    // LINK[0,5) con el de apertura y sin el de cierre: nada oculto.
+    const r = formato(falso(["LINK", "MARKUP"], [0, 0, 5, 1, 0, 2]).m, "[[x]]\n");
+    expect(r).toEqual([{ tipo: "enlace", desde: 0, hasta: 5, destino: null, ocultos: [] }]);
+  });
+
+  it("un LINK_PATH de después del enlace no es su destino", () => {
+    const r = formato(falso(["LINK", "LINK_PATH"], [0, 0, 3, 1, 4, 7]).m, "abc def\n");
+    expect(r).toEqual([{ tipo: "enlace", desde: 0, hasta: 3, destino: null, ocultos: [] }]);
   });
 
   it("lo que viene tras las estrellas en otra línea no se oculta", () => {

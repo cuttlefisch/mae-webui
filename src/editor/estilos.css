@@ -134,6 +134,27 @@ header {
 .cm-fmt-titulo {
   font-weight: bold;
 }
+/* Un enlace, como en el resaltado (.org-link): azul y con el subrayado fino de siempre. El destino
+   sale al pasar por encima (title). */
+.cm-fmt-enlace {
+  color: #0f62fe;
+  text-decoration: underline;
+}
+.cm-fmt-vineta {
+  font-weight: bold;
+}
+/* La casilla, del alto de la línea y sin separarla de lo que sigue más que un espacio. */
+.cm-fmt-casilla {
+  margin: 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.cm-fmt-casilla:disabled {
+  cursor: default;
+}
+.cm-fmt-termino {
+  font-weight: bold;
+}
 .cm-fmt-titulo-1 {
   font-size: 1.6em;
 }

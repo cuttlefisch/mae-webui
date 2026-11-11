@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Página de pruebas: crea el Worker de mae-org como lo hará el editor y lo expone a Playwright. Y
 // un CodeMirror con el formato a la vista cuyo análisis contesta la prueba cuando quiere.
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
 import { cargarMaeOrg } from "../../src/mae-org/cargar";
@@ -67,7 +67,7 @@ Object.assign(globalThis, {
     cliente,
     cargarAlterado,
     pintorDeMarco,
-    formato: { montar: montarFormato, cambiarModo, EditorSelection },
+    formato: { montar: montarFormato, cambiarModo, EditorSelection, EditorState, StateEffect },
   },
 });
 document.body.dataset["listo"] = "1";

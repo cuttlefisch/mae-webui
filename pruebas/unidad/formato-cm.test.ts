@@ -2,7 +2,7 @@
 // El formato a la vista en CodeMirror (src/editor/formato-cm.ts), sin DOM: qué se oculta según
 // la selección, que con el modo quitado no se oculta nada, que lo oculto es atómico para el cursor,
 // cómo se mueven los elementos con lo escrito y dónde se recuerda el modo.
-import { EditorSelection, EditorState, Text } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { formato } from "../../src/mae-org/formato";
@@ -15,6 +15,7 @@ import {
   guardarModo,
   leerModo,
   almacenLocal,
+  cambioCasilla,
   recortarBorrado,
   moverElementos,
   ponerElementos,
@@ -53,6 +54,32 @@ function clases(conjunto: DecorationSet, texto: string): string[] {
 }
 
 const cursor = (p: number) => EditorSelection.single(p);
+
+/** Lo que se cambia por un dibujo (viñetas y casillas): «desde:texto=clase(casilla)». */
+function dibujos(conjunto: DecorationSet, texto: string): string[] {
+  const r: string[] = [];
+  conjunto.between(0, texto.length, (desde, hasta, d) => {
+    const w = (
+      d.spec as {
+        widget?: { casilla?: string; soloLectura?: boolean; constructor: { name: string } };
+      }
+    ).widget;
+    if (!w) return;
+    const extra = w.casilla === undefined ? "" : `(${w.casilla}${w.soloLectura ? ",solo" : ""})`;
+    r.push(`${String(desde)}:${texto.slice(desde, hasta)}=${w.constructor.name}${extra}`);
+  });
+  return r;
+}
+
+/** Los títulos (el destino de cada enlace), con lo que cubren. */
+function titulos(conjunto: DecorationSet, texto: string): string[] {
+  const r: string[] = [];
+  conjunto.between(0, texto.length, (desde, hasta, d) => {
+    const a = (d.spec as { attributes?: Record<string, string> }).attributes;
+    if (a?.["title"] !== undefined) r.push(`${texto.slice(desde, hasta)}->${a["title"]}`);
+  });
+  return r;
+}
 
 describe("decorar: lo que se oculta según la selección", () => {
   const texto = "x *negrita* y\n";
@@ -139,6 +166,110 @@ describe("decorar: lo que se oculta según la selección", () => {
   });
 });
 
+describe("decorar: enlaces y listas", () => {
+  const texto =
+    "Ver [[id:abc][la nota]] y [[https://x.org]] y https://z.org\n- [ ] uno\n- [X] dos\n1. tres\n+ término :: def\n";
+  const es = formato(maeOrg, texto);
+  const doc = Text.of(texto.split("\n"));
+  const d = (sel: EditorSelection, soloLectura = false) => decorar(es, sel, doc, soloLectura);
+  // La línea de «- [ ] uno» empieza en 60; la de «- [X] dos», en 70; la de «+ término», en 88.
+  const fueraDeTodo = cursor(texto.indexOf("1. tres") + 1);
+
+  it("un enlace se pinta como enlace, con el destino de título; se ocultan corchetes y destino", () => {
+    const r = d(fueraDeTodo);
+    // El orden en que se recorren las marcas no importa: se comparan ordenadas.
+    expect(
+      clases(r.decoraciones, texto)
+        .filter((c) => c.startsWith("cm-fmt-enlace"))
+        .sort(),
+    ).toEqual(
+      [
+        "cm-fmt-enlace:[[id:abc][la nota]]",
+        "cm-fmt-enlace:[[https://x.org]]",
+        "cm-fmt-enlace:https://z.org",
+      ].sort(),
+    );
+    expect(titulos(r.decoraciones, texto).sort()).toEqual(
+      [
+        "[[id:abc][la nota]]->id:abc",
+        "[[https://x.org]]->https://x.org",
+        "https://z.org->https://z.org",
+      ].sort(),
+    );
+    expect(ocultos(r.decoraciones, texto)).toEqual(["4:[[id:abc][", "21:]]", "26:[[", "41:]]"]);
+  });
+
+  it("el cursor en un enlace o en su borde lo revela; los demás siguen ocultos", () => {
+    for (const p of [4, 10, 23]) {
+      expect(ocultos(d(cursor(p)).decoraciones, texto), `cursor en ${String(p)}`).toEqual([
+        "26:[[",
+        "41:]]",
+      ]);
+    }
+  });
+
+  it("viñetas y casillas se dibujan fuera de su línea; en su línea, el texto tal cual", () => {
+    expect(dibujos(d(fueraDeTodo).decoraciones, texto)).toEqual([
+      "60:-=Vineta",
+      "62:[ ]=Casilla([ ])",
+      "70:-=Vineta",
+      "72:[X]=Casilla([X])",
+      "88:+=Vineta",
+    ]);
+    // El cursor al final de «- [ ] uno»: esa línea, tal cual; las otras, dibujadas.
+    expect(dibujos(d(cursor(67)).decoraciones, texto)).toEqual([
+      "70:-=Vineta",
+      "72:[X]=Casilla([X])",
+      "88:+=Vineta",
+    ]);
+  });
+
+  it("lo dibujado es atómico para el cursor, como lo oculto", () => {
+    expect(todos(d(fueraDeTodo).ocultos, texto)).toEqual([
+      "4:[[id:abc][",
+      "21:]]",
+      "26:[[",
+      "41:]]",
+      "60:-",
+      "62:[ ]",
+      "70:-",
+      "72:[X]",
+      "88:+",
+    ]);
+  });
+
+  it("el término de una lista de descripciones se pinta y no oculta nada, tampoco lejos del cursor", () => {
+    expect(clases(d(fueraDeTodo).decoraciones, texto)).toContain("cm-fmt-termino:término");
+    expect(clases(d(cursor(90)).decoraciones, texto)).toContain("cm-fmt-termino:término");
+  });
+
+  it("en solo lectura, las casillas se dibujan sin poder marcarse", () => {
+    expect(dibujos(d(fueraDeTodo, true).decoraciones, texto)).toContain("62:[ ]=Casilla([ ],solo)");
+  });
+
+  it("una casilla cuyo texto ya no es una casilla no se dibuja", () => {
+    const otro = "- [ ] uno\n- [ ] dos\n";
+    const els = formato(maeOrg, otro);
+    const cambiado = Text.of(otro.replace("[ ] dos", "[Y] dos").split("\n"));
+    expect(dibujos(decorar(els, cursor(0), cambiado).decoraciones, otro)).toEqual(["10:-=Vineta"]);
+  });
+});
+
+describe("cambioCasilla: marcar y desmarcar escribe en el texto", () => {
+  const doc = Text.of(["- [ ] a", "- [X] b", "- [-] c", "- x"]);
+  it("el espacio y el guion pasan a «X»; la «X», a espacio", () => {
+    expect(cambioCasilla(doc, 2)).toEqual({ from: 3, to: 4, insert: "X" });
+    expect(cambioCasilla(doc, 10)).toEqual({ from: 11, to: 12, insert: " " });
+    expect(cambioCasilla(doc, 18)).toEqual({ from: 19, to: 20, insert: "X" });
+  });
+  it("donde no hay una casilla, o fuera del texto, nada", () => {
+    expect(cambioCasilla(doc, 0)).toBeNull();
+    expect(cambioCasilla(doc, 26)).toBeNull();
+    expect(cambioCasilla(doc, doc.length - 2)).toBeNull();
+    expect(cambioCasilla(doc, -1)).toBeNull();
+  });
+});
+
 describe("el campo del modo en un estado de CodeMirror", () => {
   const texto = "x *negrita* y\n* Título\n";
   const nuevo = (inicial: boolean) =>
@@ -203,6 +334,29 @@ describe("el campo del modo en un estado de CodeMirror", () => {
   });
 });
 
+describe("el campo y el solo lectura", () => {
+  it("al pasar a solo lectura, las casillas se vuelven a dibujar sin poder marcarse", () => {
+    const texto = "- [ ] a\nx\n";
+    const solo = new Compartment();
+    let s = EditorState.create({
+      doc: texto,
+      selection: { anchor: texto.length },
+      extensions: [
+        solo.of(EditorState.readOnly.of(false)),
+        formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => true }),
+      ],
+    });
+    s = s.update({ effects: ponerElementos.of(formato(maeOrg, texto)) }).state;
+    expect(dibujos(estadoFormato(s)?.decoraciones ?? Decoration.none, texto)).toContain(
+      "2:[ ]=Casilla([ ])",
+    );
+    s = s.update({ effects: solo.reconfigure(EditorState.readOnly.of(true)) }).state;
+    expect(dibujos(estadoFormato(s)?.decoraciones ?? Decoration.none, texto)).toContain(
+      "2:[ ]=Casilla([ ],solo)",
+    );
+  });
+});
+
 describe("moverElementos", () => {
   const texto = "a *b* c\n";
   const es = formato(maeOrg, texto);
@@ -224,6 +378,28 @@ describe("moverElementos", () => {
     expect(tras(4, 5, "")).toEqual([]);
     expect(tras(0, 7, "")).toEqual([]);
     expect(tras(3, 4, "")).toEqual(["**"]);
+  });
+
+  it("una casilla sigue al marcarla (cambia lo de dentro); al borrarle un corchete, se quita", () => {
+    const t = "- [ ] a\n";
+    const els = formato(maeOrg, t).filter((e) => e.tipo === "casilla");
+    const s = EditorState.create({ doc: t });
+    expect(
+      moverElementos(els, s.update({ changes: { from: 3, to: 4, insert: "X" } }).changes),
+    ).toHaveLength(1);
+    expect(moverElementos(els, s.update({ changes: { from: 4, to: 5 } }).changes)).toHaveLength(0);
+    // Un énfasis con un marcador cambiado por otro, en cambio, se quita (abajo).
+  });
+
+  it("el destino de un enlace se mueve con lo escrito delante", () => {
+    const t = "[[id:x][d]]\n";
+    const [e] = formato(maeOrg, t);
+    const s = EditorState.create({ doc: t });
+    const [m] = moverElementos(
+      e ? [e] : [],
+      s.update({ changes: { from: 0, insert: "ññ " } }).changes,
+    );
+    expect(m?.tipo === "enlace" ? m.destino : null).toEqual({ desde: 5, hasta: 9 });
   });
 
   it("un marcador cambiado por otro del mismo largo también lo quita (un coeditor cambia «*» por «/»)", () => {
