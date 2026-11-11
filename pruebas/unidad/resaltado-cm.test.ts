@@ -3,10 +3,11 @@
 // texto que se le pidió; si mientras tanto se escribió, las decoraciones se mueven con lo escrito, y
 // se pide otra vez. Una petición a la vez.
 import { ChangeSet, Text } from "@codemirror/state";
-import type { DecorationSet } from "@codemirror/view";
+import { Decoration, type DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import type { Decoracion } from "../../src/mae-org/resaltado.ts";
-import { ControlResaltado } from "../../src/editor/resaltado-cm.ts";
+import type { Tocado } from "../../src/mae-org/protocolo.ts";
+import type { Decoracion, Resaltado } from "../../src/mae-org/resaltado.ts";
+import { aplicarResaltado, ControlResaltado } from "../../src/editor/resaltado-cm.ts";
 
 function marcas(conjunto: DecorationSet | undefined, texto: string): string[] {
   const r: string[] = [];
@@ -18,11 +19,20 @@ function marcas(conjunto: DecorationSet | undefined, texto: string): string[] {
 
 /** Un resaltador que contesta cuando la prueba quiere, y que dice qué textos se le pidieron. */
 function resaltadorAMano() {
-  const pedidos: { texto: string; contestar: (d: Decoracion[]) => void }[] = [];
-  const resaltar = (texto: string) =>
-    new Promise<Decoracion[]>((contestar) => {
-      pedidos.push({ texto, contestar });
-    });
+  const pedidos: { texto: string; tocado: Tocado | null; contestar: (d: Decoracion[]) => void }[] =
+    [];
+  const resaltar = {
+    resaltar: (texto: string, _documento: string, tocado: Tocado | null) =>
+      new Promise<Resaltado>((contestar) => {
+        pedidos.push({
+          texto,
+          tocado,
+          contestar: (d) => {
+            contestar({ completo: true, decoraciones: d });
+          },
+        });
+      }),
+  };
   return { pedidos, resaltar };
 }
 
@@ -36,7 +46,7 @@ describe("ControlResaltado", () => {
     const control = new ControlResaltado(
       resaltar,
       () => ({ texto: doc.toString(), longitud: doc.length }),
-      (d) => puestas.push(d),
+      (r, cambios) => puestas.push(aplicarResaltado(Decoration.none, r, cambios)),
     );
     control.iniciar();
     expect(pedidos.map((p) => p.texto)).toEqual(["Texto *negrita*."]);
@@ -59,6 +69,9 @@ describe("ControlResaltado", () => {
       "Texto *negrita*.",
       "¡Hola! Texto con *negrita*.",
     ]);
+    // La primera, sin cambios (el documento entero); la segunda, con lo escrito desde el envío, en
+    // posiciones del texto de la primera (para que el Worker sepa qué sección cambió).
+    expect(pedidos.map((p) => p.tocado)).toEqual([null, { desde: 0, hasta: 6, longitudAntes: 16 }]);
   });
 
   it("sin cambios no pide más; un cambio que no toca el texto, tampoco", async () => {
@@ -84,7 +97,7 @@ describe("ControlResaltado", () => {
     const control = new ControlResaltado(
       resaltar,
       () => ({ texto: doc.toString(), longitud: doc.length }),
-      (d) => puestas.push(d),
+      (r, cambios) => puestas.push(aplicarResaltado(Decoration.none, r, cambios)),
     );
     control.iniciar();
     control.destruir();

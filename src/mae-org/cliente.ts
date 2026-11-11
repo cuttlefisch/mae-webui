@@ -5,13 +5,13 @@
 // promesa se queda colgada para siempre.
 import type { Composicion, EntradaComposicion } from "./componer";
 import type { ElementoFormato } from "./formato";
-import type { Peticion, Respuesta } from "./protocolo";
-import type { Decoracion } from "./resaltado";
+import type { Peticion, Respuesta, Tocado } from "./protocolo";
+import type { Decoracion, Resaltado } from "./resaltado";
 
 type SinId<T> = T extends unknown ? Omit<T, "id"> : never;
 
 type Pendiente = {
-  resolver: (r: Composicion | Decoracion[] | ElementoFormato[]) => void;
+  resolver: (r: Composicion | Decoracion[] | ElementoFormato[] | Resaltado | null) => void;
   rechazar: (e: Error) => void;
 };
 
@@ -52,7 +52,7 @@ export class ClienteMaeOrg {
 
   private pedir(
     peticion: SinId<Peticion>,
-  ): Promise<Composicion | Decoracion[] | ElementoFormato[]> {
+  ): Promise<Composicion | Decoracion[] | ElementoFormato[] | Resaltado | null> {
     if (this.muerto) return Promise.reject(this.muerto);
     const id = this.siguiente++;
     return new Promise((resolver, rechazar) => {
@@ -73,6 +73,19 @@ export class ClienteMaeOrg {
 
   resaltar(texto: string): Promise<Decoracion[]> {
     return this.pedir({ op: "resaltar", texto }) as Promise<Decoracion[]>;
+  }
+
+  /**
+   * El resaltado de un documento que se edita, por sección cuando se puede: `tocado`, lo que
+   * cambió desde el texto anterior de ese documento (null: el entero).
+   */
+  resaltarDocumento(texto: string, documento: string, tocado: Tocado | null): Promise<Resaltado> {
+    return this.pedir({ op: "resaltarDocumento", texto, documento, tocado }) as Promise<Resaltado>;
+  }
+
+  /** Que el Worker olvide las secciones de un documento que ya no se edita. */
+  olvidar(documento: string): Promise<null> {
+    return this.pedir({ op: "olvidar", documento }) as Promise<null>;
   }
 
   /** Los énfasis y encabezados de `texto`, para el formato a la vista. */

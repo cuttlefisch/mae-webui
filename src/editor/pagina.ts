@@ -69,7 +69,12 @@ try {
   abierto = await cliente.abrir(
     idNodo,
     extensionesDeVista(
-      (t) => maeOrg.resaltar(t),
+      {
+        resaltar: (t, documento, tocado) => maeOrg.resaltarDocumento(t, documento, tocado),
+        olvidar: (documento) => {
+          void maeOrg.olvidar(documento);
+        },
+      },
       () => {
         vistaPrevia.cambioElTexto();
       },

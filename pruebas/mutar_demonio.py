@@ -706,7 +706,7 @@ M = {
     "la vista no manda lo escrito": ("src/editor/vista.ts",
         "      if (trs.some((tr) => tr.docChanged)) nodo.trasCambio();", "      void trs;"),
     "el resaltado no sigue lo escrito": ("src/editor/resaltado-cm.ts",
-        "      poner(aDecoraciones(decos).map(c));", "      poner(aDecoraciones(decos));"),
+        "const movidas = cambios ? nuevas.map(cambios) : nuevas;", "const movidas = nuevas;"),
     "las peticiones no mueven lo que llega": ("src/editor/resaltado-cm.ts",
         "        this.poner(resultado, c);", "        this.poner(resultado, ChangeSet.empty(c.newLength));"),
     "el resaltado no acumula lo escrito": ("src/editor/resaltado-cm.ts",

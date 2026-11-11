@@ -3,13 +3,14 @@
 // y cada símbolo estructural del análisis, con su tipo, menos el texto llano, los espacios y los
 // finales de línea. El tipo da la clase CSS; nada de expresiones regulares propias (ADR-0003).
 //
-// El reanálisis por sección (`syntaxSection`) llegará más adelante, con el flujo de cambios del
-// editor: aquí se resalta siempre el texto entero.
+// El reanálisis por sección (`syntaxSection`): `ResaltadoPorSeccion` guarda las
+// secciones del último análisis entero y, si un cambio cae dentro del cuerpo de una sola, vuelve a
+// analizar solo esa; si no, o si mae-org pide el análisis entero, el documento entero.
 //
 // Para el estilo: un tramo HEADLINE cubre el encabezado con todo su subárbol, y los de los objetos
 // (BOLD, LINK…) incluyen el espacio que los sigue, como en org-element. El encabezado se pinta con
 // org-stars, org-headline-title y compañía, no con org-headline.
-import type { MaeOrg } from "mae-org";
+import type { MaeOrg, SyntaxFile, SyntaxSectionInfo, SyntaxSpans } from "mae-org";
 import { conversorUtf8aUtf16 } from "./posiciones";
 
 export interface Decoracion {
@@ -26,12 +27,26 @@ export function claseDe(tipo: string): string {
 }
 
 export function resaltar(maeOrg: MaeOrg, texto: string): Decoracion[] {
-  const { kinds, spans } = maeOrg.syntax({ text: texto });
+  return decoracionesDe(maeOrg.syntax({ text: texto }), texto, 0, 0);
+}
+
+/**
+ * Las decoraciones de unos tramos de `syntax` o `syntaxSection`. `texto` es el que se analizó (el
+ * entero, o el de la sección), y sus tramos van desde el byte `baseBytes` del documento; las
+ * decoraciones salen desde la unidad UTF-16 `baseUtf16` del documento.
+ */
+function decoracionesDe(
+  { kinds, spans }: SyntaxSpans,
+  texto: string,
+  baseBytes: number,
+  baseUtf16: number,
+): Decoracion[] {
   if (spans.length % 3 !== 0) {
     throw new Error(`syntax devolvió ${String(spans.length)} números: no son tríos`);
   }
   const clases = kinds.map(claseDe);
-  const aUtf16 = conversorUtf8aUtf16(texto);
+  const conversor = conversorUtf8aUtf16(texto);
+  const aUtf16 = (b: number) => baseUtf16 + conversor(b - baseBytes);
   const decoraciones: Decoracion[] = [];
   for (let i = 0; i < spans.length; i += 3) {
     const [tipo, inicio, fin] = [spans[i] ?? -1, spans[i + 1] ?? 0, spans[i + 2] ?? 0];
@@ -61,4 +76,124 @@ export function enOrden(decoraciones: readonly Decoracion[]): boolean {
     if (b.desde < a.desde || (b.desde === a.desde && b.hasta > a.hasta)) return false;
   }
   return true;
+}
+
+/** Lo que da un resaltado: el documento entero, o solo la región [desde, hasta) del texto nuevo. */
+export type Resaltado =
+  | { completo: true; decoraciones: Decoracion[] }
+  | { completo: false; desde: number; hasta: number; decoraciones: Decoracion[] };
+
+/** Los bytes UTF-8 de texto[desde, hasta). */
+function bytesUtf8(texto: string, desde: number, hasta: number): number {
+  let n = 0;
+  for (let i = desde; i < hasta; i++) {
+    const c = texto.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < hasta) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
+/** Si todos los finales de línea de `texto` son los del fichero. */
+export function finalesDeLinea(texto: string, final: SyntaxFile["line_ending"]): boolean {
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i];
+    if (c !== "\r" && c !== "\n") continue;
+    const crlf = c === "\r" && texto[i + 1] === "\n";
+    if (final === "crlf" ? !crlf : final === "lf" ? c !== "\n" : c !== "\r") return false;
+    if (crlf) i++;
+  }
+  return true;
+}
+
+/** Una sección del último análisis, con sus límites también en UTF-16. */
+interface Seccion {
+  info: SyntaxSectionInfo;
+  inicio: number;
+  fin: number;
+}
+
+/**
+ * El resaltado de un documento que se edita: el primero, entero; los siguientes, si el cambio
+ * respecto del texto anterior cae dentro del cuerpo de una sola sección, solo esa sección con
+ * `syntaxSection`. Lo que cambia la línea de un encabezado, cruza secciones o lo que mae-org dice que
+ * pide el análisis entero (`needs_full`), entero. Las pruebas comparan, edición a edición, el
+ * resultado con el del análisis entero del texto nuevo.
+ */
+export class ResaltadoPorSeccion {
+  private readonly maeOrg: MaeOrg;
+  private texto: string | undefined;
+  private file: SyntaxFile | undefined;
+  private secciones: Seccion[] = [];
+
+  constructor(maeOrg: MaeOrg) {
+    this.maeOrg = maeOrg;
+  }
+
+  /**
+   * El resaltado de `texto`. `tocado` es lo que cambió desde el texto anterior, en posiciones de ese
+   * texto: lo da el editor (los cambios que hizo de verdad, no una comparación de textos, que podría
+   * colocarlos en otro sitio con el mismo resultado). Sin él, o si no cuadra con el texto anterior,
+   * el documento entero.
+   */
+  resaltar(
+    texto: string,
+    tocado?: { desde: number; hasta: number; longitudAntes: number },
+  ): Resaltado {
+    return (tocado && this.porSeccion(texto, tocado)) || this.entero(texto);
+  }
+
+  private entero(texto: string): Resaltado {
+    const r = this.maeOrg.syntax({ text: texto });
+    const aUtf16 = conversorUtf8aUtf16(texto);
+    this.texto = texto;
+    this.file = r.file;
+    this.secciones = r.sections.map((info) => ({
+      info,
+      inicio: aUtf16(info.start),
+      fin: aUtf16(info.end),
+    }));
+    return { completo: true, decoraciones: decoracionesDe(r, texto, 0, 0) };
+  }
+
+  private porSeccion(
+    nuevo: string,
+    tocado: { desde: number; hasta: number; longitudAntes: number },
+  ): Resaltado | undefined {
+    const viejo = this.texto;
+    if (viejo === undefined || !this.file || viejo.length !== tocado.longitudAntes)
+      return undefined;
+    const k = this.secciones.findIndex((x) => x.inicio <= tocado.desde && tocado.hasta <= x.fin);
+    const sec = this.secciones[k];
+    if (!sec) return undefined;
+    const deltaUtf16 = nuevo.length - viejo.length;
+    const region = nuevo.slice(sec.inicio, sec.fin + deltaUtf16);
+    // Un final de línea que no es el del fichero (un «\n» suelto en uno CRLF, un «\r» en uno LF)
+    // puede cambiar el final de línea de todo el fichero, que es un dato del fichero (`file`) y no de
+    // la sección: mae-org (0.4.0) no lo pide entero. Se analiza entero.
+    if (!finalesDeLinea(region, this.file.line_ending)) return undefined;
+    const r = this.maeOrg.syntaxSection({ text: region, section: sec.info, file: this.file });
+    if (!("spans" in r)) return undefined;
+    const deltaBytes = bytesUtf8(region, 0, region.length) - (sec.info.end - sec.info.start);
+    const decoraciones = decoracionesDe(r, region, sec.info.start, sec.inicio);
+    this.texto = nuevo;
+    this.secciones = this.secciones.map((x, i) =>
+      i < k
+        ? x
+        : i === k
+          ? {
+              info: { ...x.info, end: x.info.end + deltaBytes },
+              inicio: x.inicio,
+              fin: x.fin + deltaUtf16,
+            }
+          : // Las de después solo se mueven en UTF-16: sus bytes (start/end) solo sirven de base de
+            // sus tramos y de su largo, y los dos siguen valiendo sin moverlos.
+            { info: x.info, inicio: x.inicio + deltaUtf16, fin: x.fin + deltaUtf16 },
+    );
+    return { completo: false, desde: sec.inicio, hasta: sec.fin + deltaUtf16, decoraciones };
+  }
 }
