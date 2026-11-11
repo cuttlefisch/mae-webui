@@ -17,14 +17,14 @@ import {
   type StateCommand,
   type Text,
 } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { type EditorView, keymap } from "@codemirror/view";
 import { cambioCasilla, estadoFormato } from "./formato-cm.ts";
 
 /** Los énfasis que tienen orden, con su marcador. */
 export const MARCAS = { negrita: "*", cursiva: "/" } as const;
 export type EnfasisConOrden = keyof typeof MARCAS;
 
-function puede(state: EditorState): boolean {
+export function puede(state: EditorState): boolean {
   return estadoFormato(state)?.activo === true && !state.readOnly;
 }
 
@@ -262,3 +262,69 @@ export const ORDENES = [
 export const atajosFormato: Extension = Prec.high(
   keymap.of(ORDENES.map((o) => ({ key: o.atajo, run: o.orden }))),
 );
+
+/** Un nodo al que se puede enlazar: su ID y su título (los del índice de la KB). */
+export interface NodoEnlazable {
+  id: string;
+  titulo: string;
+}
+
+/**
+ * La descripción de un enlace: sin corchetes, que la cerrarían o abrirían otro enlace
+ * («]]» acaba la descripción en org), y en una línea.
+ */
+export function descripcionDeEnlace(texto: string): string {
+  return texto
+    .replaceAll("[", "(")
+    .replaceAll("]", ")")
+    .replace(/\s*\n\s*/g, " ");
+}
+
+/**
+ * Enlaza a `nodo`: con una selección de una línea, la selección pasa a ser la
+ * descripción (=[[id:X][lo seleccionado]]=); sin ella, o si ocupa varias líneas, se
+ * escribe el enlace con el título del nodo en el cursor, sin tocar el texto.
+ */
+export function insertarEnlace(nodo: NodoEnlazable): StateCommand {
+  return ({ state, dispatch }) => {
+    if (!puede(state)) return false;
+    const r = state.selection.main;
+    const seleccion = state.sliceDoc(r.from, r.to);
+    const envolver = !r.empty && !seleccion.includes("\n");
+    const descripcion = descripcionDeEnlace(envolver ? seleccion : nodo.titulo) || nodo.id;
+    const enlace = `[[id:${nodo.id}][${descripcion}]]`;
+    const desde = envolver ? r.from : r.head;
+    const hasta = envolver ? r.to : r.head;
+    dispatch(
+      state.update({
+        changes: { from: desde, to: hasta, insert: enlace },
+        selection: { anchor: desde + enlace.length },
+        scrollIntoView: true,
+        userEvent: "input.formato",
+      }),
+    );
+    return true;
+  };
+}
+
+/**
+ * Ctrl+K: elige un nodo con `elegir` (el buscador) y enlaza a él. Con el modo quitado o
+ * en solo lectura, false: la tecla sigue a CodeMirror. Lo elegido se aplica al estado de
+ * ese momento (lo escrito mientras el buscador estaba abierto cuenta).
+ */
+export function atajoEnlace(elegir: () => Promise<NodoEnlazable | null>): Extension {
+  return Prec.high(keymap.of([{ key: "Mod-k", run: (vista) => abrirEnlace(vista, elegir) }]));
+}
+
+/** Abre el buscador y enlaza a lo elegido (la barra y Ctrl+K). */
+export function abrirEnlace(
+  vista: EditorView,
+  elegir: () => Promise<NodoEnlazable | null>,
+): boolean {
+  if (!puede(vista.state)) return false;
+  void elegir().then((nodo) => {
+    if (nodo) insertarEnlace(nodo)(vista);
+    vista.focus();
+  });
+  return true;
+}

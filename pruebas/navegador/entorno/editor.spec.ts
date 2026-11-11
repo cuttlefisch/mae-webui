@@ -813,3 +813,24 @@ test("la barra de formato: con el formato a la vista; aplica la orden; se oculta
     await cb.close();
   }
 });
+
+test("el enlace a otro nodo: Ctrl+K busca entre los nodos de la KB y el enlace llega al demonio", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-enlace`;
+  await crearKb(nombre, NODOS_FORMATO);
+  await abrir(page, "editor-a", nombre, "f1");
+  await ponerFormato(page);
+  const fin = CUERPO_FORMATO.lastIndexOf("fin");
+  await seleccionar(page, fin, fin + 3);
+  await page.keyboard.press("Control+k");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  // Los nodos del índice de la KB, con su título.
+  await expect(dialogo.getByRole("option")).toHaveText(["F1", "F2"]);
+  await dialogo.getByRole("combobox").fill("f2");
+  await expect(dialogo.getByRole("option")).toHaveText(["F2"]);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => enElDemonio(nombre, "f1"))
+    .toBe(CUERPO_FORMATO.replace("fin", "[[id:f2][fin]]"));
+});

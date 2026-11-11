@@ -8,7 +8,8 @@ import { cargarMaeOrg } from "../../src/mae-org/cargar";
 import { ClienteMaeOrg } from "../../src/mae-org/cliente";
 import type { ElementoFormato } from "../../src/mae-org/formato";
 import { cambiarModo, formatoALaVista } from "../../src/editor/formato-cm";
-import { atajosFormato } from "../../src/editor/ordenes-cm";
+import { atajoEnlace, atajosFormato, type NodoEnlazable } from "../../src/editor/ordenes-cm";
+import { abrirBuscador } from "../../src/editor/buscador-nodos";
 import { montarBarra } from "../../src/editor/barra";
 import { defaultKeymap } from "@codemirror/commands";
 import { keymap } from "@codemirror/view";
@@ -40,6 +41,10 @@ export interface PedidoFormato {
  * Un editor con el formato a la vista (puesto o no al empezar) sobre `texto`. Cada análisis que pide
  * se apunta en `pedidos` y espera a que la prueba lo conteste (con mae-org de verdad: `cliente`).
  */
+/** Los nodos que ofrece el buscador del enlace en la página de pruebas (la prueba los cambia). */
+const nodosPrueba: NodoEnlazable[] = [];
+const elegirNodo = () => abrirBuscador(document.body, () => nodosPrueba);
+
 function montarFormato(texto: string, inicial: boolean) {
   const pedidos: PedidoFormato[] = [];
   const padre = document.createElement("div");
@@ -59,12 +64,13 @@ function montarFormato(texto: string, inicial: boolean) {
           inicial: () => inicial,
         }),
         atajosFormato,
+        atajoEnlace(elegirNodo),
       ],
     });
   const contenedorBarra = document.createElement("div");
   padre.before(contenedorBarra);
   const vista = new EditorView({ parent: padre, state: estado(texto) });
-  const barra = montarBarra(contenedorBarra, () => vista);
+  const barra = montarBarra(contenedorBarra, () => vista, elegirNodo);
   barra.pintar(inicial, false);
   /** Un estado nuevo, como al recargar el nodo (setState): los plugins se crean otra vez. */
   const recargar = (doc: string) => {
@@ -78,7 +84,14 @@ Object.assign(globalThis, {
     cliente,
     cargarAlterado,
     pintorDeMarco,
-    formato: { montar: montarFormato, cambiarModo, EditorSelection, EditorState, StateEffect },
+    formato: {
+      montar: montarFormato,
+      cambiarModo,
+      EditorSelection,
+      EditorState,
+      StateEffect,
+      nodos: nodosPrueba,
+    },
   },
 });
 document.body.dataset["listo"] = "1";

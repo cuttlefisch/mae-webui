@@ -6,7 +6,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import type { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { formatoALaVista, type OpcionesFormato } from "./formato-cm.ts";
-import { atajosFormato } from "./ordenes-cm.ts";
+import { atajoEnlace, atajosFormato, type NodoEnlazable } from "./ordenes-cm.ts";
 import type { NodoEnPestana } from "./pestana.ts";
 import { resaltado, type Resaltador } from "./resaltado-cm.ts";
 import { avisarCambiosDeTexto } from "./vista-previa.ts";
@@ -20,6 +20,7 @@ export function extensionesDeVista(
   resaltar: Resaltador,
   alCambiarTexto?: () => void,
   formato?: OpcionesFormato,
+  elegirNodo?: () => Promise<NodoEnlazable | null>,
 ) {
   return [
     history(),
@@ -27,6 +28,7 @@ export function extensionesDeVista(
     EditorView.lineWrapping,
     resaltado(resaltar),
     ...(formato ? [formatoALaVista(formato), atajosFormato] : []),
+    ...(formato && elegirNodo ? [atajoEnlace(elegirNodo)] : []),
     ...(alCambiarTexto ? [avisarCambiosDeTexto(alCambiarTexto)] : []),
   ];
 }

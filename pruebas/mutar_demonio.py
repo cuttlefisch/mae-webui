@@ -27,6 +27,11 @@ import mutar_mae_org as base  # noqa: E402
 RAIZ = base.RAIZ
 
 M = {
+    # el enlace a otro nodo en la página del editor
+    'enlace: el buscador sin los nodos del índice': ('src/editor/pagina.ts',
+        '  nodosIndice = nodos;\n', ''),
+    'enlace: sin Ctrl+K en la página': ('src/editor/pagina.ts',
+        '      elegirNodo,\n    ),', '    ),'),
     # la barra de formato en la página del editor
     'barra: el botón de formato no la pinta': ('src/editor/pagina.ts',
         '  pintarBotonFormato();\n  pintarBarra();\n', '  pintarBotonFormato();\n'),
