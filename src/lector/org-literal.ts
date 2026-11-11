@@ -5,8 +5,9 @@
 // la cabecera más el cuerpo. Para un fichero F de cabecera canónica, el texto rehecho es F byte a
 // byte; si no, es N(F): solo cambia la cabecera.
 //
-// Los nombres =property_order=, =has_title_line= y =has_filetags_line= son los que propusimos a
-// MAE; los confirma cuando aplicar esté en un commit que se pueda fijar.
+// Los nombres =property_order=, =has_title_line= y =has_filetags_line=, propuestos por nosotros,
+// los usa MAE tal cual (2026-11-11). MAE pasó los vectores (pruebas/datos/org-literal-v1.json) por
+// su planificador de verdad; los copia como prueba de su lado.
 //
 // Los campos vienen del demonio: lo que no podría salir de un fichero sembrado (un salto de línea en
 // un valor, una clave que no está en el orden) es un error, nunca un texto que se compone distinto.

@@ -22,7 +22,11 @@ interface Vector {
 
 const datos = JSON.parse(
   readFileSync(new URL("../datos/org-literal-v1.json", import.meta.url), "utf-8"),
-) as { formato: string; vectores: Vector[] };
+) as {
+  formato: string;
+  vectores: Vector[];
+  rechazos: { nombre: string; f: string; motivo: string }[];
+};
 
 const vectores = datos.vectores;
 
@@ -45,6 +49,14 @@ describe("los vectores de org-literal-v1", () => {
     expect(todo).toMatch(/𝄞/u); // 4 bytes
     // Lo que MAE rechaza al planificar no está.
     expect(todo).not.toMatch(/\r|\uFEFF/u);
+  });
+
+  it("traen los ficheros que MAE rechaza, cada uno con su motivo, y ninguno entre los vectores", () => {
+    expect(datos.rechazos.length).toBeGreaterThan(0);
+    for (const r of datos.rechazos) {
+      expect(r.motivo, r.nombre).toMatch(/^[a-z_]+$/);
+      expect(vectores.map((v) => v.f)).not.toContain(r.f);
+    }
   });
 
   it("un fichero canónico vuelve igual; uno que no lo es, distinto", () => {
