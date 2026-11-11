@@ -168,11 +168,11 @@ test("resaltado por sección: el Worker de verdad va por sección y da lo mismo 
     },
     { texto, despues, i },
   );
-  expect(primero?.completo).toBe(true);
+  expect(primero.completo).toBe(true);
   const enNode = new ResaltadoPorSeccion(maeOrgNode);
   enNode.resaltar(texto);
   expect(segundo).toEqual(
     enNode.resaltar(despues, { desde: i, hasta: i, longitudAntes: texto.length }),
   );
-  expect(segundo?.completo).toBe(false);
+  expect(segundo.completo).toBe(false);
 });
