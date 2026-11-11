@@ -52,7 +52,7 @@ describe("el guion de tramas de C", () => {
     );
   });
 
-  it("hello y renew_needed son notificaciones; doc_closed lleva siempre doc", () => {
+  it("hello y renew_needed son notificaciones; doc_closed lleva siempre doc y kb_id", () => {
     const tramas = demonio.flatMap((d) => (d.trama ? [d.trama] : []));
     for (const m of ["session/hello", "session/renew_needed", "session/doc_closed"]) {
       const t = tramas.filter((x) => x.method === m);
@@ -61,6 +61,7 @@ describe("el guion de tramas de C", () => {
     }
     for (const t of tramas.filter((x) => x.method === "session/doc_closed")) {
       expect(typeof t.params?.["doc"]).toBe("string");
+      expect(typeof t.params?.["kb_id"]).toBe("string");
       expect(["not_member", "slow_consumer"]).toContain(t.params?.["reason"]);
     }
   });

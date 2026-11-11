@@ -286,7 +286,7 @@
             }
           },
           "comprueba_cliente": "vuelve a abrir n1 (se resincroniza); n2 sigue",
-          "nota": "doc siempre; kb_id y node_id, en los documentos de nodo; reason not_member o slow_consumer"
+          "nota": "doc y kb_id siempre (también en los documentos de colección); node_id, en los de nodo; reason not_member o slow_consumer"
         }
       ]
     },
@@ -306,7 +306,7 @@
               }
             }
           },
-          "nota": "doc siempre; kb_id y node_id, en los documentos de nodo; reason not_member o slow_consumer"
+          "nota": "doc y kb_id siempre (también en los documentos de colección); node_id, en los de nodo; reason not_member o slow_consumer"
         },
         {
           "comprueba_cliente": "para los nodos de esa KB, sin cerrar la sesión ni las otras KB"
