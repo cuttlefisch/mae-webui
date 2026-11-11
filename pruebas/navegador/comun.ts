@@ -19,7 +19,12 @@ export interface Pruebas {
     montar(
       texto: string,
       inicial: boolean,
-    ): { vista: EditorView; pedidos: PedidoFormato[]; recargar(texto: string): void };
+    ): {
+      vista: EditorView;
+      pedidos: PedidoFormato[];
+      recargar(texto: string): void;
+      barra: { pintar(activo: boolean, soloLectura: boolean): void };
+    };
     cambiarModo: typeof cambiarModo;
     EditorSelection: typeof EditorSelection;
     EditorState: typeof EditorState;

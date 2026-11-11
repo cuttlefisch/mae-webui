@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutantes del Worker de mae-org y sus módulos (src/mae-org/), y de lo del editor que se prueba sin
-el demonio (src/editor/vista-previa.ts, src/editor/formato-cm.ts) y la cabecera de org-literal-v1
+el demonio (src/editor/vista-previa.ts, formato-cm.ts, ordenes-cm.ts, barra.ts) y la cabecera de org-literal-v1
 (src/lector/org-literal.ts): cada uno quita un mecanismo y
 alguna prueba (unitaria o de navegador) tiene que caer.
 
@@ -132,6 +132,35 @@ M = {
         'attributes: destino ? { title: destino } : {},', 'attributes: {},'),
     'formato: el destino del enlace no se mueve': ('src/editor/formato-cm.ts',
         'destino: e.destino && mover(e.destino)', 'destino: e.destino'),
+    # Formato a la vista: las órdenes de formato (src/editor/ordenes-cm.ts) y la barra (src/editor/barra.ts)
+    'órdenes: con el modo quitado, escriben': ('src/editor/ordenes-cm.ts',
+        'return estadoFormato(state)?.activo === true && !state.readOnly;', 'return !state.readOnly;'),
+    'órdenes: en solo lectura, escriben': ('src/editor/ordenes-cm.ts',
+        'return estadoFormato(state)?.activo === true && !state.readOnly;', 'return estadoFormato(state)?.activo === true;'),
+    'órdenes: un énfasis no se quita': ('src/editor/ordenes-cm.ts',
+        '      if (e) {\n', '      if (false) {\n'),
+    'órdenes: se quita un énfasis de otra clase': ('src/editor/ordenes-cm.ts',
+        'x.tipo === "enfasis" && x.clase === clase &&', 'x.tipo === "enfasis" &&'),
+    'órdenes: se envuelve con los espacios de los bordes': ('src/editor/ordenes-cm.ts',
+        'const desde = rango.from + (texto.length - texto.trimStart().length);', 'const desde = rango.from;'),
+    'órdenes: se envuelven varias líneas': ('src/editor/ordenes-cm.ts',
+        '      if (texto.includes("\\n")) return { range: rango };\n', ''),
+    'órdenes: estrellas sin espacio son un encabezado': ('src/editor/ordenes-cm.ts',
+        'return sigue === " " ? n : 0;', 'return n;'),
+    'órdenes: un * sin sangría es una viñeta': ('src/editor/ordenes-cm.ts',
+        '!(v === "*" && s > 0)', '!(v === "*")'),
+    'órdenes: la viñeta con número no pasa a «-»': ('src/editor/ordenes-cm.ts',
+        'if (v?.ordenada) return', 'if (false) return'),
+    'órdenes: la casilla de un elemento no se marca': ('src/editor/ordenes-cm.ts',
+        'return cambioCasilla(doc, tras) ?? {', 'return {'),
+    'barra: el botón se lleva el foco': ('src/editor/barra.ts',
+        '    b.addEventListener("mousedown", (e) => {\n      e.preventDefault();\n    });\n', ''),
+    'barra: se ve con el modo quitado': ('src/editor/barra.ts',
+        'contenedor.hidden = !activo;', 'contenedor.hidden = false;'),
+    'barra: no se desactiva en solo lectura': ('src/editor/barra.ts',
+        'b.disabled = soloLectura;', 'b.disabled = false;'),
+    'barra: el atajo de aria sin Control': ('src/editor/barra.ts',
+        'p === "Mod" ? "Control"', 'p === "Mod" ? "Mod"'),
     # carga y huella
     "huella sin comprobar": ("src/mae-org/cargar.ts",
         "if (huella !== WASM_SHA256) {", "if (false) {"),

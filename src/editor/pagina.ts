@@ -4,6 +4,7 @@
 // un SharedWorker (el nombre lo dice): uno por navegador (ADR-0004).
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
+import { montarBarra } from "./barra.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
@@ -79,10 +80,19 @@ try {
 const { nodo, estado } = abierto;
 const vista = crearVista(document.getElementById("editor") as HTMLElement, nodo, estado);
 creada.vista = vista;
+// La barra de formato: con el modo puesto; desactivada si no se puede escribir.
+const barra = montarBarra(
+  document.getElementById("barra-formato") as HTMLElement,
+  () => creada.vista,
+);
+const pintarBarra = () => {
+  barra.pintar(preferencia.formato, nodo.modo.soloLectura || nodo.modo.parado !== undefined);
+};
 botonFormato.addEventListener("click", () => {
   preferencia.formato = !preferencia.formato;
   guardarModo(almacenLocal(), preferencia.formato);
   pintarBotonFormato();
+  pintarBarra();
   vista.dispatch({ effects: cambiarModo.of(preferencia.formato) });
 });
 botonFormato.disabled = false;
@@ -94,11 +104,15 @@ const pintarModo = () => {
       ? "solo lectura"
       : "";
 };
-nodo.alCambiarModo = pintarModo;
+nodo.alCambiarModo = () => {
+  pintarModo();
+  pintarBarra();
+};
 nodo.alAviso = (m) => {
   elModo.textContent = m;
 };
 pintarModo();
+pintarBarra();
 // Si la página va a la caché de ida y vuelta (persisted), puede volver: no se despide, pero su cursor
 // deja de anunciarse (presencia), igual que cuando no se ve. Al volver a verse con el foco, vuelve.
 addEventListener("pagehide", (e: PageTransitionEvent) => {

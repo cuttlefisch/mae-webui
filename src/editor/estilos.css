@@ -106,6 +106,15 @@ header {
 #modo-formato[aria-pressed="true"] {
   background: #d0e2ff;
 }
+/* La barra de formato: solo con el modo puesto (hidden, si no). */
+#barra-formato {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#barra-formato[hidden] {
+  display: none;
+}
 .cm-fmt-negrita {
   font-weight: bold;
 }

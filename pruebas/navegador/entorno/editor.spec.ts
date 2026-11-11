@@ -749,3 +749,67 @@ test("formato a la vista: un editor con el formato y otro con el texto plano esc
     await cb.close();
   }
 });
+
+test("la barra de formato: con el formato a la vista; aplica la orden; se oculta con el texto plano; en solo lectura, desactivada", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-barra`;
+  await crearKb(nombre, NODOS_FORMATO);
+  const a = await abrirComo("editor-a");
+  try {
+    await a.pedir("kb/add_member", {
+      kb_id: nombre,
+      member: huellaEditor("editor-b"),
+      role: "viewer",
+      label: "editor-b",
+    });
+  } finally {
+    a.cerrar();
+  }
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "f1");
+    await ponerFormato(pa);
+    const negrita = pa.getByRole("button", { name: "Negrita" });
+    await expect(negrita).toBeVisible();
+    await expect(negrita).toBeEnabled();
+    // «fin» (la última línea), en negrita desde la barra.
+    const fin = CUERPO_FORMATO.lastIndexOf("fin");
+    await seleccionar(pa, fin, fin + 3);
+    await negrita.click();
+    await expect.poll(() => enElDemonio(nombre, "f1")).toBe(CUERPO_FORMATO.replace("fin", "*fin*"));
+    // Y con el atajo (Ctrl+Alt+1): un título.
+    await pa.keyboard.press("Control+Alt+1");
+    await expect
+      .poll(() => enElDemonio(nombre, "f1"))
+      .toBe(CUERPO_FORMATO.replace("fin", "* *fin*"));
+    // Con el texto plano, la barra no se ve.
+    await quitarFormato(pa);
+    await expect(negrita).toBeHidden();
+    await ponerFormato(pa);
+    await expect(negrita).toBeVisible();
+    // Quien solo puede leer ve la barra desactivada.
+    await abrir(pb, "editor-b", nombre, "f1");
+    await expect(pb.locator("#modo")).toHaveText("solo lectura");
+    await ponerFormato(pb);
+    await expect(pb.getByRole("button", { name: "Negrita" })).toBeDisabled();
+    // Si la dueña le da edición mientras tiene la página abierta, la barra se activa sin recargar.
+    const duena = await abrirComo("editor-a");
+    try {
+      await duena.pedir("kb/add_member", {
+        kb_id: nombre,
+        member: huellaEditor("editor-b"),
+        role: "editor",
+        label: "editor-b",
+      });
+    } finally {
+      duena.cerrar();
+    }
+    await expect(pb.locator("#modo")).toHaveText("");
+    await expect(pb.getByRole("button", { name: "Negrita" })).toBeEnabled();
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});

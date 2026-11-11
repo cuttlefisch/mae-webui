@@ -8,6 +8,10 @@ import { cargarMaeOrg } from "../../src/mae-org/cargar";
 import { ClienteMaeOrg } from "../../src/mae-org/cliente";
 import type { ElementoFormato } from "../../src/mae-org/formato";
 import { cambiarModo, formatoALaVista } from "../../src/editor/formato-cm";
+import { atajosFormato } from "../../src/editor/ordenes-cm";
+import { montarBarra } from "../../src/editor/barra";
+import { defaultKeymap } from "@codemirror/commands";
+import { keymap } from "@codemirror/view";
 import { pintorDeMarco } from "../../src/editor/vista-previa";
 
 const cliente = new ClienteMaeOrg(
@@ -45,6 +49,8 @@ function montarFormato(texto: string, inicial: boolean) {
       doc,
       selection: { anchor: doc.length },
       extensions: [
+        // El mapa de siempre delante, como en src/editor/vista.ts.
+        keymap.of(defaultKeymap),
         formatoALaVista({
           formatear: (t) =>
             new Promise((contestar) => {
@@ -52,14 +58,19 @@ function montarFormato(texto: string, inicial: boolean) {
             }),
           inicial: () => inicial,
         }),
+        atajosFormato,
       ],
     });
+  const contenedorBarra = document.createElement("div");
+  padre.before(contenedorBarra);
   const vista = new EditorView({ parent: padre, state: estado(texto) });
+  const barra = montarBarra(contenedorBarra, () => vista);
+  barra.pintar(inicial, false);
   /** Un estado nuevo, como al recargar el nodo (setState): los plugins se crean otra vez. */
   const recargar = (doc: string) => {
     vista.setState(estado(doc));
   };
-  return { vista, pedidos, recargar };
+  return { vista, pedidos, recargar, barra };
 }
 
 Object.assign(globalThis, {
