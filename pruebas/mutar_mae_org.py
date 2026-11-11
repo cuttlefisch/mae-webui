@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutantes del Worker de mae-org y sus módulos (src/mae-org/), y de lo del editor que se prueba sin
-el demonio (src/editor/vista-previa.ts, src/editor/formato-cm.ts): cada uno quita un mecanismo y
+el demonio (src/editor/vista-previa.ts, src/editor/formato-cm.ts) y la cabecera de org-literal-v1
+(src/lector/org-literal.ts): cada uno quita un mecanismo y
 alguna prueba (unitaria o de navegador) tiene que caer.
 
 ADR-0013: una prueba que no cae cuando se rompe su mecanismo no prueba nada. Cada mutante se aplica
@@ -66,6 +67,36 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # nombre: (fichero, fragmento original, sustituto)
 M = {
+    # la cabecera de org-literal-v1 rehecha desde los campos (src/lector/org-literal.ts), contra los
+    # vectores compartidos con MAE (pruebas/datos/org-literal-v1.json)
+    "org-literal: sin espacio entre la clave y el valor": ("src/lector/org-literal.ts",
+        "`${prefijo} ${valor}`", "`${prefijo}${valor}`"),
+    "org-literal: un valor vacío lleva espacio": ("src/lector/org-literal.ts",
+        'valor === "" ? prefijo :', 'false ? prefijo :'),
+    "org-literal: el orden del objeto, no property_order": ("src/lector/org-literal.ts",
+        "for (const clave of c.property_order) {", "for (const clave of Object.keys(c.properties)) {"),
+    "org-literal: una clave fuera del orden pasa": ("src/lector/org-literal.ts",
+        "    if (!vistas.has(clave))\n", "    if (false)\n"),
+    "org-literal: una clave repetida pasa": ("src/lector/org-literal.ts",
+        "if (vistas.has(clave)) throw", "if (false) throw"),
+    "org-literal: una clave no válida pasa": ("src/lector/org-literal.ts",
+        "if (!CLAVE.test(clave)) throw", "if (false) throw"),
+    "org-literal: un valor que no es una línea pasa": ("src/lector/org-literal.ts",
+        'typeof valor !== "string" || SALTO.test(valor)', 'typeof valor !== "string"'),
+    "org-literal: el retorno de carro no es un salto": ("src/lector/org-literal.ts",
+        "const SALTO = /[\\r\\n]/;", "const SALTO = /\\n/;"),
+    "org-literal: el título siempre": ("src/lector/org-literal.ts",
+        "if (c.has_title_line) {", "if (true) {"),
+    "org-literal: un título con salto pasa": ("src/lector/org-literal.ts",
+        "if (SALTO.test(c.title)) throw", "if (false) throw"),
+    "org-literal: las etiquetas siempre": ("src/lector/org-literal.ts",
+        "if (c.has_filetags_line) {", "if (true) {"),
+    "org-literal: sin etiquetas sale ::": ("src/lector/org-literal.ts",
+        'c.tags.length === 0 ? "" :', 'false ? "" :'),
+    "org-literal: una etiqueta no válida pasa": ("src/lector/org-literal.ts",
+        "if (!ETIQUETA.test(t)) throw", "if (false) throw"),
+    "org-literal: las etiquetas antes del título": ("src/lector/org-literal.ts",
+        "lineas.push(linea(\"#+title:\", c.title));", "lineas.splice(lineas.length - 1, 0, linea(\"#+title:\", c.title));"),
     # carga y huella
     "huella sin comprobar": ("src/mae-org/cargar.ts",
         "if (huella !== WASM_SHA256) {", "if (false) {"),
