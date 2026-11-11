@@ -138,7 +138,10 @@ describe("ResaltadoPorSeccion", () => {
         seed: Number(process.env["MAE_WEB_SEMILLA_FC"] ?? 20261111),
       },
     );
-  });
+    // Hasta 2400 análisis enteros que comparar: 37 s medidos en una máquina cargada. Los 5 s de
+    // vitest por omisión la hacían caer sin mutar (un canario de la pasada de mutantes). La
+    // semilla es fija: lo que cae de verdad cae siempre.
+  }, 180_000);
 
   it("escribir en el cuerpo de un párrafo va casi siempre por sección (si no, no se gana nada)", () => {
     let porSeccion = 0;
