@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, test } from "@playwright/test";
 import { formato } from "../../src/mae-org/formato";
-import { resaltar } from "../../src/mae-org/resaltado";
+import { resaltar, ResaltadoPorSeccion } from "../../src/mae-org/resaltado";
 import { documentoSintetico } from "../comun/sinteticos";
 import { abrir, maeOrgNode, type Pruebas } from "./comun";
 
@@ -145,4 +145,34 @@ test("un fallo pasajero al descargar el WASM no deja el Worker roto", async ({ p
   });
   expect(r.a).toBe("rechazado");
   expect(r.b).toContain("B");
+});
+
+test("resaltado por sección: el Worker de verdad va por sección y da lo mismo que en Node", async ({
+  page,
+}) => {
+  await abrir(page);
+  const texto = "intro *b*\n* Uno\ntexto *x* aquí\n** Dos\nmás\n";
+  const despues = texto.replace("*x*", "*xyz*");
+  const i = texto.indexOf("*x*") + 2;
+  const [primero, segundo] = await page.evaluate(
+    async ({ texto, despues, i }) => {
+      const c = (globalThis as unknown as { pruebas: Pruebas }).pruebas.cliente;
+      const a = await c.resaltarDocumento(texto, "prueba-seccion", null);
+      const b = await c.resaltarDocumento(despues, "prueba-seccion", {
+        desde: i,
+        hasta: i,
+        longitudAntes: texto.length,
+      });
+      await c.olvidar("prueba-seccion");
+      return [a, b];
+    },
+    { texto, despues, i },
+  );
+  expect(primero.completo).toBe(true);
+  const enNode = new ResaltadoPorSeccion(maeOrgNode);
+  enNode.resaltar(texto);
+  expect(segundo).toEqual(
+    enNode.resaltar(despues, { desde: i, hasta: i, longitudAntes: texto.length }),
+  );
+  expect(segundo.completo).toBe(false);
 });

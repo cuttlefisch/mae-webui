@@ -214,6 +214,29 @@ M = {
         'if (!esLineaDeTabla(actual.text)) return false;', ''),
     'tablas: la tabla de la barra, siempre en la línea': ('src/editor/ordenes-cm.ts',
         'const vacia = linea.text.trim() === "";', 'const vacia = true;'),
+    # el resaltado por sección: resaltado.ts, resaltado-cm.ts y el Worker
+    'sección: siempre entero': ('src/mae-org/resaltado.ts',
+        'return (tocado && this.porSeccion(texto, tocado)) || this.entero(texto);', 'return this.entero(texto);'),
+    'sección: la contención sin el principio': ('src/mae-org/resaltado.ts',
+        'x.inicio <= tocado.desde && tocado.hasta <= x.fin', 'tocado.hasta <= x.fin'),
+    'sección: sin la guarda de los finales de línea': ('src/mae-org/resaltado.ts',
+        '    if (!finalesDeLinea(region, this.file.line_ending)) return undefined;\n', ''),
+    'sección: la longitud de antes sin comprobar': ('src/mae-org/resaltado.ts',
+        'viejo.length !== tocado.longitudAntes', 'false'),
+    'sección: las siguientes sin mover (en UTF-16)': ('src/mae-org/resaltado.ts',
+        '{ info: x.info, inicio: x.inicio + deltaUtf16, fin: x.fin + deltaUtf16 }', '{ info: x.info, inicio: x.inicio, fin: x.fin }'),
+    'sección: lo que pide entero, por sección': ('src/mae-org/resaltado.ts',
+        'if (!("spans" in r)) return undefined;', 'if (!("spans" in r)) return { completo: false, desde: 0, hasta: 0, decoraciones: [] };'),
+    'resaltado: el encabezado no crece por el final': ('src/editor/resaltado-cm.ts',
+        'inclusiveEnd: d.clase === "org-headline"', 'inclusiveEnd: false'),
+    'resaltado: la región sin quitar lo de antes': ('src/editor/resaltado-cm.ts',
+        'filter: (de, a) => !(de >= desde && a <= hasta),', 'filter: () => true,'),
+    'resaltado: sin decir qué se tocó': ('src/editor/resaltado-cm.ts',
+        'cambios && tocadoPor(cambios)', 'null'),
+    'resaltado: lo escrito desde el envío no se acumula': ('src/editor/resaltado-cm.ts',
+        '    if (this.desdeElEnvio) this.desdeElEnvio = this.desdeElEnvio.compose(cambios);\n', ''),
+    'worker: un resaltado nuevo en cada petición': ('src/mae-org/worker.ts',
+        'let d = documentos.get(id);', 'let d: ResaltadoPorSeccion | undefined;'),
     # carga y huella
     "huella sin comprobar": ("src/mae-org/cargar.ts",
         "if (huella !== WASM_SHA256) {", "if (false) {"),
@@ -952,6 +975,7 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                     linea += f"; mientras, {oom} procesos matados por falta de memoria (oom_kill)"
                 if errores and al_error:
                     linea += al_error(d, nombre)
+                linea += f"; informes: {guardar_informes(d, nombre)}"
             return None, "BIEN" if linea.startswith("BIEN") else "MAL", linea, None, (
                 avisos[0] if avisos else [])
         finally:
@@ -1251,6 +1275,24 @@ def correr(d, fichero=None, asesinos=None, *, hilos):
     elif (menos := menos_pruebas("navegador", pasaron_playwright(p))):
         errores.append(menos)
     return caidas, errores
+
+
+# Los informes de un canario que no pasó: la copia se borra al acabar, y el canario sólo dice qué
+# prueba cayó, no por qué (pruebas/test_mutar.py lo fija).
+CANARIOS_FALLIDOS = os.path.join(RAIZ, ".cache", "canarios-fallidos")
+
+
+def guardar_informes(d, nombre):
+    """Los informes de las suites (vitest*.json, playwright*.json) y los registros (.log) de la copia
+    `d`, en CANARIOS_FALLIDOS; dice dónde. No los .json del proyecto (la copia es el árbol entero)."""
+    destino = os.path.join(CANARIOS_FALLIDOS,
+                           f"{nombre.replace('/', '_').replace(' ', '_')}-{time.strftime('%Y%m%d-%H%M%S')}")
+    os.makedirs(destino, exist_ok=True)
+    for f in os.listdir(d):
+        informe = f.endswith(".json") and f.startswith(("vitest", "playwright"))
+        if (informe or f.endswith(".log")) and os.path.isfile(os.path.join(d, f)):
+            shutil.copy2(os.path.join(d, f), destino)
+    return destino
 
 
 REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-mae-org.json")

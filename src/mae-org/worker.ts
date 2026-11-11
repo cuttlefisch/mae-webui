@@ -6,7 +6,7 @@ import { cargarMaeOrg, HuellaIncorrecta } from "./cargar";
 import { componer } from "./componer";
 import { formato } from "./formato";
 import type { Peticion, Respuesta } from "./protocolo";
-import { resaltar } from "./resaltado";
+import { resaltar, ResaltadoPorSeccion } from "./resaltado";
 
 let maeOrg: ReturnType<typeof cargarMaeOrg> | undefined;
 
@@ -25,6 +25,25 @@ function cargar(): ReturnType<typeof cargarMaeOrg> {
   return maeOrg;
 }
 
+// El resaltado por sección de cada documento abierto: guarda las secciones de su último
+// análisis. Como mucho unos pocos (una pestaña tiene uno; los que se cierran sin olvidar, el más
+// viejo sale).
+const documentos = new Map<string, ResaltadoPorSeccion>();
+const MAX_DOCUMENTOS = 16;
+
+function documento(m: Awaited<ReturnType<typeof cargarMaeOrg>>, id: string): ResaltadoPorSeccion {
+  let d = documentos.get(id);
+  if (!d) {
+    d = new ResaltadoPorSeccion(m);
+    documentos.set(id, d);
+    if (documentos.size > MAX_DOCUMENTOS) {
+      const viejo = documentos.keys().next().value;
+      if (viejo !== undefined) documentos.delete(viejo);
+    }
+  }
+  return d;
+}
+
 async function atender(p: Peticion): Promise<Respuesta> {
   try {
     const m = await cargar();
@@ -33,6 +52,15 @@ async function atender(p: Peticion): Promise<Respuesta> {
         return { id: p.id, ok: true, resultado: componer(m, p.entrada) };
       case "resaltar":
         return { id: p.id, ok: true, resultado: resaltar(m, p.texto) };
+      case "resaltarDocumento":
+        return {
+          id: p.id,
+          ok: true,
+          resultado: documento(m, p.documento).resaltar(p.texto, p.tocado ?? undefined),
+        };
+      case "olvidar":
+        documentos.delete(p.documento);
+        return { id: p.id, ok: true, resultado: null };
       case "formato":
         return { id: p.id, ok: true, resultado: formato(m, p.texto) };
     }
