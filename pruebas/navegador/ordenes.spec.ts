@@ -195,3 +195,26 @@ test("enlace: con el modo quitado, Ctrl+K no abre el buscador", async ({ page })
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await texto(page)).toBe("uno\n");
 });
+
+test("tablas: Tab va de celda en celda y alinea la tabla; desde la última, una fila; la barra inserta una tabla", async ({
+  page,
+}) => {
+  await montar(page, "| a | b |\n|-\n| c | d |\nfin\n");
+  await seleccionar(page, 3, 3);
+  await page.keyboard.press("Tab");
+  expect(await texto(page)).toBe("| a | b |\n|---+---|\n| c | d |\nfin\n");
+  expect(await seleccion(page)).toEqual([6, 6]);
+  await page.keyboard.press("Tab");
+  expect(await seleccion(page)).toEqual([22, 22]);
+  await page.keyboard.press("Shift+Tab");
+  expect(await seleccion(page)).toEqual([6, 6]);
+  await seleccionar(page, 27, 27);
+  await page.keyboard.press("Tab");
+  expect(await texto(page)).toBe("| a | b |\n|---+---|\n| c | d |\n|   |   |\nfin\n");
+  // Fuera de la tabla, la barra pone una debajo de la línea.
+  await seleccionar(page, 43, 43);
+  await page.locator("#orden-tabla").click();
+  expect(await texto(page)).toBe(
+    "| a | b |\n|---+---|\n| c | d |\n|   |   |\nfin\n| Columna 1 | Columna 2 |\n|-----------+-----------|\n|           |           |\n",
+  );
+});

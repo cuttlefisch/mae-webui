@@ -165,7 +165,9 @@ export function moverElementos(
       });
       return toca;
     });
-    if (!tocado) fuera.push(movido);
+    // Uno que el cambio deja vacío (se reescribió todo lo que cubría, como al alinear una tabla) se
+    // quita también: una marca vacía no se puede pintar, y el próximo análisis lo devuelve.
+    if (!tocado && movido.desde < movido.hasta) fuera.push(movido);
   }
   return fuera;
 }
@@ -215,6 +217,21 @@ export function decorar(
         }).range(e.desde, e.hasta),
       );
       revelado = tocaLaSeleccion(seleccion, e.desde, e.hasta);
+    } else if (e.tipo === "barra") {
+      formato.push(Decoration.mark({ class: "cm-fmt-barra" }).range(e.desde, e.hasta));
+      continue;
+    } else if (e.tipo === "fila") {
+      // La fila, en su línea; la de cabecera, en negrita; la regla, dibujada como una raya salvo en
+      // la línea del cursor (allí, el texto tal cual).
+      const clase = e.regla
+        ? "cm-fmt-tabla"
+        : e.cabecera
+          ? "cm-fmt-tabla cm-fmt-tabla-cabecera"
+          : "cm-fmt-tabla";
+      formato.push(Decoration.line({ class: clase }).range(doc.lineAt(e.desde).from));
+      if (e.regla && e.hasta > e.desde && !enSuLinea(e))
+        formato.push(Decoration.mark({ class: "cm-fmt-tabla-regla" }).range(e.desde, e.hasta));
+      continue;
     } else if (e.tipo === "termino") {
       formato.push(Decoration.mark({ class: "cm-fmt-termino" }).range(e.desde, e.hasta));
       continue;

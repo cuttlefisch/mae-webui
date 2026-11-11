@@ -11,6 +11,12 @@ import {
   alternarCasilla,
   alternarEnfasis,
   alternarLista,
+  alinearTabla,
+  celdaSiguiente,
+  celdas,
+  esLineaDeTabla,
+  esRegla,
+  insertarTabla,
   descripcionDeEnlace,
   insertarEnlace,
   estrellas,
@@ -298,5 +304,95 @@ describe("filtrarNodos", () => {
   it("sin consulta, por título; y como mucho `maximo`", () => {
     expect(filtrarNodos(nodos, "").map((n) => n.id)).toEqual(["n3", "abc-mapas", "n1", "n2"]);
     expect(filtrarNodos(nodos, "", 2)).toHaveLength(2);
+  });
+});
+
+describe("las tablas", () => {
+  // Aquí «‸» marca el cursor: «|» es de la tabla.
+  const enTabla = (orden: StateCommand, conCursor: string) => {
+    const c = conCursor.indexOf("‸");
+    const texto = conCursor.slice(0, c) + conCursor.slice(c + 1);
+    const s = EditorState.create({
+      doc: texto,
+      selection: EditorSelection.single(c),
+      extensions: [formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => true })],
+    });
+    let nuevo = s;
+    orden({
+      state: s,
+      dispatch: (tr) => {
+        nuevo = tr.state;
+      },
+    });
+    const t = nuevo.doc.toString();
+    const h = nuevo.selection.main.head;
+    return t.slice(0, h) + "‸" + t.slice(h);
+  };
+  it("alinearTabla: columnas a la medida, celdas que faltan, reglas, sangría y grafemas", () => {
+    expect(alinearTabla(["  | a | bbb |", "|-", "| ñandú |", "| x | y | z |"])).toEqual([
+      "  | a     | bbb |   |",
+      "  |-------+-----+---|",
+      "  | ñandú |     |   |",
+      "  | x     | y   | z |",
+    ]);
+    // Una «ñ» con su tilde aparte (dos puntos de código) ocupa una columna, como la compuesta.
+    expect(alinearTabla(["| ñ |", "| ab |"])).toEqual(["| ñ  |", "| ab |"]);
+  });
+
+  it("Tab va a la celda siguiente y alinea; salta la regla; desde la última celda, una fila nueva", () => {
+    expect(enTabla(celdaSiguiente(1), "| a‸ | bb |\n|-\n| c | d |\n")).toBe(
+      "| a | ‸bb |\n|---+----|\n| c | d  |\n",
+    );
+    expect(enTabla(celdaSiguiente(1), "| a | b‸ |\n|-\n| c | d |\n")).toBe(
+      "| a | b |\n|---+---|\n| ‸c | d |\n",
+    );
+    expect(enTabla(celdaSiguiente(1), "| a | b |\n| c | d‸ |\n")).toBe(
+      "| a | b |\n| c | d |\n| ‸  |   |\n",
+    );
+  });
+
+  it("Mayús+Tab, a la anterior; en la primera, se queda", () => {
+    expect(enTabla(celdaSiguiente(-1), "| a | b |\n| c | ‸d |\n")).toBe("| a | b |\n| ‸c | d |\n");
+    expect(enTabla(celdaSiguiente(-1), "| a | b |\n| ‸c | d |\n")).toBe("| a | ‸b |\n| c | d |\n");
+    expect(enTabla(celdaSiguiente(-1), "| ‸a | b |\n")).toBe("| ‸a | b |\n");
+  });
+
+  it("fuera de una tabla, o con el modo quitado, Tab no es suyo", () => {
+    expect(correr(celdaSiguiente(1), estado("texto|\n"))).toEqual({
+      hecho: false,
+      texto: "texto|\n",
+    });
+    const s = EditorState.create({
+      doc: "| a | b |\n",
+      extensions: [formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => false })],
+    });
+    expect(celdaSiguiente(1)({ state: s, dispatch: () => undefined })).toBe(false);
+  });
+
+  it("insertarTabla: en una línea vacía, ahí; si no, debajo; el cursor, en la primera celda del cuerpo", () => {
+    const tabla =
+      "| Columna 1 | Columna 2 |\n|-----------+-----------|\n| ‸          |           |";
+    expect(enTabla(insertarTabla, "‸\n")).toBe(`${tabla}\n`);
+    expect(enTabla(insertarTabla, "Hola‸\n")).toBe(`Hola\n${tabla}\n`);
+  });
+
+  it("las líneas de tabla y sus celdas son las de mae-org", () => {
+    const texto = "p\n| a | b |\n|---+---|\n|c|d|e|\n  | sangría |\nno | es\n|\n||\n| |\n";
+    const r = maeOrg.syntax({ text: texto, post_blank: false });
+    const lineas = texto.split("\n");
+    const inicio = (n: number) =>
+      lineas.slice(0, n).reduce((s, l) => s + Buffer.byteLength(l) + 1, 0);
+    const filas = new Map<number, number>();
+    for (let i = 0; i < r.spans.length; i += 3) {
+      const tipo = r.kinds[r.spans[i] ?? -1];
+      const ini = r.spans[i + 1] ?? 0;
+      const n = lineas.findIndex((_, k) => inicio(k) <= ini && ini < inicio(k + 1));
+      if (tipo === "TABLE_ROW") filas.set(n, filas.get(n) ?? 0);
+      if (tipo === "TABLE_CELL") filas.set(n, (filas.get(n) ?? 0) + 1);
+    }
+    lineas.forEach((l, n) => {
+      expect(esLineaDeTabla(l), `«${l}»`).toBe(filas.has(n));
+      if (filas.has(n) && !esRegla(l)) expect(celdas(l).length, `«${l}»`).toBe(filas.get(n));
+    });
   });
 });

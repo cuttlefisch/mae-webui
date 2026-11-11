@@ -188,6 +188,18 @@ header {
 .cm-fmt-termino {
   font-weight: bold;
 }
+/* Las tablas: en monoespaciada siguen alineadas. La cabecera, en negrita; las barras,
+   tenues (#8d8d8d llega a 3:1); la regla (|---+---|), una raya en vez de sus guiones. */
+.cm-fmt-tabla-cabecera {
+  font-weight: bold;
+}
+.cm-fmt-barra {
+  color: #8d8d8d;
+}
+.cm-fmt-tabla-regla {
+  color: transparent;
+  background: linear-gradient(#8d8d8d, #8d8d8d) center / 100% 1px no-repeat;
+}
 .cm-fmt-titulo-1 {
   font-size: 1.6em;
 }
