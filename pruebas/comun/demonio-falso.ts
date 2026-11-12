@@ -158,14 +158,19 @@ export class DemonioFalso {
     });
   }
 
-  /** Otro escribe en el título del nodo (una edición cualquiera sobre su Y.Text), y se reparte. */
+  /**
+   * Otro escribe en el título del nodo (una edición cualquiera sobre su Y.Text, con otro
+   * identificador), y se reparte a las sesiones unidas, como un sync_update de MAE.
+   */
   escribirTitulo(id: string, f: (t: Y.Text) => void): void {
     const doc = this.nodos.get(id);
     const t = doc?.getMap("node").get("title");
     if (!(t instanceof Y.Text) || !doc) throw new Error(`sin nodo ${id}`);
+    const antes = Y.encodeStateVector(doc);
     doc.transact(() => {
       f(t);
     });
+    this.repartir(`kbn:${this.kb}:${id}`, Y.encodeStateAsUpdate(doc, antes), undefined);
   }
 
   titulo(nodo: string): string {

@@ -916,6 +916,87 @@ async function marcaColeccion(d: DemonioFalso, t: { lienzo: LienzoMemoria }): Pr
   await hasta(() => t.lienzo.state.readOnly === lector);
 }
 
+describe("el título (ADR-0016)", () => {
+  it("lo que cambia una pestaña llega a la otra y al demonio; quien abre después lo tiene", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t1 = await abrir(pestaña(), "n1");
+    const t2 = await abrir(pestaña(), "n1");
+    let avisos = 0;
+    t2.nodo.alCambiarTitulo = () => {
+      avisos++;
+    };
+    expect(t1.nodo.titulo).toBe("n1");
+    t1.nodo.editarTitulo("n1", "Uno");
+    await hasta(() => d.titulo("n1") === "Uno" && t2.nodo.titulo === "Uno");
+    expect(avisos).toBeGreaterThan(0);
+    // El cuerpo no se toca.
+    expect(d.texto("n1")).toBe("uno\r\n");
+    const t3 = await abrir(pestaña(), "n1");
+    expect(t3.nodo.titulo).toBe("Uno");
+  });
+
+  it("uno en vuelo a la vez: lo que se escribe mientras sale después, y nada se pierde", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    t.nodo.editarTitulo("n1", "n1a");
+    t.nodo.editarTitulo("n1a", "n1ab");
+    t.nodo.editarTitulo("n1ab", "n1abc");
+    const titulos = () => p.espia.enviados.filter((m) => m.t === "titulo");
+    expect(titulos()).toEqual([{ t: "titulo", nodo: "n1", base: "n1", valor: "n1a" }]);
+    await hasta(() => d.titulo("n1") === "n1abc" && t.nodo.titulo === "n1abc");
+    // Una respuesta por cambio, y nada más a quien lo pidió (lo demás es para las otras pestañas).
+    await hasta(
+      () => p.espia.recibidos.filter((m) => (m as { t: string }).t === "campos").length === 2,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(p.espia.recibidos.filter((m) => (m as { t: string }).t === "campos")).toHaveLength(2);
+    // El segundo, sobre lo que el SharedWorker dijo que quedó.
+    expect(titulos()).toEqual([
+      { t: "titulo", nodo: "n1", base: "n1", valor: "n1a" },
+      { t: "titulo", nodo: "n1", base: "n1a", valor: "n1abc" },
+    ]);
+  });
+
+  it("lo que escribe otro mientras hay uno en vuelo se une a lo de la pestaña, sin pisarse", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    t.nodo.editarTitulo("n1", "n1a");
+    // La pestaña no ve aún la respuesta.
+    p.espia.retenerEntrada = true;
+    await hasta(() => d.titulo("n1") === "n1a");
+    d.escribirTitulo("n1", (x) => {
+      x.insert(0, "¡");
+    });
+    const enElTrabajador = await proveedores[0]?.abrirNodo("n1");
+    await hasta(() => enElTrabajador?.campos.titulo === "¡n1a");
+    // Mientras, quien edita sigue escribiendo sobre lo que ve.
+    t.nodo.editarTitulo("n1a", "n1ab");
+    p.espia.soltar();
+    await hasta(() => t.nodo.titulo === "¡n1ab" && d.titulo("n1") === "¡n1ab");
+  });
+
+  it("de solo lectura, el cambio vuelve con su motivo, el título queda como estaba y se dice", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n1");
+    d.ponerMiembro(HB, "viewer");
+    await hasta(() => t.nodo.modo.soloLectura);
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    t.nodo.editarTitulo("n1", "x");
+    expect(t.nodo.titulo).toBe("x");
+    await hasta(() => avisos.length > 0);
+    expect(avisos[0]).toMatch(/^el título no se cambió: solo lectura/);
+    expect(t.nodo.titulo).toBe("n1");
+    expect(d.titulo("n1")).toBe("n1");
+  });
+});
+
 const peticionesDeLista = (d: DemonioFalso) =>
   d.peticiones.filter((x) => x.metodo === "kb/query.list").length;
 

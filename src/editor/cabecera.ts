@@ -3,6 +3,8 @@
 // controlador de la pestaña (pestana.ts): lo que se escribe sale como cambio del título, y lo que
 // llega de otros se pinta sin mover el cursor de quien escribe (se lleva por encima del cambio).
 // Mientras se compone un carácter (un método de entrada), el campo no se toca: se pinta al terminar.
+// Al terminar, lo compuesto se recoge primero: hay navegadores que dan el último «input» después de
+// «compositionend» (Firefox con Playwright), y pintar antes lo borraría.
 import { diferencia } from "./campos.ts";
 import type { NodoEnPestana } from "./pestana.ts";
 
@@ -51,9 +53,13 @@ export function montarCabecera(
       titulo.setSelectionRange(cambio.mapPos(desde, 1), cambio.mapPos(hasta, 1));
     }
   };
-  titulo.addEventListener("input", () => {
+  const recoger = () => {
+    if (titulo.value === mostrado) return;
     nodo.editarTitulo(mostrado, titulo.value);
     mostrado = titulo.value;
+  };
+  titulo.addEventListener("input", () => {
+    recoger();
     pintar();
   });
   titulo.addEventListener("compositionstart", () => {
@@ -61,6 +67,7 @@ export function montarCabecera(
   });
   titulo.addEventListener("compositionend", () => {
     componiendo = false;
+    recoger();
     pintar();
   });
   nodo.alCambiarTitulo = pintar;

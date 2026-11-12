@@ -62,7 +62,7 @@ function opsDe(u: Uint8Array | undefined) {
 
 /** Un texto con caracteres de una y de dos unidades UTF-16 (pares sustitutos). */
 const texto = fc
-  .array(fc.constantFrom("a", "b", "ñ", " ", "𝄞", "😀", "🙂"), { maxLength: 40 })
+  .array(fc.constantFrom("a", "b", "ñ", " ", "𝄞", "😀", "🙂", "𝘀"), { maxLength: 40 })
   .map((xs) => xs.join(""));
 
 const partePar = (s: string, i: number) => {
@@ -136,6 +136,15 @@ describe("la diferencia mínima", () => {
     expect(tramos(`x${relleno}ay`, `X${relleno}aY`)).toEqual([
       [0, relleno.length + 3, `X${relleno}aY`],
     ]);
+  });
+
+  it("con dos caracteres de dos unidades que comparten la mitad baja, cambia el par entero", () => {
+    // 😀 es D83D DE00 y 𝘀 es D835 DE00: comparten la mitad baja.
+    const tramos: unknown[] = [];
+    diferencia("x😀y", "x𝘀y").iterChanges((da, ha, _db, _hb, ins) =>
+      tramos.push([da, ha, ins.toString()]),
+    );
+    expect(tramos).toEqual([[1, 3, "𝘀"]]);
   });
 
   it("con dos caracteres de dos unidades que comparten la mitad alta, cambia el par entero", () => {
@@ -452,6 +461,19 @@ describe("la cabecera de la página", () => {
       ["uno", "unoñ"],
       ["unoñ", "unoña"],
     ]);
+  });
+
+  it("si el último «input» llega después de «compositionend», lo compuesto no se pierde", () => {
+    const { n, nodo } = pestanaDeMentira("Uno m");
+    const campo = new CampoDeMentira();
+    montarCabecera(campo, nodo, () => true);
+    campo.lanzar("compositionstart");
+    // El navegador cambia el valor y cierra la composición antes de dar el «input».
+    campo.value = "Uno má";
+    campo.lanzar("compositionend");
+    campo.lanzar("input");
+    expect(n.titulo).toBe("Uno má");
+    expect(campo.value).toBe("Uno má");
   });
 
   it("de solo lectura o parado, el campo no se puede escribir", () => {

@@ -39,6 +39,20 @@ describe("compararExportado", () => {
       `distinto de N(F): ${rutaDeVector(1)} (dos)`,
     ]);
   });
+  it("lo que cambió el editor se compara con lo esperado, no con N(F); y lo de N(F) ahí ya no vale", () => {
+    exportar();
+    const cambiado = ":PROPERTIES:\n:ID: b\n:END:\n#+title: Nuevo\nSin salto";
+    poner(rutaDeVector(1), cambiado);
+    expect(compararExportado(dir, vectores, { [rutaDeVector(1)]: cambiado })).toEqual([]);
+    expect(compararExportado(dir, vectores)).toEqual([
+      `distinto de N(F): ${rutaDeVector(1)} (dos)`,
+    ]);
+    // Si el editor no llegó a cambiarlo (sigue N(F)), se dice.
+    poner(rutaDeVector(1), vectores[1]?.n ?? "");
+    expect(compararExportado(dir, vectores, { [rutaDeVector(1)]: cambiado })).toEqual([
+      `distinto de lo cambiado: ${rutaDeVector(1)} (dos)`,
+    ]);
+  });
   it("un fichero que falta y uno de más se dicen", () => {
     exportar();
     rmSync(join(dir, rutaDeVector(0)));

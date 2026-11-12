@@ -163,7 +163,6 @@ export class NodoCompartido {
     if (this.bloqueo) throw this.bloqueo;
     if (this.lector)
       throw new NodoSoloLectura("solo lectura: este editor ya no puede cambiar el título");
-    validarTitulo(valor, 0);
     const titulo = tituloDe(this.documento);
     const actual = titulo.toJSON();
     let cambio;
