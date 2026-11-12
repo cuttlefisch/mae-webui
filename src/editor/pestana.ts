@@ -58,8 +58,8 @@ export class NodoEnPestana {
   private camposServidor: CamposNodo = { titulo: "" };
   /** El título en esta pestaña: el del SharedWorker con lo suyo aún sin aceptar. */
   private tituloLocal = "";
-  /** El valor del cambio del título en vuelo (uno a la vez; el siguiente sale con su respuesta). */
-  private tituloEnVuelo: string | undefined;
+  /** El cambio del título en vuelo (uno a la vez; el siguiente sale con su respuesta). */
+  private tituloEnVuelo: { base: string; valor: string } | undefined;
   /** Para la vista: el título de la pestaña (titulo) cambió por algo que no escribió ella. */
   alCambiarTitulo: () => void = () => undefined;
   /** Para la vista: el modo cambió o hubo que recargar. */
@@ -128,39 +128,47 @@ export class NodoEnPestana {
     this.mandarTitulo();
   }
 
+  /** Lo suyo sin escribir sale si no hay otro en vuelo y el nodo acepta (si no, espera, como el cuerpo). */
   private mandarTitulo(): void {
-    if (this.tituloEnVuelo !== undefined) return;
+    if (this.tituloEnVuelo !== undefined || this.bloqueado) return;
     const base = this.camposServidor.titulo;
     if (this.tituloLocal === base) return;
-    this.tituloEnVuelo = this.tituloLocal;
+    this.tituloEnVuelo = { base, valor: this.tituloLocal };
     this.enviar({ t: "titulo", nodo: this.id, base, valor: this.tituloLocal });
   }
 
   /**
    * Los campos del SharedWorker. La respuesta a lo suyo (`eco`): lo escrito desde entonces se lleva
-   * por encima de lo que quedó (con lo de otros), y sale lo siguiente; si no se escribió (`error`),
-   * lo suyo se deja (no se aceptará) y se dice. Sin respuesta pendiente, el título es el que llega;
-   * con ella, espera a la respuesta (que ya lo trae).
+   * por encima de lo que quedó (con lo de otros), y sale lo siguiente. Si no se escribió porque el
+   * nodo no acepta ("modo"), lo suyo se guarda, igual que el cuerpo, y sale cuando acepte; si no se
+   * escribirá nunca ("invalido"), se deja. Las dos cosas se dicen. Sin respuesta pendiente, lo suyo
+   * que espera se lleva por encima de lo que llega (sin nada suyo, el título es el que llega); con
+   * ella, se espera a la respuesta, que ya lo trae.
    */
   private recibirCampos(m: Extract<DeTrabajador, { t: "campos" }>): void {
     const antes = this.tituloLocal;
+    const servidorAntes = this.camposServidor.titulo;
     this.camposServidor = m.campos;
+    const servidor = m.campos.titulo;
+    const sobre = (base: string) =>
+      aplicarACadena(servidor, cambioSobre(base, this.tituloLocal, servidor));
     if (m.eco) {
-      const enviado = this.tituloEnVuelo;
+      const enVuelo = this.tituloEnVuelo;
       this.tituloEnVuelo = undefined;
-      if (m.error !== undefined || enviado === undefined) {
-        this.tituloLocal = m.campos.titulo;
-        if (m.error !== undefined) this.alAviso(`el título no se cambió: ${m.error}`);
+      if (enVuelo === undefined) {
+        this.tituloLocal = servidor;
+      } else if (m.error === undefined) {
+        this.tituloLocal = sobre(enVuelo.valor);
+      } else if (m.error.motivo === "modo") {
+        this.tituloLocal = sobre(enVuelo.base);
+        this.alAviso(`el título se guarda y sale cuando se pueda escribir: ${m.error.mensaje}`);
       } else {
-        const servidor = m.campos.titulo;
-        this.tituloLocal = aplicarACadena(
-          servidor,
-          cambioSobre(enviado, this.tituloLocal, servidor),
-        );
+        this.tituloLocal = servidor;
+        this.alAviso(`el título no se cambió: ${m.error.mensaje}`);
       }
       this.mandarTitulo();
     } else if (this.tituloEnVuelo === undefined) {
-      this.tituloLocal = m.campos.titulo;
+      this.tituloLocal = sobre(servidorAntes);
     }
     if (this.tituloLocal !== antes) this.alCambiarTitulo();
   }
@@ -312,7 +320,10 @@ export class NodoEnPestana {
           effects: this.soloLectura.reconfigure(EditorState.readOnly.of(this.bloqueado)),
         });
         this.alCambiarModo(this.modo);
-        if (!this.bloqueado) this.trasCambio();
+        if (!this.bloqueado) {
+          this.trasCambio();
+          this.mandarTitulo();
+        }
         return;
       case "presencia": {
         // En posiciones del texto de esa versión: si la pestaña no está en ella, se deja pasar (no

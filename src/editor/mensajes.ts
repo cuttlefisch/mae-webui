@@ -61,9 +61,17 @@ export type DeTrabajador =
   | { t: "modo"; nodo: string; modo: ModoNodo }
   /**
    * Los campos del nodo, cada vez que cambian. Con `eco`, la respuesta a un "titulo" de esta pestaña
-   * (ya escrito, o no: `error` dice por qué).
+   * (ya escrito, o no: `error` dice por qué). Como en "rechazado": "modo", el nodo es de solo lectura
+   * o está parado (la pestaña guarda lo suyo y lo manda cuando se pueda); "invalido", no se podrá
+   * escribir nunca (la pestaña lo deja).
    */
-  | { t: "campos"; nodo: string; campos: CamposNodo; eco?: true; error?: string }
+  | {
+      t: "campos";
+      nodo: string;
+      campos: CamposNodo;
+      eco?: true;
+      error?: { motivo: "modo" | "invalido"; mensaje: string };
+    }
   /**
    * Un empujón que no se aceptó (un fallo, no un conflicto: esos se rebasan). "modo": el nodo es de
    * solo lectura o está parado (la pestaña guarda lo suyo y espera al modo). "invalido": no se podrá

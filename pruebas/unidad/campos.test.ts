@@ -296,6 +296,17 @@ describe("NodoCompartido: el título", () => {
     expect(nodo.campos.titulo).toBe("t");
   });
 
+  it("un nodo sin título de texto se lee vacío, y escribirlo se rechaza sin parar el nodo", () => {
+    const doc = docCon("t");
+    doc.getMap("node").delete("title");
+    const nodo = nodoDe(doc);
+    expect(nodo.campos.titulo).toBe("");
+    expect(() => {
+      nodo.ponerTitulo("", "x");
+    }).toThrow(CampoInvalido);
+    expect(nodo.bloqueado).toBeUndefined();
+  });
+
   it("un título que pasaría del tope del nodo no se escribe, y el nodo sigue", () => {
     const nodo = nodoDe(docCon("t"), 8);
     expect(() => {
@@ -474,6 +485,18 @@ describe("la cabecera de la página", () => {
     campo.lanzar("input");
     expect(n.titulo).toBe("Uno má");
     expect(campo.value).toBe("Uno má");
+  });
+
+  it("perder el foco a media composición (sin «compositionend») no deja el campo sin pintar", () => {
+    const { n, nodo } = pestanaDeMentira("uno");
+    const campo = new CampoDeMentira();
+    montarCabecera(campo, nodo, () => true);
+    campo.lanzar("compositionstart");
+    campo.escribir(3, "ñ");
+    campo.lanzar("blur");
+    n.titulo = "¡" + n.titulo;
+    n.alCambiarTitulo();
+    expect(campo.value).toBe("¡unoñ");
   });
 
   it("de solo lectura o parado, el campo no se puede escribir", () => {

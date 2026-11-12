@@ -29,8 +29,10 @@ export function tituloDe(doc: Y.Doc): Y.Text {
   return t;
 }
 
+/** Leer nunca falla: un título que no es un Y.Text (no debería pasar) se lee vacío. */
 export function leerCampos(doc: Y.Doc): CamposNodo {
-  return { titulo: tituloDe(doc).toJSON() };
+  const t = doc.getMap("node").get("title");
+  return { titulo: t instanceof Y.Text ? t.toJSON() : "" };
 }
 
 /**

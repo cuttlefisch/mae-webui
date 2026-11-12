@@ -395,21 +395,24 @@ export class Despachador {
    * puede llevar). Con ella, la pestaña puede mandar el siguiente.
    */
   private titulo(p: Pestana, id: string, base: string, valor: string): void {
+    // Solo si la pestaña lo cerró (y entonces ya no espera la respuesta).
     const abierto = p.nodos.get(id);
     if (!abierto) return;
     const { nodo } = abierto;
-    let error: string | undefined;
+    let error: { motivo: "modo" | "invalido"; mensaje: string } | undefined;
     this.pidiendoCampo = p;
     try {
       nodo.ponerTitulo(base, valor);
     } catch (e) {
-      if (!(
-        e instanceof NodoSoloLectura ||
-        e instanceof NodoBloqueado ||
-        e instanceof CampoInvalido
-      ))
-        throw e;
-      error = e.message;
+      const mensaje = e instanceof Error ? e.message : String(e);
+      if (e instanceof NodoBloqueado || e instanceof NodoSoloLectura) {
+        error = { motivo: "modo", mensaje };
+      } else {
+        // Cualquier otra cosa tampoco se escribirá: la respuesta sale igual (sin ella, la pestaña
+        // no mandaría nada más del título).
+        if (!(e instanceof CampoInvalido)) console.error("un cambio del título falló:", e);
+        error = { motivo: "invalido", mensaje };
+      }
     } finally {
       this.pidiendoCampo = undefined;
     }
