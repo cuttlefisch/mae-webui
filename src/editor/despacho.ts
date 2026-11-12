@@ -258,7 +258,14 @@ export class Despachador {
         this.empujar(p, m.nodo, m.version, m.cambios);
         return;
       case "titulo":
-        this.titulo(p, m.nodo, m.base, m.valor);
+        this.campo(p, m.nodo, "titulo", (nodo) => {
+          nodo.ponerTitulo(m.base, m.valor);
+        });
+        return;
+      case "conjunto":
+        this.campo(p, m.nodo, "conjunto", (nodo) => {
+          nodo.cambiarConjunto(m.campo, m.op, m.valor);
+        });
         return;
       case "traer":
         this.traer(p, m.nodo, m.version);
@@ -390,11 +397,16 @@ export class Despachador {
   }
 
   /**
-   * Un cambio del título de una pestaña (ADR-0016). Siempre tiene respuesta ("campos" con `eco`), con
-   * el título de ahora: escrito, o no y por qué (de solo lectura, parado, o algo que un fichero org no
-   * puede llevar). Con ella, la pestaña puede mandar el siguiente.
+   * Un cambio de un campo de una pestaña (ADR-0016: el título, o un conjunto). Siempre tiene respuesta
+   * ("campos" con `eco`), con los campos de ahora: escrito, o no y por qué (de solo lectura, parado, o
+   * algo que un fichero org no puede llevar). Con ella, la pestaña puede mandar el siguiente.
    */
-  private titulo(p: Pestana, id: string, base: string, valor: string): void {
+  private campo(
+    p: Pestana,
+    id: string,
+    eco: "titulo" | "conjunto",
+    escribir: (nodo: NodoCompartido) => void,
+  ): void {
     // Solo si la pestaña lo cerró (y entonces ya no espera la respuesta).
     const abierto = p.nodos.get(id);
     if (!abierto) return;
@@ -402,15 +414,15 @@ export class Despachador {
     let error: { motivo: "modo" | "invalido"; mensaje: string } | undefined;
     this.pidiendoCampo = p;
     try {
-      nodo.ponerTitulo(base, valor);
+      escribir(nodo);
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
       if (e instanceof NodoBloqueado || e instanceof NodoSoloLectura) {
         error = { motivo: "modo", mensaje };
       } else {
         // Cualquier otra cosa tampoco se escribirá: la respuesta sale igual (sin ella, la pestaña
-        // no mandaría nada más del título).
-        if (!(e instanceof CampoInvalido)) console.error("un cambio del título falló:", e);
+        // no mandaría nada más de ese campo).
+        if (!(e instanceof CampoInvalido)) console.error("un cambio de un campo falló:", e);
         error = { motivo: "invalido", mensaje };
       }
     } finally {
@@ -420,7 +432,7 @@ export class Despachador {
       t: "campos",
       nodo: id,
       campos: nodo.campos,
-      eco: true,
+      eco,
       ...(error === undefined ? {} : { error }),
     });
   }

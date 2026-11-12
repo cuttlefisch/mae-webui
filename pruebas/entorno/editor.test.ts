@@ -144,6 +144,7 @@ beforeAll(async () => {
       { id: "n3", titulo: "Tres", cuerpo: "tres", creado: "0" },
       { id: "n4", titulo: "Cuatro", cuerpo: "cuatro", creado: "0" },
       { id: "n5", titulo: "Cinco", cuerpo: "cinco", creado: "0" },
+      { id: "n6", titulo: "Seis", cuerpo: "seis", creado: "0", etiquetas: ["común"] },
     ];
     await a.pedir("kb/share", {
       kb_id: kb,
@@ -512,5 +513,32 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     expect(n5.bloqueado).toBeUndefined();
     expect(n5.idCliente).not.toBe(idAntes);
     await hasta(() => !n5.hayPendiente && b.estado === "en-linea");
+  });
+
+  it("dos editores ponen y quitan etiquetas y alias a la vez: el demonio lo acepta (ningún invalid_field) y convergen como conjuntos", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const a6 = await proveedor("editor-a").abrirNodo("n6");
+    const b6 = await proveedor("editor-b").abrirNodo("n6");
+    a6.cambiarConjunto("etiquetas", "poner", "de-a");
+    a6.cambiarConjunto("etiquetas", "poner", "las-dos");
+    b6.cambiarConjunto("etiquetas", "poner", "las-dos");
+    b6.cambiarConjunto("etiquetas", "quitar", "común");
+    b6.cambiarConjunto("alias", "poner", "El seis");
+    await hasta(async () => {
+      const c = leerCampos(await docEnElDemonio("n6"));
+      return (
+        JSON.stringify(a6.campos) === JSON.stringify(c) &&
+        JSON.stringify(b6.campos) === JSON.stringify(c) &&
+        !a6.hayPendiente &&
+        !b6.hayPendiente
+      );
+    });
+    const c = leerCampos(await docEnElDemonio("n6"));
+    expect([...c.etiquetas].sort()).toEqual(["de-a", "las-dos"]);
+    expect(c.alias).toEqual(["El seis"]);
+    expect(a6.bloqueado).toBeUndefined();
+    expect(b6.bloqueado).toBeUndefined();
+    expect(await enElDemonio("n6")).toBe("seis");
   });
 });

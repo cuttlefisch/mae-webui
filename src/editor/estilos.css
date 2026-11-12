@@ -29,11 +29,73 @@ header {
 }
 /* La cabecera del nodo: el título, una línea, siempre a la vista. */
 #cabecera-nodo {
+  padding: 0.4em 1em;
+  border-bottom: 1px solid #ccc;
+}
+#fila-titulo {
   display: flex;
   align-items: baseline;
   gap: 0.6em;
-  padding: 0.4em 1em;
-  border-bottom: 1px solid #ccc;
+}
+/* Las etiquetas y los alias: fichas que se quitan con su botón. */
+#fila-conjuntos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em 2em;
+  margin-top: 0.3em;
+  font-size: 0.9em;
+}
+.conjunto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em;
+}
+.conjunto-nombre {
+  color: #525252;
+}
+.conjunto ul {
+  display: contents;
+  list-style: none;
+}
+.ficha {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  padding: 0 0.2em 0 0.5em;
+  border: 1px solid #8d8d8d;
+  border-radius: 1em;
+}
+.ficha button {
+  border: none;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  padding: 0 0.3em;
+  border-radius: 1em;
+}
+.ficha button:hover,
+.ficha button:focus-visible {
+  background: #e0e0e0;
+}
+.ficha button:disabled {
+  display: none;
+}
+.conjunto input {
+  font: inherit;
+  width: 8em;
+  padding: 0.05em 0.3em;
+  border: 1px solid #c6c6c6;
+  border-radius: 3px;
+}
+.conjunto input:disabled {
+  display: none;
+}
+.conjunto input[aria-invalid="true"] {
+  border-color: #b00020;
+}
+.conjunto-aviso {
+  color: #b00020;
 }
 #cabecera-nodo label {
   font-size: 0.9em;

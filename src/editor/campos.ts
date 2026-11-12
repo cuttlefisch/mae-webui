@@ -3,9 +3,16 @@
 // cómo se leen, qué se valida y cómo se escribe un cambio de una pestaña sobre lo que ya escribieron
 // otros. Sin DOM ni estado: lo usan el nodo compartido (nodo.ts) y las pruebas.
 //
-// Hoy solo el título (paso 1). El título es un Y.Text, como el cuerpo: un cambio se escribe como la
-// diferencia mínima, no borrando y volviendo a escribir, para que dos cambios a la vez se fusionen
-// letra a letra.
+// El título (paso 1) es un Y.Text, como el cuerpo: un cambio se escribe como la diferencia mínima, no
+// borrando y volviendo a escribir, para que dos cambios a la vez se fusionen letra a letra. Las
+// etiquetas y los alias (paso 2) son conjuntos sobre un Y.Array de textos: se pone un valor si no
+// está y se quita en todas sus apariciones, y al leer se quitan repetidos (dos que ponen el mismo a la
+// vez lo dejan dos veces en el Y.Array). Un repetido que ya estaba no se toca si no se quita ese
+// valor: el fichero de una KB sembrada lo lleva así (MAE).
+//
+// En una KB org-literal-v1, los alias no van en el Y.Array: son la propiedad =ROAM_ALIASES= del cajón
+// (=props=), en el formato de org-roam, lo único que lee la exportación de MAE. Ahí son
+// una propiedad: gana la última escritura (ADR-0016, enmienda 1).
 import { ChangeSet } from "@codemirror/state";
 import * as Y from "yjs";
 import { aplicarAYText } from "./yjs.ts";
@@ -13,7 +20,14 @@ import { aplicarAYText } from "./yjs.ts";
 /** Los campos de un nodo que ven las pestañas (serializable). */
 export interface CamposNodo {
   titulo: string;
+  /** Sin repetidos, en el orden de su primera aparición. */
+  etiquetas: string[];
+  alias: string[];
 }
+
+/** Los campos que son conjuntos de textos, con su nombre en el esquema de MAE. */
+export const CONJUNTOS = { etiquetas: "tags", alias: "aliases" } as const;
+export type Conjunto = keyof typeof CONJUNTOS;
 
 /** Un cambio de campo que no se puede escribir nunca (no es un fallo del nodo). */
 export class CampoInvalido extends Error {
@@ -29,10 +43,189 @@ export function tituloDe(doc: Y.Doc): Y.Text {
   return t;
 }
 
-/** Leer nunca falla: un título que no es un Y.Text (no debería pasar) se lee vacío. */
+/** El Y.Array de un conjunto. Como el título, si falta no se inventa. */
+export function conjuntoDe(doc: Y.Doc, c: Conjunto): Y.Array<unknown> {
+  const a = doc.getMap("node").get(CONJUNTOS[c]);
+  if (!(a instanceof Y.Array)) throw new TypeError(`el nodo no tiene ${CONJUNTOS[c]} como Y.Array`);
+  return a;
+}
+
+/**
+ * Si el nodo tiene dónde escribir el conjunto (si no, CampoInvalido: no se inventa): los alias de una
+ * KB org-literal-v1, en =props=; lo demás, en su Y.Array.
+ */
+export function comprobarConjunto(doc: Y.Doc, c: Conjunto): void {
+  if (c === "alias" && esOrgLiteral(doc)) {
+    if (!(doc.getMap("node").get("props") instanceof Y.Map))
+      throw new CampoInvalido("el nodo no tiene props como Y.Map");
+    return;
+  }
+  try {
+    conjuntoDe(doc, c);
+  } catch (e) {
+    throw new CampoInvalido(e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** Si el nodo es de una KB org-literal-v1 (tiene =org_header=). */
+function esOrgLiteral(doc: Y.Doc): boolean {
+  return doc.getMap("node").get("org_header") instanceof Y.Map;
+}
+
+/** La propiedad de los alias en una KB org-literal-v1 (la de org-roam). */
+export const PROPIEDAD_ALIAS = "ROAM_ALIASES";
+
+/** Los textos de un conjunto, sin repetidos (lo que no es texto no cuenta: no debería haberlo). */
+function leerConjunto(doc: Y.Doc, c: Conjunto): string[] {
+  if (c === "alias" && esOrgLiteral(doc)) {
+    const props = doc.getMap("node").get("props");
+    const v = props instanceof Y.Map ? (props.get(PROPIEDAD_ALIAS) as unknown) : undefined;
+    return [...new Set(typeof v === "string" ? leerAlias(v).map((t) => t.valor) : [])];
+  }
+  const a = doc.getMap("node").get(CONJUNTOS[c]);
+  if (!(a instanceof Y.Array)) return [];
+  const vistos = new Set<string>();
+  for (const v of a.toArray()) if (typeof v === "string") vistos.add(v);
+  return [...vistos];
+}
+
+/**
+ * Los alias de un =ROAM_ALIASES=, como los lee org-roam (=split-string-and-unquote=): separados por
+ * espacios; entre comillas dobles, con «\» delante de una comilla o una barra, si llevan espacios.
+ * Con dónde está cada uno en el texto (para quitar uno sin tocar los demás).
+ */
+export function leerAlias(texto: string): { valor: string; desde: number; hasta: number }[] {
+  const fuera: { valor: string; desde: number; hasta: number }[] = [];
+  const re = /"((?:[^"\\]|\\.)*)"|[^\s"]+/gu;
+  for (const m of texto.matchAll(re)) {
+    const valor = m[1] === undefined ? m[0] : m[1].replace(/\\(.)/gsu, "$1");
+    fuera.push({ valor, desde: m.index, hasta: m.index + m[0].length });
+  }
+  return fuera;
+}
+
+/** Un alias como lo escribe org-roam (=combine-and-quote-strings=): entre comillas si hace falta. */
+export function escribirAlias(valor: string): string {
+  return /[ "\\]/u.test(valor) ? `"${valor.replace(/["\\]/gu, (c) => `\\${c}`)}"` : valor;
+}
+
+/** Leer nunca falla: un campo que no tiene su tipo (no debería pasar) se lee vacío. */
 export function leerCampos(doc: Y.Doc): CamposNodo {
   const t = doc.getMap("node").get("title");
-  return { titulo: t instanceof Y.Text ? t.toJSON() : "" };
+  return {
+    titulo: t instanceof Y.Text ? t.toJSON() : "",
+    etiquetas: leerConjunto(doc, "etiquetas"),
+    alias: leerConjunto(doc, "alias"),
+  };
+}
+
+// Una etiqueta de org: sin espacios ni «:» (=:a:b:=); vacía, tampoco.
+const ETIQUETA = /^[^\s:]+$/;
+
+// Un alias: lo que org-roam separa (tabuladores, saltos) no puede ir dentro; el espacio, sí (entre
+// comillas).
+const ALIAS = /^[^\t\n\r\f\v]+$/u;
+
+/**
+ * Un valor que un fichero org no puede llevar: una etiqueta con espacios o «:», o vacía; un alias
+ * vacío o con un tabulador o un salto de línea.
+ */
+export function validarConjunto(c: Conjunto, valor: string): void {
+  if (c === "etiquetas" && !ETIQUETA.test(valor)) {
+    throw new CampoInvalido("una etiqueta no puede estar vacía ni llevar espacios o «:»");
+  }
+  if (c === "alias" && !ALIAS.test(valor)) {
+    throw new CampoInvalido(
+      "un alias no puede estar vacío ni llevar un tabulador o un salto de línea",
+    );
+  }
+}
+
+/**
+ * Los alias de una KB org-literal-v1, en =ROAM_ALIASES=: poner añade al final, sin tocar lo que ya
+ * hay; quitar corta ese alias (con el espacio de delante) y deja lo demás como estaba. Una clave
+ * nueva va también al final de =property_order= (ADR-093, enmienda 1). Quitar el último deja la
+ * propiedad vacía, como la línea de las etiquetas: el cambio más pequeño en el fichero.
+ */
+function cambiarAliasOrg(doc: Y.Doc, op: "poner" | "quitar", valor: string): boolean {
+  const nodo = doc.getMap("node");
+  const props = nodo.get("props");
+  if (!(props instanceof Y.Map)) throw new TypeError("el nodo no tiene props como Y.Map");
+  const antes = props.get(PROPIEDAD_ALIAS) as unknown;
+  const texto = typeof antes === "string" ? antes : "";
+  const alias = leerAlias(texto);
+  let nuevo = texto;
+  if (op === "poner") {
+    if (alias.some((a) => a.valor === valor)) return false;
+    const base = texto.trimEnd();
+    nuevo = base === "" ? escribirAlias(valor) : `${base} ${escribirAlias(valor)}`;
+  } else {
+    for (const a of [...alias].reverse()) {
+      if (a.valor !== valor) continue;
+      // Con el espacio de delante; si es el primero, con el de detrás.
+      let desde = a.desde;
+      let hasta = a.hasta;
+      while (desde > 0 && /\s/u.test(nuevo.charAt(desde - 1))) desde--;
+      if (desde === 0) while (hasta < nuevo.length && /\s/u.test(nuevo.charAt(hasta))) hasta++;
+      nuevo = nuevo.slice(0, desde) + nuevo.slice(hasta);
+    }
+    if (nuevo === texto) return false;
+  }
+  props.set(PROPIEDAD_ALIAS, nuevo);
+  const cabecera = nodo.get("org_header");
+  const orden = cabecera instanceof Y.Map ? (cabecera.get("property_order") as unknown) : undefined;
+  if (orden instanceof Y.Array && !orden.toArray().includes(PROPIEDAD_ALIAS)) {
+    orden.push([PROPIEDAD_ALIAS]);
+  }
+  return true;
+}
+
+/** Un valor de más de `topeBytes` de UTF-8 (0, sin tope) pararía el nodo, como un título así. */
+export function validarTope(valor: string, topeBytes: number): void {
+  if (topeBytes > 0 && new TextEncoder().encode(valor).length > topeBytes) {
+    throw new CampoInvalido(`el valor pasa del tope del nodo (${String(topeBytes)} bytes)`);
+  }
+}
+
+/**
+ * Pone `valor` en el conjunto si no está, o lo quita en todas sus apariciones. Si cambió algo. Dentro
+ * de la transacción de quien llama.
+ */
+export function cambiarConjunto(
+  doc: Y.Doc,
+  c: Conjunto,
+  op: "poner" | "quitar",
+  valor: string,
+): boolean {
+  if (c === "alias" && esOrgLiteral(doc)) return cambiarAliasOrg(doc, op, valor);
+  const a = conjuntoDe(doc, c);
+  const valores = a.toArray();
+  if (op === "poner") {
+    if (valores.includes(valor)) return false;
+    a.push([valor]);
+    return true;
+  }
+  let cambio = false;
+  for (let i = valores.length - 1; i >= 0; i--) {
+    if (valores[i] === valor) {
+      a.delete(i, 1);
+      cambio = true;
+    }
+  }
+  return cambio;
+}
+
+/**
+ * Lo que pide MAE en una KB org-literal-v1 al poner un valor (ADR-093, enmienda 1): unas etiquetas en
+ * un nodo sin línea =#+filetags:= la ponen. Sin =org_header=, nada. Dentro de la transacción de quien
+ * llama.
+ */
+export function marcarLineaDeConjunto(doc: Y.Doc, c: Conjunto): void {
+  if (c !== "etiquetas") return;
+  const cabecera = doc.getMap("node").get("org_header");
+  if (cabecera instanceof Y.Map && cabecera.get("has_filetags_line") === false) {
+    cabecera.set("has_filetags_line", true);
+  }
 }
 
 /**
@@ -208,13 +401,22 @@ export function igualarCampos(desde: Y.Doc, hacia: Y.Doc): void {
   const destino = tituloDe(hacia);
   const actual = destino.toJSON();
   if (actual !== titulo) aplicarAYText(destino, diferencia(actual, titulo));
-  const linea = (d: Y.Doc) => {
-    const c = d.getMap("node").get("org_header");
-    return c instanceof Y.Map ? (c.get("has_title_line") as unknown) : undefined;
-  };
-  const quiere = linea(desde);
+  // Los conjuntos, por valor: se pone lo que falta y se quita lo que sobra (un repetido no cuenta).
+  for (const c of Object.keys(CONJUNTOS) as Conjunto[]) {
+    const quiere = new Set(leerConjunto(desde, c));
+    const tiene = new Set(leerConjunto(hacia, c));
+    for (const v of tiene) if (!quiere.has(v)) cambiarConjunto(hacia, c, "quitar", v);
+    for (const v of quiere) if (!tiene.has(v)) cambiarConjunto(hacia, c, "poner", v);
+  }
   const cabecera = hacia.getMap("node").get("org_header");
-  if (typeof quiere === "boolean" && cabecera instanceof Y.Map && linea(hacia) !== quiere) {
-    cabecera.set("has_title_line", quiere);
+  for (const marca of ["has_title_line", "has_filetags_line"]) {
+    const linea = (d: Y.Doc) => {
+      const c = d.getMap("node").get("org_header");
+      return c instanceof Y.Map ? (c.get(marca) as unknown) : undefined;
+    };
+    const quiere = linea(desde);
+    if (typeof quiere === "boolean" && cabecera instanceof Y.Map && linea(hacia) !== quiere) {
+      cabecera.set(marca, quiere);
+    }
   }
 }

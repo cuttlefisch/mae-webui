@@ -24,12 +24,18 @@ import {
   aplicarACadena,
   CampoInvalido,
   type CamposNodo,
+  type Conjunto,
+  cambiarConjunto,
   cambioSobre,
+  comprobarConjunto,
   igualarCampos,
   leerCampos,
+  marcarLineaDeConjunto,
   marcarLineaDeTitulo,
   tituloDe,
+  validarConjunto,
   validarTitulo,
+  validarTope,
 } from "./campos.ts";
 import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "./yjs.ts";
 
@@ -193,6 +199,36 @@ export class NodoCompartido {
       throw parado;
     }
     this.avisarCampos();
+  }
+
+  /**
+   * Un cambio de un conjunto (etiquetas o alias) de una pestaña (ADR-0016): poner `valor` si no está,
+   * o quitarlo en todas sus apariciones. En una KB org-literal-v1, poner una etiqueta en un nodo sin
+   * línea =#+filetags:= la pone. Como ponerTitulo: nada en un nodo parado o de solo lectura, ni lo que
+   * un fichero org no puede llevar (CampoInvalido). Lo que ya está así no escribe nada.
+   */
+  cambiarConjunto(c: Conjunto, op: "poner" | "quitar", valor: string): void {
+    if (this.bloqueo) throw this.bloqueo;
+    if (this.lector)
+      throw new NodoSoloLectura(`solo lectura: este editor ya no puede cambiar ${c}`);
+    if (op === "poner") {
+      validarConjunto(c, valor);
+      validarTope(valor, this.topeBytes);
+    }
+    comprobarConjunto(this.documento, c);
+    let cambio: boolean;
+    try {
+      cambio = this.documento.transact(() => {
+        const hubo = cambiarConjunto(this.documento, c, op, valor);
+        if (hubo && op === "poner") marcarLineaDeConjunto(this.documento, c);
+        return hubo;
+      }, ORIGEN_LOCAL);
+    } catch (e) {
+      const roto = new NodoBloqueado("incoherente", `${c} no se pudo escribir: ${textoDeError(e)}`);
+      this.bloquear(roto);
+      throw roto;
+    }
+    if (cambio) this.avisarCampos();
   }
 
   /** Cuando cambian los campos (de una pestaña o de MAE). */

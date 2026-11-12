@@ -6,6 +6,7 @@ import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { montarBarra } from "./barra.ts";
 import { montarCabecera } from "./cabecera.ts";
+import { montarFichas } from "./fichas.ts";
 import { abrirBuscador } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
@@ -112,6 +113,13 @@ botonFormato.disabled = false;
 // La cabecera del nodo: el título.
 const elTitulo = document.getElementById("titulo") as HTMLInputElement;
 const cabecera = montarCabecera(elTitulo, nodo, () => document.activeElement === elTitulo);
+// Las etiquetas y los alias.
+const fichas = (["etiquetas", "alias"] as const).map((c) =>
+  montarFichas(document.getElementById(c) as HTMLElement, c, nodo),
+);
+nodo.alCambiarConjuntos = () => {
+  for (const f of fichas) f.pintar();
+};
 const pintarModo = () => {
   const m = nodo.modo;
   elModo.textContent = m.parado
@@ -124,6 +132,7 @@ nodo.alCambiarModo = () => {
   pintarModo();
   pintarBarra();
   cabecera.pintar();
+  for (const f of fichas) f.pintar();
 };
 nodo.alAviso = (m) => {
   elModo.textContent = m;
