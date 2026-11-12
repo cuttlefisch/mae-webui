@@ -6,7 +6,7 @@ import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { montarBarra } from "./barra.ts";
 import { montarCabecera } from "./cabecera.ts";
-import { montarFichas } from "./fichas.ts";
+import { montarFichas, montarMarca } from "./fichas.ts";
 import { abrirBuscador } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
@@ -114,10 +114,16 @@ botonFormato.disabled = false;
 const elTitulo = document.getElementById("titulo") as HTMLInputElement;
 const cabecera = montarCabecera(elTitulo, nodo, () => document.activeElement === elTitulo);
 // Las etiquetas y los alias.
-const fichas = (["etiquetas", "alias"] as const).map((c) =>
-  montarFichas(document.getElementById(c) as HTMLElement, c, nodo),
-);
-nodo.alCambiarConjuntos = () => {
+const fichas = [
+  ...(["etiquetas", "alias"] as const).map((c) =>
+    montarFichas(document.getElementById(c) as HTMLElement, c, nodo),
+  ),
+  // El TODO y la prioridad.
+  ...(["todo", "prioridad"] as const).map((m) =>
+    montarMarca(document.getElementById(m) as HTMLElement, m, nodo),
+  ),
+];
+nodo.alCambiarCabecera = () => {
   for (const f of fichas) f.pintar();
 };
 const pintarModo = () => {
