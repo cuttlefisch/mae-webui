@@ -308,7 +308,7 @@ pruebas)
     if [ "${MAE_WEB_SIEMBRA_ORG:-}" = 1 ]; then
         # La siembra de MAE (DAEMON_ADMIN §7b) de los vectores de org-literal-v1: el plan en seco
         # (JSON), aplicarlo con su plan_hash (la KB es de la identidad del demonio), y otra vez (no
-        # escribe nada). Lo que dice cada paso queda en $dir para la prueba.
+        # escribe nada); y el lector, miembro. Lo que dice cada paso queda en $dir para la prueba.
         node "$raiz/desarrollo/repo-org-literal.ts" "$dir/repo"
         mkdir -m 777 "$dir/exportado"
         pruebas stop demonio
@@ -321,6 +321,10 @@ pruebas)
             > "$dir/aplicar.txt" 2>&1 || { cat "$dir/aplicar.txt" >&2; exit 1; }
         mae_aparte kb seed --git /semilla --rev HEAD --kb-id org-literal --plan-hash "$plan_hash" \
             > "$dir/aplicar-otra-vez.txt" 2>&1 || { cat "$dir/aplicar-otra-vez.txt" >&2; exit 1; }
+        # El lector, viewer de la KB sembrada, como de la nativa (kb member, MAE #887, 0.14.150; con
+        # el demonio parado, como la siembra): la prueba la lee como él, con kb/query.list y get.
+        mae_aparte kb member add --kb-id org-literal --member "$(cat "$dir_entorno/identidades/lector.huella")" \
+            --role viewer --label lector > "$dir/miembro.txt" 2>&1 || { cat "$dir/miembro.txt" >&2; exit 1; }
         pruebas up -d --wait
         MAE_WEB_SIEMBRA_DIR="$dir"
         export MAE_WEB_SIEMBRA_DIR

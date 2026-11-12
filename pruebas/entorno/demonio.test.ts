@@ -369,6 +369,75 @@ describe("el demonio del entorno (key + mTLS)", () => {
     expect(r.nodes[1]).toStrictEqual({ id: "n2", unavailable: true });
   });
 
+  it("una actualización que deja mal tipado un campo conocido del nodo se rechaza, por kb/node_update y por sync/update, con -32602, invalid_field y el campo, y no se aplica nada (MAE #889, 0.14.150)", async () => {
+    const a = await como("editor-a");
+    const kbt = `${kb}-tipos`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const n1 = { id: "n1", titulo: "Uno", cuerpo: "uno\n", creado: "0", etiquetas: ["a"] };
+    await a.pedir("kb/share", {
+      kb_id: kbt,
+      name: kbt,
+      creator: "editor-a",
+      collection_state: estadoBase64(docColeccion(kbt, "editor-a", [n1], id)),
+      nodes: [{ id: n1.id, state: estadoBase64(docNodo(n1, id)) }],
+    });
+    const estado = async () =>
+      ((await a.pedir("kb/node_fetch", { kb_id: kbt, node_id: "n1" })) as { state: string }).state;
+    // Un cambio sobre el nodo tal como está en el demonio: solo lo que hace `cambiar`.
+    const cambio = async (cambiar: (nodo: Y.Map<unknown>) => void) => {
+      const doc = new Y.Doc();
+      aplicarBase64(doc, await estado());
+      doc.clientID = id;
+      const previo = Y.encodeStateVector(doc);
+      cambiar(doc.getMap("node"));
+      return Buffer.from(Y.encodeStateAsUpdate(doc, previo)).toString("base64");
+    };
+    const rutas: [string, (update: string) => Record<string, unknown>][] = [
+      ["kb/node_update", (update) => ({ kb_id: kbt, node_id: "n1", update })],
+      ["sync/update", (update) => ({ doc: `kbn:${kbt}:n1`, kb_id: kbt, update })],
+    ];
+    // Los tipos del esquema del nodo: un caso por clase de campo.
+    const casos: [string, (nodo: Y.Map<unknown>) => void][] = [
+      ["title", (n) => n.set("title", "texto plano, no Y.Text")],
+      [
+        "tags",
+        (n) => {
+          (n.get("tags") as Y.Array<unknown>).push([7]);
+        },
+      ],
+      ["props", (n) => (n.get("props") as Y.Map<unknown>).set("ESTADO", true)],
+      ["todo", (n) => n.set("todo", 3)],
+      [
+        "org_header",
+        (n) => {
+          const cabecera = new Y.Map<unknown>();
+          n.set("org_header", cabecera);
+          cabecera.set("has_title_line", "sí");
+        },
+      ],
+    ];
+    const antes = await estado();
+    for (const [metodo, params] of rutas) {
+      for (const [campo, cambiar] of casos) {
+        const e = await a.pedir(metodo, params(await cambio(cambiar))).catch((x: unknown) => x);
+        expect(e, `${metodo} ${campo}`).toBeInstanceOf(ErrorDemonio);
+        const d = e as ErrorDemonio;
+        expect([d.codigo, d.tipo, d.datos?.["field"]], `${metodo} ${campo}`).toEqual([
+          -32602,
+          "invalid_field",
+          campo,
+        ]);
+        expect(await estado(), `${metodo} ${campo}: no se aplicó nada`).toBe(antes);
+      }
+    }
+    // Y por las dos rutas, el mismo cambio bien tipado sí se aplica: el rechazo es por el tipo.
+    for (const [metodo, params] of rutas) {
+      const previo = await estado();
+      await a.pedir(metodo, params(await cambio((n) => n.set("todo", "TODO"))));
+      expect(await estado(), metodo).not.toBe(previo);
+    }
+  });
+
   it("un error del demonio llega como ErrorDemonio con su código", async () => {
     const a = await como("editor-a");
     const e = await a.pedir("kb/join", { kb_id: "no-existe-nunca" }).catch((x: unknown) => x);
