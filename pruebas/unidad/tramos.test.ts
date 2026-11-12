@@ -85,6 +85,16 @@ describe("los tramos de syntax", () => {
     expect(tramos(texto, { post_blank: false })).toEqual(["BOLD[10,13)"]);
   });
 
+  it("un encabezado que acaba en un carácter de varios bytes, con LF o con CRLF, se analiza (mae-org 0.5.0 se caía)", () => {
+    // Lo encontró la prueba de ediciones al azar del resaltado por sección: "* 😀\n" (7 bytes).
+    for (const titulo of ["ñ", "€", "😀", "𝄞", "a😀", "Año de diseño"])
+      for (const fin of ["\n", "\r\n", ""])
+        for (const texto of [`* ${titulo}${fin}`, `texto\n** ${titulo}${fin}cuerpo\n`]) {
+          expect(() => maeOrg.syntax({ text: texto }), JSON.stringify(texto)).not.toThrow();
+          expect(() => maeOrg.syntax({ text: texto, post_blank: false })).not.toThrow();
+        }
+  });
+
   it("post_blank null cuenta como ausente; uno que no es booleano es un error", () => {
     expect(tramos("*a* b\n", { post_blank: null } as unknown as Partial<Request>)).toEqual(
       tramos("*a* b\n"),

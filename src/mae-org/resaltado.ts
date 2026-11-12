@@ -98,18 +98,6 @@ function bytesUtf8(texto: string, desde: number, hasta: number): number {
   return n;
 }
 
-/** Si todos los finales de línea de `texto` son los del fichero. */
-export function finalesDeLinea(texto: string, final: SyntaxFile["line_ending"]): boolean {
-  for (let i = 0; i < texto.length; i++) {
-    const c = texto[i];
-    if (c !== "\r" && c !== "\n") continue;
-    const crlf = c === "\r" && texto[i + 1] === "\n";
-    if (final === "crlf" ? !crlf : final === "lf" ? c !== "\n" : c !== "\r") return false;
-    if (crlf) i++;
-  }
-  return true;
-}
-
 /** Una sección del último análisis, con sus límites también en UTF-16. */
 interface Seccion {
   info: SyntaxSectionInfo;
@@ -173,9 +161,8 @@ export class ResaltadoPorSeccion {
     const deltaUtf16 = nuevo.length - viejo.length;
     const region = nuevo.slice(sec.inicio, sec.fin + deltaUtf16);
     // Un final de línea que no es el del fichero (un «\n» suelto en uno CRLF, un «\r» en uno LF)
-    // puede cambiar el final de línea de todo el fichero, que es un dato del fichero (`file`) y no de
-    // la sección: mae-org (0.4.0) no lo pide entero. Se analiza entero.
-    if (!finalesDeLinea(region, this.file.line_ending)) return undefined;
+    // puede cambiar el de todo el fichero: mae-org lo dice (`needs_full: "line_ending"`, desde 0.5.0)
+    // con el `eol` de la sección, que va tal cual en `sec.info`.
     const r = this.maeOrg.syntaxSection({ text: region, section: sec.info, file: this.file });
     if (!("spans" in r)) return undefined;
     const deltaBytes = bytesUtf8(region, 0, region.length) - (sec.info.end - sec.info.start);

@@ -80,6 +80,17 @@ describe("ResaltadoPorSeccion", () => {
     expect(marcas(e.decos)).toEqual(comoEntero(e.texto));
   });
 
+  it("un «\\r» suelto en un fichero LF, y uno al final de una sección CRLF, siempre como el entero (mae-org 0.5.0)", () => {
+    const lf = nuevo("* Uno\ntexto\n* Dos\nfin\n");
+    const i = lf.texto.indexOf("texto") + "texto".length;
+    editar(lf, i, i, "\r");
+    expect(marcas(lf.decos)).toEqual(comoEntero(lf.texto));
+    const crlf = nuevo("* Uno\r\ntexto\r\n* Dos\r\nfin\r\n");
+    const j = crlf.texto.indexOf("* Dos");
+    editar(crlf, j - 1, j - 1, "\r");
+    expect(marcas(crlf.decos)).toEqual(comoEntero(crlf.texto));
+  });
+
   it("escribir al final del documento, en la última sección: el encabezado que la contiene crece", () => {
     const e = nuevo("* Uno\ntexto\n** Dos\nfin");
     expect(editar(e, e.texto.length, e.texto.length, "al")).toEqual({ completo: false });
@@ -112,6 +123,10 @@ describe("ResaltadoPorSeccion", () => {
       "[[id:x][d]]",
       "#+TODO: A\n",
       "| a |\n",
+      // Finales de línea de otro tipo (mae-org 0.5.0 pide entero lo que cambia el del fichero).
+      "\r",
+      "\r\n",
+      "\n\r",
     ];
     fc.assert(
       fc.property(
@@ -121,7 +136,9 @@ describe("ResaltadoPorSeccion", () => {
           maxLength: 12,
         }),
         (semilla, ediciones) => {
-          const e = nuevo(documentoSintetico(semilla).texto);
+          // La mitad, con CRLF: el fichero con otro final de línea y su `eol` en cada sección.
+          const base = documentoSintetico(semilla).texto;
+          const e = nuevo(semilla % 2 ? base.replace(/\n/g, "\r\n") : base);
           for (const [donde, borrar, inserto] of ediciones) {
             // Una posición que no parta un par sustituto.
             let desde = donde % (e.texto.length + 1);
