@@ -325,6 +325,9 @@ pruebas)
         # el demonio parado, como la siembra): la prueba la lee como él, con kb/query.list y get.
         mae_aparte kb member add --kb-id org-literal --member "$(cat "$dir_entorno/identidades/lector.huella")" \
             --role viewer --label lector > "$dir/miembro.txt" 2>&1 || { cat "$dir/miembro.txt" >&2; exit 1; }
+        # Y editor-a, editora: la prueba cambia títulos con el editor y la vuelta lo comprueba.
+        mae_aparte kb member add --kb-id org-literal --member "$(cat "$dir_entorno/identidades/editor-a.huella")" \
+            --role editor --label editor-a > "$dir/miembro-editor.txt" 2>&1 || { cat "$dir/miembro-editor.txt" >&2; exit 1; }
         pruebas up -d --wait
         MAE_WEB_SIEMBRA_DIR="$dir"
         export MAE_WEB_SIEMBRA_DIR
@@ -338,7 +341,10 @@ pruebas)
         # La vuelta: exportar con el demonio parado y comparar byte a byte con N(F) de cada vector.
         pruebas stop demonio
         mae_aparte kb export --kb-id org-literal --out /exportado --force
-        node "$raiz/desarrollo/comparar-exportado.ts" "$dir/exportado" || codigo=1
+        # Con lo que la prueba cambió (cambios.json: ruta → lo que tiene que exportar), si lo cambió.
+        cambios=()
+        [ ! -f "$dir/cambios.json" ] || cambios=("$dir/cambios.json")
+        node "$raiz/desarrollo/comparar-exportado.ts" "$dir/exportado" "${cambios[@]}" || codigo=1
     fi
     exit "$codigo"
     ;;

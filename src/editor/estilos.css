@@ -3,6 +3,9 @@
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
 }
 header {
   display: flex;
@@ -24,10 +27,40 @@ header {
 #modo:not(:empty) {
   color: #b00020;
 }
+/* La cabecera del nodo: el título, una línea, siempre a la vista. */
+#cabecera-nodo {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+  padding: 0.4em 1em;
+  border-bottom: 1px solid #ccc;
+}
+#cabecera-nodo label {
+  font-size: 0.9em;
+  color: #525252;
+}
+#titulo {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 1.25em;
+  font-weight: 600;
+  padding: 0.15em 0.3em;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+#titulo:hover,
+#titulo:focus {
+  border-color: #8d8d8d;
+}
+#titulo[readonly] {
+  border-color: transparent;
+}
 #paneles {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  height: calc(100vh - 2.5em);
+  flex: 1;
+  min-height: 0;
 }
 #editor {
   min-width: 0;

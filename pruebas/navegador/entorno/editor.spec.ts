@@ -115,6 +115,20 @@ async function abrir(page: Page, editor: Editor, nombre: string, nodo: string): 
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
 }
 
+async function tituloEnElDemonio(nombre: string, nodo: string): Promise<string> {
+  const c = await abrirComo("editor-a");
+  try {
+    const r = (await c.pedir("kb/node_fetch", { kb_id: nombre, node_id: nodo })) as {
+      state: string;
+    };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    return (doc.getMap("node").get("title") as Y.Text).toJSON();
+  } finally {
+    c.cerrar();
+  }
+}
+
 /** El texto del editor de la página (del estado de CodeMirror, no del DOM). */
 const textoDe = (page: Page) =>
   page.evaluate(() => {
@@ -833,4 +847,62 @@ test("el enlace a otro nodo: Ctrl+K busca entre los nodos de la KB y el enlace l
   await expect
     .poll(() => enElDemonio(nombre, "f1"))
     .toBe(CUERPO_FORMATO.replace("fin", "[[id:f2][fin]]"));
+});
+
+test("el título: lo que escribe un editor llega al otro y al demonio, y lo que llega no mueve el cursor de quien escribe", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-titulo`;
+  await crearKb(nombre);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n1");
+    await abrir(pb, "editor-b", nombre, "n1");
+    const [ta, tb] = [pa.locator("#titulo"), pb.locator("#titulo")];
+    await expect(ta).toHaveValue("Uno");
+    await expect(tb).toHaveValue("Uno");
+    await expect(ta).toBeEditable();
+    // editor-a escribe al final del título, tecla a tecla.
+    await ta.click();
+    await pa.keyboard.press("End");
+    await pa.keyboard.type(" más");
+    await expect(tb).toHaveValue("Uno más");
+    await expect.poll(() => tituloEnElDemonio(nombre, "n1")).toBe("Uno más");
+    // editor-b tiene el cursor detrás de «Uno»; editor-a escribe al principio.
+    await tb.click();
+    await tb.evaluate((e: HTMLInputElement) => {
+      e.setSelectionRange(3, 3);
+    });
+    await pa.keyboard.press("Home");
+    await pa.keyboard.type("¡");
+    await expect(tb).toHaveValue("¡Uno más");
+    expect(await tb.evaluate((e: HTMLInputElement) => [e.selectionStart, e.selectionEnd])).toEqual([
+      4, 4,
+    ]);
+    // Lo que teclea editor-b va donde tiene el cursor.
+    await pb.keyboard.type("X");
+    await expect.poll(() => tituloEnElDemonio(nombre, "n1")).toBe("¡UnoX más");
+    await expect(ta).toHaveValue("¡UnoX más");
+    // El cuerpo no se toca.
+    expect(await enElDemonio(nombre, "n1")).toBe(NODOS[0]?.cuerpo);
+    // editor-b pasa a lectora: su título ya no se puede escribir.
+    const a = await abrirComo("editor-a");
+    try {
+      await a.pedir("kb/add_member", {
+        kb_id: nombre,
+        member: huellaEditor("editor-b"),
+        role: "viewer",
+        label: "editor-b",
+      });
+    } finally {
+      a.cerrar();
+    }
+    await expect(tb).not.toBeEditable();
+    await expect(tb).toHaveAttribute("aria-readonly", "true");
+    await expect(ta).toBeEditable();
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
 });

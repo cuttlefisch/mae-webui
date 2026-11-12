@@ -11,12 +11,26 @@
 //   si no, el nodo se bloquea (un fallo nuestro, no algo que arreglar por las bravas).
 // - Si cambia la época con cambios sin mandar, esos cambios se reautorizan con el identificador nuevo
 //   (ver reautorizar): no se pierden ni se para el nodo.
+// - Los campos tipados (ADR-0016; hoy, el título) van por el mismo camino: las pestañas piden un
+//   cambio (ponerTitulo) y se escribe aquí, con la misma cola, el mismo modo y la misma
+//   reautorización.
 import type { Update } from "@codemirror/collab";
 import { ChangeSet } from "@codemirror/state";
 import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
 import { aplicarBase64 } from "../demonio/kb.ts";
 import { Autoridad, type CambioAceptado, TopeDelNodo } from "./autoridad.ts";
+import {
+  aplicarACadena,
+  CampoInvalido,
+  type CamposNodo,
+  cambioSobre,
+  igualarCampos,
+  leerCampos,
+  marcarLineaDeTitulo,
+  tituloDe,
+  validarTitulo,
+} from "./campos.ts";
 import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "./yjs.ts";
 
 export const ORIGEN_LOCAL = Symbol("pestañas");
@@ -90,6 +104,7 @@ export class NodoCompartido {
   private readonly alBloquear = new Set<(e: NodoBloqueado) => void>();
   private readonly oyentesModo = new Set<() => void>();
   private readonly oyentesAlDia = new Set<() => void>();
+  private readonly oyentesCampos = new Set<() => void>();
 
   /** `estado`: el estado del nodo (v1, base64) tal como lo da kb/node_fetch. */
   private readonly topeBytes: number;
@@ -124,6 +139,76 @@ export class NodoCompartido {
       this.autoridad.externo(deltaAChangeSet(evento.delta, this.autoridad.longitud));
       this.avisar(this.autoridad.desde(this.autoridad.version - 1));
     });
+    // Los campos: lo que no es el cuerpo. Lo de las pestañas lo avisa ponerTitulo.
+    const cuerpo = cuerpoDe(doc);
+    doc.getMap("node").observeDeep((eventos, transaccion) => {
+      if (transaccion.origin === ORIGEN_LOCAL || this.bloqueo) return;
+      if (eventos.some((e) => e.target !== cuerpo)) this.avisarCampos();
+    });
+  }
+
+  /** Los campos del nodo, tal como están ahora. */
+  get campos(): CamposNodo {
+    return leerCampos(this.documento);
+  }
+
+  /**
+   * Un cambio del título de una pestaña, que lo tenía en `base` y lo quiere en `valor` (ADR-0016): se
+   * escribe la diferencia mínima, llevada por encima de lo que cambió desde `base` (lo de otros no se
+   * pisa). En una KB org-literal-v1, un título en un nodo sin línea =#+title:= la pone. Como empujar:
+   * nada en un nodo parado o de solo lectura; y lo que un fichero org no puede llevar, tampoco
+   * (CampoInvalido).
+   */
+  ponerTitulo(base: string, valor: string): void {
+    if (this.bloqueo) throw this.bloqueo;
+    if (this.lector)
+      throw new NodoSoloLectura("solo lectura: este editor ya no puede cambiar el título");
+    let titulo: Y.Text;
+    try {
+      titulo = tituloDe(this.documento);
+    } catch (e) {
+      throw new CampoInvalido(textoDeError(e));
+    }
+    const actual = titulo.toJSON();
+    let cambio;
+    try {
+      cambio = cambioSobre(base, valor, actual);
+    } catch (e) {
+      throw new CampoInvalido(`el cambio del título no cuadra: ${textoDeError(e)}`);
+    }
+    if (cambio.empty) return;
+    const nuevo = aplicarACadena(actual, cambio);
+    validarTitulo(nuevo, this.topeBytes);
+    try {
+      this.documento.transact(() => {
+        aplicarAYText(titulo, cambio);
+        marcarLineaDeTitulo(this.documento, nuevo);
+      }, ORIGEN_LOCAL);
+    } catch (e) {
+      const parado = new NodoBloqueado(
+        "incoherente",
+        `el título no se pudo escribir: ${textoDeError(e)}`,
+      );
+      this.bloquear(parado);
+      throw parado;
+    }
+    this.avisarCampos();
+  }
+
+  /** Cuando cambian los campos (de una pestaña o de MAE). */
+  alCambiarCampos(oyente: () => void): () => void {
+    this.oyentesCampos.add(oyente);
+    return () => this.oyentesCampos.delete(oyente);
+  }
+
+  private avisarCampos(): void {
+    for (const o of this.oyentesCampos) {
+      try {
+        o();
+      } catch (e) {
+        console.error("un oyente de los campos de un nodo falló:", e);
+      }
+    }
   }
 
   get bloqueado(): NodoBloqueado | undefined {
@@ -211,6 +296,8 @@ export class NodoCompartido {
    *    Y.Doc nuevo cargado con lo que tiene MAE (el identificador, después de cargar). Es lo
    *    nuevo pendiente.
    *
+   * Los campos, igual: lo que dan en la copia se escribe en el Y.Doc nuevo como operaciones nuevas.
+   *
    * El texto no cambia (se comprueba): las pestañas no notan nada.
    */
   reautorizar(estado: string, pedidoCon: number | undefined): void {
@@ -241,8 +328,9 @@ export class NodoCompartido {
     }
     let cambios: ChangeSet;
     let nuevoDoc: Y.Doc;
+    // Lo que pedía lo pendiente, también en los campos: se iguala después del cuerpo.
+    const copia = new Y.Doc();
     try {
-      const copia = new Y.Doc();
       for (const u of servidor) Y.applyUpdate(copia, u, ORIGEN_REMOTO);
       const cuerpoCopia = cuerpoDe(copia);
       let acumulado = ChangeSet.empty(cuerpoCopia.length);
@@ -251,11 +339,11 @@ export class NodoCompartido {
       });
       for (const u of this.pendientes) Y.applyUpdate(copia, u, ORIGEN_REMOTO);
       cambios = acumulado;
-      copia.destroy();
       nuevoDoc = new Y.Doc();
       for (const u of servidor) Y.applyUpdate(nuevoDoc, u, ORIGEN_REMOTO);
       nuevoDoc.clientID = nuevo;
     } catch (e) {
+      copia.destroy();
       this.bloquear(
         new NodoBloqueado("incoherente", `no se pudo reaplicar lo no enviado: ${textoDeError(e)}`),
       );
@@ -274,12 +362,17 @@ export class NodoCompartido {
       aplicarAYTextPorPartes(this.cuerpo, cambios, MAX_UNIDADES_REAUTORIZAR, (f) => {
         nuevoDoc.transact(f, ORIGEN_LOCAL);
       });
+      nuevoDoc.transact(() => {
+        igualarCampos(copia, nuevoDoc);
+      }, ORIGEN_LOCAL);
     } catch (e) {
+      copia.destroy();
       this.bloquear(
         new NodoBloqueado("incoherente", `no se pudo reaplicar lo no enviado: ${textoDeError(e)}`),
       );
       return;
     }
+    copia.destroy();
     this.comprobar();
   }
 

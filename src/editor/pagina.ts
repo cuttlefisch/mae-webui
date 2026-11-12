@@ -5,6 +5,7 @@
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { montarBarra } from "./barra.ts";
+import { montarCabecera } from "./cabecera.ts";
 import { abrirBuscador } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
@@ -108,6 +109,9 @@ botonFormato.addEventListener("click", () => {
   vista.dispatch({ effects: cambiarModo.of(preferencia.formato) });
 });
 botonFormato.disabled = false;
+// La cabecera del nodo: el título.
+const elTitulo = document.getElementById("titulo") as HTMLInputElement;
+const cabecera = montarCabecera(elTitulo, nodo, () => document.activeElement === elTitulo);
 const pintarModo = () => {
   const m = nodo.modo;
   elModo.textContent = m.parado
@@ -119,6 +123,7 @@ const pintarModo = () => {
 nodo.alCambiarModo = () => {
   pintarModo();
   pintarBarra();
+  cabecera.pintar();
 };
 nodo.alAviso = (m) => {
   elModo.textContent = m;
@@ -137,5 +142,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Para las pruebas de navegador.
-Object.assign(globalThis, { editor: { vista, cliente, nodo, maeOrg, vistaPrevia: pintor } });
+Object.assign(globalThis, {
+  editor: { vista, cliente, nodo, maeOrg, vistaPrevia: pintor, titulo: elTitulo },
+});
 document.body.dataset["listo"] = "1";

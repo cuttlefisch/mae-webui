@@ -16,6 +16,7 @@ import {
   idClienteKb,
   aplicarBase64,
 } from "../../src/demonio/kb.ts";
+import { leerCampos } from "../../src/editor/campos.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import type { PresenciaMae } from "../../src/editor/presencia.ts";
@@ -107,15 +108,24 @@ async function hasta(cond: () => boolean | Promise<boolean>, ms = 15_000): Promi
 
 /** Lo que tiene el demonio, leído por una sesión nueva de editor-a. */
 async function enElDemonio(nodo = "n1"): Promise<string> {
+  return cuerpoDe(await docEnElDemonio(nodo));
+}
+
+async function docEnElDemonio(nodo: string): Promise<Y.Doc> {
   const c = await abrirComo("editor-a");
   try {
     const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: nodo })) as { state: string };
     const doc = new Y.Doc();
     aplicarBase64(doc, r.state);
-    return cuerpoDe(doc);
+    return doc;
   } finally {
     c.cerrar();
   }
+}
+
+/** El título que tiene el demonio. */
+async function tituloEnElDemonio(nodo: string): Promise<string> {
+  return leerCampos(await docEnElDemonio(nodo)).titulo;
 }
 
 beforeAll(async () => {
@@ -132,6 +142,8 @@ beforeAll(async () => {
       { id: "n1", titulo: "Uno", cuerpo: INICIAL, creado: "0" },
       { id: "n2", titulo: "Dos", cuerpo: "dos", creado: "0" },
       { id: "n3", titulo: "Tres", cuerpo: "tres", creado: "0" },
+      { id: "n4", titulo: "Cuatro", cuerpo: "cuatro", creado: "0" },
+      { id: "n5", titulo: "Cinco", cuerpo: "cinco", creado: "0" },
     ];
     await a.pedir("kb/share", {
       kb_id: kb,
@@ -424,5 +436,81 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     const enMae = await enElDemonio("n1");
     expect(enMae.length).toBeGreaterThanOrEqual(7_200_000);
     expect(new TextEncoder().encode(enMae).length).toBeLessThanOrEqual(10_485_760);
+  });
+
+  it("dos editores cambian el título a la vez: el demonio lo acepta (ningún invalid_field), convergen y el cuerpo no cambia", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const pa = proveedor("editor-a");
+    const pb = proveedor("editor-b");
+    const a4 = await pa.abrirNodo("n4");
+    const b4 = await pb.abrirNodo("n4");
+    a4.ponerTitulo("Cuatro", "Cuatro y medio");
+    b4.ponerTitulo("Cuatro", "El cuatro");
+    await hasta(async () => {
+      const t = await tituloEnElDemonio("n4");
+      return (
+        a4.campos.titulo === t && b4.campos.titulo === t && !a4.hayPendiente && !b4.hayPendiente
+      );
+    });
+    const t = await tituloEnElDemonio("n4");
+    // Letra a letra: lo de los dos queda.
+    expect(t).toContain(" y medio");
+    expect(t.startsWith("El ")).toBe(true);
+    // Un rechazo del demonio (invalid_field) pararía el nodo.
+    expect(a4.bloqueado).toBeUndefined();
+    expect(b4.bloqueado).toBeUndefined();
+    expect(await enElDemonio("n4")).toBe("cuatro");
+    // Y el demonio da ese título en kb/query.list (lo que lee el índice).
+    const c = await abrirComo("editor-b");
+    try {
+      const l = (await c.pedir("kb/query.list", { kb_id: kb, limit: 100 })) as {
+        nodes: { id: string; title?: string }[];
+      };
+      expect(l.nodes.find((n) => n.id === "n4")?.title).toBe(t);
+    } finally {
+      c.cerrar();
+    }
+  });
+
+  it("editor-b cambia el título sin conexión y su rol cambia mientras: al volver, pasa la valla con la época nueva, sin pisar el de la dueña", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const b = proveedor("editor-b");
+    const n5 = await b.abrirNodo("n5");
+    const na5 = await proveedor("editor-a").abrirNodo("n5");
+    const idAntes = n5.idCliente;
+    let volver: () => void = () => undefined;
+    sinRed = new Promise((r) => (volver = r));
+    try {
+      for (const ws of sockets.get("editor-b") ?? []) ws.terminate();
+      await hasta(() => b.estado === "sin-conexion");
+      n5.ponerTitulo("Cinco", "Cinco [sin red]");
+      for (const role of ["viewer", "editor"]) {
+        const a = await abrirComo("editor-a");
+        try {
+          await a.pedir("kb/add_member", {
+            kb_id: kb,
+            member: huellaEditor("editor-b"),
+            role,
+            label: "editor-b",
+          });
+        } finally {
+          a.cerrar();
+        }
+      }
+      na5.ponerTitulo("Cinco", "[dueña] Cinco");
+      await hasta(async () => (await tituloEnElDemonio("n5")) === "[dueña] Cinco");
+    } finally {
+      sinRed = undefined;
+      volver();
+    }
+    await hasta(async () => {
+      const t = await tituloEnElDemonio("n5");
+      return t === "[dueña] Cinco [sin red]" && n5.campos.titulo === t && na5.campos.titulo === t;
+    });
+    expect(n5.bloqueado).toBeUndefined();
+    expect(n5.idCliente).not.toBe(idAntes);
+    await hasta(() => !n5.hayPendiente && b.estado === "en-linea");
   });
 });
