@@ -10,12 +10,13 @@
 // exporta MAE de esos nodos contra lo esperado (cambios.json), sacado de N(F) a mano.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { abrirComo, huellaEditor } from "../../desarrollo/entorno.ts";
 import { arrancarPuente, origenesDeVite } from "../../desarrollo/puente.ts";
 import { rutaDeVector } from "../../desarrollo/repo-org-literal.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
+import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import { textoOrgLiteral } from "../../src/lector/org-literal.ts";
 
@@ -105,7 +106,28 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
     }
   });
 
-  it("editor-a cambia el título de un nodo con línea de título y de uno sin ella; el editor no deja nada mal tipado ni se para", async () => {
+  /**
+   * Lo que editor-a cambia con el editor de verdad, y lo que tiene que exportar MAE de cada fichero
+   * cambiado: N(F) del vector, con cada cambio puesto a mano (sin el compositor del lector). Se
+   * escribe en cambios.json al final, para la vuelta de entorno.sh.
+   */
+  const esperados = new Map<string, string>();
+  const esperar = (i: number, f: (texto: string) => string) => {
+    const ruta = rutaDeVector(i);
+    const antes = esperados.get(ruta) ?? vectores[i]?.n ?? "";
+    const despues = f(antes);
+    expect(despues, `${ruta}: el cambio esperado no cambia nada`).not.toBe(antes);
+    esperados.set(ruta, despues);
+  };
+  afterAll(() => {
+    if (esperados.size > 0)
+      writeFileSync(join(dir ?? "", "cambios.json"), JSON.stringify(Object.fromEntries(esperados)));
+  });
+
+  /** Un proveedor de editor-a por el puente, y el nodo de cada vector (por su ID). */
+  async function conEditor(
+    f: (abrir: (i: number) => Promise<NodoCompartido>) => Promise<NodoCompartido[]>,
+  ): Promise<void> {
     const puente = await arrancarPuente({
       puerto: 0,
       origenes: origenesDeVite(5179),
@@ -124,7 +146,6 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
       espera: () => 100,
     });
     try {
-      // El nodo de cada vector, por su ID (el identificador del nodo lo pone la siembra).
       const lector = await abrirComo("lector");
       const nodoDe = new Map<string, string>();
       try {
@@ -141,40 +162,11 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
       } finally {
         lector.cerrar();
       }
-      // v01, con línea de título; v04, sin ella (y sin cuerpo): pasa a tenerla, debajo de :END:.
-      const conLinea = vectores[0];
-      const sinLinea = vectores[3];
-      if (!conLinea || !sinLinea) throw new Error("faltan vectores");
-      expect(conLinea.n).toContain("\n#+title: Camión del año\n");
-      expect(sinLinea.n).not.toContain("#+title:");
-      const cambios = [
-        {
-          v: conLinea,
-          ruta: rutaDeVector(0),
-          antes: "Camión del año",
-          despues: "Camión del año 𝄞 pasado",
-          esperado: conLinea.n.replace(
-            "\n#+title: Camión del año\n",
-            "\n#+title: Camión del año 𝄞 pasado\n",
-          ),
-        },
-        {
-          v: sinLinea,
-          ruta: rutaDeVector(3),
-          antes: "",
-          despues: "Nota nueva",
-          esperado: sinLinea.n.replace(":END:\n", ":END:\n#+title: Nota nueva\n"),
-        },
-      ];
-      const nodos = [];
-      for (const c of cambios) {
-        const id = nodoDe.get(c.v.campos.properties["ID"] ?? "");
-        if (!id) throw new Error(`sin nodo para ${c.ruta}`);
-        const nodo = await p.abrirNodo(id);
-        expect(nodo.campos.titulo).toBe(c.antes);
-        nodo.ponerTitulo(c.antes, c.despues);
-        nodos.push(nodo);
-      }
+      const nodos = await f(async (i) => {
+        const id = nodoDe.get(vectores[i]?.campos.properties["ID"] ?? "");
+        if (!id) throw new Error(`sin nodo para ${rutaDeVector(i)}`);
+        return p.abrirNodo(id);
+      });
       const fin = Date.now() + 15_000;
       while (nodos.some((n) => n.hayPendiente) || p.estado !== "en-linea") {
         if (Date.now() > fin) throw new Error("no llegó a tiempo");
@@ -182,13 +174,54 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
       }
       // Un invalid_field del demonio pararía el nodo.
       for (const n of nodos) expect(n.bloqueado).toBeUndefined();
-      writeFileSync(
-        join(dir ?? "", "cambios.json"),
-        JSON.stringify(Object.fromEntries(cambios.map((c) => [c.ruta, c.esperado]))),
-      );
     } finally {
       p.cerrar();
       await puente.cerrar();
     }
+  }
+
+  it("editor-a cambia el título de un nodo con línea de título y de uno sin ella; el editor no deja nada mal tipado ni se para", async () => {
+    await conEditor(async (abrir) => {
+      // v01, con línea de título; v04, sin ella (y sin cuerpo): pasa a tenerla, debajo de :END:.
+      const v01 = await abrir(0);
+      expect(v01.campos.titulo).toBe("Camión del año");
+      v01.ponerTitulo("Camión del año", "Camión del año 𝄞 pasado");
+      esperar(0, (t) =>
+        t.replace("\n#+title: Camión del año\n", "\n#+title: Camión del año 𝄞 pasado\n"),
+      );
+      const v04 = await abrir(3);
+      expect(v04.campos.titulo).toBe("");
+      expect(vectores[3]?.n).not.toContain("#+title:");
+      v04.ponerTitulo("", "Nota nueva");
+      esperar(3, (t) => t.replace(":END:\n", ":END:\n#+title: Nota nueva\n"));
+      return [v01, v04];
+    });
+  });
+
+  it("editor-a pone y quita etiquetas y alias: las etiquetas en #+filetags: (con su línea si no la había) y los alias en :ROAM_ALIASES:", async () => {
+    await conEditor(async (abrir) => {
+      // v01: quita «a» de :a:b:, y un alias (la clave es nueva: al final del cajón).
+      const v01 = await abrir(0);
+      expect(v01.campos.etiquetas).toEqual(["a", "b"]);
+      v01.cambiarConjunto("etiquetas", "quitar", "a");
+      v01.cambiarConjunto("alias", "poner", "Año pasado");
+      esperar(0, (t) =>
+        t
+          .replace("\n#+filetags: :a:b:\n", "\n#+filetags: :b:\n")
+          .replace(":KIND: nota\n:END:\n", ':KIND: nota\n:ROAM_ALIASES: "Año pasado"\n:END:\n'),
+      );
+      // v03: tiene :ROAM_ALIASES: vacía; el alias va ahí.
+      const v03 = await abrir(2);
+      expect(v03.campos.alias).toEqual([]);
+      v03.cambiarConjunto("alias", "poner", "uno");
+      esperar(2, (t) => t.replace(":ROAM_ALIASES:\n", ":ROAM_ALIASES: uno\n"));
+      // v04: sin línea de etiquetas; la primera la pone, detrás del título.
+      const v04 = await abrir(3);
+      v04.cambiarConjunto("etiquetas", "poner", "nueva");
+      esperar(3, (t) =>
+        t.replace("#+title: Nota nueva\n", "#+title: Nota nueva\n#+filetags: :nueva:\n"),
+      );
+      return [v01, v03, v04];
+    });
   });
 });

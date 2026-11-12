@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Las etiquetas y los alias en la cabecera del nodo (ADR-0016): una ficha por valor, que
+// se quita con su botón, y un campo para añadir (Intro). Lo que un fichero org no puede llevar se dice
+// en el campo y no sale (lo valida también el SharedWorker). De solo lectura o parado, nada se puede
+// cambiar.
+import { CampoInvalido, type Conjunto, validarConjunto } from "./campos.ts";
+import type { NodoEnPestana } from "./pestana.ts";
+
+const NOMBRES: Record<Conjunto, { titulo: string; uno: string }> = {
+  etiquetas: { titulo: "Etiquetas", uno: "la etiqueta" },
+  alias: { titulo: "Alias", uno: "el alias" },
+};
+
+export interface Fichas {
+  pintar(): void;
+}
+
+export function montarFichas(raiz: HTMLElement, campo: Conjunto, nodo: NodoEnPestana): Fichas {
+  const doc = raiz.ownerDocument;
+  const { titulo, uno } = NOMBRES[campo];
+  raiz.classList.add("conjunto");
+  raiz.dataset["campo"] = campo;
+  const nombre = doc.createElement("span");
+  nombre.className = "conjunto-nombre";
+  nombre.id = `${raiz.id}-nombre`;
+  nombre.textContent = titulo;
+  const lista = doc.createElement("ul");
+  lista.setAttribute("aria-labelledby", nombre.id);
+  const nuevo = doc.createElement("input");
+  nuevo.type = "text";
+  nuevo.autocomplete = "off";
+  nuevo.placeholder = "añadir…";
+  nuevo.setAttribute("aria-label", `Añadir ${uno}`);
+  const aviso = doc.createElement("span");
+  aviso.className = "conjunto-aviso";
+  aviso.id = `${raiz.id}-aviso`;
+  aviso.setAttribute("aria-live", "polite");
+  nuevo.setAttribute("aria-describedby", aviso.id);
+  raiz.replaceChildren(nombre, lista, nuevo, aviso);
+
+  const bloqueado = () => nodo.modo.soloLectura || nodo.modo.parado !== undefined;
+  const pintar = () => {
+    const cerrado = bloqueado();
+    nuevo.disabled = cerrado;
+    // El foco en el botón de una ficha no se pierde al pintar otra vez (lo que cambió otro).
+    const activo = doc.activeElement;
+    const enfocada =
+      activo instanceof HTMLButtonElement && lista.contains(activo)
+        ? activo.dataset["valor"]
+        : undefined;
+    lista.replaceChildren(
+      ...nodo.conjunto(campo).map((valor) => {
+        const li = doc.createElement("li");
+        li.className = "ficha";
+        const texto = doc.createElement("span");
+        texto.textContent = valor;
+        const quitar = doc.createElement("button");
+        quitar.type = "button";
+        quitar.textContent = "×";
+        quitar.setAttribute("aria-label", `Quitar ${uno} ${valor}`);
+        quitar.disabled = cerrado;
+        quitar.dataset["valor"] = valor;
+        quitar.addEventListener("click", () => {
+          // El botón ya no estará: pintar deja el foco en el campo de añadir.
+          nodo.cambiarConjunto(campo, "quitar", valor);
+        });
+        li.replaceChildren(texto, quitar);
+        return li;
+      }),
+    );
+    if (enfocada !== undefined) {
+      const mismo = [...lista.querySelectorAll("button")].find(
+        (b) => b.dataset["valor"] === enfocada,
+      );
+      (mismo ?? nuevo).focus();
+    }
+  };
+  const decir = (mensaje: string) => {
+    aviso.textContent = mensaje;
+    nuevo.setAttribute("aria-invalid", String(mensaje !== ""));
+  };
+  nuevo.addEventListener("keydown", (e) => {
+    // Safari da el Intro que cierra una composición con isComposing falso y keyCode 229.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    const valor = nuevo.value.trim();
+    if (valor === "") return;
+    try {
+      validarConjunto(campo, valor);
+    } catch (error) {
+      if (!(error instanceof CampoInvalido)) throw error;
+      decir(error.message);
+      return;
+    }
+    decir("");
+    nuevo.value = "";
+    nodo.cambiarConjunto(campo, "poner", valor);
+  });
+  nuevo.addEventListener("input", () => {
+    if (aviso.textContent) decir("");
+  });
+  pintar();
+  return { pintar };
+}

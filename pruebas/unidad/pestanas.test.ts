@@ -16,7 +16,7 @@ import type { DePestana } from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
   type Lienzo,
-  type NodoEnPestana,
+  NodoEnPestana,
   type PuertoPestana,
 } from "../../src/editor/pestana.ts";
 import { type OpcionesProveedor, ProveedorMae } from "../../src/editor/proveedor.ts";
@@ -1039,6 +1039,121 @@ describe("el título (ADR-0016)", () => {
     // Y la pestaña sigue pudiendo mandar (la respuesta llegó).
     t.nodo.editarTitulo("", "y");
     await hasta(() => avisos.length > 1);
+  });
+});
+
+describe("las etiquetas y los alias", () => {
+  const etiquetasEnElDemonio = (d: DemonioFalso, id: string) =>
+    (d.nodos.get(id)?.getMap("node").get("tags") as { toArray(): string[] }).toArray();
+
+  it("lo que pone y quita una pestaña se ve enseguida, llega a la otra y al demonio", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t1 = await abrir(pestaña(), "n1");
+    const t2 = await abrir(pestaña(), "n1");
+    let avisos = 0;
+    t2.nodo.alCambiarConjuntos = () => {
+      avisos++;
+    };
+    t1.nodo.cambiarConjunto("etiquetas", "poner", "uno");
+    // En la pestaña, enseguida (antes de la respuesta).
+    expect(t1.nodo.conjunto("etiquetas")).toEqual(["uno"]);
+    t1.nodo.cambiarConjunto("alias", "poner", "Otro nombre");
+    await hasta(
+      () =>
+        etiquetasEnElDemonio(d, "n1").includes("uno") &&
+        t2.nodo.conjunto("alias").includes("Otro nombre"),
+    );
+    expect(avisos).toBeGreaterThan(0);
+    t2.nodo.cambiarConjunto("etiquetas", "quitar", "uno");
+    await hasta(
+      () =>
+        etiquetasEnElDemonio(d, "n1").length === 0 && t1.nodo.conjunto("etiquetas").length === 0,
+    );
+  });
+
+  it("uno en vuelo a la vez, en orden: lo de después espera a la respuesta y nada se pierde", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    t.nodo.cambiarConjunto("etiquetas", "poner", "a");
+    t.nodo.cambiarConjunto("etiquetas", "poner", "b");
+    t.nodo.cambiarConjunto("etiquetas", "quitar", "a");
+    expect(p.espia.enviados.filter((m) => m.t === "conjunto")).toHaveLength(1);
+    expect(t.nodo.conjunto("etiquetas")).toEqual(["b"]);
+    await hasta(() => p.espia.enviados.filter((m) => m.t === "conjunto").length === 3);
+    await hasta(() => JSON.stringify(etiquetasEnElDemonio(d, "n1")) === '["b"]');
+    expect(t.nodo.conjunto("etiquetas")).toEqual(["b"]);
+  });
+
+  it("de solo lectura, lo de la pestaña espera (nada sale) y sale al volver a poder escribir", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    d.ponerMiembro(HB, "viewer");
+    await hasta(() => t.nodo.modo.soloLectura);
+    t.nodo.cambiarConjunto("etiquetas", "poner", "luego");
+    expect(t.nodo.conjunto("etiquetas")).toEqual(["luego"]);
+    expect(p.espia.enviados.filter((m) => m.t === "conjunto")).toHaveLength(0);
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => etiquetasEnElDemonio(d, "n1").includes("luego"));
+  });
+
+  it("rechazado por el modo antes de saberlo la pestaña: se guarda, se dice, y sale después", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    p.espia.retenerEntrada = true;
+    d.ponerMiembro(HB, "viewer");
+    const enElTrabajador = await proveedores[0]?.abrirNodo("n1");
+    await hasta(() => enElTrabajador?.soloLectura === true);
+    t.nodo.cambiarConjunto("etiquetas", "poner", "x");
+    p.espia.soltar();
+    await hasta(() => avisos.length > 0);
+    expect(avisos[0]).toMatch(/^se guarda y sale cuando se pueda escribir: solo lectura/);
+    expect(t.nodo.conjunto("etiquetas")).toEqual(["x"]);
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => etiquetasEnElDemonio(d, "n1").includes("x"));
+  });
+
+  it("tras un rechazo por el modo, nada de los campos sale otra vez hasta que llegue un «modo», aunque la pestaña creyera poder escribir", () => {
+    const enviados: DePestana[] = [];
+    const n = new NodoEnPestana("n1", (m) => enviados.push(m), "p", []);
+    n.iniciarCampos({ titulo: "t", etiquetas: [], alias: [] });
+    n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
+    const cuenta = (t: string) => enviados.filter((m) => m.t === t).length;
+    n.cambiarConjunto("etiquetas", "poner", "x");
+    n.editarTitulo("t", "tt");
+    expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([1, 1]);
+    const campos = { titulo: "t", etiquetas: [], alias: [] };
+    const error = { motivo: "modo" as const, mensaje: "solo lectura" };
+    n.recibir({ t: "campos", nodo: "n1", campos, eco: "conjunto", error });
+    n.recibir({ t: "campos", nodo: "n1", campos, eco: "titulo", error });
+    // Sin el «modo», nada sale otra vez (si no, ida y vuelta sin fin).
+    expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([1, 1]);
+    expect(n.titulo).toBe("tt");
+    expect(n.conjunto("etiquetas")).toEqual(["x"]);
+    n.recibir({ t: "modo", nodo: "n1", modo: { soloLectura: false } });
+    expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([2, 2]);
+  });
+
+  it("lo que no se escribirá nunca se deja, se dice, y lo siguiente sale", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n1");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    // La pestaña no valida (lo hace la vista): el SharedWorker lo rechaza.
+    t.nodo.cambiarConjunto("etiquetas", "poner", "con espacio");
+    t.nodo.cambiarConjunto("etiquetas", "poner", "bien");
+    await hasta(() => etiquetasEnElDemonio(d, "n1").includes("bien"));
+    expect(avisos[0]).toMatch(/^no se pudo poner «con espacio»: /);
+    expect(t.nodo.conjunto("etiquetas")).toEqual(["bien"]);
   });
 });
 

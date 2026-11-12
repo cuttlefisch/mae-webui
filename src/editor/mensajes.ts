@@ -2,7 +2,7 @@
 // Lo que se dicen las pestañas y el SharedWorker (ADR-0004): un MessagePort por pestaña. Los cambios
 // viajan como ChangeSet.toJSON (se pueden clonar), con el clientID de collab de la pestaña que los hizo.
 // Los campos (ADR-0016) viajan como intención (de la pestaña) y como valor (del SharedWorker).
-import type { CamposNodo } from "./campos.ts";
+import type { CamposNodo, Conjunto } from "./campos.ts";
 
 /** Un cambio de collab, serializable: ChangeSet.toJSON y quién lo hizo. */
 export interface CambioSerial {
@@ -33,6 +33,11 @@ export type DePestana =
    */
   | { t: "titulo"; nodo: string; base: string; valor: string }
   /**
+   * Poner un valor en un conjunto (etiquetas o alias) o quitarlo. Uno en vuelo a la vez por nodo,
+   * aparte del título: el siguiente, tras la respuesta ("campos" con `eco: "conjunto"`).
+   */
+  | { t: "conjunto"; nodo: string; campo: Conjunto; op: "poner" | "quitar"; valor: string }
+  /**
    * Dónde está el cursor de quien edita (presencia): posiciones del texto de la `version` que
    * la pestaña tiene confirmada (sin lo suyo aún sin aceptar). Solo la pestaña con el foco.
    */
@@ -60,8 +65,8 @@ export type DeTrabajador =
   | { t: "recargar"; nodo: string; texto: string; version: number }
   | { t: "modo"; nodo: string; modo: ModoNodo }
   /**
-   * Los campos del nodo, cada vez que cambian. Con `eco`, la respuesta a un "titulo" de esta pestaña
-   * (ya escrito, o no: `error` dice por qué). Como en "rechazado": "modo", el nodo es de solo lectura
+   * Los campos del nodo, cada vez que cambian. Con `eco`, la respuesta a un "titulo" o un "conjunto"
+   * de esta pestaña (ya escrito, o no: `error` dice por qué). Como en "rechazado": "modo", el nodo es de solo lectura
    * o está parado (la pestaña guarda lo suyo y lo manda cuando se pueda); "invalido", no se podrá
    * escribir nunca (la pestaña lo deja).
    */
@@ -69,7 +74,7 @@ export type DeTrabajador =
       t: "campos";
       nodo: string;
       campos: CamposNodo;
-      eco?: true;
+      eco?: "titulo" | "conjunto";
       error?: { motivo: "modo" | "invalido"; mensaje: string };
     }
   /**

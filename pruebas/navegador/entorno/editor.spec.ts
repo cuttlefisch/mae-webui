@@ -906,3 +906,92 @@ test("el título: lo que escribe un editor llega al otro y al demonio, y lo que 
     await cb.close();
   }
 });
+
+test("etiquetas y alias: fichas que se ponen con Intro y se quitan con su botón, llegan al otro editor y al demonio; lo no válido se dice; en solo lectura, nada se cambia", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-conjuntos`;
+  await crearKb(nombre);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  const enElDemonio = async (campo: "tags" | "aliases") => {
+    const c = await abrirComo("editor-a");
+    try {
+      const r = (await c.pedir("kb/node_fetch", { kb_id: nombre, node_id: "n2" })) as {
+        state: string;
+      };
+      const doc = new Y.Doc();
+      aplicarBase64(doc, r.state);
+      return (doc.getMap("node").get(campo) as Y.Array<string>).toArray();
+    } finally {
+      c.cerrar();
+    }
+  };
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n2");
+    await abrir(pb, "editor-b", nombre, "n2");
+    const fichas = (p: Page, campo: string) => p.locator(`#${campo} li.ficha span`);
+    // editor-a pone una etiqueta y un alias.
+    await pa.getByLabel("Añadir la etiqueta").fill("uno");
+    await pa.getByLabel("Añadir la etiqueta").press("Enter");
+    await pa.getByLabel("Añadir el alias").fill("Otro nombre");
+    await pa.getByLabel("Añadir el alias").press("Enter");
+    await expect(fichas(pb, "etiquetas")).toHaveText(["uno"]);
+    await expect(fichas(pb, "alias")).toHaveText(["Otro nombre"]);
+    await expect.poll(() => enElDemonio("tags")).toEqual(["uno"]);
+    await expect.poll(() => enElDemonio("aliases")).toEqual(["Otro nombre"]);
+    // Una etiqueta con espacios no sale: se dice en el campo.
+    const nueva = pa.getByLabel("Añadir la etiqueta");
+    await nueva.fill("dos palabras");
+    await nueva.press("Enter");
+    await expect(nueva).toHaveAttribute("aria-invalid", "true");
+    await expect(pa.locator("#etiquetas-aviso")).toContainText("espacios");
+    await expect(fichas(pa, "etiquetas")).toHaveText(["uno"]);
+    // editor-b la quita con su botón; el foco queda en el campo de añadir.
+    await pb.getByRole("button", { name: "Quitar la etiqueta uno" }).click();
+    await expect(pb.getByLabel("Añadir la etiqueta")).toBeFocused();
+    await expect(fichas(pa, "etiquetas")).toHaveCount(0);
+    await expect.poll(() => enElDemonio("tags")).toEqual([]);
+    // Lo que cambia otro no le quita el foco a quien está en el botón de una ficha.
+    await pa.getByLabel("Añadir la etiqueta").fill("dos");
+    await pa.getByLabel("Añadir la etiqueta").press("Enter");
+    const quitarDos = pb.getByRole("button", { name: "Quitar la etiqueta dos" });
+    await quitarDos.focus();
+    await pa.getByLabel("Añadir la etiqueta").fill("tres");
+    await pa.getByLabel("Añadir la etiqueta").press("Enter");
+    await expect(fichas(pb, "etiquetas")).toHaveText(["dos", "tres"]);
+    await expect(quitarDos).toBeFocused();
+    // El Intro que cierra una composición en Safari (keyCode 229) no añade nada.
+    await nueva.fill("cuatro");
+    const codigo = await nueva.evaluate((e) => {
+      const ev = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true });
+      e.dispatchEvent(ev);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      return ev.keyCode;
+    });
+    // Que el navegador lo haya puesto de verdad (si no, la prueba no probaría nada).
+    expect(codigo).toBe(229);
+    await expect(nueva).toHaveValue("cuatro");
+    await expect(fichas(pa, "etiquetas")).toHaveText(["dos", "tres"]);
+    await nueva.fill("");
+    // editor-b pasa a lectora: no puede poner ni quitar.
+    const a = await abrirComo("editor-a");
+    try {
+      await a.pedir("kb/add_member", {
+        kb_id: nombre,
+        member: huellaEditor("editor-b"),
+        role: "viewer",
+        label: "editor-b",
+      });
+    } finally {
+      a.cerrar();
+    }
+    await expect(pb.getByLabel("Añadir el alias")).toBeHidden();
+    await expect(pb.getByRole("button", { name: "Quitar el alias Otro nombre" })).toBeHidden();
+    await expect(fichas(pb, "alias")).toHaveText(["Otro nombre"]);
+    await expect(pa.getByLabel("Añadir el alias")).toBeVisible();
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});

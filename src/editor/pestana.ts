@@ -17,7 +17,7 @@ import {
   type Extension,
   type TransactionSpec,
 } from "@codemirror/state";
-import { aplicarACadena, type CamposNodo, cambioSobre } from "./campos.ts";
+import { aplicarACadena, type CamposNodo, type Conjunto, cambioSobre } from "./campos.ts";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
@@ -55,13 +55,30 @@ export class NodoEnPestana {
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
   /** Los campos que dio el SharedWorker la última vez. */
-  private camposServidor: CamposNodo = { titulo: "" };
+  private camposServidor: CamposNodo = { titulo: "", etiquetas: [], alias: [] };
   /** El título en esta pestaña: el del SharedWorker con lo suyo aún sin aceptar. */
   private tituloLocal = "";
   /** El cambio del título en vuelo (uno a la vez; el siguiente sale con su respuesta). */
   private tituloEnVuelo: { base: string; valor: string } | undefined;
   /** Para la vista: el título de la pestaña (titulo) cambió por algo que no escribió ella. */
   alCambiarTitulo: () => void = () => undefined;
+  /**
+   * Lo suyo en los conjuntos aún sin escribir, en orden. El primero está en vuelo si
+   * `conjuntoEnVuelo`; si el nodo no acepta, esperan (como el cuerpo y el título).
+   */
+  private readonly conjuntosPendientes: {
+    campo: Conjunto;
+    op: "poner" | "quitar";
+    valor: string;
+  }[] = [];
+  private conjuntoEnVuelo = false;
+  /**
+   * Un campo se rechazó por el modo: no sale nada más de los campos hasta que llegue un "modo" (si la
+   * pestaña aún no lo sabía, lo reenviaría en bucle).
+   */
+  private esperaModo = false;
+  /** Para la vista: las etiquetas o los alias de la pestaña cambiaron. */
+  alCambiarConjuntos: () => void = () => undefined;
   /** Para la vista: el modo cambió o hubo que recargar. */
   alCambiarModo: (m: ModoNodo) => void = () => undefined;
   /** Para la vista: algo que quien edita tiene que saber (lo suyo sin enviar se perdió). */
@@ -109,6 +126,33 @@ export class NodoEnPestana {
     return this.tituloLocal;
   }
 
+  /** Un conjunto como lo ve esta pestaña: el del SharedWorker con lo suyo sin escribir. */
+  conjunto(c: Conjunto): string[] {
+    let v = [...this.camposServidor[c]];
+    for (const p of this.conjuntosPendientes) {
+      if (p.campo !== c) continue;
+      if (p.op === "quitar") v = v.filter((x) => x !== p.valor);
+      else if (!v.includes(p.valor)) v.push(p.valor);
+    }
+    return v;
+  }
+
+  /** Quien edita pone o quita un valor de un conjunto: se ve enseguida y sale en orden. */
+  cambiarConjunto(campo: Conjunto, op: "poner" | "quitar", valor: string): void {
+    this.conjuntosPendientes.push({ campo, op, valor });
+    this.mandarConjunto();
+    this.alCambiarConjuntos();
+  }
+
+  private mandarConjunto(): void {
+    if (this.esperaModo) return;
+    if (this.conjuntoEnVuelo || this.bloqueado) return;
+    const p = this.conjuntosPendientes[0];
+    if (!p) return;
+    this.conjuntoEnVuelo = true;
+    this.enviar({ t: "conjunto", nodo: this.id, ...p });
+  }
+
   /** Los campos tal como los tiene el SharedWorker (lo último que dijo). */
   get campos(): CamposNodo {
     return this.camposServidor;
@@ -130,6 +174,7 @@ export class NodoEnPestana {
 
   /** Lo suyo sin escribir sale si no hay otro en vuelo y el nodo acepta (si no, espera, como el cuerpo). */
   private mandarTitulo(): void {
+    if (this.esperaModo) return;
     if (this.tituloEnVuelo !== undefined || this.bloqueado) return;
     const base = this.camposServidor.titulo;
     if (this.tituloLocal === base) return;
@@ -147,12 +192,13 @@ export class NodoEnPestana {
    */
   private recibirCampos(m: Extract<DeTrabajador, { t: "campos" }>): void {
     const antes = this.tituloLocal;
+    const conjuntosAntes = JSON.stringify([this.conjunto("etiquetas"), this.conjunto("alias")]);
     const servidorAntes = this.camposServidor.titulo;
     this.camposServidor = m.campos;
     const servidor = m.campos.titulo;
     const sobre = (base: string) =>
       aplicarACadena(servidor, cambioSobre(base, this.tituloLocal, servidor));
-    if (m.eco) {
+    if (m.eco === "titulo") {
       const enVuelo = this.tituloEnVuelo;
       this.tituloEnVuelo = undefined;
       if (enVuelo === undefined) {
@@ -161,6 +207,7 @@ export class NodoEnPestana {
         this.tituloLocal = sobre(enVuelo.valor);
       } else if (m.error.motivo === "modo") {
         this.tituloLocal = sobre(enVuelo.base);
+        this.esperaModo = true;
         this.alAviso(`el título se guarda y sale cuando se pueda escribir: ${m.error.mensaje}`);
       } else {
         this.tituloLocal = servidor;
@@ -170,7 +217,27 @@ export class NodoEnPestana {
     } else if (this.tituloEnVuelo === undefined) {
       this.tituloLocal = sobre(servidorAntes);
     }
+    if (m.eco === "conjunto") this.respuestaConjunto(m.error);
     if (this.tituloLocal !== antes) this.alCambiarTitulo();
+    if (JSON.stringify([this.conjunto("etiquetas"), this.conjunto("alias")]) !== conjuntosAntes)
+      this.alCambiarConjuntos();
+  }
+
+  /**
+   * La respuesta a lo primero de los conjuntos: escrito, o se deja (no se escribirá nunca), o espera
+   * a que el nodo acepte (el modo). Sale lo siguiente.
+   */
+  private respuestaConjunto(error: { motivo: "modo" | "invalido"; mensaje: string } | undefined) {
+    this.conjuntoEnVuelo = false;
+    const p = this.conjuntosPendientes[0];
+    if (error?.motivo === "modo") {
+      this.esperaModo = true;
+      this.alAviso(`se guarda y sale cuando se pueda escribir: ${error.mensaje}`);
+    } else {
+      this.conjuntosPendientes.shift();
+      if (error && p) this.alAviso(`no se pudo ${p.op} «${p.valor}»: ${error.mensaje}`);
+    }
+    this.mandarConjunto();
   }
 
   private get bloqueado(): boolean {
@@ -316,6 +383,7 @@ export class NodoEnPestana {
       }
       case "modo":
         this.modo = m.modo;
+        this.esperaModo = false;
         lienzo.dispatch({
           effects: this.soloLectura.reconfigure(EditorState.readOnly.of(this.bloqueado)),
         });
@@ -323,6 +391,7 @@ export class NodoEnPestana {
         if (!this.bloqueado) {
           this.trasCambio();
           this.mandarTitulo();
+          this.mandarConjunto();
         }
         return;
       case "presencia": {
