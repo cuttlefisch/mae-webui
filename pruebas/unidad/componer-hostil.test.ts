@@ -12,8 +12,8 @@ import { componer } from "../../src/mae-org/componer";
 import { mapaDeEnlaces } from "../../src/mae-org/enlaces";
 import { maeOrg } from "./maeorg";
 
-// mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES; v0.4.0 (la fijada) no
-// cambia la composición (vendor/mae-org/PROCEDENCIA.org). Si mae-org añade algo, esta prueba cae y
+// mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES; hasta v0.5.1 (la fijada)
+// solo cambia el ancla de un encabezado sin título, h--untitled (vendor/mae-org/PROCEDENCIA.org). Si mae-org añade algo, esta prueba cae y
 // se revisa antes de que llegue a la página.
 const ETIQUETAS = new Set(
   (
@@ -33,10 +33,10 @@ const ATRIBUTOS: Record<string, readonly string[]> = {
 const CLASE = /^(org-[a-z0-9-]+|language-[A-Za-z0-9_+#.-]+)$/;
 // Los id que da mae-org (mae-org.d.ts, Rendered.nodes[].anchor): id-…, cid-… y h-… (de un nodo o
 // un encabezado), t-N, r-N, fn-N y fnr-N. Con prefijo fijo, un id del cuerpo nunca coincide con el
-// de un elemento de la página ni tapa una variable global (window.fetchData, por ejemplo). Además
-// "h" a secas: el de un encabezado sin título (mae-org v0.3.0 y v0.4.0; su documentación no lo
-// dice).
-const ID = /^(?:(?:id|cid|h)-.+|h|(?:t|r|fn|fnr)-[0-9]+)$/;
+// de un elemento de la página ni tapa una variable global (window.fetchData, por ejemplo). Un
+// encabezado sin título es h--untitled, y los que se repiten h--untitled--2… (mae-org 0.5.0; antes,
+// "h" a secas).
+const ID = /^(?:(?:id|cid|h)-.+|(?:t|r|fn|fnr)-[0-9]+)$/;
 // Una ruta propia o un ancla, en CRUDO: solo lo que deja encodeURIComponent más "/" y "#", sin
 // entidades. Una entidad que el navegador entiende y esta prueba no ("/&sol;x", "/&Tab;/x",
 // "/&#47x" sin punto y coma) haría de "/…" un "//…" de otro sitio.
@@ -190,11 +190,15 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
       // Un id fuera de los prefijos de mae-org.
       '<p id="fetchData">x</p>',
       '<p id="id">x</p>',
+      // "h" a secas era el de un encabezado sin título hasta mae-org 0.4.0: ya no se admite.
+      '<p id="h">x</p>',
     ];
     for (const m of malos) expect(() => comprobarHtml(m), m).toThrow();
     expect(comprobarHtml('<p class="org-link"><a href="/n01">x</a> &lt;b&gt;</p>')).toBe(4);
     expect(comprobarHtml('<p id="fn-1"><a href="#fnr-1">1</a> <a href="/a%22b">y</a></p>')).toBe(6);
-    expect(comprobarHtml('<a href="/...">x</a> <a href="/a.b">y</a> <h1 id="h"></h1>')).toBe(6);
+    expect(
+      comprobarHtml('<a href="/...">x</a> <a href="/a.b">y</a> <h1 id="h--untitled"></h1>'),
+    ).toBe(6);
   });
 
   it("cada trozo hostil, solo, sale dentro de la lista", () => {
@@ -217,9 +221,10 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
     expect(html).not.toContain("<script");
   });
 
-  it("un encabezado sin título sale con id h, y la comprobación lo admite", () => {
-    const { html } = componer(maeOrg, { texto: "* \n", enlaces: {} });
-    expect(html).toContain('<h1 id="h">');
+  it("los encabezados sin título salen con id h--untitled, h--untitled--2…, y la comprobación los admite", () => {
+    const { html } = componer(maeOrg, { texto: "* \n* \n", enlaces: {} });
+    expect(html).toContain('<h1 id="h--untitled">');
+    expect(html).toContain('<h1 id="h--untitled--2">');
     expect(() => comprobarHtml(html)).not.toThrow();
   });
 
