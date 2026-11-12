@@ -43,7 +43,7 @@ M = {
     'barra: el botón de formato no la pinta': ('src/editor/pagina.ts',
         '  pintarBotonFormato();\n  pintarBarra();\n', '  pintarBotonFormato();\n'),
     'barra: un cambio de rol no la pinta': ('src/editor/pagina.ts',
-        '  pintarModo();\n  pintarBarra();\n};', '  pintarModo();\n};'),
+        '  pintarModo();\n  pintarBarra();\n  cabecera.pintar();\n};', '  pintarModo();\n  cabecera.pintar();\n};'),
     'barra: no se pinta al abrir': ('src/editor/pagina.ts',
         '\npintarModo();\npintarBarra();\n', '\npintarModo();\n'),
     'barra: activa en solo lectura': ('src/editor/pagina.ts',

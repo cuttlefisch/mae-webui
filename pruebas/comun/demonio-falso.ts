@@ -158,6 +158,22 @@ export class DemonioFalso {
     });
   }
 
+  /** Otro escribe en el título del nodo (una edición cualquiera sobre su Y.Text), y se reparte. */
+  escribirTitulo(id: string, f: (t: Y.Text) => void): void {
+    const doc = this.nodos.get(id);
+    const t = doc?.getMap("node").get("title");
+    if (!(t instanceof Y.Text) || !doc) throw new Error(`sin nodo ${id}`);
+    doc.transact(() => {
+      f(t);
+    });
+  }
+
+  titulo(nodo: string): string {
+    const t = this.nodos.get(nodo)?.getMap("node").get("title");
+    if (!(t instanceof Y.Text)) throw new Error(`sin nodo ${nodo}`);
+    return t.toJSON();
+  }
+
   /** Cambia el título que guarda la colección (solo una pista, en MAE), no el del nodo. */
   tituloEnLaColeccion(id: string, titulo: string): void {
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, titulo);

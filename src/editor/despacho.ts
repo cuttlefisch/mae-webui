@@ -13,6 +13,7 @@
 // Sin DOM: lo prueban las pruebas de Node con MessageChannel y el demonio de mentira.
 import { ChangeSet } from "@codemirror/state";
 import type { Autoridad } from "./autoridad.ts";
+import { CampoInvalido } from "./campos.ts";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { TopeDelNodo } from "./autoridad.ts";
 import { NodoBloqueado, type NodoCompartido, NodoSoloLectura } from "./nodo.ts";
@@ -118,6 +119,8 @@ export class Despachador {
   private listaNodos: readonly NodoDeLaKb[] | undefined;
   /** Cada objeto de nodo, suscrito una vez (un nodo quitado y vuelto a abrir es otro objeto). */
   private readonly suscritos = new WeakSet<NodoCompartido>();
+  /** La pestaña cuyo cambio de un campo se está escribiendo (su respuesta lleva los campos). */
+  private pidiendoCampo: Pestana | undefined;
   private readonly maxCambios: number;
   private readonly tiempos: TiemposPresencia;
   /**
@@ -254,6 +257,9 @@ export class Despachador {
       case "empujar":
         this.empujar(p, m.nodo, m.version, m.cambios);
         return;
+      case "titulo":
+        this.titulo(p, m.nodo, m.base, m.valor);
+        return;
       case "traer":
         this.traer(p, m.nodo, m.version);
         return;
@@ -313,6 +319,7 @@ export class Despachador {
         texto: nodo.autoridad.texto,
         version,
         modo: modoDe(nodo),
+        campos: nodo.campos,
       });
       // Los que ya estaban en el nodo.
       for (const presente of this.presentes.get(id)?.values() ?? []) {
@@ -340,6 +347,12 @@ export class Despachador {
       for (const q of this.conNodo(id, nodo))
         this.enviar(q, { t: "cambios", nodo: id, desde, cambios });
       this.limitar(nodo);
+    });
+    // Los campos, a todas menos a la que pidió el cambio (le llega con la respuesta: ver titulo).
+    nodo.alCambiarCampos(() => {
+      const campos = nodo.campos;
+      for (const q of this.conNodo(id, nodo))
+        if (q !== this.pidiendoCampo) this.enviar(q, { t: "campos", nodo: id, campos });
     });
     nodo.alCambiarModo(() => {
       const modo = modoDe(nodo);
@@ -374,6 +387,39 @@ export class Despachador {
 
   private conNodo(id: string, nodo: NodoCompartido): Pestana[] {
     return [...this.pestanas].filter((q) => q.nodos.get(id)?.nodo === nodo);
+  }
+
+  /**
+   * Un cambio del título de una pestaña (ADR-0016). Siempre tiene respuesta ("campos" con `eco`), con
+   * el título de ahora: escrito, o no y por qué (de solo lectura, parado, o algo que un fichero org no
+   * puede llevar). Con ella, la pestaña puede mandar el siguiente.
+   */
+  private titulo(p: Pestana, id: string, base: string, valor: string): void {
+    const abierto = p.nodos.get(id);
+    if (!abierto) return;
+    const { nodo } = abierto;
+    let error: string | undefined;
+    this.pidiendoCampo = p;
+    try {
+      nodo.ponerTitulo(base, valor);
+    } catch (e) {
+      if (!(
+        e instanceof NodoSoloLectura ||
+        e instanceof NodoBloqueado ||
+        e instanceof CampoInvalido
+      ))
+        throw e;
+      error = e.message;
+    } finally {
+      this.pidiendoCampo = undefined;
+    }
+    this.enviar(p, {
+      t: "campos",
+      nodo: id,
+      campos: nodo.campos,
+      eco: true,
+      ...(error === undefined ? {} : { error }),
+    });
   }
 
   private empujar(p: Pestana, id: string, version: number, cambios: CambioSerial[]): void {

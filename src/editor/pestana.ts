@@ -17,6 +17,7 @@ import {
   type Extension,
   type TransactionSpec,
 } from "@codemirror/state";
+import { aplicarACadena, type CamposNodo, cambioSobre } from "./campos.ts";
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
@@ -53,6 +54,14 @@ export class NodoEnPestana {
   /** Cuántas veces ha empezado el estado: cada vez, otro clientID de collab (ver estadoInicial). */
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
+  /** Los campos que dio el SharedWorker la última vez. */
+  private camposServidor: CamposNodo = { titulo: "" };
+  /** El título en esta pestaña: el del SharedWorker con lo suyo aún sin aceptar. */
+  private tituloLocal = "";
+  /** El valor del cambio del título en vuelo (uno a la vez; el siguiente sale con su respuesta). */
+  private tituloEnVuelo: string | undefined;
+  /** Para la vista: el título de la pestaña (titulo) cambió por algo que no escribió ella. */
+  alCambiarTitulo: () => void = () => undefined;
   /** Para la vista: el modo cambió o hubo que recargar. */
   alCambiarModo: (m: ModoNodo) => void = () => undefined;
   /** Para la vista: algo que quien edita tiene que saber (lo suyo sin enviar se perdió). */
@@ -87,6 +96,73 @@ export class NodoEnPestana {
         ...this.extra,
       ],
     });
+  }
+
+  /** Los campos al abrir. */
+  iniciarCampos(c: CamposNodo): void {
+    this.camposServidor = c;
+    this.tituloLocal = c.titulo;
+  }
+
+  /** El título como lo ve esta pestaña (con lo suyo sin aceptar). */
+  get titulo(): string {
+    return this.tituloLocal;
+  }
+
+  /** Los campos tal como los tiene el SharedWorker (lo último que dijo). */
+  get campos(): CamposNodo {
+    return this.camposServidor;
+  }
+
+  /**
+   * Quien edita cambió el título de `antes` (lo que la vista enseñaba) a `despues`. Se lleva por
+   * encima de lo que haya llegado mientras (una vista que aún no lo enseña, porque se estaba
+   * componiendo un carácter) y sale al SharedWorker: uno en vuelo a la vez.
+   */
+  editarTitulo(antes: string, despues: string): void {
+    if (antes === despues) return;
+    this.tituloLocal = aplicarACadena(
+      this.tituloLocal,
+      cambioSobre(antes, despues, this.tituloLocal),
+    );
+    this.mandarTitulo();
+  }
+
+  private mandarTitulo(): void {
+    if (this.tituloEnVuelo !== undefined) return;
+    const base = this.camposServidor.titulo;
+    if (this.tituloLocal === base) return;
+    this.tituloEnVuelo = this.tituloLocal;
+    this.enviar({ t: "titulo", nodo: this.id, base, valor: this.tituloLocal });
+  }
+
+  /**
+   * Los campos del SharedWorker. La respuesta a lo suyo (`eco`): lo escrito desde entonces se lleva
+   * por encima de lo que quedó (con lo de otros), y sale lo siguiente; si no se escribió (`error`),
+   * lo suyo se deja (no se aceptará) y se dice. Sin respuesta pendiente, el título es el que llega;
+   * con ella, espera a la respuesta (que ya lo trae).
+   */
+  private recibirCampos(m: Extract<DeTrabajador, { t: "campos" }>): void {
+    const antes = this.tituloLocal;
+    this.camposServidor = m.campos;
+    if (m.eco) {
+      const enviado = this.tituloEnVuelo;
+      this.tituloEnVuelo = undefined;
+      if (m.error !== undefined || enviado === undefined) {
+        this.tituloLocal = m.campos.titulo;
+        if (m.error !== undefined) this.alAviso(`el título no se cambió: ${m.error}`);
+      } else {
+        const servidor = m.campos.titulo;
+        this.tituloLocal = aplicarACadena(
+          servidor,
+          cambioSobre(enviado, this.tituloLocal, servidor),
+        );
+      }
+      this.mandarTitulo();
+    } else if (this.tituloEnVuelo === undefined) {
+      this.tituloLocal = m.campos.titulo;
+    }
+    if (this.tituloLocal !== antes) this.alCambiarTitulo();
   }
 
   private get bloqueado(): boolean {
@@ -158,6 +234,11 @@ export class NodoEnPestana {
   }
 
   recibir(m: DeTrabajador): void {
+    // Los campos no dependen del texto: no esperan al lienzo.
+    if (m.t === "campos") {
+      this.recibirCampos(m);
+      return;
+    }
     const lienzo = this.lienzo;
     if (!lienzo) {
       this.antesDeLigar.push(m);
@@ -285,7 +366,10 @@ export class ClientePestana {
   private readonly nodos = new Map<string, NodoEnPestana>();
   private readonly esperando = new Map<
     string,
-    { ok: (r: { texto: string; version: number; modo: ModoNodo }) => void; mal: (e: Error) => void }
+    {
+      ok: (r: { texto: string; version: number; modo: ModoNodo; campos: CamposNodo }) => void;
+      mal: (e: Error) => void;
+    }
   >();
   readonly idPestana: string;
   estado: { estado: string; detalle?: string } = { estado: "conectando" };
@@ -335,7 +419,8 @@ export class ClientePestana {
     if (m.t === "abierto" || m.t === "no-abierto") {
       const w = this.esperando.get(m.nodo);
       this.esperando.delete(m.nodo);
-      if (m.t === "abierto") w?.ok({ texto: m.texto, version: m.version, modo: m.modo });
+      if (m.t === "abierto")
+        w?.ok({ texto: m.texto, version: m.version, modo: m.modo, campos: m.campos });
       else w?.mal(new Error(m.mensaje));
       return;
     }
@@ -353,7 +438,12 @@ export class ClientePestana {
     if (this.esperando.has(id) || this.nodos.has(id)) {
       throw new Error(`el nodo ${id} ya está abierto (o abriéndose) en esta pestaña`);
     }
-    const r = await new Promise<{ texto: string; version: number; modo: ModoNodo }>((ok, mal) => {
+    const r = await new Promise<{
+      texto: string;
+      version: number;
+      modo: ModoNodo;
+      campos: CamposNodo;
+    }>((ok, mal) => {
       this.esperando.set(id, { ok, mal });
       this.puerto.postMessage({ t: "abrir", nodo: id });
     });
@@ -366,6 +456,7 @@ export class ClientePestana {
       extra,
     );
     nodo.modo = r.modo;
+    nodo.iniciarCampos(r.campos);
     this.nodos.set(id, nodo);
     return { nodo, estado: nodo.estadoInicial(r.texto, r.version) };
   }

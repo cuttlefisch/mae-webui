@@ -328,6 +328,9 @@ export class ProveedorMae {
         nodo.alCambiar(() => {
           this.mandar(id);
         });
+        nodo.alCambiarCampos(() => {
+          this.mandar(id);
+        });
         nodo.alBloquearse((e) => {
           this.nodoBloqueado(id, nodo, e);
         });

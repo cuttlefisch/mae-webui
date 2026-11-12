@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lo que se dicen las pestañas y el SharedWorker (ADR-0004): un MessagePort por pestaña. Los cambios
 // viajan como ChangeSet.toJSON (se pueden clonar), con el clientID de collab de la pestaña que los hizo.
+// Los campos (ADR-0016) viajan como intención (de la pestaña) y como valor (del SharedWorker).
+import type { CamposNodo } from "./campos.ts";
 
 /** Un cambio de collab, serializable: ChangeSet.toJSON y quién lo hizo. */
 export interface CambioSerial {
@@ -26,6 +28,11 @@ export type DePestana =
   | { t: "visto"; nodo: string; version: number }
   | { t: "cerrar"; nodo: string }
   /**
+   * Un cambio del título: lo tenía en `base` (el último que le dio el SharedWorker) y lo quiere en
+   * `valor`. Uno en vuelo a la vez por nodo: el siguiente, tras la respuesta ("campos" con `eco`).
+   */
+  | { t: "titulo"; nodo: string; base: string; valor: string }
+  /**
    * Dónde está el cursor de quien edita (presencia): posiciones del texto de la `version` que
    * la pestaña tiene confirmada (sin lo suyo aún sin aceptar). Solo la pestaña con el foco.
    */
@@ -38,13 +45,25 @@ export type DePestana =
 
 export type DeTrabajador =
   | { t: "estado"; estado: string; detalle?: string }
-  | { t: "abierto"; nodo: string; texto: string; version: number; modo: ModoNodo }
+  | {
+      t: "abierto";
+      nodo: string;
+      texto: string;
+      version: number;
+      modo: ModoNodo;
+      campos: CamposNodo;
+    }
   | { t: "no-abierto"; nodo: string; mensaje: string }
   /** Cambios aceptados, en orden, desde la versión `desde`. */
   | { t: "cambios"; nodo: string; desde: number; cambios: CambioSerial[] }
   /** La pestaña está tan atrás que no se la puede poner al día cambio a cambio: texto nuevo. */
   | { t: "recargar"; nodo: string; texto: string; version: number }
   | { t: "modo"; nodo: string; modo: ModoNodo }
+  /**
+   * Los campos del nodo, cada vez que cambian. Con `eco`, la respuesta a un "titulo" de esta pestaña
+   * (ya escrito, o no: `error` dice por qué).
+   */
+  | { t: "campos"; nodo: string; campos: CamposNodo; eco?: true; error?: string }
   /**
    * Un empujón que no se aceptó (un fallo, no un conflicto: esos se rebasan). "modo": el nodo es de
    * solo lectura o está parado (la pestaña guarda lo suyo y espera al modo). "invalido": no se podrá
