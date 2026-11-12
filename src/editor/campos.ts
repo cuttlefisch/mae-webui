@@ -89,6 +89,11 @@ function leerConjunto(doc: Y.Doc, c: Conjunto): string[] {
   return [...vistos];
 }
 
+// Lo que separa los alias para org-roam (=split-string-and-unquote=, =\s-=): espacios, tabuladores y
+// saltos ASCII. No =\s= de JS, que también parte por un espacio duro (U+00A0) o U+3000: un alias con
+// uno se leería como dos (y añadirlo otra vez lo repetiría).
+const SEPARADOR = /[ \t\n\r\f\v]/u;
+
 /**
  * Los alias de un =ROAM_ALIASES=, como los lee org-roam (=split-string-and-unquote=): separados por
  * espacios; entre comillas dobles, con «\» delante de una comilla o una barra, si llevan espacios.
@@ -96,12 +101,26 @@ function leerConjunto(doc: Y.Doc, c: Conjunto): string[] {
  */
 export function leerAlias(texto: string): { valor: string; desde: number; hasta: number }[] {
   const fuera: { valor: string; desde: number; hasta: number }[] = [];
-  const re = /"((?:[^"\\]|\\.)*)"|[^\s"]+/gu;
+  const re = /"((?:[^"\\]|\\.)*)"|[^ \t\n\r\f\v"]+/gu;
   for (const m of texto.matchAll(re)) {
     const valor = m[1] === undefined ? m[0] : m[1].replace(/\\(.)/gsu, "$1");
     fuera.push({ valor, desde: m.index, hasta: m.index + m[0].length });
   }
   return fuera;
+}
+
+/**
+ * Si org-roam lee =ROAM_ALIASES= como leerAlias: sin una comilla sin cerrar (Emacs da un error y se
+ * pierde la propiedad entera) y sin más escapes que =\"= y =\\= (Emacs lee =\n= como un salto).
+ * Si no, no se cambia: se arregla en el fichero.
+ */
+export function aliasLegibles(texto: string): boolean {
+  let resto = texto;
+  for (const m of texto.matchAll(/"((?:[^"\\]|\\.)*)"/gu)) {
+    if (/\\[^"\\]/u.test(m[1] ?? "")) return false;
+    resto = resto.replace(m[0], " ");
+  }
+  return !resto.includes('"');
 }
 
 /** Un alias como lo escribe org-roam (=combine-and-quote-strings=): entre comillas si hace falta. */
@@ -147,12 +166,23 @@ export function validarConjunto(c: Conjunto, valor: string): void {
  * nueva va también al final de =property_order= (ADR-093, enmienda 1). Quitar el último deja la
  * propiedad vacía, como la línea de las etiquetas: el cambio más pequeño en el fichero.
  */
-function cambiarAliasOrg(doc: Y.Doc, op: "poner" | "quitar", valor: string): boolean {
+function cambiarAliasOrg(
+  doc: Y.Doc,
+  op: "poner" | "quitar",
+  valor: string,
+  { tope, estricto }: OpcionesConjunto,
+): boolean {
   const nodo = doc.getMap("node");
   const props = nodo.get("props");
   if (!(props instanceof Y.Map)) throw new TypeError("el nodo no tiene props como Y.Map");
   const antes = props.get(PROPIEDAD_ALIAS) as unknown;
   const texto = typeof antes === "string" ? antes : "";
+  // Antes de cambiar nada: lo que no se puede escribir sale como CampoInvalido, sin tocar el Y.Doc.
+  if (estricto && !aliasLegibles(texto)) {
+    throw new CampoInvalido(
+      `${PROPIEDAD_ALIAS} no se lee igual en org-roam (una comilla sin cerrar o un escape que no es \\" ni \\\\): hay que arreglarla en el fichero`,
+    );
+  }
   const alias = leerAlias(texto);
   let nuevo = texto;
   if (op === "poner") {
@@ -165,11 +195,20 @@ function cambiarAliasOrg(doc: Y.Doc, op: "poner" | "quitar", valor: string): boo
       // Con el espacio de delante; si es el primero, con el de detrás.
       let desde = a.desde;
       let hasta = a.hasta;
-      while (desde > 0 && /\s/u.test(nuevo.charAt(desde - 1))) desde--;
-      if (desde === 0) while (hasta < nuevo.length && /\s/u.test(nuevo.charAt(hasta))) hasta++;
-      nuevo = nuevo.slice(0, desde) + nuevo.slice(hasta);
+      while (desde > 0 && SEPARADOR.test(nuevo.charAt(desde - 1))) desde--;
+      if (desde === 0) while (hasta < nuevo.length && SEPARADOR.test(nuevo.charAt(hasta))) hasta++;
+      // Si los de los lados quedarían pegados (=x "a b"c=), uno con otro serían otro alias.
+      const pegados =
+        desde > 0 &&
+        hasta < nuevo.length &&
+        !SEPARADOR.test(nuevo.charAt(desde - 1)) &&
+        !SEPARADOR.test(nuevo.charAt(hasta));
+      nuevo = nuevo.slice(0, desde) + (pegados ? " " : "") + nuevo.slice(hasta);
     }
     if (nuevo === texto) return false;
+  }
+  if (tope > 0 && new TextEncoder().encode(nuevo).length > tope) {
+    throw new CampoInvalido(`${PROPIEDAD_ALIAS} pasaría del tope del nodo (${String(tope)} bytes)`);
   }
   props.set(PROPIEDAD_ALIAS, nuevo);
   const cabecera = nodo.get("org_header");
@@ -191,13 +230,23 @@ export function validarTope(valor: string, topeBytes: number): void {
  * Pone `valor` en el conjunto si no está, o lo quita en todas sus apariciones. Si cambió algo. Dentro
  * de la transacción de quien llama.
  */
+/**
+ * Para escribir los alias de una KB org-literal-v1: `tope`, el de la propiedad entera (0, sin tope);
+ * `estricto`, no cambiar una propiedad que org-roam no lee igual (al reautorizar no: ya se aceptó).
+ */
+export interface OpcionesConjunto {
+  tope: number;
+  estricto: boolean;
+}
+
 export function cambiarConjunto(
   doc: Y.Doc,
   c: Conjunto,
   op: "poner" | "quitar",
   valor: string,
+  opciones: OpcionesConjunto = { tope: 0, estricto: false },
 ): boolean {
-  if (c === "alias" && esOrgLiteral(doc)) return cambiarAliasOrg(doc, op, valor);
+  if (c === "alias" && esOrgLiteral(doc)) return cambiarAliasOrg(doc, op, valor, opciones);
   const a = conjuntoDe(doc, c);
   const valores = a.toArray();
   if (op === "poner") {

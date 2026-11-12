@@ -9,6 +9,7 @@ import * as Y from "yjs";
 import { aBase64 } from "../../src/comun/base64.ts";
 import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
 import {
+  aliasLegibles,
   CampoInvalido,
   cambiarConjunto,
   escribirAlias,
@@ -140,7 +141,10 @@ describe("los alias en el formato de org-roam (ROAM_ALIASES)", () => {
 
   it("lo que se escribe se vuelve a leer igual, con cualquier alias válido", () => {
     const alias = fc
-      .array(fc.constantFrom("a", "Ñ", " ", '"', "\\", "x", "𝄞"), { minLength: 1, maxLength: 8 })
+      .array(fc.constantFrom("a", "Ñ", " ", '"', "\\", "x", "𝄞", "\u00a0", "\u3000"), {
+        minLength: 1,
+        maxLength: 8,
+      })
       .map((xs) => xs.join(""));
     fc.assert(
       fc.property(fc.array(alias, { maxLength: 5 }), (lista) => {
@@ -201,6 +205,54 @@ describe("org-literal-v1: lo que pide la exportación de MAE", () => {
     nodo.cambiarConjunto("alias", "poner", "uno");
     expect((nodo.doc.getMap("node").get("aliases") as Y.Array<string>).toArray()).toEqual(["uno"]);
     expect(props(nodo.doc)).toEqual({});
+  });
+});
+
+describe("los alias de org-roam: lo que encontró la revisión", () => {
+  it("un espacio duro (U+00A0) o U+3000 no separa alias, como en org-roam (\\s- de Emacs)", () => {
+    expect(leerAlias("a\u00a0b c\u3000d").map((a) => a.valor)).toEqual(["a\u00a0b", "c\u3000d"]);
+    const nodo = nodoDe(docCon([], {}));
+    nodo.cambiarConjunto("alias", "poner", "a\u00a0b");
+    expect(nodo.campos.alias).toEqual(["a\u00a0b"]);
+    // Otra vez, no se repite.
+    nodo.cambiarConjunto("alias", "poner", "a\u00a0b");
+    expect(props(nodo.doc)["ROAM_ALIASES"]).toBe("a\u00a0b");
+  });
+
+  it("quitar uno no deja pegados a los de los lados (serían otro alias)", () => {
+    const nodo = nodoDe(docCon([], { alias: 'x "a b"c' }));
+    expect(nodo.campos.alias).toEqual(["x", "a b", "c"]);
+    nodo.cambiarConjunto("alias", "quitar", "a b");
+    expect(props(nodo.doc)["ROAM_ALIASES"]).toBe("x c");
+    expect(nodo.campos.alias).toEqual(["x", "c"]);
+    // Un espacio duro no separa: tampoco cuenta como espacio al quitar.
+    const duro = nodoDe(docCon([], { alias: 'x "a b"\u00a0c' }));
+    duro.cambiarConjunto("alias", "quitar", "a b");
+    expect(duro.campos.alias).toEqual(["x", "\u00a0c"]);
+  });
+
+  it("una propiedad que org-roam no lee igual (comilla sin cerrar, otro escape) no se cambia, y el nodo sigue", () => {
+    for (const malo of ['uno "dos', '"a\\nb" c']) {
+      const nodo = nodoDe(docCon([], { alias: malo }));
+      expect(() => {
+        nodo.cambiarConjunto("alias", "poner", "nuevo");
+      }, malo).toThrow(CampoInvalido);
+      expect(props(nodo.doc)["ROAM_ALIASES"]).toBe(malo);
+      expect(nodo.pendiente()).toBeUndefined();
+      expect(nodo.bloqueado).toBeUndefined();
+    }
+    expect(aliasLegibles('uno "dos tres" "a \\" b \\\\"')).toBe(true);
+  });
+
+  it("la propiedad entera no puede pasar del tope del nodo (crece con cada alias)", () => {
+    const nodo = nodoDe(docCon([], { alias: "abcdefgh" }), 10);
+    expect(() => {
+      nodo.cambiarConjunto("alias", "poner", "ij");
+    }).toThrow(CampoInvalido);
+    expect(props(nodo.doc)["ROAM_ALIASES"]).toBe("abcdefgh");
+    expect(nodo.bloqueado).toBeUndefined();
+    nodo.cambiarConjunto("alias", "poner", "i");
+    expect(props(nodo.doc)["ROAM_ALIASES"]).toBe("abcdefgh i");
   });
 });
 

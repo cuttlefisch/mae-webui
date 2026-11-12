@@ -952,6 +952,28 @@ test("etiquetas y alias: fichas que se ponen con Intro y se quitan con su botón
     await expect(pb.getByLabel("Añadir la etiqueta")).toBeFocused();
     await expect(fichas(pa, "etiquetas")).toHaveCount(0);
     await expect.poll(() => enElDemonio("tags")).toEqual([]);
+    // Lo que cambia otro no le quita el foco a quien está en el botón de una ficha.
+    await pa.getByLabel("Añadir la etiqueta").fill("dos");
+    await pa.getByLabel("Añadir la etiqueta").press("Enter");
+    const quitarDos = pb.getByRole("button", { name: "Quitar la etiqueta dos" });
+    await quitarDos.focus();
+    await pa.getByLabel("Añadir la etiqueta").fill("tres");
+    await pa.getByLabel("Añadir la etiqueta").press("Enter");
+    await expect(fichas(pb, "etiquetas")).toHaveText(["dos", "tres"]);
+    await expect(quitarDos).toBeFocused();
+    // El Intro que cierra una composición en Safari (keyCode 229) no añade nada.
+    await nueva.fill("cuatro");
+    const codigo = await nueva.evaluate((e) => {
+      const ev = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true });
+      e.dispatchEvent(ev);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      return ev.keyCode;
+    });
+    // Que el navegador lo haya puesto de verdad (si no, la prueba no probaría nada).
+    expect(codigo).toBe(229);
+    await expect(nueva).toHaveValue("cuatro");
+    await expect(fichas(pa, "etiquetas")).toHaveText(["dos", "tres"]);
+    await nueva.fill("");
     // editor-b pasa a lectora: no puede poner ni quitar.
     const a = await abrirComo("editor-a");
     try {

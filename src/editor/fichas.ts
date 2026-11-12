@@ -42,6 +42,12 @@ export function montarFichas(raiz: HTMLElement, campo: Conjunto, nodo: NodoEnPes
   const pintar = () => {
     const cerrado = bloqueado();
     nuevo.disabled = cerrado;
+    // El foco en el botón de una ficha no se pierde al pintar otra vez (lo que cambió otro).
+    const activo = doc.activeElement;
+    const enfocada =
+      activo instanceof HTMLButtonElement && lista.contains(activo)
+        ? activo.dataset["valor"]
+        : undefined;
     lista.replaceChildren(
       ...nodo.conjunto(campo).map((valor) => {
         const li = doc.createElement("li");
@@ -53,22 +59,30 @@ export function montarFichas(raiz: HTMLElement, campo: Conjunto, nodo: NodoEnPes
         quitar.textContent = "×";
         quitar.setAttribute("aria-label", `Quitar ${uno} ${valor}`);
         quitar.disabled = cerrado;
+        quitar.dataset["valor"] = valor;
         quitar.addEventListener("click", () => {
+          // El botón ya no estará: pintar deja el foco en el campo de añadir.
           nodo.cambiarConjunto(campo, "quitar", valor);
-          // El botón ya no está (se vuelve a pintar): el foco, al campo de añadir.
-          nuevo.focus();
         });
         li.replaceChildren(texto, quitar);
         return li;
       }),
     );
+    if (enfocada !== undefined) {
+      const mismo = [...lista.querySelectorAll("button")].find(
+        (b) => b.dataset["valor"] === enfocada,
+      );
+      (mismo ?? nuevo).focus();
+    }
   };
   const decir = (mensaje: string) => {
     aviso.textContent = mensaje;
     nuevo.setAttribute("aria-invalid", String(mensaje !== ""));
   };
   nuevo.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.isComposing) return;
+    // Safari da el Intro que cierra una composición con isComposing falso y keyCode 229.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     const valor = nuevo.value.trim();
     if (valor === "") return;

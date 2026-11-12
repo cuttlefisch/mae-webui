@@ -72,6 +72,11 @@ export class NodoEnPestana {
     valor: string;
   }[] = [];
   private conjuntoEnVuelo = false;
+  /**
+   * Un campo se rechazó por el modo: no sale nada más de los campos hasta que llegue un "modo" (si la
+   * pestaña aún no lo sabía, lo reenviaría en bucle).
+   */
+  private esperaModo = false;
   /** Para la vista: las etiquetas o los alias de la pestaña cambiaron. */
   alCambiarConjuntos: () => void = () => undefined;
   /** Para la vista: el modo cambió o hubo que recargar. */
@@ -140,6 +145,7 @@ export class NodoEnPestana {
   }
 
   private mandarConjunto(): void {
+    if (this.esperaModo) return;
     if (this.conjuntoEnVuelo || this.bloqueado) return;
     const p = this.conjuntosPendientes[0];
     if (!p) return;
@@ -168,6 +174,7 @@ export class NodoEnPestana {
 
   /** Lo suyo sin escribir sale si no hay otro en vuelo y el nodo acepta (si no, espera, como el cuerpo). */
   private mandarTitulo(): void {
+    if (this.esperaModo) return;
     if (this.tituloEnVuelo !== undefined || this.bloqueado) return;
     const base = this.camposServidor.titulo;
     if (this.tituloLocal === base) return;
@@ -200,6 +207,7 @@ export class NodoEnPestana {
         this.tituloLocal = sobre(enVuelo.valor);
       } else if (m.error.motivo === "modo") {
         this.tituloLocal = sobre(enVuelo.base);
+        this.esperaModo = true;
         this.alAviso(`el título se guarda y sale cuando se pueda escribir: ${m.error.mensaje}`);
       } else {
         this.tituloLocal = servidor;
@@ -223,6 +231,7 @@ export class NodoEnPestana {
     this.conjuntoEnVuelo = false;
     const p = this.conjuntosPendientes[0];
     if (error?.motivo === "modo") {
+      this.esperaModo = true;
       this.alAviso(`se guarda y sale cuando se pueda escribir: ${error.mensaje}`);
     } else {
       this.conjuntosPendientes.shift();
@@ -374,6 +383,7 @@ export class NodoEnPestana {
       }
       case "modo":
         this.modo = m.modo;
+        this.esperaModo = false;
         lienzo.dispatch({
           effects: this.soloLectura.reconfigure(EditorState.readOnly.of(this.bloqueado)),
         });

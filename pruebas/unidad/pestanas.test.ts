@@ -16,7 +16,7 @@ import type { DePestana } from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
   type Lienzo,
-  type NodoEnPestana,
+  NodoEnPestana,
   type PuertoPestana,
 } from "../../src/editor/pestana.ts";
 import { type OpcionesProveedor, ProveedorMae } from "../../src/editor/proveedor.ts";
@@ -1119,6 +1119,27 @@ describe("las etiquetas y los alias", () => {
     expect(t.nodo.conjunto("etiquetas")).toEqual(["x"]);
     d.ponerMiembro(HB, "editor");
     await hasta(() => etiquetasEnElDemonio(d, "n1").includes("x"));
+  });
+
+  it("tras un rechazo por el modo, nada de los campos sale otra vez hasta que llegue un «modo», aunque la pestaña creyera poder escribir", () => {
+    const enviados: DePestana[] = [];
+    const n = new NodoEnPestana("n1", (m) => enviados.push(m), "p", []);
+    n.iniciarCampos({ titulo: "t", etiquetas: [], alias: [] });
+    n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
+    const cuenta = (t: string) => enviados.filter((m) => m.t === t).length;
+    n.cambiarConjunto("etiquetas", "poner", "x");
+    n.editarTitulo("t", "tt");
+    expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([1, 1]);
+    const campos = { titulo: "t", etiquetas: [], alias: [] };
+    const error = { motivo: "modo" as const, mensaje: "solo lectura" };
+    n.recibir({ t: "campos", nodo: "n1", campos, eco: "conjunto", error });
+    n.recibir({ t: "campos", nodo: "n1", campos, eco: "titulo", error });
+    // Sin el «modo», nada sale otra vez (si no, ida y vuelta sin fin).
+    expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([1, 1]);
+    expect(n.titulo).toBe("tt");
+    expect(n.conjunto("etiquetas")).toEqual(["x"]);
+    n.recibir({ t: "modo", nodo: "n1", modo: { soloLectura: false } });
+    expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([2, 2]);
   });
 
   it("lo que no se escribirá nunca se deja, se dice, y lo siguiente sale", async () => {

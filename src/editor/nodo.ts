@@ -219,11 +219,16 @@ export class NodoCompartido {
     let cambio: boolean;
     try {
       cambio = this.documento.transact(() => {
-        const hubo = cambiarConjunto(this.documento, c, op, valor);
+        const hubo = cambiarConjunto(this.documento, c, op, valor, {
+          tope: this.topeBytes,
+          estricto: true,
+        });
         if (hubo && op === "poner") marcarLineaDeConjunto(this.documento, c);
         return hubo;
       }, ORIGEN_LOCAL);
     } catch (e) {
+      // Se dice antes de cambiar nada (ver cambiarConjunto): no es un fallo del nodo.
+      if (e instanceof CampoInvalido) throw e;
       const roto = new NodoBloqueado("incoherente", `${c} no se pudo escribir: ${textoDeError(e)}`);
       this.bloquear(roto);
       throw roto;
