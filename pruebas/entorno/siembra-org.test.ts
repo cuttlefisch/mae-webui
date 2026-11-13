@@ -226,6 +226,43 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
     });
   });
 
+  it("editor-a pone, cambia y quita propiedades: cada clave nueva al final del cajón, tal cual se escribe; las de MAE no se tocan", async () => {
+    await conEditor(async (abrir) => {
+      // v02: una con espacios de más (se guardan sin ellos) y una vacía (=:Nota:=).
+      const v02 = await abrir(1);
+      expect(v02.campos.propiedades.map((p) => [p.clave, p.deMae])).toEqual([["ID", true]]);
+      v02.ponerPropiedad("Color", "  rojo\t");
+      v02.ponerPropiedad("Nota", "");
+      esperar(1, (t) =>
+        t.replace(
+          ":ID: 0f000000-0000-4000-8000-000000000102\n:END:\n",
+          ":ID: 0f000000-0000-4000-8000-000000000102\n:Color: rojo\n:Nota:\n:END:\n",
+        ),
+      );
+      // v05: dos nuevas; se quita una (y su sitio en el orden) y se cambia la otra.
+      const v05 = await abrir(4);
+      v05.ponerPropiedad("A", "1");
+      v05.ponerPropiedad("B", "2");
+      v05.ponerPropiedad("A", null);
+      v05.ponerPropiedad("B", "3");
+      esperar(4, (t) =>
+        t.replace(
+          ":ID: 0f000000-0000-4000-8000-000000000105\n:END:\n",
+          ":ID: 0f000000-0000-4000-8000-000000000105\n:B: 3\n:END:\n",
+        ),
+      );
+      // Las de MAE: ni ID ni KIND.
+      const v01 = await abrir(0);
+      expect(() => {
+        v01.ponerPropiedad("KIND", "otra");
+      }).toThrow(CampoInvalido);
+      expect(() => {
+        v01.ponerPropiedad("ID", null);
+      }).toThrow(CampoInvalido);
+      return [v02, v05, v01];
+    });
+  });
+
   it("en una KB org-literal-v1, el TODO y la prioridad no se pueden poner (no saldrían al exportar): el editor lo rechaza y no deja nada pendiente", async () => {
     await conEditor(async (abrir) => {
       const v02 = await abrir(1);
