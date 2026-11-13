@@ -145,6 +145,7 @@ beforeAll(async () => {
       { id: "n4", titulo: "Cuatro", cuerpo: "cuatro", creado: "0" },
       { id: "n5", titulo: "Cinco", cuerpo: "cinco", creado: "0" },
       { id: "n6", titulo: "Seis", cuerpo: "seis", creado: "0", etiquetas: ["común"] },
+      { id: "n7", titulo: "Siete", cuerpo: "siete", creado: "0" },
     ];
     await a.pedir("kb/share", {
       kb_id: kb,
@@ -540,5 +541,35 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     expect(a6.bloqueado).toBeUndefined();
     expect(b6.bloqueado).toBeUndefined();
     expect(await enElDemonio("n6")).toBe("seis");
+  });
+
+  it("dos editores ponen y quitan el TODO y la prioridad: el demonio lo acepta (ningún invalid_field), quitar borra la clave, y convergen", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const a7 = await proveedor("editor-a").abrirNodo("n7");
+    const b7 = await proveedor("editor-b").abrirNodo("n7");
+    a7.ponerMarca("todo", "TODO");
+    a7.ponerMarca("prioridad", "A");
+    b7.ponerMarca("todo", "DONE");
+    await hasta(async () => {
+      const d = await docEnElDemonio("n7");
+      const c = leerCampos(d);
+      return (
+        c.prioridad === "A" &&
+        c.todo !== null &&
+        a7.campos.todo === c.todo &&
+        b7.campos.todo === c.todo &&
+        !a7.hayPendiente &&
+        !b7.hayPendiente
+      );
+    });
+    b7.ponerMarca("prioridad", null);
+    await hasta(async () => {
+      const d = await docEnElDemonio("n7");
+      return !d.getMap("node").has("prio") && a7.campos.prioridad === null && !b7.hayPendiente;
+    });
+    expect(a7.bloqueado).toBeUndefined();
+    expect(b7.bloqueado).toBeUndefined();
+    expect(await enElDemonio("n7")).toBe("siete");
   });
 });

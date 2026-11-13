@@ -32,6 +32,10 @@ import {
   leerCampos,
   marcarLineaDeConjunto,
   marcarLineaDeTitulo,
+  MARCAS,
+  type Marca,
+  ponerMarca,
+  validarMarca,
   tituloDe,
   validarConjunto,
   validarTitulo,
@@ -232,6 +236,30 @@ export class NodoCompartido {
       const roto = new NodoBloqueado("incoherente", `${c} no se pudo escribir: ${textoDeError(e)}`);
       this.bloquear(roto);
       throw roto;
+    }
+    if (cambio) this.avisarCampos();
+  }
+
+  /**
+   * El TODO o la prioridad de una pestaña (ADR-0016): uno de sus valores, o null para quitarlo
+   * (borra la clave). Gana la última escritura. Como los demás campos: nada en un nodo parado o de
+   * solo lectura, ni lo que no se puede llevar (CampoInvalido; en una KB org-literal-v1, nada).
+   */
+  ponerMarca(m: Marca, valor: string | null): void {
+    if (this.bloqueo) throw this.bloqueo;
+    if (this.lector)
+      throw new NodoSoloLectura(`solo lectura: este editor ya no puede cambiar ${MARCAS[m]}`);
+    validarMarca(this.documento, m, valor);
+    let cambio: boolean;
+    try {
+      cambio = this.documento.transact(() => ponerMarca(this.documento, m, valor), ORIGEN_LOCAL);
+    } catch (e) {
+      const caido = new NodoBloqueado(
+        "incoherente",
+        `${m} no se pudo escribir: ${textoDeError(e)}`,
+      );
+      this.bloquear(caido);
+      throw caido;
     }
     if (cambio) this.avisarCampos();
   }

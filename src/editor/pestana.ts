@@ -17,7 +17,18 @@ import {
   type Extension,
   type TransactionSpec,
 } from "@codemirror/state";
-import { aplicarACadena, type CamposNodo, type Conjunto, cambioSobre } from "./campos.ts";
+import {
+  aplicarACadena,
+  type CamposNodo,
+  type Conjunto,
+  cambioSobre,
+  type Marca,
+} from "./campos.ts";
+
+/** Un cambio de la cabecera sin escribir: en un conjunto, o en una marca (TODO o prioridad). */
+type Pendiente =
+  | { t: "conjunto"; campo: Conjunto; op: "poner" | "quitar"; valor: string }
+  | { t: "marca"; campo: Marca; valor: string | null };
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
@@ -55,7 +66,14 @@ export class NodoEnPestana {
   private inicios = 0;
   modo: ModoNodo = { soloLectura: false };
   /** Los campos que dio el SharedWorker la última vez. */
-  private camposServidor: CamposNodo = { titulo: "", etiquetas: [], alias: [] };
+  private camposServidor: CamposNodo = {
+    titulo: "",
+    etiquetas: [],
+    alias: [],
+    todo: null,
+    prioridad: null,
+    orgLiteral: false,
+  };
   /** El título en esta pestaña: el del SharedWorker con lo suyo aún sin aceptar. */
   private tituloLocal = "";
   /** El cambio del título en vuelo (uno a la vez; el siguiente sale con su respuesta). */
@@ -63,22 +81,18 @@ export class NodoEnPestana {
   /** Para la vista: el título de la pestaña (titulo) cambió por algo que no escribió ella. */
   alCambiarTitulo: () => void = () => undefined;
   /**
-   * Lo suyo en los conjuntos aún sin escribir, en orden. El primero está en vuelo si
-   * `conjuntoEnVuelo`; si el nodo no acepta, esperan (como el cuerpo y el título).
+   * Lo suyo en los conjuntos y las marcas aún sin escribir, en orden. El primero está en vuelo si
+   * `colaEnVuelo`; si el nodo no acepta, esperan (como el cuerpo y el título).
    */
-  private readonly conjuntosPendientes: {
-    campo: Conjunto;
-    op: "poner" | "quitar";
-    valor: string;
-  }[] = [];
-  private conjuntoEnVuelo = false;
+  private readonly cola: Pendiente[] = [];
+  private colaEnVuelo = false;
   /**
    * Un campo se rechazó por el modo: no sale nada más de los campos hasta que llegue un "modo" (si la
    * pestaña aún no lo sabía, lo reenviaría en bucle).
    */
   private esperaModo = false;
-  /** Para la vista: las etiquetas o los alias de la pestaña cambiaron. */
-  alCambiarConjuntos: () => void = () => undefined;
+  /** Para la vista: las etiquetas, los alias, el TODO o la prioridad de la pestaña cambiaron. */
+  alCambiarCabecera: () => void = () => undefined;
   /** Para la vista: el modo cambió o hubo que recargar. */
   alCambiarModo: (m: ModoNodo) => void = () => undefined;
   /** Para la vista: algo que quien edita tiene que saber (lo suyo sin enviar se perdió). */
@@ -129,28 +143,55 @@ export class NodoEnPestana {
   /** Un conjunto como lo ve esta pestaña: el del SharedWorker con lo suyo sin escribir. */
   conjunto(c: Conjunto): string[] {
     let v = [...this.camposServidor[c]];
-    for (const p of this.conjuntosPendientes) {
-      if (p.campo !== c) continue;
+    for (const p of this.cola) {
+      if (p.t !== "conjunto" || p.campo !== c) continue;
       if (p.op === "quitar") v = v.filter((x) => x !== p.valor);
       else if (!v.includes(p.valor)) v.push(p.valor);
     }
     return v;
   }
 
-  /** Quien edita pone o quita un valor de un conjunto: se ve enseguida y sale en orden. */
-  cambiarConjunto(campo: Conjunto, op: "poner" | "quitar", valor: string): void {
-    this.conjuntosPendientes.push({ campo, op, valor });
-    this.mandarConjunto();
-    this.alCambiarConjuntos();
+  /** Una marca como la ve esta pestaña: lo último suyo sin escribir, o la del SharedWorker. */
+  marca(m: Marca): string | null {
+    let v = this.camposServidor[m];
+    for (const p of this.cola) if (p.t === "marca" && p.campo === m) v = p.valor;
+    return v;
   }
 
-  private mandarConjunto(): void {
+  /** Quien edita pone o quita un valor de un conjunto: se ve enseguida y sale en orden. */
+  cambiarConjunto(campo: Conjunto, op: "poner" | "quitar", valor: string): void {
+    this.encolar({ t: "conjunto", campo, op, valor });
+  }
+
+  /** Quien edita pone una marca (null: la quita): se ve enseguida y sale en orden. */
+  ponerMarca(campo: Marca, valor: string | null): void {
+    this.encolar({ t: "marca", campo, valor });
+  }
+
+  private encolar(p: Pendiente): void {
+    this.cola.push(p);
+    this.mandarCola();
+    this.alCambiarCabecera();
+  }
+
+  private mandarCola(): void {
     if (this.esperaModo) return;
-    if (this.conjuntoEnVuelo || this.bloqueado) return;
-    const p = this.conjuntosPendientes[0];
+    if (this.colaEnVuelo || this.bloqueado) return;
+    const p = this.cola[0];
     if (!p) return;
-    this.conjuntoEnVuelo = true;
-    this.enviar({ t: "conjunto", nodo: this.id, ...p });
+    this.colaEnVuelo = true;
+    this.enviar({ ...p, nodo: this.id });
+  }
+
+  /** Lo que la cabecera enseña de los conjuntos y las marcas (para saber si cambió). */
+  private vistaCabecera(): string {
+    return JSON.stringify([
+      this.conjunto("etiquetas"),
+      this.conjunto("alias"),
+      this.marca("todo"),
+      this.marca("prioridad"),
+      this.camposServidor.orgLiteral,
+    ]);
   }
 
   /** Los campos tal como los tiene el SharedWorker (lo último que dijo). */
@@ -192,7 +233,7 @@ export class NodoEnPestana {
    */
   private recibirCampos(m: Extract<DeTrabajador, { t: "campos" }>): void {
     const antes = this.tituloLocal;
-    const conjuntosAntes = JSON.stringify([this.conjunto("etiquetas"), this.conjunto("alias")]);
+    const cabeceraAntes = this.vistaCabecera();
     const servidorAntes = this.camposServidor.titulo;
     this.camposServidor = m.campos;
     const servidor = m.campos.titulo;
@@ -217,27 +258,30 @@ export class NodoEnPestana {
     } else if (this.tituloEnVuelo === undefined) {
       this.tituloLocal = sobre(servidorAntes);
     }
-    if (m.eco === "conjunto") this.respuestaConjunto(m.error);
+    if (m.eco === "conjunto" || m.eco === "marca") this.respuestaCola(m.error);
     if (this.tituloLocal !== antes) this.alCambiarTitulo();
-    if (JSON.stringify([this.conjunto("etiquetas"), this.conjunto("alias")]) !== conjuntosAntes)
-      this.alCambiarConjuntos();
+    if (this.vistaCabecera() !== cabeceraAntes) this.alCambiarCabecera();
   }
 
   /**
-   * La respuesta a lo primero de los conjuntos: escrito, o se deja (no se escribirá nunca), o espera
-   * a que el nodo acepte (el modo). Sale lo siguiente.
+   * La respuesta a lo primero de la cola: escrito, o se deja (no se escribirá nunca), o espera a que
+   * el nodo acepte (el modo). Sale lo siguiente.
    */
-  private respuestaConjunto(error: { motivo: "modo" | "invalido"; mensaje: string } | undefined) {
-    this.conjuntoEnVuelo = false;
-    const p = this.conjuntosPendientes[0];
+  private respuestaCola(error: { motivo: "modo" | "invalido"; mensaje: string } | undefined) {
+    this.colaEnVuelo = false;
+    const p = this.cola[0];
     if (error?.motivo === "modo") {
       this.esperaModo = true;
       this.alAviso(`se guarda y sale cuando se pueda escribir: ${error.mensaje}`);
     } else {
-      this.conjuntosPendientes.shift();
-      if (error && p) this.alAviso(`no se pudo ${p.op} «${p.valor}»: ${error.mensaje}`);
+      this.cola.shift();
+      if (error && p) {
+        const que =
+          p.t === "conjunto" ? `${p.op} «${p.valor}»` : `poner ${p.campo} «${p.valor ?? "nada"}»`;
+        this.alAviso(`no se pudo ${que}: ${error.mensaje}`);
+      }
     }
-    this.mandarConjunto();
+    this.mandarCola();
   }
 
   private get bloqueado(): boolean {
@@ -391,7 +435,7 @@ export class NodoEnPestana {
         if (!this.bloqueado) {
           this.trasCambio();
           this.mandarTitulo();
-          this.mandarConjunto();
+          this.mandarCola();
         }
         return;
       case "presencia": {

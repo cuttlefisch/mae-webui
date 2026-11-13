@@ -1052,7 +1052,7 @@ describe("las etiquetas y los alias", () => {
     const t1 = await abrir(pestaña(), "n1");
     const t2 = await abrir(pestaña(), "n1");
     let avisos = 0;
-    t2.nodo.alCambiarConjuntos = () => {
+    t2.nodo.alCambiarCabecera = () => {
       avisos++;
     };
     t1.nodo.cambiarConjunto("etiquetas", "poner", "uno");
@@ -1124,13 +1124,27 @@ describe("las etiquetas y los alias", () => {
   it("tras un rechazo por el modo, nada de los campos sale otra vez hasta que llegue un «modo», aunque la pestaña creyera poder escribir", () => {
     const enviados: DePestana[] = [];
     const n = new NodoEnPestana("n1", (m) => enviados.push(m), "p", []);
-    n.iniciarCampos({ titulo: "t", etiquetas: [], alias: [] });
+    n.iniciarCampos({
+      titulo: "t",
+      etiquetas: [],
+      alias: [],
+      todo: null,
+      prioridad: null,
+      orgLiteral: false,
+    });
     n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
     const cuenta = (t: string) => enviados.filter((m) => m.t === t).length;
     n.cambiarConjunto("etiquetas", "poner", "x");
     n.editarTitulo("t", "tt");
     expect([cuenta("conjunto"), cuenta("titulo")]).toEqual([1, 1]);
-    const campos = { titulo: "t", etiquetas: [], alias: [] };
+    const campos = {
+      titulo: "t",
+      etiquetas: [],
+      alias: [],
+      todo: null,
+      prioridad: null,
+      orgLiteral: false,
+    };
     const error = { motivo: "modo" as const, mensaje: "solo lectura" };
     n.recibir({ t: "campos", nodo: "n1", campos, eco: "conjunto", error });
     n.recibir({ t: "campos", nodo: "n1", campos, eco: "titulo", error });
@@ -1154,6 +1168,89 @@ describe("las etiquetas y los alias", () => {
     await hasta(() => etiquetasEnElDemonio(d, "n1").includes("bien"));
     expect(avisos[0]).toMatch(/^no se pudo poner «con espacio»: /);
     expect(t.nodo.conjunto("etiquetas")).toEqual(["bien"]);
+  });
+});
+
+describe("el TODO y la prioridad", () => {
+  const enElDemonio = (d: DemonioFalso, id: string) => {
+    const n = d.nodos.get(id)?.getMap("node");
+    return { todo: n?.get("todo"), prio: n?.get("prio"), conPrio: n?.has("prio") };
+  };
+
+  it("lo que pone una pestaña se ve enseguida, llega a la otra y al demonio; quitar borra la clave", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t1 = await abrir(pestaña(), "n1");
+    const t2 = await abrir(pestaña(), "n1");
+    t1.nodo.ponerMarca("todo", "TODO");
+    t1.nodo.ponerMarca("prioridad", "A");
+    expect([t1.nodo.marca("todo"), t1.nodo.marca("prioridad")]).toEqual(["TODO", "A"]);
+    await hasta(
+      () =>
+        enElDemonio(d, "n1").todo === "TODO" &&
+        enElDemonio(d, "n1").prio === "A" &&
+        t2.nodo.marca("prioridad") === "A",
+    );
+    t2.nodo.ponerMarca("prioridad", null);
+    await hasta(() => !enElDemonio(d, "n1").conPrio && t1.nodo.marca("prioridad") === null);
+    expect(enElDemonio(d, "n1").todo).toBe("TODO");
+  });
+
+  it("saber que el nodo es de una KB org-literal-v1 repinta la cabecera aunque nada más cambie (los desplegables se ocultan sin esperar a otro aviso)", () => {
+    const n = new NodoEnPestana("n1", () => undefined, "p", []);
+    const campos = {
+      titulo: "t",
+      etiquetas: [],
+      alias: [],
+      todo: null,
+      prioridad: null,
+      orgLiteral: false,
+    };
+    n.iniciarCampos(campos);
+    n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
+    let avisos = 0;
+    n.alCambiarCabecera = () => {
+      avisos++;
+    };
+    n.recibir({ t: "campos", nodo: "n1", campos });
+    expect(avisos).toBe(0);
+    n.recibir({ t: "campos", nodo: "n1", campos: { ...campos, orgLiteral: true } });
+    expect(avisos).toBe(1);
+    expect(n.campos.orgLiteral).toBe(true);
+  });
+
+  it("los conjuntos y las marcas van en una cola, en orden, uno en vuelo", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    t.nodo.cambiarConjunto("etiquetas", "poner", "a");
+    t.nodo.ponerMarca("todo", "TODO");
+    t.nodo.ponerMarca("todo", "DONE");
+    const enviados = () => p.espia.enviados.filter((m) => m.t === "conjunto" || m.t === "marca");
+    expect(enviados()).toHaveLength(1);
+    expect(t.nodo.marca("todo")).toBe("DONE");
+    await hasta(() => enviados().length === 3 && enElDemonio(d, "n1").todo === "DONE");
+    expect(enviados().map((m) => m.t)).toEqual(["conjunto", "marca", "marca"]);
+  });
+
+  it("de solo lectura, espera y sale después; lo que no se puede escribir se deja y se dice", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n1");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    d.ponerMiembro(HB, "viewer");
+    await hasta(() => t.nodo.modo.soloLectura);
+    t.nodo.ponerMarca("todo", "TODO");
+    expect(t.nodo.marca("todo")).toBe("TODO");
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => enElDemonio(d, "n1").todo === "TODO");
+    // La pestaña no valida (lo hace la vista): el SharedWorker lo rechaza.
+    t.nodo.ponerMarca("prioridad", "Z");
+    t.nodo.ponerMarca("prioridad", "B");
+    await hasta(() => enElDemonio(d, "n1").prio === "B");
+    expect(avisos.some((a) => a.startsWith("no se pudo poner prioridad «Z»: "))).toBe(true);
   });
 });
 

@@ -267,6 +267,11 @@ export class Despachador {
           nodo.cambiarConjunto(m.campo, m.op, m.valor);
         });
         return;
+      case "marca":
+        this.campo(p, m.nodo, "marca", (nodo) => {
+          nodo.ponerMarca(m.campo, m.valor);
+        });
+        return;
       case "traer":
         this.traer(p, m.nodo, m.version);
         return;
@@ -404,7 +409,7 @@ export class Despachador {
   private campo(
     p: Pestana,
     id: string,
-    eco: "titulo" | "conjunto",
+    eco: "titulo" | "conjunto" | "marca",
     escribir: (nodo: NodoCompartido) => void,
   ): void {
     // Solo si la pestaña lo cerró (y entonces ya no espera la respuesta).

@@ -2,7 +2,7 @@
 // Lo que se dicen las pestañas y el SharedWorker (ADR-0004): un MessagePort por pestaña. Los cambios
 // viajan como ChangeSet.toJSON (se pueden clonar), con el clientID de collab de la pestaña que los hizo.
 // Los campos (ADR-0016) viajan como intención (de la pestaña) y como valor (del SharedWorker).
-import type { CamposNodo, Conjunto } from "./campos.ts";
+import type { CamposNodo, Conjunto, Marca } from "./campos.ts";
 
 /** Un cambio de collab, serializable: ChangeSet.toJSON y quién lo hizo. */
 export interface CambioSerial {
@@ -37,6 +37,11 @@ export type DePestana =
    * aparte del título: el siguiente, tras la respuesta ("campos" con `eco: "conjunto"`).
    */
   | { t: "conjunto"; nodo: string; campo: Conjunto; op: "poner" | "quitar"; valor: string }
+  /**
+   * Poner el TODO o la prioridad (null: quitarlo). En la misma cola que los conjuntos: uno en vuelo
+   * a la vez, el siguiente tras la respuesta ("campos" con `eco: "marca"`).
+   */
+  | { t: "marca"; nodo: string; campo: Marca; valor: string | null }
   /**
    * Dónde está el cursor de quien edita (presencia): posiciones del texto de la `version` que
    * la pestaña tiene confirmada (sin lo suyo aún sin aceptar). Solo la pestaña con el foco.
@@ -74,7 +79,7 @@ export type DeTrabajador =
       t: "campos";
       nodo: string;
       campos: CamposNodo;
-      eco?: "titulo" | "conjunto";
+      eco?: "titulo" | "conjunto" | "marca";
       error?: { motivo: "modo" | "invalido"; mensaje: string };
     }
   /**

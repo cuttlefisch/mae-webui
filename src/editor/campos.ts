@@ -13,6 +13,11 @@
 // En una KB org-literal-v1, los alias no van en el Y.Array: son la propiedad =ROAM_ALIASES= del cajón
 // (=props=), en el formato de org-roam, lo único que lee la exportación de MAE. Ahí son
 // una propiedad: gana la última escritura (ADR-0016, enmienda 1).
+//
+// El TODO y la prioridad (paso 3) son textos del nodo (=todo= y =prio=; en un fichero de MAE,
+// =#+TODO_STATE:= y =#+PRIORITY:=, ADR-092 D3): gana la última escritura. Sin poner, la clave no
+// está (quitar la borra; nunca se escribe la prioridad por defecto). Una KB org-literal-v1 no
+// puede llevarlos (la exportación no los escribe; MAE #901 la para): ahí no se cambian.
 import { ChangeSet } from "@codemirror/state";
 import * as Y from "yjs";
 import { aplicarAYText } from "./yjs.ts";
@@ -23,7 +28,26 @@ export interface CamposNodo {
   /** Sin repetidos, en el orden de su primera aparición. */
   etiquetas: string[];
   alias: string[];
+  /** El TODO y la prioridad; null, sin poner. */
+  todo: string | null;
+  prioridad: string | null;
+  /** Si el nodo es de una KB org-literal-v1 (ahí no hay TODO ni prioridad). */
+  orgLiteral: boolean;
 }
+
+/** El TODO y la prioridad, con su nombre en el esquema de MAE. */
+export const MARCAS = { todo: "todo", prioridad: "prio" } as const;
+export type Marca = keyof typeof MARCAS;
+
+/**
+ * Los valores que se ofrecen: los de org por defecto (TODO y DONE; prioridades A, B y C, la A la
+ * más urgente, como ordena la agenda de MAE), hasta que la KB declare los suyos (ADR-0016; las
+ * declaraciones de una KB aún no existen en MAE).
+ */
+export const VALORES_MARCA: Record<Marca, readonly string[]> = {
+  todo: ["TODO", "DONE"],
+  prioridad: ["A", "B", "C"],
+};
 
 /** Los campos que son conjuntos de textos, con su nombre en el esquema de MAE. */
 export const CONJUNTOS = { etiquetas: "tags", alias: "aliases" } as const;
@@ -128,6 +152,12 @@ export function escribirAlias(valor: string): string {
   return /[ "\\]/u.test(valor) ? `"${valor.replace(/["\\]/gu, (c) => `\\${c}`)}"` : valor;
 }
 
+/** Una marca, o null si no está puesta (un texto vacío cuenta como sin poner, como en MAE). */
+function leerMarca(doc: Y.Doc, m: Marca): string | null {
+  const v = doc.getMap("node").get(MARCAS[m]);
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
 /** Leer nunca falla: un campo que no tiene su tipo (no debería pasar) se lee vacío. */
 export function leerCampos(doc: Y.Doc): CamposNodo {
   const t = doc.getMap("node").get("title");
@@ -135,7 +165,34 @@ export function leerCampos(doc: Y.Doc): CamposNodo {
     titulo: t instanceof Y.Text ? t.toJSON() : "",
     etiquetas: leerConjunto(doc, "etiquetas"),
     alias: leerConjunto(doc, "alias"),
+    todo: leerMarca(doc, "todo"),
+    prioridad: leerMarca(doc, "prioridad"),
+    orgLiteral: esOrgLiteral(doc),
   };
+}
+
+/**
+ * Lo que se puede escribir en una marca: uno de sus valores, o null (quitarla). En una KB
+ * org-literal-v1, nada: la exportación no lo llevaría.
+ */
+export function validarMarca(doc: Y.Doc, m: Marca, valor: string | null): void {
+  if (esOrgLiteral(doc)) {
+    throw new CampoInvalido(
+      `una KB org-literal-v1 no puede llevar ${m === "todo" ? "el TODO" : "la prioridad"}: no sale al exportar`,
+    );
+  }
+  if (valor !== null && !VALORES_MARCA[m].includes(valor)) {
+    throw new CampoInvalido(`${m}: «${valor}» no es uno de ${VALORES_MARCA[m].join(", ")}`);
+  }
+}
+
+/** Pone una marca (null: la quita, borrando la clave). Si cambió algo. En la transacción de quien llama. */
+export function ponerMarca(doc: Y.Doc, m: Marca, valor: string | null): boolean {
+  const nodo = doc.getMap("node");
+  if (leerMarca(doc, m) === valor && (valor !== null || !nodo.has(MARCAS[m]))) return false;
+  if (valor === null) nodo.delete(MARCAS[m]);
+  else nodo.set(MARCAS[m], valor);
+  return true;
 }
 
 // Una etiqueta de org: sin espacios ni «:» (=:a:b:=); vacía, tampoco.
@@ -456,6 +513,10 @@ export function igualarCampos(desde: Y.Doc, hacia: Y.Doc): void {
     const tiene = new Set(leerConjunto(hacia, c));
     for (const v of tiene) if (!quiere.has(v)) cambiarConjunto(hacia, c, "quitar", v);
     for (const v of quiere) if (!tiene.has(v)) cambiarConjunto(hacia, c, "poner", v);
+  }
+  for (const m of Object.keys(MARCAS) as Marca[]) {
+    const quiere = leerMarca(desde, m);
+    if (leerMarca(hacia, m) !== quiere) ponerMarca(hacia, m, quiere);
   }
   const cabecera = hacia.getMap("node").get("org_header");
   for (const marca of ["has_title_line", "has_filetags_line"]) {

@@ -16,6 +16,7 @@ import { abrirComo, huellaEditor } from "../../desarrollo/entorno.ts";
 import { arrancarPuente, origenesDeVite } from "../../desarrollo/puente.ts";
 import { rutaDeVector } from "../../desarrollo/repo-org-literal.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
+import { CampoInvalido } from "../../src/editor/campos.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import { textoOrgLiteral } from "../../src/lector/org-literal.ts";
@@ -222,6 +223,21 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
         t.replace("#+title: Nota nueva\n", "#+title: Nota nueva\n#+filetags: :nueva:\n"),
       );
       return [v01, v03, v04];
+    });
+  });
+
+  it("en una KB org-literal-v1, el TODO y la prioridad no se pueden poner (no saldrían al exportar): el editor lo rechaza y no deja nada pendiente", async () => {
+    await conEditor(async (abrir) => {
+      const v02 = await abrir(1);
+      expect(v02.campos.orgLiteral).toBe(true);
+      expect(() => {
+        v02.ponerMarca("todo", "TODO");
+      }).toThrow(CampoInvalido);
+      expect(() => {
+        v02.ponerMarca("prioridad", "A");
+      }).toThrow(CampoInvalido);
+      expect(v02.hayPendiente).toBe(false);
+      return [v02];
     });
   });
 });

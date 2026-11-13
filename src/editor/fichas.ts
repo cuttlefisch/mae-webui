@@ -3,7 +3,13 @@
 // se quita con su botón, y un campo para añadir (Intro). Lo que un fichero org no puede llevar se dice
 // en el campo y no sale (lo valida también el SharedWorker). De solo lectura o parado, nada se puede
 // cambiar.
-import { CampoInvalido, type Conjunto, validarConjunto } from "./campos.ts";
+import {
+  CampoInvalido,
+  type Conjunto,
+  type Marca,
+  VALORES_MARCA,
+  validarConjunto,
+} from "./campos.ts";
 import type { NodoEnPestana } from "./pestana.ts";
 
 const NOMBRES: Record<Conjunto, { titulo: string; uno: string }> = {
@@ -100,6 +106,59 @@ export function montarFichas(raiz: HTMLElement, campo: Conjunto, nodo: NodoEnPes
   nuevo.addEventListener("input", () => {
     if (aviso.textContent) decir("");
   });
+  pintar();
+  return { pintar };
+}
+
+const MARCAS_UI: Record<Marca, { titulo: string; sin: string }> = {
+  todo: { titulo: "Estado", sin: "sin estado" },
+  prioridad: { titulo: "Prioridad", sin: "sin prioridad" },
+};
+
+/**
+ * El TODO o la prioridad: un desplegable con sus valores (los de org por defecto) y
+ * «sin …», que la quita. En una KB org-literal-v1 no se enseña (no saldría al exportar); de solo
+ * lectura o parado, no se puede cambiar.
+ */
+export function montarMarca(raiz: HTMLElement, campo: Marca, nodo: NodoEnPestana): Fichas {
+  const doc = raiz.ownerDocument;
+  const { titulo, sin } = MARCAS_UI[campo];
+  raiz.classList.add("marca");
+  const etiqueta = doc.createElement("label");
+  etiqueta.textContent = titulo;
+  const lista = doc.createElement("select");
+  lista.id = `${raiz.id}-valor`;
+  etiqueta.htmlFor = lista.id;
+  const ninguna = doc.createElement("option");
+  ninguna.value = "";
+  ninguna.textContent = sin;
+  lista.append(
+    ninguna,
+    ...VALORES_MARCA[campo].map((v) => {
+      const o = doc.createElement("option");
+      o.value = v;
+      o.textContent = v;
+      return o;
+    }),
+  );
+  // Un valor que no es de la lista (de MAE: un fichero con su propia secuencia de TODO). Se enseña
+  // tal cual, para no hacerlo pasar por «sin …»; elegir otro lo cambia.
+  const ajena = doc.createElement("option");
+  raiz.replaceChildren(etiqueta, lista);
+  lista.addEventListener("change", () => {
+    nodo.ponerMarca(campo, lista.value === "" ? null : lista.value);
+  });
+  const pintar = () => {
+    raiz.hidden = nodo.campos.orgLiteral;
+    lista.disabled = nodo.modo.soloLectura || nodo.modo.parado !== undefined;
+    const v = nodo.marca(campo);
+    if (v !== null && !VALORES_MARCA[campo].includes(v)) {
+      ajena.value = v;
+      ajena.textContent = v;
+      lista.append(ajena);
+    } else ajena.remove();
+    lista.value = v ?? "";
+  };
   pintar();
   return { pintar };
 }

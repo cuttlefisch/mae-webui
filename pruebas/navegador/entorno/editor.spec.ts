@@ -62,7 +62,11 @@ test.afterAll(async () => {
   await puente.cerrar();
 });
 
-async function crearKb(nombre: string, nodos = NODOS): Promise<void> {
+async function crearKb(
+  nombre: string,
+  nodos = NODOS,
+  extra: Record<string, (raiz: Y.Map<unknown>) => void> = {},
+): Promise<void> {
   const a = await abrirComo("editor-a");
   try {
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
@@ -80,7 +84,15 @@ async function crearKb(nombre: string, nodos = NODOS): Promise<void> {
           id,
         ),
       ),
-      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+      nodes: nodos.map((n) => {
+        const doc = docNodo(n, id);
+        const poner = extra[n.id];
+        if (poner)
+          doc.transact(() => {
+            poner(doc.getMap("node"));
+          });
+        return { id: n.id, state: estadoBase64(doc) };
+      }),
     });
     await a.pedir("kb/add_member", {
       kb_id: nombre,
@@ -990,6 +1002,90 @@ test("etiquetas y alias: fichas que se ponen con Intro y se quitan con su botón
     await expect(pb.getByRole("button", { name: "Quitar el alias Otro nombre" })).toBeHidden();
     await expect(fichas(pb, "alias")).toHaveText(["Otro nombre"]);
     await expect(pa.getByLabel("Añadir el alias")).toBeVisible();
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});
+
+test("el TODO y la prioridad: se eligen en su desplegable, llegan al otro editor y al demonio; «sin …» borra la clave; un valor de MAE fuera de la lista se ve tal cual; en solo lectura, desactivados; en una KB org-literal-v1, no están", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-marcas`;
+  // n5 lleva un TODO de otra secuencia (WAITING, como lo traería MAE de un fichero); n6 es de una
+  // KB org-literal-v1 (su org_header), donde no hay TODO ni prioridad.
+  const extra: Record<string, (raiz: Y.Map<unknown>) => void> = {
+    n5: (raiz) => raiz.set("todo", "WAITING"),
+    n6: (raiz) => raiz.set("org_header", new Y.Map()),
+  };
+  const nodos = [
+    ...NODOS,
+    { id: "n5", titulo: "Cinco", cuerpo: "* Cinco\n", creado: "0" },
+    { id: "n6", titulo: "Seis", cuerpo: "* Seis\n", creado: "0" },
+  ];
+  await crearKb(nombre, nodos, extra);
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  const enElDemonio = async (clave: "todo" | "prio") => {
+    const c = await abrirComo("editor-a");
+    try {
+      const r = (await c.pedir("kb/node_fetch", { kb_id: nombre, node_id: "n2" })) as {
+        state: string;
+      };
+      const doc = new Y.Doc();
+      aplicarBase64(doc, r.state);
+      const raiz = doc.getMap("node");
+      return raiz.has(clave) ? raiz.get(clave) : "(sin la clave)";
+    } finally {
+      c.cerrar();
+    }
+  };
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n2");
+    await abrir(pb, "editor-b", nombre, "n2");
+    const estado = (p: Page) => p.getByLabel("Estado");
+    const prioridad = (p: Page) => p.getByLabel("Prioridad");
+    // Sin poner: «sin …», y ninguna clave en el demonio (nunca se escribe un valor por omisión).
+    await expect(estado(pa)).toHaveValue("");
+    await expect(prioridad(pa)).toHaveValue("");
+    expect(await enElDemonio("todo")).toBe("(sin la clave)");
+    expect(await enElDemonio("prio")).toBe("(sin la clave)");
+    await estado(pa).selectOption("TODO");
+    await prioridad(pb).selectOption("B");
+    await expect(estado(pb)).toHaveValue("TODO");
+    await expect(prioridad(pa)).toHaveValue("B");
+    await expect.poll(() => enElDemonio("todo")).toBe("TODO");
+    await expect.poll(() => enElDemonio("prio")).toBe("B");
+    // Quitar borra la clave; el otro lo ve.
+    await prioridad(pa).selectOption("");
+    await expect(prioridad(pb)).toHaveValue("");
+    await expect.poll(() => enElDemonio("prio")).toBe("(sin la clave)");
+    expect(await enElDemonio("todo")).toBe("TODO");
+    // editor-b pasa a lectora: no puede cambiar nada; editor-a, sí.
+    const a = await abrirComo("editor-a");
+    try {
+      await a.pedir("kb/add_member", {
+        kb_id: nombre,
+        member: huellaEditor("editor-b"),
+        role: "viewer",
+        label: "editor-b",
+      });
+    } finally {
+      a.cerrar();
+    }
+    await expect(estado(pb)).toBeDisabled();
+    await expect(prioridad(pb)).toBeDisabled();
+    await expect(estado(pb)).toHaveValue("TODO");
+    await expect(estado(pa)).toBeEnabled();
+    // Un TODO de MAE fuera de la lista se ve tal cual (no como «sin estado»).
+    await abrir(pa, "editor-a", nombre, "n5");
+    await expect(estado(pa)).toHaveValue("WAITING");
+    await expect(estado(pa).locator("option:checked")).toHaveText("WAITING");
+    // En una KB org-literal-v1 no están; las etiquetas, sí.
+    await abrir(pa, "editor-a", nombre, "n6");
+    await expect(pa.locator("#todo")).toBeHidden();
+    await expect(pa.locator("#prioridad")).toBeHidden();
+    await expect(pa.getByLabel("Añadir la etiqueta")).toBeVisible();
   } finally {
     await ca.close();
     await cb.close();

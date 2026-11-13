@@ -97,6 +97,21 @@ header {
 .conjunto-aviso {
   color: #b00020;
 }
+/* El TODO y la prioridad. */
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.marca label {
+  color: #525252;
+}
+.marca select {
+  font: inherit;
+}
+.marca[hidden] {
+  display: none;
+}
 #cabecera-nodo label {
   font-size: 0.9em;
   color: #525252;
