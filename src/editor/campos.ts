@@ -210,7 +210,10 @@ export function ponerMarca(doc: Y.Doc, m: Marca, valor: string | null): boolean 
 // nativa, MAE saca =ID=, =KIND= y =ALIASES= a sus campos: no pueden ser propiedades.
 const DE_MAE_ORG = ["id", "kind", "roam_aliases"];
 const RESERVADAS_NATIVA = ["id", "kind", "aliases"];
-const CLAVE = /^[^\s:]+$/u;
+// Sin blancos (los de Emacs: ni el espacio de ancho cero U+200B, que \s no cubre; uno solo
+// y org deja de leer el cajón entero), sin «:» y sin caracteres de control (U+0085, el
+// nulo…): MAE.
+const CLAVE = /^[^\s:\u200b\p{Cc}]+$/u;
 
 function propsDe(doc: Y.Doc): Y.Map<unknown> {
   const props = doc.getMap("node").get("props");
@@ -282,7 +285,9 @@ export function comprobarPropiedad(
 ): void {
   const k = clave.toLowerCase();
   if (!CLAVE.test(clave)) {
-    throw new CampoInvalido("una clave no puede estar vacía ni llevar espacios ni «:»");
+    throw new CampoInvalido(
+      "una clave no puede estar vacía ni llevar espacios, «:» ni caracteres de control",
+    );
   }
   if (clave.endsWith("+")) {
     throw new CampoInvalido("una clave no puede acabar en «+» (en org, añade a otra propiedad)");
@@ -309,8 +314,11 @@ export function comprobarPropiedad(
   }
   if (valor === null) return;
   if (SALTO.test(valor)) throw new CampoInvalido("un valor es de una sola línea");
+  // La siembra de org-literal-v1 rechaza un nulo en cualquier sitio del fichero.
+  if (valor.includes("\0")) throw new CampoInvalido("un valor no puede llevar el carácter nulo");
   const v = valorGuardado(valor);
-  if (/^\s|\s$/u.test(v)) {
+  // U+0085 no es \s en JS, y MAE lo quita en los bordes al volver a leer (una nativa).
+  if (/^[\s\u0085]|[\s\u0085]$/u.test(v)) {
     throw new CampoInvalido("un valor no puede empezar ni acabar con un espacio de otro tipo");
   }
   if (v === "" && !orgLiteral) {

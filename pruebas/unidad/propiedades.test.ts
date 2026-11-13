@@ -80,6 +80,10 @@ describe("las propiedades en el Y.Doc", () => {
     expect(rechaza(false, [], "", "x")).toThrow(CampoInvalido);
     expect(rechaza(false, [], "dos palabras", "x")).toThrow(/espacios/);
     expect(rechaza(false, [], "a:b", "x")).toThrow(CampoInvalido);
+    // Blancos de Emacs que \s no cubre, y caracteres de control (MAE).
+    for (const c of ["\u200b", "\u0085", "\0", "\u001b", "\u007f", "\u2028", "\u3000"])
+      expect(rechaza(false, [], `a${c}b`, "x"), JSON.stringify(c)).toThrow(CampoInvalido);
+    expect(rechaza(false, [], "a\u2060b", "x")).not.toThrow();
     expect(rechaza(false, [], "a b", "x")).toThrow(CampoInvalido);
     expect(rechaza(false, [], "suma+", "x")).toThrow(/«\+»/);
     expect(rechaza(true, ["ID"], "end", "x")).toThrow(/cajón/);
@@ -88,6 +92,10 @@ describe("las propiedades en el Y.Doc", () => {
     expect(rechaza(false, [], "color", "a\rb")).toThrow(/una sola línea/);
     // Los espacios y tabuladores de los lados se quitan; otro espacio en un borde, no.
     expect(rechaza(false, [], "color", " \trojo\t ")).not.toThrow();
+    expect(rechaza(false, [], "color", "\u0085rojo")).toThrow(/otro tipo/);
+    expect(rechaza(true, ["ID"], "Color", "ro\0jo")).toThrow(/nulo/);
+    // Dentro del valor, lo demás pasa (MAE no lo parte).
+    expect(rechaza(false, [], "color", "ro\u0085jo\u2028x")).not.toThrow();
     expect(rechaza(false, [], "color", " rojo")).toThrow(/otro tipo/);
     expect(rechaza(false, [], "color", "rojo ")).toThrow(/otro tipo/);
   });
