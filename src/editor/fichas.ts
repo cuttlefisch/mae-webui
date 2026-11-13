@@ -141,6 +141,9 @@ export function montarMarca(raiz: HTMLElement, campo: Marca, nodo: NodoEnPestana
       return o;
     }),
   );
+  // Un valor que no es de la lista (de MAE: un fichero con su propia secuencia de TODO). Se enseña
+  // tal cual, para no hacerlo pasar por «sin …»; elegir otro lo cambia.
+  const ajena = doc.createElement("option");
   raiz.replaceChildren(etiqueta, lista);
   lista.addEventListener("change", () => {
     nodo.ponerMarca(campo, lista.value === "" ? null : lista.value);
@@ -148,7 +151,13 @@ export function montarMarca(raiz: HTMLElement, campo: Marca, nodo: NodoEnPestana
   const pintar = () => {
     raiz.hidden = nodo.campos.orgLiteral;
     lista.disabled = nodo.modo.soloLectura || nodo.modo.parado !== undefined;
-    lista.value = nodo.marca(campo) ?? "";
+    const v = nodo.marca(campo);
+    if (v !== null && !VALORES_MARCA[campo].includes(v)) {
+      ajena.value = v;
+      ajena.textContent = v;
+      lista.append(ajena);
+    } else ajena.remove();
+    lista.value = v ?? "";
   };
   pintar();
   return { pintar };
