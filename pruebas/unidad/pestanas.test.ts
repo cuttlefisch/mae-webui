@@ -1131,6 +1131,7 @@ describe("las etiquetas y los alias", () => {
       todo: null,
       prioridad: null,
       orgLiteral: false,
+      propiedades: [],
     });
     n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
     const cuenta = (t: string) => enviados.filter((m) => m.t === t).length;
@@ -1144,6 +1145,7 @@ describe("las etiquetas y los alias", () => {
       todo: null,
       prioridad: null,
       orgLiteral: false,
+      propiedades: [],
     };
     const error = { motivo: "modo" as const, mensaje: "solo lectura" };
     n.recibir({ t: "campos", nodo: "n1", campos, eco: "conjunto", error });
@@ -1205,6 +1207,7 @@ describe("el TODO y la prioridad", () => {
       todo: null,
       prioridad: null,
       orgLiteral: false,
+      propiedades: [],
     };
     n.iniciarCampos(campos);
     n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));

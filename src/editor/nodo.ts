@@ -35,7 +35,12 @@ import {
   MARCAS,
   type Marca,
   ponerMarca,
+  ponerPropiedad,
+  claveGuardada,
+  esOrgLiteral,
+  valorGuardado,
   validarMarca,
+  validarPropiedad,
   tituloDe,
   validarConjunto,
   validarTitulo,
@@ -257,6 +262,37 @@ export class NodoCompartido {
       const caido = new NodoBloqueado(
         "incoherente",
         `${m} no se pudo escribir: ${textoDeError(e)}`,
+      );
+      this.bloquear(caido);
+      throw caido;
+    }
+    if (cambio) this.avisarCampos();
+  }
+
+  /**
+   * Una propiedad de una pestaña (ADR-0016, enmienda 2), con la clave y el valor como se guardan; null
+   * la quita. Gana la última escritura. Como los demás campos: nada en un nodo parado o de solo
+   * lectura, ni lo que no se puede llevar (CampoInvalido, antes de tocar el Y.Doc).
+   */
+  ponerPropiedad(claveDada: string, valorDado: string | null): void {
+    if (this.bloqueo) throw this.bloqueo;
+    if (this.lector)
+      throw new NodoSoloLectura("solo lectura: este editor ya no puede cambiar las propiedades");
+    validarPropiedad(this.documento, claveDada, valorDado);
+    // Como se guardan, aunque la pestaña ya lo haga: lo que se escribe no depende de ella.
+    const clave = claveGuardada(claveDada, esOrgLiteral(this.documento));
+    const valor = valorDado === null ? null : valorGuardado(valorDado);
+    if (valor !== null) validarTope(valor, this.topeBytes);
+    let cambio: boolean;
+    try {
+      cambio = this.documento.transact(
+        () => ponerPropiedad(this.documento, clave, valor),
+        ORIGEN_LOCAL,
+      );
+    } catch (e) {
+      const caido = new NodoBloqueado(
+        "incoherente",
+        `la propiedad ${clave} no se pudo escribir: ${textoDeError(e)}`,
       );
       this.bloquear(caido);
       throw caido;
