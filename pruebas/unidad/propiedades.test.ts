@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Las propiedades (ADR-0016, enmienda 2, con las reglas de MAE del 2026-11-14): =props=, un
+// Las propiedades (ADR-0016, enmienda 2, con las reglas de MAE del 2026-11-13): =props=, un
 // Y.Map de textos; en una KB org-literal-v1, su orden es =org_header.property_order= y ID, KIND y
 // ROAM_ALIASES son de MAE; en una nativa, ID, KIND y ALIASES no pueden ser propiedades y las claves se
 // guardan en minúsculas. Con varias pestañas: pruebas/unidad/pestanas.test.ts; contra el demonio de
