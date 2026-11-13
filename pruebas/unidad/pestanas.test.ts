@@ -1131,6 +1131,7 @@ describe("las etiquetas y los alias", () => {
       todo: null,
       prioridad: null,
       orgLiteral: false,
+      propiedades: [],
     });
     n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
     const cuenta = (t: string) => enviados.filter((m) => m.t === t).length;
@@ -1144,6 +1145,7 @@ describe("las etiquetas y los alias", () => {
       todo: null,
       prioridad: null,
       orgLiteral: false,
+      propiedades: [],
     };
     const error = { motivo: "modo" as const, mensaje: "solo lectura" };
     n.recibir({ t: "campos", nodo: "n1", campos, eco: "conjunto", error });
@@ -1205,6 +1207,7 @@ describe("el TODO y la prioridad", () => {
       todo: null,
       prioridad: null,
       orgLiteral: false,
+      propiedades: [],
     };
     n.iniciarCampos(campos);
     n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
@@ -1251,6 +1254,58 @@ describe("el TODO y la prioridad", () => {
     t.nodo.ponerMarca("prioridad", "B");
     await hasta(() => enElDemonio(d, "n1").prio === "B");
     expect(avisos.some((a) => a.startsWith("no se pudo poner prioridad «Z»: "))).toBe(true);
+  });
+});
+
+describe("las propiedades", () => {
+  const props = (d: DemonioFalso, id: string) =>
+    (
+      d.nodos.get(id)?.getMap("node").get("props") as
+        { toJSON(): Record<string, unknown> } | undefined
+    )?.toJSON();
+
+  it("lo que pone una pestaña se ve enseguida (con la clave y el valor como se guardan), llega a la otra y al demonio; quitar borra la clave", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t1 = await abrir(pestaña(), "n1");
+    const t2 = await abrir(pestaña(), "n1");
+    t1.nodo.ponerPropiedad("Color", " rojo ");
+    t1.nodo.ponerPropiedad("Alfa", "a");
+    expect(t1.nodo.propiedades()).toEqual([
+      { clave: "color", valor: "rojo", deMae: false },
+      { clave: "alfa", valor: "a", deMae: false },
+    ]);
+    await hasta(
+      () =>
+        props(d, "n1")?.["color"] === "rojo" &&
+        t2.nodo
+          .propiedades()
+          .map((p) => p.clave)
+          .join() === "alfa,color",
+    );
+    t2.nodo.ponerPropiedad("color", "azul");
+    expect(t2.nodo.propiedades().find((p) => p.clave === "color")?.valor).toBe("azul");
+    t2.nodo.ponerPropiedad("alfa", null);
+    expect(t2.nodo.propiedades().map((p) => p.clave)).toEqual(["color"]);
+    await hasta(() => JSON.stringify(props(d, "n1")) === JSON.stringify({ color: "azul" }));
+    await hasta(() => t1.nodo.propiedades().length === 1);
+  });
+
+  it("van en la misma cola que los conjuntos y las marcas; lo que no se puede escribir se deja y se dice", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const p = espiada();
+    const t = await abrir(p.cliente, "n1");
+    const avisos: string[] = [];
+    t.nodo.alAviso = (m) => avisos.push(m);
+    t.nodo.ponerMarca("todo", "TODO");
+    t.nodo.ponerPropiedad("id", "otro");
+    t.nodo.ponerPropiedad("nota", "x");
+    const enviados = () => p.espia.enviados.filter((m) => m.t === "marca" || m.t === "propiedad");
+    expect(enviados()).toHaveLength(1);
+    await hasta(() => enviados().length === 3 && props(d, "n1")?.["nota"] === "x");
+    expect(props(d, "n1")).toEqual({ nota: "x" });
+    expect(avisos.some((a) => a.startsWith("no se pudo poner la propiedad id: "))).toBe(true);
   });
 });
 

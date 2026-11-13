@@ -7,6 +7,7 @@ import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { montarBarra } from "./barra.ts";
 import { montarCabecera } from "./cabecera.ts";
 import { montarFichas, montarMarca } from "./fichas.ts";
+import { montarPropiedades } from "./propiedades.ts";
 import { abrirBuscador } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
@@ -122,6 +123,8 @@ const fichas = [
   ...(["todo", "prioridad"] as const).map((m) =>
     montarMarca(document.getElementById(m) as HTMLElement, m, nodo),
   ),
+  // Las propiedades.
+  montarPropiedades(document.getElementById("propiedades") as HTMLElement, nodo),
 ];
 nodo.alCambiarCabecera = () => {
   for (const f of fichas) f.pintar();

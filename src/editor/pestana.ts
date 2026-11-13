@@ -22,13 +22,17 @@ import {
   type CamposNodo,
   type Conjunto,
   cambioSobre,
+  claveGuardada,
   type Marca,
+  type Propiedad,
+  valorGuardado,
 } from "./campos.ts";
 
 /** Un cambio de la cabecera sin escribir: en un conjunto, o en una marca (TODO o prioridad). */
 type Pendiente =
   | { t: "conjunto"; campo: Conjunto; op: "poner" | "quitar"; valor: string }
-  | { t: "marca"; campo: Marca; valor: string | null };
+  | { t: "marca"; campo: Marca; valor: string | null }
+  | { t: "propiedad"; clave: string; valor: string | null };
 import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
 import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
@@ -73,6 +77,7 @@ export class NodoEnPestana {
     todo: null,
     prioridad: null,
     orgLiteral: false,
+    propiedades: [],
   };
   /** El título en esta pestaña: el del SharedWorker con lo suyo aún sin aceptar. */
   private tituloLocal = "";
@@ -158,6 +163,39 @@ export class NodoEnPestana {
     return v;
   }
 
+  /**
+   * Las propiedades como las ve esta pestaña: las del SharedWorker con lo suyo sin escribir (una clave
+   * nueva, al final).
+   */
+  propiedades(): Propiedad[] {
+    const v = this.camposServidor.propiedades.map((p) => ({ ...p }));
+    for (const p of this.cola) {
+      if (p.t !== "propiedad") continue;
+      const i = v.findIndex((x) => x.clave === p.clave);
+      if (p.valor === null) {
+        if (i >= 0) v.splice(i, 1);
+      } else if (i >= 0) v[i] = { ...v[i], valor: p.valor } as Propiedad;
+      else v.push({ clave: p.clave, valor: p.valor, deMae: false });
+    }
+    return v;
+  }
+
+  /**
+   * Quien edita pone una propiedad (null: la quita), con la clave y el valor como se guardan: se ve
+   * enseguida y sale en orden.
+   */
+  ponerPropiedad(clave: string, valor: string | null): void {
+    this.encolar({
+      t: "propiedad",
+      clave: claveGuardada(
+        clave,
+        this.camposServidor.orgLiteral,
+        this.propiedades().map((p) => p.clave),
+      ),
+      valor: valor === null ? null : valorGuardado(valor),
+    });
+  }
+
   /** Quien edita pone o quita un valor de un conjunto: se ve enseguida y sale en orden. */
   cambiarConjunto(campo: Conjunto, op: "poner" | "quitar", valor: string): void {
     this.encolar({ t: "conjunto", campo, op, valor });
@@ -191,6 +229,7 @@ export class NodoEnPestana {
       this.marca("todo"),
       this.marca("prioridad"),
       this.camposServidor.orgLiteral,
+      this.propiedades(),
     ]);
   }
 
@@ -258,7 +297,8 @@ export class NodoEnPestana {
     } else if (this.tituloEnVuelo === undefined) {
       this.tituloLocal = sobre(servidorAntes);
     }
-    if (m.eco === "conjunto" || m.eco === "marca") this.respuestaCola(m.error);
+    if (m.eco === "conjunto" || m.eco === "marca" || m.eco === "propiedad")
+      this.respuestaCola(m.error);
     if (this.tituloLocal !== antes) this.alCambiarTitulo();
     if (this.vistaCabecera() !== cabeceraAntes) this.alCambiarCabecera();
   }
@@ -277,7 +317,11 @@ export class NodoEnPestana {
       this.cola.shift();
       if (error && p) {
         const que =
-          p.t === "conjunto" ? `${p.op} «${p.valor}»` : `poner ${p.campo} «${p.valor ?? "nada"}»`;
+          p.t === "conjunto"
+            ? `${p.op} «${p.valor}»`
+            : p.t === "marca"
+              ? `poner ${p.campo} «${p.valor ?? "nada"}»`
+              : `${p.valor === null ? "quitar" : "poner"} la propiedad ${p.clave}`;
         this.alAviso(`no se pudo ${que}: ${error.mensaje}`);
       }
     }

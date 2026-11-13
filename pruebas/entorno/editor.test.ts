@@ -16,7 +16,7 @@ import {
   idClienteKb,
   aplicarBase64,
 } from "../../src/demonio/kb.ts";
-import { leerCampos } from "../../src/editor/campos.ts";
+import { CampoInvalido, leerCampos } from "../../src/editor/campos.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import type { PresenciaMae } from "../../src/editor/presencia.ts";
@@ -146,6 +146,7 @@ beforeAll(async () => {
       { id: "n5", titulo: "Cinco", cuerpo: "cinco", creado: "0" },
       { id: "n6", titulo: "Seis", cuerpo: "seis", creado: "0", etiquetas: ["común"] },
       { id: "n7", titulo: "Siete", cuerpo: "siete", creado: "0" },
+      { id: "n8", titulo: "Ocho", cuerpo: "ocho", creado: "0" },
     ];
     await a.pedir("kb/share", {
       kb_id: kb,
@@ -543,6 +544,41 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     expect(await enElDemonio("n6")).toBe("seis");
   });
 
+  it("dos editores ponen, cambian y quitan propiedades: el demonio lo acepta (ningún invalid_field), las claves en minúsculas, quitar borra la clave, y convergen", async () => {
+    cerrarDe("editor-a");
+    cerrarDe("editor-b");
+    const a8 = await proveedor("editor-a").abrirNodo("n8");
+    const b8 = await proveedor("editor-b").abrirNodo("n8");
+    const props = async () =>
+      ((await docEnElDemonio("n8")).getMap("node").get("props") as Y.Map<unknown>).toJSON();
+    a8.ponerPropiedad("Color", " rojo ");
+    a8.ponerPropiedad("CUSTOM_ID", "ocho");
+    b8.ponerPropiedad("color", "azul");
+    await hasta(async () => {
+      const p = await props();
+      return (
+        p["custom_id"] === "ocho" &&
+        typeof p["color"] === "string" &&
+        JSON.stringify(a8.campos.propiedades) === JSON.stringify(b8.campos.propiedades) &&
+        !a8.hayPendiente &&
+        !b8.hayPendiente
+      );
+    });
+    expect(["rojo", "azul"]).toContain((await props())["color"]);
+    b8.ponerPropiedad("custom_id", null);
+    await hasta(async () => {
+      const p = await props();
+      return !("custom_id" in p) && a8.campos.propiedades.length === 1 && !b8.hayPendiente;
+    });
+    expect(Object.keys(await props())).toEqual(["color"]);
+    expect(() => {
+      a8.ponerPropiedad("ID", "otro");
+    }).toThrow(CampoInvalido);
+    expect(a8.bloqueado).toBeUndefined();
+    expect(b8.bloqueado).toBeUndefined();
+    expect(await enElDemonio("n8")).toBe("ocho");
+  });
+
   it("dos editores ponen y quitan el TODO y la prioridad: el demonio lo acepta (ningún invalid_field), quitar borra la clave, y convergen", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");
@@ -557,6 +593,10 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
       return (
         c.prioridad === "A" &&
         c.todo !== null &&
+        // Que b7 vea la prioridad antes de quitarla (si su DONE gana, el TODO convergería sin ella, y
+        // quitar lo que no ve no escribe nada).
+        a7.campos.prioridad === "A" &&
+        b7.campos.prioridad === "A" &&
         a7.campos.todo === c.todo &&
         b7.campos.todo === c.todo &&
         !a7.hayPendiente &&

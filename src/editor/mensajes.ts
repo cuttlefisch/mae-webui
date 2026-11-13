@@ -43,6 +43,11 @@ export type DePestana =
    */
   | { t: "marca"; nodo: string; campo: Marca; valor: string | null }
   /**
+   * Poner una propiedad (null: quitarla), con la clave y el valor como se guardan. En la misma cola
+   * ("campos" con `eco: "propiedad"`).
+   */
+  | { t: "propiedad"; nodo: string; clave: string; valor: string | null }
+  /**
    * Dónde está el cursor de quien edita (presencia): posiciones del texto de la `version` que
    * la pestaña tiene confirmada (sin lo suyo aún sin aceptar). Solo la pestaña con el foco.
    */
@@ -79,7 +84,7 @@ export type DeTrabajador =
       t: "campos";
       nodo: string;
       campos: CamposNodo;
-      eco?: "titulo" | "conjunto" | "marca";
+      eco?: "titulo" | "conjunto" | "marca" | "propiedad";
       error?: { motivo: "modo" | "invalido"; mensaje: string };
     }
   /**

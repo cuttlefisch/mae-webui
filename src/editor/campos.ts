@@ -33,6 +33,15 @@ export interface CamposNodo {
   prioridad: string | null;
   /** Si el nodo es de una KB org-literal-v1 (ahí no hay TODO ni prioridad). */
   orgLiteral: boolean;
+  /** Las propiedades, en el orden en que se enseñan. */
+  propiedades: Propiedad[];
+}
+
+/** Una propiedad del nodo: la clave como está guardada, y si es de MAE (de solo lectura). */
+export interface Propiedad {
+  clave: string;
+  valor: string;
+  deMae: boolean;
 }
 
 /** El TODO y la prioridad, con su nombre en el esquema de MAE. */
@@ -92,7 +101,7 @@ export function comprobarConjunto(doc: Y.Doc, c: Conjunto): void {
 }
 
 /** Si el nodo es de una KB org-literal-v1 (tiene =org_header=). */
-function esOrgLiteral(doc: Y.Doc): boolean {
+export function esOrgLiteral(doc: Y.Doc): boolean {
   return doc.getMap("node").get("org_header") instanceof Y.Map;
 }
 
@@ -168,6 +177,7 @@ export function leerCampos(doc: Y.Doc): CamposNodo {
     todo: leerMarca(doc, "todo"),
     prioridad: leerMarca(doc, "prioridad"),
     orgLiteral: esOrgLiteral(doc),
+    propiedades: leerPropiedades(doc),
   };
 }
 
@@ -193,6 +203,173 @@ export function ponerMarca(doc: Y.Doc, m: Marca, valor: string | null): boolean 
   if (valor === null) nodo.delete(MARCAS[m]);
   else nodo.set(MARCAS[m], valor);
   return true;
+}
+
+// Las propiedades (paso 4, enmienda 2): =props=, un Y.Map de textos. En una KB org-literal-v1, su
+// orden en el fichero es =org_header.property_order=; =ID=, =KIND= y =ROAM_ALIASES= son de MAE. En una
+// nativa, MAE saca =ID=, =KIND= y =ALIASES= a sus campos: no pueden ser propiedades.
+const DE_MAE_ORG = ["id", "kind", "roam_aliases"];
+const RESERVADAS_NATIVA = ["id", "kind", "aliases"];
+// Sin blancos (los de Emacs: ni el espacio de ancho cero U+200B, que \s no cubre; uno solo
+// y org deja de leer el cajón entero), sin «:» y sin caracteres de control (U+0085, el
+// nulo…): MAE.
+const CLAVE = /^[^\s:\u200b\p{Cc}]+$/u;
+
+function propsDe(doc: Y.Doc): Y.Map<unknown> {
+  const props = doc.getMap("node").get("props");
+  if (!(props instanceof Y.Map)) throw new TypeError("el nodo no tiene props como Y.Map");
+  return props as Y.Map<unknown>;
+}
+
+function ordenDe(doc: Y.Doc): Y.Array<unknown> | undefined {
+  const cabecera = doc.getMap("node").get("org_header");
+  const orden = cabecera instanceof Y.Map ? (cabecera.get("property_order") as unknown) : undefined;
+  return orden instanceof Y.Array ? (orden as Y.Array<unknown>) : undefined;
+}
+
+/**
+ * Las propiedades: en una KB org-literal-v1, primero las de =property_order= en su orden y luego las
+ * demás (como las escribe la exportación); en una nativa, por orden alfabético. Lo que no es texto no
+ * cuenta (el demonio no lo deja escribir).
+ */
+function leerPropiedades(doc: Y.Doc): Propiedad[] {
+  const props = doc.getMap("node").get("props");
+  if (!(props instanceof Y.Map)) return [];
+  const org = esOrgLiteral(doc);
+  const valores = new Map<string, string>();
+  for (const [k, v] of (props as Y.Map<unknown>).entries()) {
+    if (typeof v === "string") valores.set(k, v);
+  }
+  const claves: string[] = [];
+  if (org) {
+    for (const k of ordenDe(doc)?.toArray() ?? []) {
+      if (typeof k === "string" && valores.has(k) && !claves.includes(k)) claves.push(k);
+    }
+  }
+  for (const k of [...valores.keys()].sort()) if (!claves.includes(k)) claves.push(k);
+  return claves.map((clave) => ({
+    clave,
+    valor: valores.get(clave) ?? "",
+    deMae: org && DE_MAE_ORG.includes(clave.toLowerCase()),
+  }));
+}
+
+/**
+ * La clave como se guarda: una que ya está en `claves`, tal cual; si no, tal cual en una KB
+ * org-literal-v1 y en minúsculas en una nativa.
+ */
+export function claveGuardada(
+  clave: string,
+  orgLiteral: boolean,
+  claves: readonly string[],
+): string {
+  // Una que ya está se usa tal cual (aunque MAE la tuviera con mayúsculas en una nativa).
+  if (claves.includes(clave)) return clave;
+  return orgLiteral ? clave : clave.toLowerCase();
+}
+
+/** El valor como se guarda: sin los espacios ni los tabuladores de los lados (org los quita al leer). */
+export function valorGuardado(valor: string): string {
+  return valor.replace(/^[ \t]+|[ \t]+$/gu, "");
+}
+
+/**
+ * Lo que se puede escribir en una propiedad (null: quitarla), sabiendo si la KB es org-literal-v1 y
+ * qué claves tiene ya el nodo (las guardadas). Sin el Y.Doc: también lo comprueba la pestaña.
+ */
+export function comprobarPropiedad(
+  orgLiteral: boolean,
+  claves: readonly string[],
+  clave: string,
+  valor: string | null,
+): void {
+  const k = clave.toLowerCase();
+  if (!CLAVE.test(clave)) {
+    throw new CampoInvalido(
+      "una clave no puede estar vacía ni llevar espacios, «:» ni caracteres de control",
+    );
+  }
+  if (clave.endsWith("+")) {
+    throw new CampoInvalido("una clave no puede acabar en «+» (en org, añade a otra propiedad)");
+  }
+  if (k === "end" || k === "properties") {
+    throw new CampoInvalido(`${clave.toUpperCase()} no puede ser una propiedad: cierra el cajón`);
+  }
+  if (orgLiteral && DE_MAE_ORG.includes(k)) {
+    throw new CampoInvalido(
+      k === "roam_aliases"
+        ? `${clave} se cambia con los alias`
+        : `${clave} la pone MAE: no se cambia desde el editor`,
+    );
+  }
+  if (!orgLiteral && RESERVADAS_NATIVA.includes(k)) {
+    throw new CampoInvalido(
+      `${clave.toUpperCase()} no puede ser una propiedad: es un campo del nodo`,
+    );
+  }
+  const guardada = claveGuardada(clave, orgLiteral, claves);
+  const otra = claves.find((c) => c !== guardada && c.toLowerCase() === k);
+  if (otra !== undefined) {
+    throw new CampoInvalido(`ya hay una propiedad ${otra}: las claves no distinguen mayúsculas`);
+  }
+  if (valor === null) return;
+  if (SALTO.test(valor)) throw new CampoInvalido("un valor es de una sola línea");
+  // La siembra de org-literal-v1 rechaza un nulo en cualquier sitio del fichero.
+  if (valor.includes("\0")) throw new CampoInvalido("un valor no puede llevar el carácter nulo");
+  const v = valorGuardado(valor);
+  // U+0085 no es \s en JS, y MAE lo quita en los bordes al volver a leer (una nativa).
+  if (/^[\s\u0085]|[\s\u0085]$/u.test(v)) {
+    throw new CampoInvalido("un valor no puede empezar ni acabar con un espacio de otro tipo");
+  }
+  if (v === "" && !orgLiteral) {
+    throw new CampoInvalido("un valor vacío no se guarda en esta KB: para quitarla, quítala");
+  }
+}
+
+/** Como comprobarPropiedad, con lo que tiene el Y.Doc. */
+export function validarPropiedad(doc: Y.Doc, clave: string, valor: string | null): void {
+  comprobarPropiedad(esOrgLiteral(doc), clavesDe(doc), clave, valor);
+}
+
+/** Las claves que tiene =props= (todas, sea lo que sea su valor). */
+export function clavesDe(doc: Y.Doc): string[] {
+  const props = doc.getMap("node").get("props");
+  return props instanceof Y.Map ? [...(props as Y.Map<unknown>).keys()] : [];
+}
+
+/**
+ * Escribe una propiedad tal cual (la clave guardada y el valor ya comprobados; null: la quita). En una
+ * KB org-literal-v1, una clave nueva va al final de =property_order=, y quitarla la quita de ahí
+ * (todas las veces); cambiar el valor no lo toca. Si cambió algo. En la transacción de quien llama.
+ */
+export function ponerPropiedad(doc: Y.Doc, clave: string, valor: string | null): boolean {
+  const props = propsDe(doc);
+  const orden = esOrgLiteral(doc) ? ordenDe(doc) : undefined;
+  let cambio = false;
+  if (valor === null) {
+    if (props.has(clave)) {
+      props.delete(clave);
+      cambio = true;
+    }
+    const a = orden?.toArray() ?? [];
+    for (let i = a.length - 1; i >= 0; i--) {
+      if (a[i] === clave) {
+        orden?.delete(i, 1);
+        cambio = true;
+      }
+    }
+    return cambio;
+  }
+  const nueva = !props.has(clave);
+  if (props.get(clave) !== valor) {
+    props.set(clave, valor);
+    cambio = true;
+  }
+  if (orden && nueva && !orden.toArray().includes(clave)) {
+    orden.push([clave]);
+    cambio = true;
+  }
+  return cambio;
 }
 
 // Una etiqueta de org: sin espacios ni «:» (=:a:b:=); vacía, tampoco.
@@ -518,6 +695,12 @@ export function igualarCampos(desde: Y.Doc, hacia: Y.Doc): void {
     const quiere = leerMarca(desde, m);
     if (leerMarca(hacia, m) !== quiere) ponerMarca(hacia, m, quiere);
   }
+  // Las propiedades, tal cual (ya se aceptaron): se quita lo que sobra y se pone lo que cambia.
+  const valores = (d: Y.Doc) => new Map(leerPropiedades(d).map((p) => [p.clave, p.valor]));
+  const quiere = valores(desde);
+  const tiene = valores(hacia);
+  for (const k of tiene.keys()) if (!quiere.has(k)) ponerPropiedad(hacia, k, null);
+  for (const [k, v] of quiere) if (tiene.get(k) !== v) ponerPropiedad(hacia, k, v);
   const cabecera = hacia.getMap("node").get("org_header");
   for (const marca of ["has_title_line", "has_filetags_line"]) {
     const linea = (d: Y.Doc) => {
