@@ -112,6 +112,36 @@ header {
 .marca[hidden] {
   display: none;
 }
+/* Las propiedades. */
+.propiedades {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3em 0.6em;
+}
+.propiedades table {
+  border-collapse: collapse;
+}
+.propiedades th {
+  text-align: left;
+  font-weight: normal;
+  font-family: monospace;
+  padding-right: 0.6em;
+}
+.propiedades input {
+  font: inherit;
+}
+.propiedades input[readonly] {
+  border-color: transparent;
+  background: transparent;
+}
+.propiedades button[hidden] {
+  display: none;
+}
+.propiedad-nueva {
+  display: flex;
+  gap: 0.3em;
+}
 #cabecera-nodo label {
   font-size: 0.9em;
   color: #525252;
