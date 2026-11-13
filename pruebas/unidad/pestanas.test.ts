@@ -1196,6 +1196,29 @@ describe("el TODO y la prioridad", () => {
     expect(enElDemonio(d, "n1").todo).toBe("TODO");
   });
 
+  it("saber que el nodo es de una KB org-literal-v1 repinta la cabecera aunque nada más cambie (los desplegables se ocultan sin esperar a otro aviso)", () => {
+    const n = new NodoEnPestana("n1", () => undefined, "p", []);
+    const campos = {
+      titulo: "t",
+      etiquetas: [],
+      alias: [],
+      todo: null,
+      prioridad: null,
+      orgLiteral: false,
+    };
+    n.iniciarCampos(campos);
+    n.ligar(new LienzoMemoria(n.estadoInicial("", 0)));
+    let avisos = 0;
+    n.alCambiarCabecera = () => {
+      avisos++;
+    };
+    n.recibir({ t: "campos", nodo: "n1", campos });
+    expect(avisos).toBe(0);
+    n.recibir({ t: "campos", nodo: "n1", campos: { ...campos, orgLiteral: true } });
+    expect(avisos).toBe(1);
+    expect(n.campos.orgLiteral).toBe(true);
+  });
+
   it("los conjuntos y las marcas van en una cola, en orden, uno en vuelo", async () => {
     const d = demonio();
     const { espiada } = navegador(d);
