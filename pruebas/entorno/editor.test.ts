@@ -593,6 +593,10 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
       return (
         c.prioridad === "A" &&
         c.todo !== null &&
+        // Que b7 vea la prioridad antes de quitarla (si su DONE gana, el TODO convergería sin ella, y
+        // quitar lo que no ve no escribe nada).
+        a7.campos.prioridad === "A" &&
+        b7.campos.prioridad === "A" &&
         a7.campos.todo === c.todo &&
         b7.campos.todo === c.todo &&
         !a7.hayPendiente &&

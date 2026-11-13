@@ -48,9 +48,11 @@ const rechaza = (org: boolean, claves: string[], clave: string, valor: string | 
 
 describe("las propiedades en el Y.Doc", () => {
   it("se leen: en una KB nativa por orden alfabético; en una org-literal-v1, por property_order y luego las demás; las de MAE, marcadas; lo que no es texto no cuenta", () => {
-    const nativa = leerCampos(docCon({ zeta: "z", alfa: "a", raro: 3 }));
+    const nativa = leerCampos(docCon({ zeta: "z", alfa: "a", raro: 3, roam_aliases: "r" }));
+    // En una nativa ninguna es de MAE (ROAM_ALIASES es una propiedad más).
     expect(nativa.propiedades).toEqual([
       { clave: "alfa", valor: "a", deMae: false },
+      { clave: "roam_aliases", valor: "r", deMae: false },
       { clave: "zeta", valor: "z", deMae: false },
     ]);
     const org = leerCampos(

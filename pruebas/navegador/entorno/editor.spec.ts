@@ -1156,6 +1156,12 @@ test("las propiedades: se añaden con su clave y su valor, se cambian en su camp
     await valorA.press("Enter");
     await expect(pb.getByLabel("Valor de COLOR")).toHaveValue("verde");
     await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({ color: "verde" });
+    // Salir del campo también lo confirma.
+    await valorA.selectText();
+    await valorA.pressSequentially("marrón");
+    await pa.getByLabel("Clave de la propiedad nueva").focus();
+    await expect(pb.getByLabel("Valor de COLOR")).toHaveValue("marrón");
+    await valorA.focus();
     // Con el foco pero sin nada suyo por confirmar, lo que cambia otro sí se ve.
     await expect(valorA).toBeFocused();
     await pb.getByLabel("Valor de COLOR").fill("negro");
