@@ -15,6 +15,8 @@ interface Fila {
   valor: HTMLInputElement;
   quitar: HTMLButtonElement;
   deMae: boolean;
+  /** Lo escrito en el valor aún sin confirmar (o que no se pudo poner): pintar no lo pisa. */
+  sucio: boolean;
 }
 
 export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Fichas {
@@ -107,18 +109,29 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
       valor.title = "la pone MAE";
       quitar.hidden = true;
     }
-    // Sale al confirmarlo (Intro o salir del campo), no a cada letra.
-    valor.addEventListener("change", () => {
-      poner(p.clave, valor.value, valor);
+    const fila: Fila = { tr, nombre: th, valor, quitar, deMae: p.deMae, sucio: false };
+    // Sale al confirmarlo (Intro o salir del campo), no a cada letra. No con "change": Firefox no lo
+    // da si lo escrito es igual a lo del último "change", aunque otro lo cambiara entretanto.
+    const confirmar = () => {
+      if (fila.sucio) fila.sucio = !poner(p.clave, valor.value, valor);
+    };
+    valor.addEventListener("keydown", (e) => {
+      // Safari da el Intro que cierra una composición con isComposing falso y keyCode 229.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      confirmar();
     });
+    valor.addEventListener("blur", confirmar);
     valor.addEventListener("input", () => {
+      fila.sucio = true;
       if (aviso.textContent) decir("");
     });
     quitar.addEventListener("click", () => {
       // La fila ya no estará: pintar deja el foco en la clave nueva.
       poner(p.clave, null, claveNueva);
     });
-    return { tr, nombre: th, valor, quitar, deMae: p.deMae };
+    return fila;
   };
 
   const pintar = () => {
@@ -143,8 +156,12 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
       f.nombre.textContent = mostrar(p.clave);
       f.valor.setAttribute("aria-label", `Valor de ${mostrar(p.clave)}`);
       f.quitar.setAttribute("aria-label", `Quitar la propiedad ${mostrar(p.clave)}`);
-      // Lo que se está escribiendo no se pisa con lo que cambió otro.
-      if (activo !== f.valor) f.valor.value = p.valor;
+      // Lo que se está escribiendo (sin confirmar, o que no se pudo poner) no se pisa con lo que
+      // cambió otro; con el foco pero sin nada suyo, se ve lo de ahora.
+      if (!(f.sucio && activo === f.valor)) {
+        f.valor.value = p.valor;
+        f.sucio = false;
+      }
       if (!p.deMae) f.valor.readOnly = cerrado;
       f.quitar.disabled = cerrado;
       // En su sitio, sin mover la fila si ya está (moverla le quitaría el foco).

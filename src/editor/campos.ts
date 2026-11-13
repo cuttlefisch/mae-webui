@@ -289,7 +289,9 @@ export function comprobarPropiedad(
     );
   }
   if (!orgLiteral && RESERVADAS_NATIVA.includes(k)) {
-    throw new CampoInvalido(`${clave.toUpperCase()} no puede ser una propiedad: es un campo del nodo`);
+    throw new CampoInvalido(
+      `${clave.toUpperCase()} no puede ser una propiedad: es un campo del nodo`,
+    );
   }
   const guardada = claveGuardada(clave, orgLiteral);
   const otra = claves.find((c) => c !== guardada && c.toLowerCase() === k);

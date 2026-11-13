@@ -1091,3 +1091,134 @@ test("el TODO y la prioridad: se eligen en su desplegable, llegan al otro editor
     await cb.close();
   }
 });
+
+test("las propiedades: se añaden con su clave y su valor, se cambian en su campo y se quitan con su botón; llegan al otro editor y al demonio; lo que cambia otro no pisa lo que se escribe; lo no válido se dice; las de MAE, de solo lectura; en solo lectura, nada se cambia", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-propiedades`;
+  // n5, de una KB org-literal-v1: su cajón con ID (de MAE).
+  const extra: Record<string, (raiz: Y.Map<unknown>) => void> = {
+    n5: (raiz) => {
+      (raiz.get("props") as Y.Map<unknown>).set("ID", "n5");
+      const h = new Y.Map<unknown>();
+      raiz.set("org_header", h);
+      h.set("property_order", Y.Array.from(["ID"]));
+    },
+  };
+  await crearKb(
+    nombre,
+    [...NODOS, { id: "n5", titulo: "Cinco", cuerpo: "* Cinco\n", creado: "0" }],
+    extra,
+  );
+  const [ca, cb] = [await browser.newContext(), await browser.newContext()];
+  const enElDemonio = async (nodo: string) => {
+    const c = await abrirComo("editor-a");
+    try {
+      const r = (await c.pedir("kb/node_fetch", { kb_id: nombre, node_id: nodo })) as {
+        state: string;
+      };
+      const doc = new Y.Doc();
+      aplicarBase64(doc, r.state);
+      const raiz = doc.getMap("node");
+      const h = raiz.get("org_header") as Y.Map<unknown> | undefined;
+      return {
+        props: (raiz.get("props") as Y.Map<unknown>).toJSON(),
+        orden: (h?.get("property_order") as Y.Array<string> | undefined)?.toArray(),
+      };
+    } finally {
+      c.cerrar();
+    }
+  };
+  try {
+    const [pa, pb] = [await ca.newPage(), await cb.newPage()];
+    await abrir(pa, "editor-a", nombre, "n2");
+    await abrir(pb, "editor-b", nombre, "n2");
+    const filas = (p: Page) => p.locator("#propiedades tbody th");
+    // editor-a añade una (con Intro); se guarda en minúsculas, se enseña en mayúsculas.
+    await pa.getByLabel("Clave de la propiedad nueva").fill("Color");
+    await pa.getByLabel("Valor de la propiedad nueva").fill(" rojo ");
+    await pa.getByLabel("Valor de la propiedad nueva").press("Enter");
+    await expect(pa.getByLabel("Clave de la propiedad nueva")).toBeFocused();
+    await expect(pa.getByLabel("Clave de la propiedad nueva")).toHaveValue("");
+    await expect(filas(pb)).toHaveText(["COLOR"]);
+    await expect(pb.getByLabel("Valor de COLOR")).toHaveValue("rojo");
+    await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({ color: "rojo" });
+    // editor-a escribe en el valor sin confirmarlo (con el teclado: fill confirmaría); editor-b lo
+    // cambia: no pisa lo de editor-a.
+    const valorA = pa.getByLabel("Valor de COLOR");
+    await valorA.selectText();
+    await valorA.pressSequentially("verde");
+    await pb.getByLabel("Valor de COLOR").fill("azul");
+    await pb.getByLabel("Valor de COLOR").press("Enter");
+    await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({ color: "azul" });
+    await expect(valorA).toBeFocused();
+    await expect(valorA).toHaveValue("verde");
+    await valorA.press("Enter");
+    await expect(pb.getByLabel("Valor de COLOR")).toHaveValue("verde");
+    await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({ color: "verde" });
+    // Con el foco pero sin nada suyo por confirmar, lo que cambia otro sí se ve.
+    await expect(valorA).toBeFocused();
+    await pb.getByLabel("Valor de COLOR").fill("negro");
+    await pb.getByLabel("Valor de COLOR").press("Enter");
+    await expect(valorA).toHaveValue("negro");
+    await expect(valorA).toBeFocused();
+    await pa.getByLabel("Valor de COLOR").fill("verde");
+    await pa.getByLabel("Valor de COLOR").press("Enter");
+    await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({ color: "verde" });
+    // Lo no válido se dice y no sale.
+    const clave = pa.getByLabel("Clave de la propiedad nueva");
+    for (const [k, v, dice] of [
+      ["dos palabras", "x", "espacios"],
+      ["ID", "x", "campo del nodo"],
+      ["nota", "", "vacío"],
+      ["COLOR", "x", "ya hay"],
+    ] as const) {
+      await clave.fill(k);
+      await pa.getByLabel("Valor de la propiedad nueva").fill(v);
+      await pa.getByRole("button", { name: "Añadir la propiedad" }).click();
+      await expect(pa.locator("#propiedades-aviso")).toContainText(dice);
+      await expect(clave).toHaveAttribute("aria-invalid", "true");
+    }
+    await pb.getByLabel("Valor de COLOR").fill("a ");
+    await pb.getByLabel("Valor de COLOR").press("Enter");
+    await expect(pb.locator("#propiedades-aviso")).toContainText("otro tipo");
+    await expect(filas(pa)).toHaveText(["COLOR"]);
+    expect((await enElDemonio("n2")).props).toEqual({ color: "verde" });
+    // editor-b la quita con su botón; el foco va a la clave nueva.
+    await pb.getByRole("button", { name: "Quitar la propiedad COLOR" }).click();
+    await expect(pb.getByLabel("Clave de la propiedad nueva")).toBeFocused();
+    await expect(filas(pa)).toHaveCount(0);
+    await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({});
+    // En una KB org-literal-v1: ID es de MAE (sin quitar ni cambiar); una nueva va al orden.
+    await abrir(pa, "editor-a", nombre, "n5");
+    await expect(filas(pa)).toHaveText(["ID"]);
+    await expect(pa.getByLabel("Valor de ID")).toHaveAttribute("readonly", "");
+    await expect(pa.getByRole("button", { name: "Quitar la propiedad ID" })).toBeHidden();
+    await pa.getByLabel("Clave de la propiedad nueva").fill("Nota");
+    await pa.getByRole("button", { name: "Añadir la propiedad" }).click();
+    await expect(filas(pa)).toHaveText(["ID", "Nota"]);
+    await expect
+      .poll(() => enElDemonio("n5"))
+      .toEqual({ props: { ID: "n5", Nota: "" }, orden: ["ID", "Nota"] });
+    // editor-b pasa a lectora: no puede cambiar nada.
+    await abrir(pb, "editor-b", nombre, "n5");
+    const a = await abrirComo("editor-a");
+    try {
+      await a.pedir("kb/add_member", {
+        kb_id: nombre,
+        member: huellaEditor("editor-b"),
+        role: "viewer",
+        label: "editor-b",
+      });
+    } finally {
+      a.cerrar();
+    }
+    await expect(pb.getByLabel("Clave de la propiedad nueva")).toBeDisabled();
+    await expect(pb.getByLabel("Valor de Nota")).toHaveAttribute("readonly", "");
+    await expect(pb.getByRole("button", { name: "Quitar la propiedad Nota" })).toBeDisabled();
+    await expect(pa.getByLabel("Clave de la propiedad nueva")).toBeEnabled();
+  } finally {
+    await ca.close();
+    await cb.close();
+  }
+});
