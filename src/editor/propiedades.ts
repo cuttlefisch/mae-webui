@@ -113,6 +113,8 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
     // Sale al confirmarlo (Intro o salir del campo), no a cada letra. No con "change": Firefox no lo
     // da si lo escrito es igual a lo del último "change", aunque otro lo cambiara entretanto.
     const confirmar = () => {
+      // Un blur por pintar (quitar o mover la fila) no es quien edita confirmando.
+      if (pintando) return;
       if (fila.sucio) fila.sucio = !poner(p.clave, valor.value, valor);
     };
     valor.addEventListener("keydown", (e) => {
@@ -134,7 +136,17 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
     return fila;
   };
 
+  let pintando = false;
   const pintar = () => {
+    const antes = pintando;
+    pintando = true;
+    try {
+      pintarYa();
+    } finally {
+      pintando = antes;
+    }
+  };
+  const pintarYa = () => {
     const cerrado = bloqueado();
     const activo = doc.activeElement;
     const lista = nodo.propiedades();
@@ -142,6 +154,8 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
     for (const [clave, f] of filas) {
       if (vistas.has(clave)) continue;
       const teniaFoco = f.tr.contains(activo);
+      // Otro la quitó: lo que se escribía en ella se deja (el blur de quitarla llega con
+      // `pintando`: no la vuelve a poner).
       f.tr.remove();
       filas.delete(clave);
       if (teniaFoco) claveNueva.focus();
@@ -179,8 +193,8 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
       claveNueva.focus();
       return;
     }
-    const guardada = claveGuardada(clave, nodo.campos.orgLiteral);
-    if (nodo.propiedades().some((p) => p.clave === guardada)) {
+    const claves = nodo.propiedades().map((p) => p.clave);
+    if (claves.includes(claveGuardada(clave, nodo.campos.orgLiteral, claves))) {
       decir(`ya hay una propiedad ${clave}: cambia su valor en su fila`, claveNueva);
       return;
     }

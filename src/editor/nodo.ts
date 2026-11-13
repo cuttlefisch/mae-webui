@@ -37,6 +37,7 @@ import {
   ponerMarca,
   ponerPropiedad,
   claveGuardada,
+  clavesDe,
   esOrgLiteral,
   valorGuardado,
   validarMarca,
@@ -280,7 +281,7 @@ export class NodoCompartido {
       throw new NodoSoloLectura("solo lectura: este editor ya no puede cambiar las propiedades");
     validarPropiedad(this.documento, claveDada, valorDado);
     // Como se guardan, aunque la pestaña ya lo haga: lo que se escribe no depende de ella.
-    const clave = claveGuardada(claveDada, esOrgLiteral(this.documento));
+    const clave = claveGuardada(claveDada, esOrgLiteral(this.documento), clavesDe(this.documento));
     const valor = valorDado === null ? null : valorGuardado(valorDado);
     if (valor !== null) validarTope(valor, this.topeBytes);
     let cambio: boolean;

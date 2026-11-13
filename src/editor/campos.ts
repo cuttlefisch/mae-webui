@@ -251,8 +251,17 @@ function leerPropiedades(doc: Y.Doc): Propiedad[] {
   }));
 }
 
-/** La clave como se guarda: tal cual en una KB org-literal-v1; en minúsculas en una nativa. */
-export function claveGuardada(clave: string, orgLiteral: boolean): string {
+/**
+ * La clave como se guarda: una que ya está en `claves`, tal cual; si no, tal cual en una KB
+ * org-literal-v1 y en minúsculas en una nativa.
+ */
+export function claveGuardada(
+  clave: string,
+  orgLiteral: boolean,
+  claves: readonly string[],
+): string {
+  // Una que ya está se usa tal cual (aunque MAE la tuviera con mayúsculas en una nativa).
+  if (claves.includes(clave)) return clave;
   return orgLiteral ? clave : clave.toLowerCase();
 }
 
@@ -293,7 +302,7 @@ export function comprobarPropiedad(
       `${clave.toUpperCase()} no puede ser una propiedad: es un campo del nodo`,
     );
   }
-  const guardada = claveGuardada(clave, orgLiteral);
+  const guardada = claveGuardada(clave, orgLiteral, claves);
   const otra = claves.find((c) => c !== guardada && c.toLowerCase() === k);
   if (otra !== undefined) {
     throw new CampoInvalido(`ya hay una propiedad ${otra}: las claves no distinguen mayúsculas`);
@@ -311,9 +320,13 @@ export function comprobarPropiedad(
 
 /** Como comprobarPropiedad, con lo que tiene el Y.Doc. */
 export function validarPropiedad(doc: Y.Doc, clave: string, valor: string | null): void {
+  comprobarPropiedad(esOrgLiteral(doc), clavesDe(doc), clave, valor);
+}
+
+/** Las claves que tiene =props= (todas, sea lo que sea su valor). */
+export function clavesDe(doc: Y.Doc): string[] {
   const props = doc.getMap("node").get("props");
-  const claves = props instanceof Y.Map ? [...(props as Y.Map<unknown>).keys()] : [];
-  comprobarPropiedad(esOrgLiteral(doc), claves, clave, valor);
+  return props instanceof Y.Map ? [...(props as Y.Map<unknown>).keys()] : [];
 }
 
 /**

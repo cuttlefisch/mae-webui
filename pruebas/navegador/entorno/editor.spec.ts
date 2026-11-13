@@ -1184,10 +1184,19 @@ test("las propiedades: se añaden con su clave y su valor, se cambian en su camp
     await expect(pb.locator("#propiedades-aviso")).toContainText("otro tipo");
     await expect(filas(pa)).toHaveText(["COLOR"]);
     expect((await enElDemonio("n2")).props).toEqual({ color: "verde" });
-    // editor-b la quita con su botón; el foco va a la clave nueva.
+    // editor-b la quita con su botón; el foco va a la clave nueva. editor-a escribía en ella sin
+    // confirmar: lo suyo se deja, no la vuelve a poner.
+    await pa.getByLabel("Valor de COLOR").selectText();
+    await pa.getByLabel("Valor de COLOR").pressSequentially("gris");
     await pb.getByRole("button", { name: "Quitar la propiedad COLOR" }).click();
     await expect(pb.getByLabel("Clave de la propiedad nueva")).toBeFocused();
     await expect(filas(pa)).toHaveCount(0);
+    await pa.getByLabel("Clave de la propiedad nueva").fill("otra");
+    await pa.getByLabel("Valor de la propiedad nueva").fill("1");
+    await pa.getByLabel("Valor de la propiedad nueva").press("Enter");
+    // Lo de editor-a sale en orden: si hubiera vuelto a poner COLOR, estaría antes que «otra».
+    await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({ otra: "1" });
+    await pb.getByRole("button", { name: "Quitar la propiedad OTRA" }).click();
     await expect.poll(async () => (await enElDemonio("n2")).props).toEqual({});
     // En una KB org-literal-v1: ID es de MAE (sin quitar ni cambiar); una nueva va al orden.
     await abrir(pa, "editor-a", nombre, "n5");

@@ -187,7 +187,11 @@ export class NodoEnPestana {
   ponerPropiedad(clave: string, valor: string | null): void {
     this.encolar({
       t: "propiedad",
-      clave: claveGuardada(clave, this.camposServidor.orgLiteral),
+      clave: claveGuardada(
+        clave,
+        this.camposServidor.orgLiteral,
+        this.propiedades().map((p) => p.clave),
+      ),
       valor: valor === null ? null : valorGuardado(valor),
     });
   }

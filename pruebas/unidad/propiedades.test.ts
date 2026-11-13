@@ -114,6 +114,17 @@ describe("las propiedades en el Y.Doc", () => {
     expect(rechaza(false, ["Color"], "color", "x")).toThrow(/ya hay/);
   });
 
+  it("una clave que ya está se usa tal cual: en una nativa con una que MAE tuviera con mayúsculas, se cambia y se quita esa (no otra en minúsculas)", () => {
+    expect(rechaza(false, ["Foo"], "Foo", "x")).not.toThrow();
+    expect(rechaza(false, ["Foo"], "Foo", null)).not.toThrow();
+    expect(rechaza(false, ["Foo"], "foo", "x")).toThrow(/ya hay una propiedad Foo/);
+    const nodo = nodoDe(docCon({ Foo: "a" }));
+    nodo.ponerPropiedad("Foo", "b");
+    expect(props(nodo.doc)).toEqual({ Foo: "b" });
+    nodo.ponerPropiedad("Foo", null);
+    expect(props(nodo.doc)).toEqual({});
+  });
+
   it("un valor vacío: vale en una KB org-literal-v1 (=:CLAVE:=), no en una nativa (MAE no lo vuelve a leer)", () => {
     expect(rechaza(true, ["ID"], "Nota", "")).not.toThrow();
     expect(rechaza(true, ["ID"], "Nota", "  ")).not.toThrow();
