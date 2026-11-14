@@ -24,12 +24,34 @@
 //   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
 //   documento (por traerlo, escribirlo o mandar presencia en él), con su número de sesión y la
 //   etiqueta de su identidad en vez del nombre que diga, nunca de vuelta a quien la manda.
+// - la presencia en la forma de y-protocols (C, B5; MAE 0.14.151): sync/awareness con «update» (un
+//   update de awareness, descodificado aquí con lib0, no con el código del editor) llega como
+//   sync/awareness {doc, kb_id, node_id, update, principals} a las demás sesiones con awareness_yjs
+//   (notifications/subscribe, o haber mandado una) y suscritas al documento, con la huella de quien la
+//   manda por cada clientID; el primero que usa un clientID en un documento se lo queda
+//   (awareness_not_owned para otra huella). Como petición, contesta {relayed: true}.
+// - lo de C, si se pide al conectar: el principal y los límites de session/hello (un mensaje que no
+//   cabe en la trama no sale: TramaDemasiadoGrande, como en transporte-c.ts), cerrar con un código
+//   (4401, 4403, 1009), session/doc_closed, y un tope de trama que el cliente no conoce (el demonio
+//   cierra con 1009).
 // Con ganchos para retrasar, cortar y rechazar.
 import { createHash } from "node:crypto";
+import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../../src/comun/base64.ts";
 import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
-import type { Conexion } from "../../src/editor/proveedor.ts";
+import { comprobarTrama } from "../../src/editor/conexion.ts";
+import type { Conexion, LimitesSesion } from "../../src/editor/proveedor.ts";
+
+/** Lo de C de una conexión de mentira. */
+export interface OpcionesConexionFalsa {
+  /** El principal de session/hello (si no, la conexión no lo dice: el proveedor pregunta al puente). */
+  principal?: string;
+  /** Los límites de session/hello: con ellos, lo que no cabe en una trama no sale (lanza). */
+  limites?: LimitesSesion;
+  /** Un tope de trama que el cliente no conoce: una más grande cierra la conexión con 1009. */
+  tope1009?: number;
+}
 
 type Mensaje = Record<string, unknown>;
 
@@ -44,7 +66,7 @@ interface Sesion {
   /** Los documentos a los que está suscrita (por traerlos, escribirlos o mandar presencia en ellos). */
   docs: Set<string>;
   recibir: (m: Mensaje) => void;
-  cerrar: (motivo: string) => void;
+  cerrar: (motivo: string, codigo?: number) => void;
   abierta: boolean;
 }
 
@@ -82,6 +104,16 @@ export class DemonioFalso {
   conexiones = 0;
   /** Cuántos kb/join más fallan con un error de MAE (como "failed to read collection"). */
   fallarJoin = 0;
+  /** Si está, kb/join falla con too_many_open_docs (B4). */
+  demasiadosDocs = false;
+  /** Si está, kb/node_fetch falla con too_many_open_docs (B4). */
+  demasiadosDocsFetch = false;
+  /** Si es true, kb/node_update también llega a quien lo manda (el eco). */
+  eco = false;
+  /** Si está, kb/join dice este principal en vez de la huella de la sesión. */
+  principalDelJoin: string | undefined;
+  /** Documento → clientID de presencia → huella de quien lo usó primero (B5). */
+  private readonly dueñosPresencia = new Map<string, Map<number, string>>();
   private readonly quitados = new Set<string>();
 
   constructor(kb: string, nodos: Record<string, string>, creadora: string) {
@@ -231,6 +263,29 @@ export class DemonioFalso {
     for (const s of this.sesiones) if (s.huella === huella) s.cerrar("cortada");
   }
 
+  /** Cierra las sesiones de una huella con un código de cierre de WebSocket (C: 4401, 4403, 1009). */
+  cerrarCon(huella: string, codigo: number, motivo: string): void {
+    for (const s of this.sesiones) if (s.huella === huella) s.cerrar(motivo, codigo);
+  }
+
+  /**
+   * Deja de mandar un documento a las sesiones de una huella y se lo dice (session/doc_closed, B3/B4):
+   * `nodo` (o la colección, sin él). Lo que cambie después no les llega hasta que se unan otra vez.
+   */
+  cerrarDocumento(huella: string, nodo: string | undefined, reason: string): void {
+    const doc = nodo === undefined ? `kbc:${this.kb}` : `kbn:${this.kb}:${nodo}`;
+    for (const s of this.sesiones) {
+      if (s.huella !== huella) continue;
+      if (nodo === undefined) s.unida = false;
+      else s.docs.delete(doc);
+      s.recibir({
+        jsonrpc: "2.0",
+        method: "session/doc_closed",
+        params: { doc, kb_id: this.kb, ...(nodo === undefined ? {} : { node_id: nodo }), reason },
+      });
+    }
+  }
+
   private enLaColeccion(id: string): boolean {
     return (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).has(id);
   }
@@ -255,10 +310,10 @@ export class DemonioFalso {
   }
 
   /** Una conexión nueva, de una sesión con la clave de `huella`. */
-  conectar(huella: string): Promise<Conexion> {
+  conectar(huella: string, c: OpcionesConexionFalsa = {}): Promise<Conexion> {
     const numero = ++this.conexiones;
     const oyentes: ((m: Mensaje) => void)[] = [];
-    const alCerrar: ((motivo: string) => void)[] = [];
+    const alCerrar: ((motivo: string, codigo?: number) => void)[] = [];
     const s: Sesion = {
       huella,
       numero,
@@ -274,19 +329,27 @@ export class DemonioFalso {
           if (s.abierta) for (const o of oyentes) o(m);
         }, 0);
       },
-      cerrar: (motivo) => {
+      cerrar: (motivo, codigo) => {
         if (!s.abierta) return;
         s.abierta = false;
         this.sesiones.delete(s);
         setTimeout(() => {
-          for (const o of alCerrar.splice(0)) o(motivo);
+          for (const o of alCerrar.splice(0)) o(motivo, codigo);
         }, 0);
       },
     };
     this.sesiones.add(s);
     return Promise.resolve({
+      ...(c.principal === undefined ? {} : { principal: c.principal }),
+      ...(c.limites === undefined ? {} : { limites: c.limites }),
       enviar: (m) => {
         if (!s.abierta) return;
+        const texto = JSON.stringify(m);
+        comprobarTrama(texto, c.limites?.maxBytesTrama);
+        if (c.tope1009 !== undefined && new TextEncoder().encode(texto).length > c.tope1009) {
+          s.cerrar("message too big", 1009);
+          return;
+        }
         this.peticiones.push({
           huella,
           conexion: numero,
@@ -304,6 +367,62 @@ export class DemonioFalso {
         s.cerrar("cerrada por el cliente");
       },
     });
+  }
+
+  /** La presencia de y-protocols (B5): ver arriba. */
+  private presenciaYjs(s: Sesion, id: unknown, p: Record<string, unknown>): void {
+    const responder = (m: Mensaje) => {
+      if (id !== undefined) s.recibir({ jsonrpc: "2.0", id, ...m });
+    };
+    const kb = p["kb_id"];
+    const nodo = p["node_id"];
+    if (kb !== this.kb || typeof nodo !== "string" || !this.miembro(s.huella)) {
+      responder({ error: { code: -32602, message: "not authorized" } });
+      return;
+    }
+    const doc = `kbn:${this.kb}:${nodo}`;
+    let ids: number[];
+    try {
+      const d = decoding.createDecoder(deBase64(String(p["update"])));
+      const n = decoding.readVarUint(d);
+      ids = [];
+      for (let i = 0; i < n; i++) {
+        ids.push(decoding.readVarUint(d));
+        decoding.readVarUint(d);
+        JSON.parse(decoding.readVarString(d));
+      }
+    } catch {
+      responder({
+        error: { code: -32602, message: "'update' is not a y-protocols awareness update" },
+      });
+      return;
+    }
+    const dueños = this.dueñosPresencia.get(doc) ?? new Map<number, string>();
+    this.dueñosPresencia.set(doc, dueños);
+    const ajeno = ids.find((c) => (dueños.get(c) ?? s.huella) !== s.huella);
+    if (ajeno !== undefined) {
+      responder({
+        error: {
+          code: -32600,
+          message: `awareness client ${String(ajeno)} on '${doc}' belongs to another principal`,
+          data: { kind: "awareness_not_owned" },
+        },
+      });
+      return;
+    }
+    for (const c of ids) dueños.set(c, s.huella);
+    s.docs.add(doc);
+    s.tipos.add("awareness_yjs");
+    const principals = Object.fromEntries(ids.map((c) => [String(c), s.huella]));
+    for (const otra of this.sesiones) {
+      if (otra === s || !otra.tipos.has("awareness_yjs") || !otra.docs.has(doc)) continue;
+      otra.recibir({
+        jsonrpc: "2.0",
+        method: "sync/awareness",
+        params: { doc, kb_id: this.kb, node_id: nodo, update: p["update"], principals },
+      });
+    }
+    responder({ result: { relayed: true } });
   }
 
   private async atender(s: Sesion, m: Mensaje): Promise<void> {
@@ -330,6 +449,13 @@ export class DemonioFalso {
           mal(`kb not found or failed to read collection: ${this.kb}`);
           return;
         }
+        if (this.demasiadosDocs) {
+          mal("this session already holds its 1 open documents", -32603, {
+            kind: "too_many_open_docs",
+            limit: 1,
+          });
+          return;
+        }
         if (p["kb_id"] !== this.kb) {
           mal(`KB '${String(p["kb_id"])}' not found`);
           return;
@@ -351,6 +477,8 @@ export class DemonioFalso {
           kb_id: this.kb,
           collection_state: estadoBase64(this.coleccion),
           nodes: [...this.nodos.keys()].map((n) => ({ id: n })),
+          principal: this.principalDelJoin ?? s.huella,
+          epoch: (this.miembro(s.huella) as { epoch: string }).epoch,
         });
         return;
       }
@@ -361,6 +489,10 @@ export class DemonioFalso {
         return;
       }
       case "sync/awareness": {
+        if (typeof p["update"] === "string") {
+          this.presenciaYjs(s, id, p);
+          return;
+        }
         // Una notificación: sin respuesta. Solo en documentos de esta KB y si es miembro.
         const doc = String(p["doc"]);
         const estado = (p["state"] ?? {}) as Record<string, unknown>;
@@ -470,6 +602,13 @@ export class DemonioFalso {
           mal("not a member");
           return;
         }
+        if (this.demasiadosDocsFetch) {
+          mal("this session already holds its 1 open documents", -32603, {
+            kind: "too_many_open_docs",
+            limit: 1,
+          });
+          return;
+        }
         const fallos = this.fallarFetch.get(nodo) ?? 0;
         if (!doc || !this.enLaColeccion(nodo) || fallos > 0) {
           if (fallos > 0) this.fallarFetch.set(nodo, fallos - 1);
@@ -541,7 +680,7 @@ export class DemonioFalso {
         }
         Y.applyUpdate(doc, update);
         this.updates.push({ huella: s.huella, nodo, bytes: update.length });
-        this.repartir(`kbn:${this.kb}:${nodo}`, update, s);
+        this.repartir(`kbn:${this.kb}:${nodo}`, update, this.eco ? undefined : s);
         if (this.perderRespuestaUpdate) {
           this.perderRespuestaUpdate = false;
           s.cerrar("cortada antes de contestar");

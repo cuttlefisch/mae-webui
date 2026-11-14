@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El proveedor MAE (ADR-0004): habla el sobre de MAE (JSON-RPC) por una conexión (al principio, el
 // puente de desarrollo), une la sesión a la KB, abre nodos y les lleva y trae cambios. Vive en el
-// SharedWorker; no sabe de pestañas ni de CodeMirror.
+// SharedWorker; no sabe de pestañas ni de CodeMirror. La conexión es la del transporte C de MAE
+// (transporte-c.ts) o, mientras exista, la del puente: el sobre es el mismo.
 //
 // - Se une a la KB con kb/join, que es lo que suscribe la sesión a los cambios de otros. La
 //   presencia pide además awareness_update con notifications/subscribe, siempre con
@@ -21,11 +22,19 @@
 // - Si cambia la época con cambios sin mandar (un cambio de rol, sin conexión o no), se trae el
 //   estado del nodo y se reautorizan con el identificador nuevo (NodoCompartido.reautorizar)
 //   antes de mandarlos.
+// - Con C (ADR-0004, enmienda del 2026-11-14): el principal sale de session/hello y tiene que ser el
+//   de kb/join; ningún mensaje pasa del tope de una trama (los cambios grandes se escriben en partes,
+//   y uno que aun así no cabe para solo su nodo); un cierre 4403 (la renovación traía otra identidad)
+//   termina la sesión, uno 4401 reconecta, y uno 1009 para los nodos con un cambio en vuelo (no se
+//   reenvía); session/doc_closed vuelve a unirse a la KB y trae otra vez lo cerrado. La presencia va en
+//   la forma de y-protocols, y el nombre de quien la manda sale del principal que sella MAE.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { datosDeError, tipoDeError } from "../demonio/errores.ts";
 import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
+import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
+import { TramaDemasiadoGrande } from "./conexion.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import {
   estadoAwareness,
@@ -36,13 +45,53 @@ import {
 
 type Mensaje = Record<string, unknown>;
 
+/** Los límites de una sesión de C (session/hello, B2). */
+export interface LimitesSesion {
+  /** Lo más que puede llevar una trama, en bytes (max_frame_bytes). */
+  maxBytesTrama: number;
+  /** Cuántos documentos puede tener abiertos la sesión (max_open_docs; 0, sin tope). Una KB unida
+   * cuenta uno: el proveedor solo se une a la suya. */
+  maxDocs: number;
+}
+
 /** Una conexión con el demonio que lleva el sobre tal cual: un objeto JSON-RPC por mensaje. */
 export interface Conexion {
+  /** Lanza TramaDemasiadoGrande si el mensaje no cabe en una trama (y entonces no sale). */
   enviar(mensaje: Mensaje): void;
   alRecibir(oyente: (m: Mensaje) => void): void;
-  /** Una vez, cuando la conexión se cierra (por cualquier lado). */
-  alCerrar(oyente: (motivo: string) => void): void;
+  /** Una vez, cuando la conexión se cierra (por cualquier lado), con el código de cierre si lo hay. */
+  alCerrar(oyente: (motivo: string, codigo?: number) => void): void;
   cerrar(): void;
+  /** El principal de la sesión, si lo dice el transporte (C: session/hello). Si no, puente/identidad. */
+  readonly principal?: string;
+  /** Los límites de la sesión, si los dice el transporte (C: session/hello). */
+  readonly limites?: LimitesSesion;
+}
+
+/**
+ * Lo que se deja en cada trama para el sobre de un kb/node_update (método, identificadores, KB y
+ * nodo): de sobra para los de verdad; uno que no quepa igual no sale (TramaDemasiadoGrande).
+ */
+export const MARGEN_SOBRE = 4096;
+
+/** Lo más que se une en un kb/node_update para que quepa en una trama: el update va en base64. */
+export function bytesDeUpdateParaTrama(trama: number): number {
+  return Math.max(0, Math.floor((trama - MARGEN_SOBRE) / 4) * 3);
+}
+
+/**
+ * Lo más que se inserta en un solo cambio de Yjs para que quepa en una trama: cada unidad UTF-16 son
+ * 3 bytes de UTF-8 como mucho, y Yjs añade algo (de sobra con 1024 bytes).
+ */
+export function unidadesParaTrama(trama: number): number {
+  return Math.max(2, Math.floor((bytesDeUpdateParaTrama(trama) - 1024) / 3));
+}
+
+/** Un identificador de cliente de presencia al azar (de 1 a 2^32-1: MAE no admite el 0). */
+function idPresenciaAlAzar(): number {
+  const v = new Uint32Array(1);
+  crypto.getRandomValues(v);
+  return (v[0] ?? 0) || 1;
 }
 
 export type EstadoProveedor =
@@ -170,6 +219,16 @@ export class ProveedorMae {
   /** Cambios de MAE que llegan para un nodo mientras se trae su estado: se aplican después. */
   private readonly retenidos = new Map<string, string[]>();
   private readonly enVuelo = new Set<string>();
+  /** Nodos con un kb/node_update en vuelo (un 1009 los para: ver perdida). */
+  private readonly actualizando = new Set<string>();
+  /** Los límites de la conexión de ahora (C); sin ellos, los de siempre. */
+  private limites: LimitesSesion | undefined;
+  /** El clientID de la presencia (y-protocols): uno por proveedor; otro si MAE dice que no es suyo. */
+  private idPresencia = idPresenciaAlAzar();
+  private relojPresencia = 0;
+  /** Lo que session/doc_closed pide traer otra vez ("*": todos), y si ya se está haciendo. */
+  private readonly porReunir = new Set<string>();
+  private reuniendo = false;
   private estadoActual: EstadoProveedor = "conectando";
   private ultimoDetalle: string | undefined;
   private readonly oyentesEstado = new Set<(e: EstadoProveedor, detalle?: string) => void>();
@@ -234,9 +293,11 @@ export class ProveedorMae {
   }
 
   /**
-   * Dice a los demás dónde está el cursor de esta sesión en un nodo (sync/awareness). Sin
-   * conexión lista, o con el nodo sin traer, no sale nada (la presencia no se guarda): sale cuando el
-   * nodo esté listo otra vez (alNodoListo).
+   * Dice a los demás dónde está el cursor de esta sesión en un nodo (sync/awareness), en la forma
+   * de y-protocols (B5): un update de awareness con un cliente, el de este proveedor. Sin conexión
+   * lista, o con el nodo sin traer, no sale nada (la presencia no se guarda): sale cuando el nodo esté
+   * listo otra vez (alNodoListo). Es una petición: si MAE dice que ese clientID es de otro principal
+   * (awareness_not_owned), se toma otro y sale con el siguiente aviso.
    */
   enviarPresencia(
     nodoId: string,
@@ -246,13 +307,22 @@ export class ProveedorMae {
   ): void {
     const c = this.conexion;
     if (!c || !this.listo || this.terminado || !this.alDia.has(nodoId)) return;
-    c.enviar({
-      jsonrpc: "2.0",
-      method: "sync/awareness",
-      params: {
-        doc: `kbn:${this.op.kb}:${nodoId}`,
-        state: estadoAwareness(nombre, cursor, seleccion),
+    const id = this.idPresencia;
+    const update = codificarAwareness([
+      {
+        cliente: id,
+        reloj: ++this.relojPresencia,
+        estado: estadoAwareness(nombre, cursor, seleccion),
       },
+    ]);
+    this.pedir(
+      "sync/awareness",
+      { kb_id: this.op.kb, node_id: nodoId, update: aBase64(update) },
+      false,
+    ).catch((e: unknown) => {
+      if (e instanceof ErrorMae && e.tipo === "awareness_not_owned" && this.idPresencia === id) {
+        this.idPresencia = idPresenciaAlAzar();
+      }
     });
   }
 
@@ -321,6 +391,7 @@ export class ProveedorMae {
         }
         if (this.idCliente === undefined) throw new SinConexion("sin identificador de cliente");
         const nodo = new NodoCompartido(r.state, this.idCliente, this.op.topeCuerpoNodo);
+        nodo.maxUnidadesPorCambio = this.unidadesPorCambio();
         for (const u of this.retenidos.get(id) ?? []) nodo.aplicarRemoto(u);
         nodo.ponerSoloLectura(this.lector);
         this.nodos.set(id, nodo);
@@ -338,6 +409,12 @@ export class ProveedorMae {
       } catch (e) {
         if (e instanceof SinConexion) continue;
         if (!(e instanceof ErrorMae)) throw e;
+        // La sesión no puede abrir más documentos (B4): reintentar no lo arregla.
+        if (e.tipo === "too_many_open_docs") {
+          throw new Error(`MAE no deja abrir más documentos en esta sesión: ${e.message}`, {
+            cause: e,
+          });
+        }
         // MAE da el mismo error si el nodo no existe y si no pudo cargar la colección: lo decide la
         // colección. Si el nodo está en ella, es pasajero: se reintenta, unas cuantas veces.
         if (!this.estaEnLaColeccion(id)) {
@@ -355,6 +432,20 @@ export class ProveedorMae {
 
   private estaEnLaColeccion(id: string): boolean {
     return this.huella !== undefined && leerColeccion(this.coleccion, this.huella).nodos.has(id);
+  }
+
+  /** Lo más que se une en un kb/node_update: el de las opciones, y que quepa en una trama (C). */
+  private bytesPorUpdate(): number {
+    const t = this.limites?.maxBytesTrama;
+    return t === undefined
+      ? this.op.maxBytesUpdate
+      : Math.min(this.op.maxBytesUpdate, bytesDeUpdateParaTrama(t));
+  }
+
+  /** Lo más que inserta un cambio de Yjs de un nodo (C: que quepa en una trama; si no, sin partir). */
+  private unidadesPorCambio(): number | undefined {
+    const t = this.limites?.maxBytesTrama;
+    return t === undefined ? undefined : unidadesParaTrama(t);
   }
 
   private detenido(): boolean {
@@ -419,6 +510,8 @@ export class ProveedorMae {
     this.listo = false;
     this.alDia.clear();
     this.enVuelo.clear();
+    this.actualizando.clear();
+    this.porReunir.clear();
     for (const p of this.peticiones.values()) {
       clearTimeout(p.plazo);
       p.mal(new SinConexion(motivo.message));
@@ -613,23 +706,36 @@ export class ProveedorMae {
     }
     this.conexion = c;
     this.listo = false;
+    // Los límites de esta conexión (C), también para los nodos que ya están abiertos.
+    this.limites = c.limites;
+    for (const n of this.nodos.values()) n.maxUnidadesPorCambio = this.unidadesPorCambio();
     c.alRecibir((m) => {
       this.recibir(m);
     });
-    c.alCerrar((motivo) => {
-      this.perdida(c, motivo);
+    c.alCerrar((motivo, codigo) => {
+      this.perdida(c, motivo, codigo);
     });
     try {
-      const identidad = (await this.pedir("puente/identidad")) as { huella?: unknown };
-      if (typeof identidad.huella !== "string") throw new Error("sin huella de la sesión");
-      if (this.huella !== undefined && identidad.huella !== this.huella) {
+      // Quién es la sesión: con C, el principal de session/hello; por el puente, se le pregunta.
+      let huella: unknown = c.principal;
+      if (huella === undefined) {
+        huella = ((await this.pedir("puente/identidad")) as { huella?: unknown }).huella;
+      }
+      if (typeof huella !== "string") throw new Error("sin huella de la sesión");
+      if (this.huella !== undefined && huella !== this.huella) {
         throw new Error("la sesión volvió con otra identidad");
       }
-      this.huella = identidad.huella;
+      this.huella = huella;
       const union = (await this.pedir("kb/join", { kb_id: this.op.kb })) as {
         status?: unknown;
         collection_state?: unknown;
+        principal?: unknown;
       };
+      // kb/join dice con qué principal autorizó (MAE: el mismo que session/hello): si fuera otro, el
+      // identificador de cliente no sería el que espera la valla.
+      if (union.principal !== undefined && union.principal !== null && union.principal !== huella) {
+        throw new Error("kb/join autorizó a otro principal que el de la sesión");
+      }
       if (typeof union.collection_state !== "string") {
         throw new Error(
           union.status === "pending"
@@ -639,8 +745,12 @@ export class ProveedorMae {
       }
       this.aplicarColeccion(union.collection_state);
       if (this.detenido()) return;
-      // La presencia, sin perder sync_update (subscribe sustituye la lista).
-      await this.pedir("notifications/subscribe", { types: ["sync_update", "awareness_update"] });
+      // La presencia, sin perder sync_update (subscribe sustituye la lista): la de y-protocols
+      // (awareness_yjs, la de los navegadores por C; MAE la da también a quien solo mira) y la de los
+      // editores nativos (awareness_update).
+      await this.pedir("notifications/subscribe", {
+        types: ["sync_update", "awareness_update", "awareness_yjs"],
+      });
       // Lo que otros escribieron mientras no había conexión, antes de mandar nada.
       for (const id of this.nodos.keys()) await this.traerOtraVez(id);
       if (this.conexion !== c) return;
@@ -652,9 +762,16 @@ export class ProveedorMae {
       this.estadoTrasCambio();
       for (const id of this.nodos.keys()) this.mandar(id);
       for (const id of this.alDia) this.nodoListo(id);
+      // Lo que session/doc_closed cerró a medio saludo.
+      if (this.porReunir.size > 0) void this.reunir();
     } catch (e) {
       // Sin conexión: perdida() ya programó el siguiente intento.
       if (e instanceof SinConexion) return;
+      // Una sesión nueva no puede ni unirse a la KB (B4): reconectar no lo arregla.
+      if (e instanceof ErrorMae && e.tipo === "too_many_open_docs") {
+        this.terminar(`MAE no deja abrir la KB en esta sesión: ${e.message}`);
+        return;
+      }
       // Un error de MAE en el saludo puede ser pasajero (MAE da el mismo texto si no encuentra la KB
       // y si no pudo leer la colección): se reconecta. Solo "pending" (o no estar en
       // member_roles) dice que la sesión no puede seguir.
@@ -707,11 +824,31 @@ export class ProveedorMae {
     }
   }
 
-  private perdida(c: Conexion | undefined, motivo: string): void {
+  private perdida(c: Conexion | undefined, motivo: string, codigo?: number): void {
     if (c !== undefined && this.conexion !== c) return;
+    // C (B3): la renovación traía otra identidad. Nunca se sigue como otro, ni se reconecta.
+    if (codigo === 4403) {
+      this.terminar(`MAE cerró la sesión: la renovación traía otra identidad (${motivo})`);
+      return;
+    }
+    // Una trama más grande que el tope (el demonio cierra con 1009). No debería salir ninguna
+    // (TramaDemasiadoGrande); si sale, se paran los nodos con un cambio en vuelo, que si no se
+    // reenviaría al reconectar y volvería a cerrar la conexión.
+    if (codigo === 1009) {
+      for (const id of [...this.actualizando]) {
+        this.nodos
+          .get(id)
+          ?.detener(
+            "rechazado",
+            "MAE cerró la conexión por una trama más grande que su tope (1009): este cambio no se reenvía",
+          );
+      }
+    }
     this.conexion = undefined;
     this.listo = false;
     this.alDia.clear();
+    this.actualizando.clear();
+    this.porReunir.clear();
     for (const r of this.reintentos.values()) clearTimeout(r.t);
     this.reintentos.clear();
     this.enVuelo.clear();
@@ -744,7 +881,14 @@ export class ProveedorMae {
         } else mal(new Error(`${method} no contestó a tiempo`));
       }, this.op.plazoMs);
       this.peticiones.set(id, { ok, mal, plazo });
-      c.enviar({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
+      try {
+        c.enviar({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
+      } catch (e) {
+        // No salió (no cabe en una trama): falla esta petición, no la conexión.
+        clearTimeout(plazo);
+        this.peticiones.delete(id);
+        mal(e instanceof Error ? e : new Error(String(e)));
+      }
     });
   }
 
@@ -772,6 +916,14 @@ export class ProveedorMae {
       this.recibirPresencia(m);
       return;
     }
+    if (m["method"] === "sync/awareness") {
+      this.recibirPresenciaYjs(m);
+      return;
+    }
+    if (m["method"] === "session/doc_closed") {
+      this.documentoCerrado(m);
+      return;
+    }
     if (m["method"] !== "notifications/sync_update") return;
     const ev = (
       m["params"] as { event?: { type?: unknown; data?: Record<string, unknown> } } | undefined
@@ -791,6 +943,129 @@ export class ProveedorMae {
     const retenido = this.retenidos.get(nodoId);
     if (retenido) retenido.push(update);
     this.nodos.get(nodoId)?.aplicarRemoto(update);
+  }
+
+  /** La etiqueta de un principal en la KB (member_roles, la que puso quien lo hizo miembro). */
+  private etiquetaDe(principal: string): string {
+    const roles = this.coleccion.getMap("collection").get("member_roles");
+    const e: unknown = roles instanceof Y.Map ? roles.get(principal) : undefined;
+    const etiqueta: unknown =
+      e instanceof Y.Map
+        ? (e as Y.Map<unknown>).get("label")
+        : typeof e === "object" && e !== null
+          ? (e as Record<string, unknown>)["label"]
+          : undefined;
+    return typeof etiqueta === "string" && etiqueta !== "" ? etiqueta : principal;
+  }
+
+  /**
+   * La presencia de otro en la forma de y-protocols (B5): cada cliente del update, con el nombre de su
+   * principal sellado por MAE (principals), nunca el que diga su estado. Un cliente sin principal, o
+   * con el estado vacío (se fue: lo quita la caducidad), no cuenta.
+   */
+  private recibirPresenciaYjs(m: Mensaje): void {
+    const p = m["params"] as Record<string, unknown> | null | undefined;
+    const nodo = p?.["node_id"];
+    const update = p?.["update"];
+    const principales = p?.["principals"];
+    if (
+      p?.["kb_id"] !== this.op.kb ||
+      typeof nodo !== "string" ||
+      typeof update !== "string" ||
+      typeof principales !== "object" ||
+      principales === null
+    ) {
+      return;
+    }
+    let clientes;
+    try {
+      clientes = descodificarAwareness(deBase64(update));
+    } catch {
+      return;
+    }
+    for (const c of clientes) {
+      const principal = (principales as Record<string, unknown>)[String(c.cliente)];
+      if (typeof principal !== "string" || typeof c.estado !== "object" || c.estado === null) {
+        continue;
+      }
+      const presencia = leerPresencia({
+        ...(c.estado as Record<string, unknown>),
+        client_id: c.cliente,
+        user_name: this.etiquetaDe(principal),
+      });
+      if (!presencia) continue;
+      for (const o of this.oyentesPresencia) {
+        try {
+          o(nodo, presencia);
+        } catch (e) {
+          console.error("un oyente de la presencia falló:", e);
+        }
+      }
+    }
+  }
+
+  /**
+   * session/doc_closed (B3, B4): MAE dejó de mandar un documento a esta sesión (reason not_member, tras
+   * renovar; slow_consumer, si no leía a tiempo). Lo que se perdió se recupera uniéndose otra vez a la
+   * KB y trayendo el estado de lo cerrado (de la colección, todos los nodos); mientras, esos nodos no
+   * mandan. Si ya no es miembro, kb/join lo dice (pending) y la sesión termina, como siempre.
+   */
+  private documentoCerrado(m: Mensaje): void {
+    const p = m["params"] as Record<string, unknown> | null | undefined;
+    if (p?.["kb_id"] !== this.op.kb || !this.conexion) return;
+    const nodo = p["node_id"];
+    const ids = typeof nodo === "string" ? [nodo] : [...this.nodos.keys()];
+    for (const id of ids) {
+      this.alDia.delete(id);
+      this.porReunir.add(id);
+    }
+    if (typeof nodo !== "string") this.porReunir.add("*");
+    // A medio saludo, al terminarlo (conectar).
+    if (this.listo) void this.reunir();
+  }
+
+  /** Une otra vez a la KB y trae lo que pidió session/doc_closed; uno a la vez, lo de mientras después. */
+  private async reunir(): Promise<void> {
+    if (this.reuniendo) return;
+    this.reuniendo = true;
+    try {
+      while (this.porReunir.size > 0) {
+        const c = this.conexion;
+        if (!c || !this.listo || this.detenido()) return;
+        const ids = [...this.porReunir].filter((id) => id !== "*");
+        this.porReunir.clear();
+        try {
+          const union = (await this.pedir("kb/join", { kb_id: this.op.kb })) as {
+            status?: unknown;
+            collection_state?: unknown;
+          };
+          if (typeof union.collection_state !== "string") {
+            this.terminar(
+              union.status === "pending"
+                ? "esta identidad no es miembro de la KB (solicitud pendiente)"
+                : "kb/join sin estado de la colección",
+            );
+            return;
+          }
+          this.aplicarColeccion(union.collection_state);
+          for (const id of ids) {
+            if (this.conexion !== c) return;
+            await this.traerOtraVez(id);
+            this.mandar(id);
+          }
+        } catch (e) {
+          if (e instanceof SinConexion) return;
+          // No se pudo: una conexión nueva lo trae todo (el saludo).
+          if (e instanceof ErrorMae && this.conexion === c) {
+            this.perdida(c, e.message);
+            c.cerrar();
+          }
+          return;
+        }
+      }
+    } finally {
+      this.reuniendo = false;
+    }
   }
 
   private recibirPresencia(m: Mensaje): void {
@@ -835,9 +1110,10 @@ export class ProveedorMae {
     // Un lector no puede escribir: lo que tenga sin mandar (de cuando era editor) espera, y se
     // reautoriza con la época que traiga volver a editor (un cambio de rol siempre la cambia).
     if (nodo.soloLectura) return;
-    const p = nodo.pendiente(this.op.maxBytesUpdate);
+    const p = nodo.pendiente(this.bytesPorUpdate());
     if (!p) return;
     this.enVuelo.add(nodoId);
+    this.actualizando.add(nodoId);
     this.pedir("kb/node_update", {
       kb_id: this.op.kb,
       node_id: nodoId,
@@ -845,13 +1121,25 @@ export class ProveedorMae {
     }).then(
       () => {
         this.enVuelo.delete(nodoId);
+        this.actualizando.delete(nodoId);
         nodo.confirmar(p.cuantos);
         this.mandar(nodoId);
       },
       (e: unknown) => {
+        this.actualizando.delete(nodoId);
         // Sin conexión: se manda cuando vuelva a estar lista.
         if (e instanceof SinConexion) {
           this.enVuelo.delete(nodoId);
+          return;
+        }
+        // No cabe en una trama (un solo cambio más grande que eso: los de texto ya se escriben en
+        // partes que caben). Nunca saldrá: se para solo este nodo, con su texto, sin cerrar la conexión.
+        if (e instanceof TramaDemasiadoGrande) {
+          this.enVuelo.delete(nodoId);
+          nodo.detener(
+            "rechazado",
+            `un cambio de este nodo no cabe en una trama de MAE (${String(e.bytes)} bytes; tope ${String(e.tope)})`,
+          );
           return;
         }
         // El demonio no acepta más en este documento (su tope, ADR-109 D6): lo dice su tipo, no hace

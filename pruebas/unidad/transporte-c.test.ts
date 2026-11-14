@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El transporte C en el SharedWorker (src/editor/transporte-c.ts), con un WebSocket y un fetch de
+// mentira: el token, el ticket y los subprotocolos; session/hello; la renovación; el tope de la trama;
+// los cierres. Y que los tokens y los tickets no salen de ahí: ni en una URL, ni en un error, ni en la
+// consola, ni al proveedor. Contra el demonio de verdad: pruebas/entorno/cliente-c.test.ts.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TramaDemasiadoGrande, type WebSocketMinimo } from "../../src/editor/conexion.ts";
+import {
+  conexionC,
+  type FuenteDeToken,
+  fuenteDeTokenDesarrollo,
+  leerSaludo,
+  type PedirHttp,
+  urlTicket,
+} from "../../src/editor/transporte-c.ts";
+
+const TOKEN = "token-de-prueba-1-xxxxxxxxxxxxxxxxxxxxxxxxxx";
+const TOKEN_2 = "token-de-prueba-2-xxxxxxxxxxxxxxxxxxxxxxxxx";
+const TICKET = "T".repeat(43);
+const URL_WS = "ws://127.0.0.1:5179/mae/ws?editor=editor-a&kb=demo";
+
+const SALUDO = {
+  jsonrpc: "2.0",
+  method: "session/hello",
+  params: {
+    protocol: "mae.v1",
+    principal: "SHA256:principal",
+    auth_deadline: "2026-11-14T12:00:00Z",
+    limits: { max_frame_bytes: 1000, max_open_docs: 64 },
+  },
+};
+
+class WsFalso implements WebSocketMinimo {
+  readyState = 0;
+  protocol = "mae.v1";
+  readonly enviados: string[] = [];
+  cerradoCon: { codigo: number | undefined; motivo: string | undefined } | undefined;
+  private readonly oyentes = new Map<string, ((e: never) => void)[]>();
+  readonly url: string;
+  readonly protocolos: string[];
+  constructor(url: string, protocolos: string[]) {
+    this.url = url;
+    this.protocolos = protocolos;
+  }
+  addEventListener(tipo: string, f: (e: never) => void): void {
+    this.oyentes.set(tipo, [...(this.oyentes.get(tipo) ?? []), f]);
+  }
+  private emitir(tipo: string, e: unknown): void {
+    for (const f of this.oyentes.get(tipo) ?? []) f(e as never);
+  }
+  send(datos: string): void {
+    this.enviados.push(datos);
+  }
+  close(codigo?: number, motivo?: string): void {
+    this.cerradoCon = { codigo, motivo };
+    this.cerrar(codigo ?? 1005, motivo ?? "");
+  }
+  abrir(): void {
+    this.readyState = 1;
+    this.emitir("open", undefined);
+  }
+  llega(m: unknown): void {
+    this.emitir("message", { data: JSON.stringify(m) });
+  }
+  cerrar(code: number, reason: string): void {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.emitir("close", { code, reason });
+  }
+}
+
+interface Montaje {
+  sockets: WsFalso[];
+  peticiones: { url: string; init: Parameters<PedirHttp>[1] }[];
+  fuente: FuenteDeToken & { veces: number };
+}
+
+/** El fetch del ticket, la fuente y la fábrica de sockets de mentira. */
+function montar(
+  respuesta: { status: number; cuerpo: string } = {
+    status: 200,
+    cuerpo: JSON.stringify({ ticket: TICKET, expires_in: 30 }),
+  },
+  tokens: (string | Error)[] = [TOKEN, TOKEN_2],
+) {
+  const m: Montaje = {
+    sockets: [],
+    peticiones: [],
+    fuente: {
+      veces: 0,
+      token() {
+        const t = tokens[m.fuente.veces++] ?? TOKEN;
+        return t instanceof Error ? Promise.reject(t) : Promise.resolve(t);
+      },
+    },
+  };
+  const pedir: PedirHttp = (url, init) => {
+    m.peticiones.push({ url, init });
+    return Promise.resolve({
+      status: respuesta.status,
+      text: () => Promise.resolve(respuesta.cuerpo),
+    });
+  };
+  const crearWebSocket = (url: string, protocolos: string[]) => {
+    const ws = new WsFalso(url, protocolos);
+    m.sockets.push(ws);
+    return ws;
+  };
+  return { m, op: { url: URL_WS, fuente: m.fuente, pedir, crearWebSocket, plazoSaludoMs: 200 } };
+}
+
+/** Espera a que haya socket, lo abre y le manda el saludo. */
+async function abrirConSaludo(m: Montaje, saludo: unknown = SALUDO): Promise<WsFalso> {
+  await vi.waitFor(() => {
+    expect(m.sockets).toHaveLength(1);
+  });
+  const ws = m.sockets[0] as WsFalso;
+  ws.abrir();
+  // La primera trama puede llegar en la misma vuelta que la apertura.
+  ws.llega(saludo);
+  return ws;
+}
+
+describe("el transporte C", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("token de la fuente, POST /ws/ticket con Bearer, y el WebSocket con mae.v1 y el ticket en el subprotocolo: nunca en una URL", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    const c = await abriendo;
+    expect(m.peticiones).toHaveLength(1);
+    const p = m.peticiones[0];
+    expect(p?.url).toBe("http://127.0.0.1:5179/mae/ws/ticket?editor=editor-a&kb=demo");
+    expect(p?.init).toMatchObject({
+      method: "POST",
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+    });
+    expect(ws.url).toBe(URL_WS);
+    expect(ws.protocolos).toEqual(["mae.v1", `mae.ticket.${TICKET}`]);
+    for (const u of [p?.url ?? "", ws.url]) {
+      expect(u).not.toContain(TOKEN);
+      expect(u).not.toContain(TICKET);
+    }
+    expect(c.principal).toBe("SHA256:principal");
+    expect(c.limites).toEqual({ maxBytesTrama: 1000, maxDocs: 64 });
+    expect(c.plazo).toBe(Date.parse("2026-11-14T12:00:00Z"));
+  });
+
+  it("lo que llega tras el saludo pasa al proveedor en orden, también lo de antes de que ponga su oyente", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    ws.llega({ jsonrpc: "2.0", method: "uno" });
+    const c = await abriendo;
+    ws.llega({ jsonrpc: "2.0", method: "dos" });
+    const llegados: unknown[] = [];
+    c.alRecibir((x) => llegados.push(x["method"]));
+    ws.llega({ jsonrpc: "2.0", method: "tres" });
+    expect(llegados).toEqual(["uno", "dos", "tres"]);
+  });
+
+  it("si el demonio no eligió mae.v1, no hay conexión", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    await vi.waitFor(() => {
+      expect(m.sockets).toHaveLength(1);
+    });
+    const ws = m.sockets[0] as WsFalso;
+    ws.protocol = "";
+    ws.abrir();
+    await expect(abriendo).rejects.toThrow(/mae\.v1/);
+    expect(ws.readyState).toBe(3);
+  });
+
+  it("si la primera trama no es un session/hello bien formado, o no llega, o se cierra antes, no hay conexión", async () => {
+    const malos: unknown[] = [
+      { jsonrpc: "2.0", method: "otra" },
+      { ...SALUDO, id: 1 },
+      { ...SALUDO, params: { ...SALUDO.params, protocol: "mae.v2" } },
+      { ...SALUDO, params: { ...SALUDO.params, principal: "" } },
+      { ...SALUDO, params: { ...SALUDO.params, auth_deadline: "mañana" } },
+      { ...SALUDO, params: { ...SALUDO.params, limits: { max_frame_bytes: 0, max_open_docs: 1 } } },
+      {
+        ...SALUDO,
+        params: { ...SALUDO.params, limits: { max_frame_bytes: 10, max_open_docs: -1 } },
+      },
+    ];
+    for (const malo of malos) {
+      const { m, op } = montar();
+      const abriendo = conexionC(op);
+      const ws = await abrirConSaludo(m, malo);
+      await expect(abriendo, JSON.stringify(malo)).rejects.toThrow(/session\/hello/);
+      expect(ws.readyState).toBe(3);
+    }
+    const sinSaludo = montar();
+    const abriendo = conexionC(sinSaludo.op);
+    await vi.waitFor(() => {
+      expect(sinSaludo.m.sockets).toHaveLength(1);
+    });
+    sinSaludo.m.sockets[0]?.abrir();
+    await expect(abriendo).rejects.toThrow(/a tiempo/);
+    const cerrado = montar();
+    const abriendo2 = conexionC(cerrado.op);
+    await vi.waitFor(() => {
+      expect(cerrado.m.sockets).toHaveLength(1);
+    });
+    cerrado.m.sockets[0]?.abrir();
+    cerrado.m.sockets[0]?.cerrar(4401, "token_expired");
+    await expect(abriendo2).rejects.toThrow(/antes de session\/hello/);
+  });
+
+  it("un /ws/ticket que no da ticket: el error dice el kind, nunca el cuerpo, el token ni el ticket", async () => {
+    const casos = [
+      {
+        status: 403,
+        cuerpo: JSON.stringify({ error: "forbidden", kind: "origin_not_allowed", x: TOKEN }),
+        quiere: /403 origin_not_allowed/,
+      },
+      {
+        status: 401,
+        cuerpo: JSON.stringify({ error: "invalid_token" }),
+        quiere: /401 invalid_token/,
+      },
+      { status: 500, cuerpo: `no es JSON ${TOKEN}`, quiere: /500$/ },
+      { status: 200, cuerpo: JSON.stringify({ ticket: "con espacios y más" }), quiere: /no dio/ },
+    ];
+    for (const caso of casos) {
+      const { m, op } = montar(caso);
+      const e = (await conexionC(op).catch((x: unknown) => x)) as Error;
+      expect(e.message).toMatch(caso.quiere);
+      expect(e.message).not.toContain(TOKEN);
+      expect(e.message).not.toContain("con espacios");
+      expect(m.sockets).toHaveLength(0);
+    }
+  });
+
+  it("session/renew_needed: un token nuevo de la fuente, en session/renew; ni el aviso ni la respuesta llegan al proveedor, y el plazo se mueve", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    const c = await abriendo;
+    const llegados: unknown[] = [];
+    c.alRecibir((x) => llegados.push(x));
+    ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: { auth_deadline: "x" } });
+    await vi.waitFor(() => {
+      expect(ws.enviados).toHaveLength(1);
+    });
+    const renovar = JSON.parse(ws.enviados[0] ?? "") as Record<string, unknown>;
+    expect(renovar).toEqual({
+      jsonrpc: "2.0",
+      id: "r-1",
+      method: "session/renew",
+      params: { token: TOKEN_2 },
+    });
+    ws.llega({ jsonrpc: "2.0", id: "r-1", result: { auth_deadline: "2026-11-14T13:00:00Z" } });
+    expect(c.plazo).toBe(Date.parse("2026-11-14T13:00:00Z"));
+    // Una respuesta a otra cosa con el mismo id que una del proveedor sí llega (los suyos son números).
+    ws.llega({ jsonrpc: "2.0", id: 1, result: null });
+    expect(llegados).toEqual([{ jsonrpc: "2.0", id: 1, result: null }]);
+  });
+
+  it("una renovación rechazada no llega al proveedor ni mueve el plazo; sin token, no sale nada y la consola no lo lleva", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { m, op } = montar(undefined, [TOKEN, TOKEN_2, new Error("la fuente falló")]);
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    const c = await abriendo;
+    const llegados: unknown[] = [];
+    c.alRecibir((x) => llegados.push(x));
+    ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+    await vi.waitFor(() => {
+      expect(ws.enviados).toHaveLength(1);
+    });
+    ws.llega({
+      jsonrpc: "2.0",
+      id: "r-1",
+      error: { code: -32001, message: "Expired", data: { kind: "invalid_token" } },
+    });
+    expect(c.plazo).toBe(Date.parse("2026-11-14T12:00:00Z"));
+    ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+    await vi.waitFor(() => {
+      expect(aviso).toHaveBeenCalledTimes(2);
+    });
+    expect(ws.enviados).toHaveLength(1);
+    expect(llegados).toEqual([]);
+    for (const llamada of aviso.mock.calls) {
+      expect(String(llamada[0])).not.toContain(TOKEN);
+      expect(String(llamada[0])).not.toContain(TOKEN_2);
+    }
+  });
+
+  it("un mensaje que no cabe en la trama no sale (TramaDemasiadoGrande); uno que cabe justo, sí; cuentan bytes de UTF-8", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    const c = await abriendo;
+    const sobre = JSON.stringify({ x: "" }).length;
+    c.enviar({ x: "a".repeat(1000 - sobre) });
+    expect(ws.enviados).toHaveLength(1);
+    expect(() => {
+      c.enviar({ x: "a".repeat(1001 - sobre) });
+    }).toThrow(TramaDemasiadoGrande);
+    // 400 «ñ»: 400 unidades, 800 bytes; 500, 1000 bytes más el sobre.
+    c.enviar({ x: "ñ".repeat(400) });
+    expect(() => {
+      c.enviar({ x: "ñ".repeat(500) });
+    }).toThrow(/no cabe en una trama/);
+    expect(ws.enviados).toHaveLength(2);
+  });
+
+  it("el cierre llega al proveedor con su código", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    const c = await abriendo;
+    const cierres: [string, number | undefined][] = [];
+    c.alCerrar((motivo, codigo) => cierres.push([motivo, codigo]));
+    ws.cerrar(4403, "principal_changed");
+    expect(cierres).toEqual([["4403 principal_changed", 4403]]);
+  });
+});
+
+describe("piezas del transporte C", () => {
+  it("urlTicket: la misma URL por HTTP(S), con /ticket en la ruta y la consulta tal cual", () => {
+    expect(urlTicket("ws://h:1/mae/ws")).toBe("http://h:1/mae/ws/ticket");
+    expect(urlTicket("wss://h/ws/")).toBe("https://h/ws/ticket");
+    expect(urlTicket("ws://h/mae/ws?kb=a%20b")).toBe("http://h/mae/ws/ticket?kb=a%20b");
+    expect(() => urlTicket("http://h/ws")).toThrow(/ws: ni wss:/);
+  });
+
+  it("leerSaludo: el de ejemplo del guion de tramas", () => {
+    expect(leerSaludo(SALUDO)).toEqual({
+      principal: "SHA256:principal",
+      plazo: Date.parse("2026-11-14T12:00:00Z"),
+      limites: { maxBytesTrama: 1000, maxDocs: 64 },
+    });
+    // max_open_docs 0: sin tope (MAE).
+    expect(
+      leerSaludo({
+        ...SALUDO,
+        params: { ...SALUDO.params, limits: { max_frame_bytes: 1, max_open_docs: 0 } },
+      })?.limites.maxDocs,
+    ).toBe(0);
+  });
+
+  it("la fuente de desarrollo: POST al mismo origen con el editor en la consulta; lo que no es un JWT no vale, y un error no lleva el cuerpo", async () => {
+    const peticiones: { url: string; init: Parameters<PedirHttp>[1] }[] = [];
+    let respuesta = { status: 200, cuerpo: `${TOKEN}\n` };
+    const pedir: PedirHttp = (url, init) => {
+      peticiones.push({ url, init });
+      return Promise.resolve({
+        status: respuesta.status,
+        text: () => Promise.resolve(respuesta.cuerpo),
+      });
+    };
+    const f = fuenteDeTokenDesarrollo(
+      "editor-a/../x",
+      "http://127.0.0.1:5179/src/editor/x.ts",
+      pedir,
+    );
+    expect(await f.token()).toBe(TOKEN);
+    expect(peticiones[0]?.url).toBe(
+      "http://127.0.0.1:5179/__desarrollo/token?editor=editor-a%2F..%2Fx",
+    );
+    expect(peticiones[0]?.init).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+      redirect: "error",
+    });
+    respuesta = { status: 200, cuerpo: "no es un jwt" };
+    await expect(f.token()).rejects.toThrow(/no dio un JWT/);
+    respuesta = { status: 403, cuerpo: "secreto del cuerpo" };
+    const e = (await f.token().catch((x: unknown) => x)) as Error;
+    expect(e.message).toMatch(/403/);
+    expect(e.message).not.toContain("secreto");
+  });
+});

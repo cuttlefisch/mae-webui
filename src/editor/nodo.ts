@@ -102,9 +102,25 @@ function cuerpoDe(doc: Y.Doc): Y.Text {
   return cuerpo;
 }
 
+/** Cuántas unidades UTF-16 inserta un cambio. */
+function insertadas(c: ChangeSet): number {
+  let n = 0;
+  c.iterChanges((_a, _b, _c, _d, texto) => {
+    n += texto.length;
+  });
+  return n;
+}
+
 const textoDeError = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class NodoCompartido {
+  /**
+   * Lo más que inserta un solo cambio de Yjs (unidades UTF-16): lo que escribe una pestaña se parte
+   * así si pasa de eso, y lo reautorizado también. Lo pone el proveedor para que cada cambio quepa en
+   * una trama de C; sin él, lo de una pestaña va en un cambio, y lo reautorizado en partes de
+   * MAX_UNIDADES_REAUTORIZAR.
+   */
+  maxUnidadesPorCambio: number | undefined;
   private documento: Y.Doc;
   readonly autoridad: Autoridad;
   private id: number;
@@ -465,7 +481,8 @@ export class NodoCompartido {
     this.remotosDesdeLaEpoca.length = 0;
     viejo.destroy();
     try {
-      aplicarAYTextPorPartes(this.cuerpo, cambios, MAX_UNIDADES_REAUTORIZAR, (f) => {
+      const partes = Math.min(MAX_UNIDADES_REAUTORIZAR, this.maxUnidadesPorCambio ?? Infinity);
+      aplicarAYTextPorPartes(this.cuerpo, cambios, partes, (f) => {
         nuevoDoc.transact(f, ORIGEN_LOCAL);
       });
       nuevoDoc.transact(() => {
@@ -514,9 +531,19 @@ export class NodoCompartido {
       return nuevos;
     }
     try {
-      this.documento.transact(() => {
-        for (const c of nuevos) aplicarAYText(this.cuerpo, c.changes);
-      }, ORIGEN_LOCAL);
+      const tope = this.maxUnidadesPorCambio;
+      if (tope !== undefined && nuevos.some((c) => insertadas(c.changes) > tope)) {
+        // Uno que inserta más de lo que cabe en un cambio: en partes, cada una en su transacción.
+        for (const c of nuevos) {
+          aplicarAYTextPorPartes(this.cuerpo, c.changes, tope, (f) => {
+            this.documento.transact(f, ORIGEN_LOCAL);
+          });
+        }
+      } else {
+        this.documento.transact(() => {
+          for (const c of nuevos) aplicarAYText(this.cuerpo, c.changes);
+        }, ORIGEN_LOCAL);
+      }
     } catch (e) {
       // La autoridad ya los aceptó: si el Y.Doc no puede, los dos ya no coinciden.
       const bloqueo = new NodoBloqueado(

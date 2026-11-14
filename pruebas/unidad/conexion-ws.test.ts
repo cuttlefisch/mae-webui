@@ -4,7 +4,12 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import { conexionWebSocket, type WebSocketMinimo } from "../../src/editor/conexion.ts";
+import {
+  comprobarTrama,
+  conexionWebSocket,
+  TramaDemasiadoGrande,
+  type WebSocketMinimo,
+} from "../../src/editor/conexion.ts";
 
 class WsFalso implements WebSocketMinimo {
   readyState = 0;
@@ -114,5 +119,58 @@ describe("conexionWebSocket", () => {
     c2.cerrar();
     expect(ws2.cerradoCon).toBeDefined();
     expect(motivos2).toEqual(["cerrada por el proveedor"]);
+  });
+
+  it("el cierre lleva su código, también a quien llega tarde (el proveedor decide por él: 4403, 1009)", async () => {
+    const ws = new WsFalso();
+    const abriendo = conexionWebSocket(() => ws);
+    ws.emitir("open");
+    const c = await abriendo;
+    const cierres: [string, number | undefined][] = [];
+    c.alCerrar((m, codigo) => cierres.push([m, codigo]));
+    ws.emitir("close", { code: 1009, reason: "" });
+    c.alCerrar((m, codigo) => cierres.push([`tarde: ${m}`, codigo]));
+    expect(cierres).toEqual([
+      ["1009", 1009],
+      ["tarde: cerrada", 1009],
+    ]);
+  });
+
+  it("lo que llega antes de que haya oyente se guarda y llega en orden al primero", async () => {
+    const ws = new WsFalso();
+    const abriendo = conexionWebSocket(() => ws);
+    ws.emitir("open");
+    // En la misma vuelta que la apertura (con `ws` de Node puede pasar).
+    ws.emitir("message", { data: '{"n":1}' });
+    ws.emitir("message", { data: '{"n":2}' });
+    const c = await abriendo;
+    const recibidos: unknown[] = [];
+    c.alRecibir((m) => recibidos.push(m["n"]));
+    ws.emitir("message", { data: '{"n":3}' });
+    expect(recibidos).toEqual([1, 2, 3]);
+  });
+});
+
+describe("comprobarTrama", () => {
+  it("cuenta bytes de UTF-8, no unidades: justo en el tope cabe, uno más no", () => {
+    expect(() => {
+      comprobarTrama("a".repeat(10), 10);
+    }).not.toThrow();
+    expect(() => {
+      comprobarTrama("a".repeat(11), 10);
+    }).toThrow(TramaDemasiadoGrande);
+    // «ñ» son dos bytes; «𝄞», dos unidades y cuatro bytes.
+    expect(() => {
+      comprobarTrama("ñ".repeat(5), 10);
+    }).not.toThrow();
+    expect(() => {
+      comprobarTrama("ñ".repeat(6), 10);
+    }).toThrow(/12 bytes/);
+    expect(() => {
+      comprobarTrama("𝄞".repeat(3), 11);
+    }).toThrow(/12 bytes/);
+    expect(() => {
+      comprobarTrama("x".repeat(10_000), undefined);
+    }).not.toThrow();
   });
 });
