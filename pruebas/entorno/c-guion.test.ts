@@ -402,17 +402,22 @@ async function plazoVencido(sc: Escenario): Promise<void> {
 // el demonio cierra ese documento (slow_consumer). Leer un poco en cada tick, en vez de nada, hace que
 // el demonio nunca espere 5 s para escribirle (eso lo echaría entero).
 //
-// Más que en la prueba de MAE (1500 cambios de 4 KiB, contra el demonio directamente): aquí, entre el
-// demonio y la prueba están los reenvíos de puertos de Docker sin privilegios, con sus búferes, y se
-// tragan lo que llega antes de que la cola del demonio se llene. Medido (2026-11-14): el aviso llegó
-// tras 381 y 671 tramas de las de aquí (unos 17 y 30 MB). Con 2000 cambios de 32 KiB hay margen de
-// sobra; con los 1500 de 4 KiB de MAE, en una ejecución, no llegó.
+// Más que en la prueba de MAE (1500 cambios de 4 KiB, 40 tramas por segundo, contra el demonio
+// directamente): aquí, entre el demonio y la prueba están los reenvíos de puertos de Docker sin
+// privilegios, y sus búferes se tragan lo que llega antes de que la cola del demonio se llene. Leer
+// muy despacio a través de ellos tampoco vale: leyendo 6 tramas de 44 KB por segundo, con la máquina
+// cargada (mutantes en paralelo, 2026-11-14), la sesión se cerró con 1006 antes del aviso. Lo que
+// cuadra, sin medirlo: un salto con el búfer lleno no reabre la ventana hasta liberar una parte grande
+// (en Linux, 1/16 de lo que admite), y si eso pasa de 5 s el demonio echa la sesión. Así que se
+// lee a unos 1,7 MB/s, en pasos cortos, y se inunda con 3000 cambios de 32 KiB (unos 130 MB por el
+// socket, 8 s): medido, el aviso llegó tras 490 a 1241 tramas de las de aquí; con los 1500 de 4 KiB de
+// MAE, en una ejecución, no llegó.
 const RELLENO = 32 * 1024;
-const TOTAL = 2000;
+const TOTAL = 3000;
 const VENTANA = 20;
-/** Unas 6 tramas de las de aquí (44 KB) por segundo: lo que leía la prueba de MAE (40 de 5,6 KB). */
-const LOTE = 6;
-const TICK_MS = 1000;
+/** 10 tramas de las de aquí (44 KB) cada 250 ms: unos 1,7 MB/s. */
+const LOTE = 10;
+const TICK_MS = 250;
 
 function relleno(semilla: number, largo: number): string {
   let x = (semilla * 2654435761) >>> 0 || 1;
