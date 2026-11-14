@@ -74,8 +74,9 @@ export function crearIdentidad(
   };
 }
 
-// DER, lo justo para un certificado v3 sin extensiones.
-function tlv(etiqueta: number, contenido: Buffer): Buffer {
+// DER, lo justo para un certificado v3 (aquí sin extensiones; el del escucha WebSocket del entorno,
+// desarrollo/tls-ws.ts, usa lo mismo con las suyas).
+export function tlv(etiqueta: number, contenido: Buffer): Buffer {
   const n = contenido.length;
   const largo =
     n < 0x80
@@ -86,15 +87,15 @@ function tlv(etiqueta: number, contenido: Buffer): Buffer {
   if (n > 0xffff) throw new Error("DER: contenido demasiado largo");
   return Buffer.concat([Buffer.from([etiqueta]), largo, contenido]);
 }
-const secuencia = (...partes: Buffer[]): Buffer => tlv(0x30, Buffer.concat(partes));
+export const secuencia = (...partes: Buffer[]): Buffer => tlv(0x30, Buffer.concat(partes));
 const ED25519 = secuencia(Buffer.from("06032b6570", "hex"));
 
-function nombre(cn: string): Buffer {
+export function nombre(cn: string): Buffer {
   const atributo = secuencia(Buffer.from("0603550403", "hex"), tlv(0x0c, Buffer.from(cn, "utf8")));
   return secuencia(tlv(0x31, atributo));
 }
 
-function hora(d: Date): Buffer {
+export function hora(d: Date): Buffer {
   // RFC 5280: UTCTime (AAMMDDhhmmssZ) hasta 2049; GeneralizedTime (AAAAMMDDhhmmssZ) desde 2050.
   const s = d.toISOString().replace(/[-:T]/g, "").slice(0, 14) + "Z";
   return d.getUTCFullYear() < 2050
@@ -124,7 +125,7 @@ function certificadoAutofirmado(
   return secuencia(tbs, ED25519, tlv(0x03, Buffer.concat([Buffer.from([0]), firma])));
 }
 
-function pem(tipo: string, der: Buffer): string {
+export function pem(tipo: string, der: Buffer): string {
   const b64 = der
     .toString("base64")
     .replace(/(.{64})/g, "$1\n")

@@ -17,6 +17,8 @@ export const DIR_IDENTIDADES = join(DIR_ENTORNO, "identidades");
  * de las pruebas (scripts/entorno.sh pruebas), con las mismas identidades.
  */
 export const DIR_PUBLICO = process.env["MAE_WEB_DIR_PUBLICO"] ?? join(DIR_ENTORNO, "publico");
+/** El certificado del escucha WebSocket del demonio y su clave (desarrollo/tls-ws.ts). */
+export const DIR_TLS_WS = join(DIR_ENTORNO, "tls-ws");
 
 /**
  * Los editores del entorno: una identidad desechable por editor (ADR-0004, enmienda). editor-a es el
@@ -44,6 +46,14 @@ export function puertoDemonio(): number {
 /** El puerto del puente de desarrollo. */
 export function puertoPuente(): number {
   return Number(process.env["MAE_WEB_PUERTO_PUENTE"] ?? "9474");
+}
+
+/**
+ * El puerto local del escucha HTTPS del demonio, el de /ws y /ws/ticket (el transporte C). No el 9474
+ * de omisión de MAE, que es el del puente.
+ */
+export function puertoWs(): number {
+  return Number(process.env["MAE_WEB_PUERTO_WS"] ?? "9475");
 }
 
 /** El puerto del servidor de Vite (el mismo que en vite.config.ts): sus páginas usan el puente. */

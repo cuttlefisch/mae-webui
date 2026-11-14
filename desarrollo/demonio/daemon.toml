@@ -9,3 +9,31 @@ mode = "key"
 tls = true
 identity_dir = "/datos/identidad"
 authorized_keys = "/datos/identidad/authorized_keys"
+
+# El transporte C (ADR-099, enmienda 1; MAE 0.14.151): /ws y /ws/ticket en el escucha HTTPS, para el
+# navegador. Solo admite los tokens del propio demonio (`mae-daemon token mint`; aquí,
+# `scripts/entorno.sh token`), y el principal es su `sub`: la huella de una de las identidades del
+# entorno. En el 9475, no en el 9474 de omisión de MAE (el del puente), y publicado solo en 127.0.0.1.
+# El certificado lo genera desarrollo/identidades.ts para 127.0.0.1 y localhost; los clientes lo fijan.
+[oauth]
+enabled = true
+bind = "0.0.0.0:9475"
+# La audiencia de los tokens: un nombre, no una dirección a la que se llame (las pruebas publican el
+# escucha en otro puerto y los tokens valen igual).
+canonical_resource_uri = "https://127.0.0.1:9475"
+cert_path = "/tls/ws.crt"
+key_path = "/tls/ws.key"
+kb_query_enabled = true
+self_issued_tokens_enabled = true
+ws_enabled = true
+# Los orígenes del navegador que se admiten (exactos) dependen del puerto de Vite: arrancar.sh cambia
+# esta línea por los de MAE_WEB_ORIGENES_WS en una copia de esta configuración, en /run/mae.
+ws_allowed_origins = []
+# Los límites de session/hello, los del ejemplo del guion de C (pruebas/datos/c-guion-v1.json): el
+# cliente los lee de session/hello, y aquí se prueba con 64 documentos, menos que los 1024 de omisión
+# de MAE. La trama, 1 MiB (lo de omisión: max_request_body_bytes).
+ws_max_open_docs = 64
+ws_max_frame_bytes = 1048576
+# El aviso para renovar, 60 s antes del plazo (el valor de omisión de MAE, escrito aquí porque las
+# pruebas lo suponen: con un token de menos de 60 s, el aviso llega en cuanto se abre la sesión).
+ws_renew_lead_secs = 60
