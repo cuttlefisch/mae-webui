@@ -317,10 +317,9 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
         headers: cabeceras,
       });
       let resuelta = false;
-      // El plazo es para la subida: después, el socket es el del WebSocket (ver «upgrade»).
-      arriba.on("timeout", () => {
-        if (!resuelta) arriba.destroy(new Error("el demonio no contestó a tiempo"));
-      });
+      // El plazo es para la subida: después, el socket es el del WebSocket, y se le quita (ver
+      // «upgrade»).
+      arriba.on("timeout", () => arriba.destroy(new Error("el demonio no contestó a tiempo")));
       arriba.on("error", (e) => {
         if (!resuelta) negarSubida(socket, 502, `el demonio no contestó (${codigoDe(e)})`);
       });

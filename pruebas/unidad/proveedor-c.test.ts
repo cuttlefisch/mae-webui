@@ -236,6 +236,30 @@ describe("el proveedor con lo de C", () => {
     expect(d.conexiones).toBe(2);
   });
 
+  it("session/doc_closed a medio saludo (tras traer el nodo, antes de estar lista): se trata al terminar el saludo", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const a = montar(d, HA).p;
+    const a1 = await a.abrirNodo("n1");
+    // B vuelve; su kb/node_fetch de n1 se queda esperando (con el estado de antes)…
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    d.cortar(HB);
+    await hasta(
+      () =>
+        d.peticiones.filter((x) => x.huella === HB && x.metodo === "kb/node_fetch").length === 2,
+    );
+    // …y mientras, MAE le cierra n1 y A escribe: no le llega por sync_update.
+    d.cerrarDocumento(HB, "n1", "slow_consumer");
+    escribir(a1, 0, "[a medio saludo] ");
+    await hasta(() => !a1.hayPendiente);
+    d.retenerFetch = undefined;
+    soltar();
+    await hasta(() => n1.autoridad.texto === "[a medio saludo] uno");
+    expect(p.estado).toBe("en-linea");
+  });
+
   it("session/doc_closed de la colección: se une otra vez, y lo que cambió en ella se trata", async () => {
     const d = demonio();
     const { p } = montar(d, HB);

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { arrancarPasarela, etiquetaDe } from "../../desarrollo/pasarela-c.ts";
+import { arrancarPasarela, deBucleLocal, etiquetaDe } from "../../desarrollo/pasarela-c.ts";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import type { Editor } from "../../desarrollo/entorno.ts";
 
@@ -398,6 +398,13 @@ describe("la pasarela de C del servidor de Vite", () => {
     await abrirKb("k1");
     expect(readFileSync(join(dir, "sesiones", "k1@editor-a"), "utf8")).toBe("2");
     expect(existsSync(join(dir, "sesiones", "k2@editor-a"))).toBe(true);
+  });
+
+  it("el bucle local: 127.0.0.1 y ::1 (también como IPv4 en IPv6); nada más", () => {
+    for (const d of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) expect(deBucleLocal(d), d).toBe(true);
+    for (const d of ["10.0.0.1", "127.0.0.2", "::ffff:10.0.0.1", "", undefined]) {
+      expect(deBucleLocal(d), String(d)).toBe(false);
+    }
   });
 
   it("la etiqueta de las pruebas: solo nombres que caben en un fichero, sin subir de directorio", () => {
