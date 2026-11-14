@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vite sirve la página de pruebas del navegador (pruebas/navegador/) y resuelve "mae-org" al
-// cargador que lleva vendor/mae-org/. Vitest usa esta misma configuración.
+// cargador que lleva vendor/mae-org/. Vitest usa esta misma configuración. Al servir, lleva el
+// transporte C al demonio del entorno por el mismo origen (desarrollo/pasarela-c.ts): /mae/ws,
+// /mae/ws/ticket y los tokens de desarrollo.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { pasarelaC } from "./desarrollo/pasarela-c.ts";
 
 // El puerto se puede cambiar (MAE_WEB_PUERTO) para que dos copias del repositorio, por ejemplo las de
 // los mutantes, no choquen.
@@ -25,6 +28,7 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
 export default defineConfig({
   ...(cacheVite ? { cacheDir: cacheVite } : {}),
   resolve: { alias: { "mae-org": maeOrg } },
+  plugins: [pasarelaC()],
   worker: { format: "es" },
   // Lo de .cache (el almacén de lectura reescribe su estado cada segundo; la fuente de MAE) no se vigila.
   server: {

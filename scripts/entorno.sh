@@ -17,7 +17,10 @@
 #   scripts/entorno.sh servicios   # el puente, el servidor de Vite y el almacén de lectura contra el
 #                                  # demonio que haya (el del entorno, o el de `pruebas`), hasta
 #                                  # Ctrl-C; cuando los tres están listos, dice qué abrir. Si uno se
-#                                  # cae, para los otros y sale con 1
+#                                  # cae, para los otros y sale con 1. Las páginas del editor van al
+#                                  # demonio por C, por el mismo Vite (desarrollo/pasarela-c.ts, que da
+#                                  # los tokens con el contenedor del demonio); con
+#                                  # &transporte=puente, por el puente
 #   (umask 077; scripts/entorno.sh token IDENTIDAD [TTL] > fichero)
 #                                  # un token del demonio en marcha para esa identidad (editor-a,
 #                                  # editor-b, editor-c o lector), 15 min si no se dice (TTL: 900, 15m,
@@ -154,6 +157,16 @@ servicios)
     dir_lector="${MAE_WEB_DIR_LECTOR:-$raiz/.cache/lector/demo-$puerto_vite}"
     export MAE_WEB_PUERTO="$puerto_vite" MAE_WEB_PUERTO_PUENTE="$puerto_puente"
     export MAE_WEB_DIR_LECTOR="$dir_lector"
+    # Los tokens de C que da el servidor de Vite (desarrollo/pasarela-c.ts) salen del contenedor del
+    # demonio: el de `pruebas` ya lo dice; si no, el del entorno.
+    if [ -z "${MAE_WEB_CONTENEDOR_DEMONIO:-}" ]; then
+        MAE_WEB_CONTENEDOR_DEMONIO=$(compose ps -q demonio)
+        if [ -z "$MAE_WEB_CONTENEDOR_DEMONIO" ]; then
+            echo "aviso: el demonio no está en marcha (scripts/entorno.sh arrancar): sin él, Vite no" >&2
+            echo "puede dar tokens de C, y el editor no conecta" >&2
+        fi
+        export MAE_WEB_CONTENEDOR_DEMONIO
+    fi
     hijos=""
     # Al salir (al acabar, con Ctrl-C, TERM o HUP; un KILL no se puede atender) se paran los tres y se
     # espera a que acaben: no queda nada escuchando.
@@ -196,10 +209,10 @@ servicios)
         if [ "$(date +%s)" -gt "$limite" ]; then echo "no estuvo listo en 120 s" >&2; exit 1; fi
         sleep 1
     done
-    base="http://127.0.0.1:$puerto_vite/src/editor/indice.html?kb=demo&puente=$puerto_puente"
+    base="http://127.0.0.1:$puerto_vite/src/editor/indice.html?kb=demo"
     cat <<FIN
 
-Listo. En el navegador:
+Listo. En el navegador (por C; con &transporte=puente&puente=$puerto_puente, por el puente):
   como editor-a: $base&editor=editor-a
   como editor-b: $base&editor=editor-b   (en otro navegador o en una ventana privada)
 Las páginas del almacén de lectura: $dir_lector/paginas/ (índice en indice.json)
