@@ -22,7 +22,7 @@ import type { NodoDeLaKb, ProveedorMae } from "./proveedor.ts";
 
 /** Los tiempos de la presencia, en milisegundos (las pruebas los acortan). */
 export interface TiemposPresencia {
-  /** Lo menos entre dos avisos del cursor a MAE (50: 20 por segundo, lo que pide MAE). */
+  /** Lo menos entre dos avisos del cursor a MAE (ver TIEMPOS_PRESENCIA). */
   minimo: number;
   /** Cada cuánto se repite el cursor aunque no se mueva (MAE da a alguien por ido a los 30 s). */
   repetir: number;
@@ -30,7 +30,23 @@ export interface TiemposPresencia {
   caducidad: number;
 }
 
-const TIEMPOS: TiemposPresencia = { minimo: 50, repetir: 10_000, caducidad: 30_000 };
+/**
+ * El suelo de MAE para la presencia de y-protocols (AWARENESS_MIN_INTERVAL, MAE 0.14.151): de una
+ * sesión y un documento, lo que llega antes de 50 ms del anterior se acepta y se tira.
+ */
+export const SUELO_PRESENCIA_MAE = 50;
+
+/**
+ * Los tiempos de omisión. El mínimo, con margen sobre el suelo de MAE: dos avisos que salen a 50 ms
+ * pueden llegar más juntos (uno se retrasa detrás de una trama grande), y MAE tiraría el segundo, que
+ * es el bueno; los demás verían un cursor viejo hasta la siguiente repetición.
+ */
+export const TIEMPOS_PRESENCIA: TiemposPresencia = {
+  minimo: 75,
+  repetir: 10_000,
+  caducidad: 30_000,
+};
+const TIEMPOS = TIEMPOS_PRESENCIA;
 
 /**
  * Lo que dijo otro, puesto en el texto de un nodo cuando llegó, y movido con lo aceptado desde

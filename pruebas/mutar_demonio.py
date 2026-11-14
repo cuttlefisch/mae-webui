@@ -1320,6 +1320,8 @@ M = {
     "la lista de la KB sin guarda": ("src/demonio/lista-kb.ts",
         "if (vistos.has(pagina.next_after) || pagina.next_after === after) {", "if (false) {"),
     # El cliente de C en el SharedWorker y la pasarela de Vite: cada uno quita un mecanismo.
+    "C: la presencia al ritmo justo del suelo de MAE": ("src/editor/despacho.ts",
+        "  minimo: 75,\n  repetir: 10_000,", "  minimo: 50,\n  repetir: 10_000,"),
     "C: el proveedor pregunta al puente aunque C diga el principal": ("src/editor/proveedor.ts",
         "      let huella: unknown = c.principal;",
         "      let huella: unknown = undefined;"),
