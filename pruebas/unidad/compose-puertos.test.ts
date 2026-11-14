@@ -43,3 +43,15 @@ describe("los puertos de los compose del entorno", () => {
     }
   });
 });
+
+// Un compose que sustituye la lista de volúmenes («volumes: !override», como el de la siembra) tiene que
+// seguir montando el certificado del escucha WebSocket: sin /tls, el demonio no arranca su escucha
+// (2026-11-14: la prueba de la siembra fallaba con «reading /tls/ws.crt: No such file or directory»).
+describe("el certificado del escucha WebSocket en los compose del entorno", () => {
+  it.each(ficheros)("%s: si sustituye los volúmenes, monta /tls de solo lectura", (f) => {
+    const texto = readFileSync(new URL(f, dir), "utf8");
+    if (f !== "compose.yml" && !/volumes: !override/.test(texto)) return;
+    expect(texto, f).toMatch(/^\s*- \.\.\/\.cache\/entorno\/tls-ws:\/tls:ro,z$/m);
+  });
+});
+
