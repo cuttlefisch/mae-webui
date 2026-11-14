@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El editor en un navegador de verdad (Chromium y Firefox), contra el demonio del entorno
-// por el puente: la página abre un nodo con el resaltado de mae-org; dos pestañas del
+// por C, por el mismo servidor de Vite (desarrollo/pasarela-c.ts), o por el puente con
+// MAE_WEB_TRANSPORTE=puente: la página abre un nodo con el resaltado de mae-org; dos pestañas del
 // mismo navegador (un solo SharedWorker) escriben a la vez y convergen con el demonio, y dos
 // navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual; sin
 // conexión se sigue escribiendo, la página lo dice, y al volver llega aunque el rol haya cambiado
@@ -8,6 +9,8 @@
 // y el texto, la copia y la coedición son los del texto plano. Con
 // npm run test:navegador:entorno (con su propio demonio).
 import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect as expectBase, test, type Page } from "@playwright/test";
 
 // Contra el demonio de verdad, una conexión nueva puede tardar segundos (vite.config.ts): 30 s de
@@ -20,6 +23,7 @@ import { componer } from "../../../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
 import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
 import { maeOrgNode } from "../comun.ts";
+import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
 import { arrancarPuente, origenesDeVite, type Puente } from "../../../desarrollo/puente.ts";
 import {
   aplicarBase64,
@@ -61,6 +65,38 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await puente.cerrar();
 });
+
+/** Por C, salvo con MAE_WEB_TRANSPORTE=puente (el puente sigue, de momento). */
+const PUENTE = process.env["MAE_WEB_TRANSPORTE"] === "puente";
+/** Lo que lleva la URL de una página para el transporte: nada con C (el de omisión); el puente, si no. */
+const transporte = () => (PUENTE ? `&transporte=puente&puente=${String(puente.puerto)}` : "");
+/** El directorio de control de la pasarela de C del Vite de las pruebas (cortes y sesiones). */
+const CONTROL = dirControlDe(puertoVite());
+
+/** Cuántas sesiones con el demonio ha abierto `editor` en la KB (una por SharedWorker). */
+function sesionesDe(editor: Editor, nombre: string): number {
+  if (PUENTE) return sesiones.get(editor) ?? 0;
+  const f = join(CONTROL, "sesiones", `${nombre}@${editor}`);
+  return existsSync(f) ? Number(readFileSync(f, "utf8")) : 0;
+}
+
+/** Se cae la red de una KB: con C, la pasarela corta sus conexiones y no deja abrir otras; o el puente. */
+async function cortar(nombre: string): Promise<() => Promise<void>> {
+  if (PUENTE) {
+    const puerto = puente.puerto;
+    await puente.cerrar();
+    return async () => {
+      puente = await conPuente(puerto);
+    };
+  }
+  const f = join(CONTROL, "cortes", nombre);
+  mkdirSync(join(CONTROL, "cortes"), { recursive: true, mode: 0o700 });
+  writeFileSync(f, "");
+  return () => {
+    rmSync(f, { force: true });
+    return Promise.resolve();
+  };
+}
 
 async function crearKb(
   nombre: string,
@@ -121,7 +157,7 @@ async function enElDemonio(nombre: string, nodo: string): Promise<string> {
 
 async function abrir(page: Page, editor: Editor, nombre: string, nodo: string): Promise<void> {
   await page.goto(
-    `/src/editor/editor.html?editor=${editor}&kb=${nombre}&nodo=${nodo}&puente=${String(puente.puerto)}`,
+    `/src/editor/editor.html?editor=${editor}&kb=${nombre}&nodo=${nodo}${transporte()}`,
   );
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
@@ -260,9 +296,8 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   const nombre = `${kb}-${info.project.name}-e5`;
   await crearKb(nombre);
   await abrir(page, "editor-b", nombre, "n2");
-  // Se cae el puente: la página lo dice, y se sigue escribiendo.
-  const puerto = puente.puerto;
-  await puente.cerrar();
+  // Se cae la red: la página lo dice, y se sigue escribiendo.
+  const volver = await cortar(nombre);
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "sin-conexion");
   await escribirAlFinal(page, " [sin red]");
   // Mientras, la dueña cambia su rol (dos épocas nuevas): lo no enviado ya no pasaría la valla tal cual.
@@ -280,8 +315,8 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
     }
   }
   expect(await enElDemonio(nombre, "n2")).toBe("* Dos\n");
-  // Vuelve el puente (el mismo puerto): llega, reautorizado con la época nueva.
-  puente = await conPuente(puerto);
+  // Vuelve la red: llega, reautorizado con la época nueva.
+  await volver();
   await expect.poll(() => enElDemonio(nombre, "n2")).toBe("* Dos\n [sin red]");
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
   expect(await textoDe(page)).toBe("* Dos\n [sin red]");
@@ -335,9 +370,7 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
 }, info) => {
   const nombre = `${kb}-${info.project.name}-indice`;
   await crearKb(nombre);
-  await page.goto(
-    `/src/editor/indice.html?editor=editor-a&kb=${nombre}&puente=${String(puente.puerto)}`,
-  );
+  await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${nombre}${transporte()}`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
   // Abre "Dos" en el editor.
@@ -350,18 +383,14 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   await expect(page.locator("#nodos li a")).toHaveCount(4);
   // El índice y el editor, a la vez en dos pestañas, son un SharedWorker: una sesión con el demonio.
   const otra = await page.context().newPage();
-  const antes = sesiones.get("editor-b") ?? 0;
-  await otra.goto(
-    `/src/editor/indice.html?editor=editor-b&kb=${nombre}&puente=${String(puente.puerto)}`,
-  );
+  const antes = sesionesDe("editor-b", nombre);
+  await otra.goto(`/src/editor/indice.html?editor=editor-b&kb=${nombre}${transporte()}`);
   await expect(otra.locator("#nodos li a")).toHaveCount(4);
   const editorB = await page.context().newPage();
-  await editorB.goto(
-    `/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1&puente=${String(puente.puerto)}`,
-  );
+  await editorB.goto(`/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1${transporte()}`);
   await expect(editorB.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(editorB.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
-  expect((sesiones.get("editor-b") ?? 0) - antes).toBe(1);
+  expect(sesionesDe("editor-b", nombre) - antes).toBe(1);
   await editorB.close();
   await otra.close();
   // La dueña quita un nodo: desaparece del índice sin recargar.

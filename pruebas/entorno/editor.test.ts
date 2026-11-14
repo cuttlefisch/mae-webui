@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El núcleo del editor contra el demonio de verdad, por el puente: dos editores (editor-a con
-// dos pestañas, editor-b con una), cada uno con su proveedor MAE, escriben a la vez y convergen entre
-// ellos y con lo que tiene el demonio; un "\r" y un carácter astral llegan tal cual; y
-// editor-b pierde la conexión, sigue escribiendo y converge al volver. Con `npm run test:entorno`.
+// El núcleo del editor contra el demonio de verdad, por C (la pasarela del servidor de Vite,
+// desarrollo/pasarela-c.ts, como el SharedWorker) o, con MAE_WEB_TRANSPORTE=puente, por el puente: dos
+// editores (editor-a con dos pestañas, editor-b con una), cada uno con su proveedor MAE, escriben a la
+// vez y convergen entre ellos y con lo que tiene el demonio; un "\r" y un carácter astral llegan
+// tal cual; y editor-b pierde la conexión, sigue escribiendo y converge al volver. Con
+// `npm run test:entorno`.
 import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
 import { ChangeSet, EditorState } from "@codemirror/state";
 import { randomBytes } from "node:crypto";
@@ -23,11 +25,17 @@ import type { PresenciaMae } from "../../src/editor/presencia.ts";
 import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import * as Y from "yjs";
 import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
+import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
 import { arrancarPuente, origenesDeVite, type Puente } from "../../desarrollo/puente.ts";
+import { conectarPorC, fuenteDe } from "../comun/c-node.ts";
+
+/** Por C, salvo con MAE_WEB_TRANSPORTE=puente (el puente sigue, de momento). */
+const PUENTE = process.env["MAE_WEB_TRANSPORTE"] === "puente";
 
 const kb = `editor-${randomBytes(4).toString("hex")}`;
 const INICIAL = "* Título\r\nCuerpo con 𝄞 y ñ.\n";
 let puente: Puente;
+let pasarela: Awaited<ReturnType<typeof arrancarPasarela>>;
 const proveedores: ProveedorMae[] = [];
 /** Los WebSocket de cada editor, para poder cortarlos. */
 const sockets = new Map<Editor, WebSocket[]>();
@@ -52,11 +60,21 @@ function proveedor(editor: Editor, extra: { topeCuerpoNodo?: number } = {}): Pro
     kb,
     conectar: async () => {
       await sinRed;
+      const apuntar = (ws: WebSocket) => {
+        sockets.set(editor, [...(sockets.get(editor) ?? []), ws]);
+      };
+      if (!PUENTE) {
+        return conectarPorC({
+          puerto: pasarela.puerto,
+          fuente: fuenteDe(editor),
+          alAbrir: apuntar,
+        });
+      }
       return conexionWebSocket(() => {
         const ws = new WebSocket(`ws://127.0.0.1:${String(puente.puerto)}/${editor}`, {
           headers: { Origin: "http://127.0.0.1:5179" },
         });
-        sockets.set(editor, [...(sockets.get(editor) ?? []), ws]);
+        apuntar(ws);
         return ws;
       });
     },
@@ -129,6 +147,7 @@ async function tituloEnElDemonio(nodo: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  pasarela = await arrancarPasarela({});
   puente = await arrancarPuente({
     puerto: 0,
     origenes: origenesDeVite(5179),
@@ -169,6 +188,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const p of proveedores) p.cerrar();
   await puente.cerrar();
+  await pasarela.cerrar();
 });
 
 describe("el núcleo del editor contra el demonio de verdad", () => {
@@ -176,7 +196,7 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
   let nb: NodoCompartido;
   let pestañas: Pestaña[];
 
-  it("cada proveedor abre el nodo con el identificador de su editor (huella del puente, época de la KB)", async () => {
+  it("cada proveedor abre el nodo con el identificador de su editor (la huella, por C la de session/hello; la época de la KB)", async () => {
     na = await proveedor("editor-a").abrirNodo("n1");
     nb = await proveedor("editor-b").abrirNodo("n1");
     expect(na.idCliente).toBe(idClienteKb(huellaEditor("editor-a"), 0n));
@@ -383,7 +403,7 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     await hasta(() => !n3.hayPendiente && b.estado === "en-linea");
   });
 
-  it("la presencia va de un editor al otro por el puente y el demonio, con la etiqueta de verdad, y sync_update sigue llegando", async () => {
+  it("la presencia va de un editor al otro por el demonio, con la etiqueta de verdad, y sync_update sigue llegando", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");
     const a = proveedor("editor-a");
@@ -399,7 +419,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
       { fila: 1, columna: 3 },
     ]);
     await hasta(() => enA.length > 0);
-    // MAE pone la etiqueta de la identidad, no el nombre que diga el cliente.
+    // La etiqueta de la identidad (por C, la del miembro con el principal que sella MAE; por el
+    // puente, la que pone MAE), no el nombre que diga el cliente.
     expect(enA[0]).toMatchObject({
       nodo: "n1",
       p: {
