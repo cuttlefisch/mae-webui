@@ -54,6 +54,8 @@ export function generarIdentidades(d: DirectoriosIdentidades): string[] {
       renameSync(`${base}.key.nueva`, `${base}.key`);
       nuevas.push(`${editor} ${i.huella}`);
     }
+    // Cerrada aunque ya existiera abierta (una copia, un cambio a mano): en cada ejecución.
+    chmodSync(`${base}.key`, 0o600);
     lineas.push(readFileSync(`${base}.linea`, "utf8").trim());
   }
   // El certificado, como las claves: la clave entra la última y de golpe; sin ella, se genera entero.
@@ -66,6 +68,7 @@ export function generarIdentidades(d: DirectoriosIdentidades): string[] {
     renameSync(join(d.tls, "ws.key.nueva"), join(d.tls, "ws.key"));
     nuevas.push("certificado del escucha WebSocket");
   }
+  chmodSync(join(d.tls, "ws.key"), 0o600);
   const autorizadas = join(d.identidades, "autorizadas.txt");
   const texto = `${lineas.join("\n")}\n`;
   if (!existsSync(autorizadas) || readFileSync(autorizadas, "utf8") !== texto) {

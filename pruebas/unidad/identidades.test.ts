@@ -187,6 +187,25 @@ describe("el certificado del escucha WebSocket del demonio", () => {
   });
 });
 
+describe("las claves que ya había, abiertas", () => {
+  it("se cierran a 0600 en cada ejecución: la del certificado y las de las identidades", () => {
+    const base = temporal();
+    temporales.push(base);
+    generar(base);
+    const claves = [
+      join(base, "tls-ws", "ws.key"),
+      join(base, "identidades", "editor-a.key"),
+      join(base, "identidades", "lector.key"),
+    ];
+    const antes = claves.map((c) => readFileSync(c, "utf8"));
+    for (const c of claves) chmodSync(c, 0o644);
+    expect(generar(base)).toEqual([]);
+    for (const c of claves) expect(statSync(c).mode & 0o777, c).toBe(0o600);
+    // Las mismas claves: se cierran, no se cambian.
+    expect(claves.map((c) => readFileSync(c, "utf8"))).toEqual(antes);
+  });
+});
+
 describe("la clave pública del demonio", () => {
   it("de su línea sale la huella; lo que no es una línea mae-ed25519 de 32 bytes, no", async () => {
     const { huellaDeLinea } = await import("../../desarrollo/entorno.ts");

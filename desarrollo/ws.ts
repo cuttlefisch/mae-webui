@@ -311,8 +311,24 @@ export function abrirWs(
   });
 }
 
-/** El tiempo de vida de un token como lo lee `mae-daemon token mint`: segundos, o con s, m, h o d. */
-const TTL = /^[1-9][0-9]{0,6}[smhd]?$/;
+/**
+ * Lo más que puede vivir un token de aquí: 24 horas. Es una herramienta de desarrollo: un token sirve
+ * para una sesión de trabajo, y la sesión lo renueva (session/renew) antes de que caduque; uno que se
+ * quede en un fichero o en un registro deja de valer al día siguiente, como mucho.
+ */
+export const TTL_MAXIMO_S = 24 * 60 * 60;
+const UNIDAD_S: Record<string, number> = { "": 1, s: 1, m: 60, h: 3600, d: 86_400 };
+
+/**
+ * Si `ttl` es un tiempo de vida que se acepta: como lo lee `mae-daemon token mint` (segundos, o con s,
+ * m, h o d; sin cero delante), de 1 s a TTL_MAXIMO_S.
+ */
+export function ttlValido(ttl: string): boolean {
+  const m = /^([1-9][0-9]{0,5})([smhd]?)$/.exec(ttl);
+  if (!m) return false;
+  return Number(m[1]) * (UNIDAD_S[m[2] ?? ""] ?? Infinity) <= TTL_MAXIMO_S;
+}
+
 /** Un JWT: tres trozos base64url. */
 const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
@@ -327,7 +343,9 @@ export function token(identidad: Identidad, ttl = "15m"): Promise<string> {
       new Error("falta MAE_WEB_CONTENEDOR_DEMONIO (lo pone scripts/entorno.sh)"),
     );
   }
-  if (!TTL.test(ttl)) return Promise.reject(new Error(`tiempo de vida no válido: ${ttl}`));
+  if (!ttlValido(ttl)) {
+    return Promise.reject(new Error(`tiempo de vida no válido (de 1 s a 24 h): ${ttl}`));
+  }
   const orden = [
     "exec",
     contenedor,
@@ -389,7 +407,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     if (process.stdout.isTTY) {
       console.error(
-        "el token es un secreto: redirige la salida (a una tubería o a un fichero 0600)",
+        "el token es un secreto: redirige la salida, a una tubería o a un fichero nuevo con la umask 077",
       );
       process.exit(2);
     }

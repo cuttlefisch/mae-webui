@@ -34,11 +34,12 @@ import {
   idClienteKb,
 } from "../../src/demonio/kb.ts";
 import { type Comprobacion, diferencias, type Sustituciones } from "../comun/plantilla.ts";
+import { mostrar, tapar } from "../comun/tapar.ts";
 
 type Obj = Record<string, unknown>;
 const esObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 function obj(v: unknown, que = "valor"): Obj {
-  if (!esObj(v)) throw new Error(`${que}: no es un objeto: ${JSON.stringify(v)}`);
+  if (!esObj(v)) throw new Error(`${que}: no es un objeto: ${mostrar(v)}`);
   return v;
 }
 function txt(v: unknown, que = "valor"): string {
@@ -73,12 +74,6 @@ const KB_GUION = "kb-a";
 /** El origen de las páginas de Vite (el que manda el navegador) y otro del mismo servidor. */
 const ORIGEN_A = origenVite();
 const ORIGEN_B = `http://localhost:${String(puertoVite())}`;
-
-/** Un ticket o un token en un mensaje de fallo, tapado: son credenciales. */
-const tapar = (s: string): string =>
-  s
-    .replace(/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<jwt>")
-    .replace(/[A-Za-z0-9_-]{43}/g, "<ticket>");
 
 function cumple(
   quiere: unknown,
@@ -145,7 +140,7 @@ async function ticketDe(tok: string, origen?: string): Promise<string> {
     Authorization: `Bearer ${tok}`,
     ...(origen !== undefined ? { Origin: origen } : {}),
   });
-  expect(r.estado, r.estado === 200 ? "" : r.cuerpo).toBe(200);
+  expect(r.estado, r.estado === 200 ? "" : mostrar(r.cuerpo)).toBe(200);
   return txt(obj(JSON.parse(r.cuerpo))["ticket"], "ticket");
 }
 
@@ -153,7 +148,8 @@ async function ticketDe(tok: string, origen?: string): Promise<string> {
 async function conectar(tok: string): Promise<{ s: SesionWs; hola: Obj }> {
   const t = await ticketDe(tok, ORIGEN_A);
   const a = await abrirWs("/ws", ["mae.v1", `mae.ticket.${t}`], { Origin: ORIGEN_A });
-  if (!a.abierto) throw new Error(`no abrió: ${String(a.respuesta.estado)} ${a.respuesta.cuerpo}`);
+  if (!a.abierto)
+    throw new Error(`no abrió: ${String(a.respuesta.estado)} ${mostrar(a.respuesta.cuerpo)}`);
   abiertas.push(a.sesion);
   const hola = await a.sesion.hasta((v) => v["method"] === "session/hello");
   return { s: a.sesion, hola };
@@ -186,7 +182,7 @@ async function compartir(
       state: estadoBase64(docNodo({ id: n, titulo, cuerpo, creado: "0" }, id)),
     })),
   });
-  expect(r["error"], JSON.stringify(r)).toBeUndefined();
+  expect(r["error"], mostrar(r)).toBeUndefined();
 }
 
 /**
@@ -281,15 +277,16 @@ async function ticketYConexion(sc: Escenario): Promise<void> {
     protocolos(abre, ticket),
     cabecerasDe(abre, cambios),
   );
-  if (!a.abierto) throw new Error(`no abrió: ${String(a.respuesta.estado)} ${a.respuesta.cuerpo}`);
+  if (!a.abierto)
+    throw new Error(`no abrió: ${String(a.respuesta.estado)} ${mostrar(a.respuesta.cuerpo)}`);
   abiertas.push(a.sesion);
-  expect(a.cabeceras["sec-websocket-protocol"]).toBe(
+  expect(mostrar(a.cabeceras["sec-websocket-protocol"])).toBe(
     paso(sc, 3, "demonio")["subprotocolo_elegido"],
   );
   expect(JSON.stringify(a.cabeceras).includes(ticket), "el ticket nunca vuelve").toBe(false);
   const primero = await a.sesion.siguiente();
   if (primero.t !== "trama")
-    throw new Error(`lo primero no fue session/hello: ${JSON.stringify(primero)}`);
+    throw new Error(`lo primero no fue session/hello: ${mostrar(primero)}`);
   const subs = deadlines(new Map()).set(EJEMPLO_PRINCIPAL, { igual: huellaEditor("editor-a") });
   cumple(paso(sc, 4, "demonio")["trama"], primero.v, subs);
 }
@@ -318,8 +315,9 @@ async function ticketsQueNoValen(sc: Escenario): Promise<void> {
     vistas.push(a.respuesta);
   }
   const [u, c, i] = vistas.map((r) => `${r.huella}\n\n${r.cuerpo}`);
-  expect(c, "caducado y usado").toBe(u);
-  expect(i, "inventado y usado").toBe(u);
+  // Comparadas tal cual, pero lo que se escribe si no son iguales, tapado.
+  expect(c === u, `caducado y usado:\n${mostrar(c)}\n---\n${mostrar(u)}`).toBe(true);
+  expect(i === u, `inventado y usado:\n${mostrar(i)}\n---\n${mostrar(u)}`).toBe(true);
 }
 
 /** «credencial en la URL»: un ticket de verdad en la consulta, rechazado. */
@@ -449,7 +447,7 @@ async function inundar(w: SesionWs, kb: string, doc: Y.Doc, fin: { hecho: boolea
       }
       const ultima = id - 1;
       const r = await w.hasta((v) => v["id"] === ultima && !("method" in v), 120_000);
-      if (!bien(r)) throw new Error(`un cambio de la inundación falló: ${JSON.stringify(r)}`);
+      if (!bien(r)) throw new Error(`un cambio de la inundación falló: ${mostrar(r)}`);
     }
   } finally {
     fin.hecho = true;
@@ -487,7 +485,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
   const unir = obj(trama(paso(sc, 0, "cliente")["trama"], { [KB_GUION]: kb }));
   r.enviar(unir);
   const unido = await r.hasta((v) => v["id"] === unir["id"] && !("method" in v));
-  expect(bien(unido), JSON.stringify(unido)).toBe(true);
+  expect(bien(unido), mostrar(unido)).toBe(true);
   // La identidad del guion: el principal de session/hello es el de kb/join.
   expect(obj(unido["result"])["principal"]).toBe(obj(hola["params"])["principal"]);
   const n1 = escritor(unido, "n1", yo);
@@ -507,7 +505,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
     expect(obj(pide["params"])["node_id"]).toBe(nodo);
     r.enviar(pide);
     const resp = await r.hasta((v) => v["id"] === pide["id"] && !("method" in v));
-    expect(bien(resp), JSON.stringify(resp)).toBe(true);
+    expect(bien(resp), mostrar(resp)).toBe(true);
   }
 
   // Otra sesión del mismo principal inunda n1 mientras `r` lee despacio.
@@ -526,7 +524,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
   // «n2 sigue»: la misma sesión sigue recibiendo n2.
   const u = ponerTitulo(wn2, "dos sigue");
   const resp = await w.llamar("kb/node_update", { kb_id: kb, node_id: "n2", update: u });
-  expect(bien(resp), JSON.stringify(resp)).toBe(true);
+  expect(bien(resp), mostrar(resp)).toBe(true);
   await r.hasta((v) => {
     if (v["method"] !== "notifications/sync_update") return false;
     const datos = obj(obj(obj(v["params"])["event"])["data"]);
@@ -535,7 +533,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
 
   // «vuelve a abrir n1 (se resincroniza)»: la copia que se trae tiene todos los cambios.
   const traido = await r.llamar("kb/node_fetch", { kb_id: kb, node_id: "n1" }, 60_000);
-  expect(bien(traido), JSON.stringify(traido).slice(0, 500)).toBe(true);
+  expect(bien(traido), mostrar(traido, 500)).toBe(true);
   const doc = new Y.Doc();
   aplicarBase64(doc, txt(obj(traido["result"])["state"]));
   const nodo = doc.getMap("node");
@@ -557,17 +555,17 @@ async function miembroQuitado(sc: Escenario): Promise<void> {
     role: "viewer",
     label: "editor-b",
   });
-  expect(bien(alta), JSON.stringify(alta)).toBe(true);
+  expect(bien(alta), mostrar(alta)).toBe(true);
   // Un token de menos de 60 s: el aviso para renovar llega enseguida.
   const { s: b } = await conectarComo("editor-b", "50");
   await compartir(b, suya, "editor-b", []);
   const unido = await b.llamar("kb/join", { kb_id: kb });
-  expect(bien(unido), JSON.stringify(unido).slice(0, 500)).toBe(true);
+  expect(bien(unido), mostrar(unido, 500)).toBe(true);
   const baja = await a.llamar("kb/remove_member", { kb_id: kb, member: huellaEditor("editor-b") });
-  expect(bien(baja), JSON.stringify(baja)).toBe(true);
+  expect(bien(baja), mostrar(baja)).toBe(true);
   await b.hasta((v) => v["method"] === "session/renew_needed");
   const renovado = await b.llamar("session/renew", { token: await token("editor-b", "1h") });
-  expect(bien(renovado), JSON.stringify(renovado)).toBe(true);
+  expect(bien(renovado), mostrar(renovado)).toBe(true);
 
   const quiere = obj(paso(sc, 0, "demonio")["trama"]);
   // El aviso del documento de la colección es el del nodo sin node_id.
@@ -587,7 +585,7 @@ async function miembroQuitado(sc: Escenario): Promise<void> {
   }
   expect([...cerrados].sort()).toEqual([`kbc:${kb}`, `kbn:${kb}:n1`]);
   const propia = await b.llamar("sync/state_vector", { doc: `kbc:${suya}` });
-  expect(bien(propia), `su otra KB y la sesión siguen: ${JSON.stringify(propia)}`).toBe(true);
+  expect(bien(propia), `su otra KB y la sesión siguen: ${mostrar(propia)}`).toBe(true);
 }
 
 /** «trama demasiado grande»: una del tamaño exacto de limits.max_frame_bytes vale; una más, 1009. */
@@ -603,7 +601,7 @@ async function tramaDemasiadoGrande(sc: Escenario): Promise<void> {
   };
   s.enviarTexto(deTamano(tope, 1));
   const r = await s.hasta((v) => v["id"] === 1);
-  expect(bien(r), `una trama del tamaño del tope se atiende: ${JSON.stringify(r)}`).toBe(true);
+  expect(bien(r), `una trama del tamaño del tope se atiende: ${mostrar(r)}`).toBe(true);
   s.enviarTexto(deTamano(tope + 1, 2));
   const c = await s.cierre();
   expect(c.codigo).toBe(obj(paso(sc, 1, "demonio")["cierre"])["codigo"]);
@@ -620,7 +618,7 @@ async function presencia(sc: Escenario): Promise<void> {
     role: "viewer",
     label: "editor-b",
   });
-  expect(bien(alta), JSON.stringify(alta)).toBe(true);
+  expect(bien(alta), mostrar(alta)).toBe(true);
   const { s: b } = await conectarComo("editor-b");
   expect(bien(await b.llamar("kb/join", { kb_id: kb }))).toBe(true);
 
@@ -709,7 +707,7 @@ describe.concurrent("C en el entorno, más allá del guion", () => {
       const a = await abrirWs("/ws", ["mae.v1", `mae.ticket.${t}`], cabeceras);
       if (a.abierto) {
         a.sesion.cerrar();
-        throw new Error(`abrió con ${JSON.stringify(cabeceras)}`);
+        throw new Error(`abrió con ${mostrar(cabeceras)}`);
       }
       expect(a.respuesta.estado).toBe(401);
       expect(obj(JSON.parse(a.respuesta.cuerpo))["kind"]).toBe("ticket_invalid");

@@ -18,11 +18,14 @@
 #                                  # demonio que haya (el del entorno, o el de `pruebas`), hasta
 #                                  # Ctrl-C; cuando los tres están listos, dice qué abrir. Si uno se
 #                                  # cae, para los otros y sale con 1
-#   scripts/entorno.sh token IDENTIDAD [TTL] > fichero
+#   (umask 077; scripts/entorno.sh token IDENTIDAD [TTL] > fichero)
 #                                  # un token del demonio en marcha para esa identidad (editor-a,
 #                                  # editor-b, editor-c o lector), 15 min si no se dice (TTL: 900, 15m,
-#                                  # 1h…), para /ws/ticket. Es un secreto: solo a una tubería o a un
-#                                  # fichero, nunca a la terminal
+#                                  # 1h…; 24 h como mucho), para /ws/ticket. Es un secreto: solo a una
+#                                  # tubería o a un fichero, nunca a la terminal. El fichero lo crea la
+#                                  # redirección con la umask de quien la escribe: con la umask 077 de
+#                                  # la subshell, nace 0600 (sin ella, con la habitual 022, sería 0644).
+#                                  # Uno que ya existe conserva sus permisos: mejor uno nuevo
 #   scripts/entorno.sh estado      # contenedores y huellas
 #   scripts/entorno.sh parar       # para el demonio; los datos quedan
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
@@ -209,7 +212,7 @@ FIN
 token)
     shift
     if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-        echo "uso: $0 token IDENTIDAD [TTL] > fichero" >&2
+        echo "uso: (umask 077; $0 token IDENTIDAD [TTL] > fichero)" >&2
         exit 2
     fi
     contenedor=$(compose ps -q demonio)
