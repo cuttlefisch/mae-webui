@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { enmarcar, LectorMarcos, MarcoInvalido, MAX_CUERPO } from "../../src/demonio/marcos.ts";
+import * as Y from "yjs";
+import {
+  enmarcar,
+  LectorMarcos,
+  MarcoInvalido,
+  MAX_CUERPO,
+  MAX_RECIBIDO,
+  TOPE_NODO_MAE,
+} from "../../src/demonio/marcos.ts";
+import { aBase64 } from "../../src/comun/base64.ts";
+import { docNodo } from "../../src/demonio/kb.ts";
 
 const json = fc.jsonValue({ maxDepth: 3 });
 
@@ -57,7 +67,7 @@ describe("marcos Content-Length", () => {
     expect(leer("Content-Length: -2\r\n\r\n{}")).toThrow(/no es un número/);
     expect(leer("sin dos puntos\r\n\r\n{}")).toThrow(/sin dos puntos/);
     expect(leer("Content-Length: 2\r\n\r\n{x")).toThrow(/no es JSON/);
-    expect(leer(`Content-Length: ${String(MAX_CUERPO + 1)}\r\n\r\n`)).toThrow(/más de/);
+    expect(leer(`Content-Length: ${String(MAX_RECIBIDO + 1)}\r\n\r\n`)).toThrow(/más de/);
     expect(leer("x".repeat(16 * 1024 + 1))).toThrow(/16 KB/);
     expect(leer(`X-Larga: ${"x".repeat(16 * 1024)}\r\nContent-Length: 2\r\n\r\n{}`)).toThrow(
       /16 KB/,
@@ -73,10 +83,32 @@ describe("marcos Content-Length", () => {
     ).toThrow(/UTF-8/);
   });
 
-  it("un cuerpo justo en el límite vale; uno más, no", () => {
+  it("un cuerpo justo en el límite vale; uno más, no (lo que se lee y lo que se manda)", () => {
     expect(
-      new LectorMarcos().empujar(Buffer.from(`Content-Length: ${String(MAX_CUERPO)}\r\n\r\n`)),
+      new LectorMarcos().empujar(Buffer.from(`Content-Length: ${String(MAX_RECIBIDO)}\r\n\r\n`)),
     ).toEqual([]);
     expect(() => enmarcar("x".repeat(MAX_CUERPO))).toThrow(/más de/);
+  });
+
+  it("lo que manda el demonio puede pasar del tope de entrada: kb/node_fetch de un nodo en su tope se lee entero", () => {
+    // Un nodo con el cuerpo justo en el tope de MAE (ADR-109 D6), como lo da kb/node_fetch.
+    const doc = docNodo({
+      id: "n1",
+      titulo: "Uno",
+      cuerpo: "x".repeat(TOPE_NODO_MAE),
+      creado: "0",
+    });
+    const estado = aBase64(Y.encodeStateAsUpdate(doc));
+    const cuerpo = Buffer.from(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: { state: estado } }),
+    );
+    expect(cuerpo.length).toBeGreaterThan(MAX_CUERPO);
+    const marco = Buffer.concat([
+      Buffer.from(`Content-Length: ${String(cuerpo.length)}\r\n\r\n`),
+      cuerpo,
+    ]);
+    const leidos = new LectorMarcos().empujar(marco) as { result: { state: string } }[];
+    expect(leidos).toHaveLength(1);
+    expect(leidos[0]?.result.state.length).toBe(estado.length);
   });
 });

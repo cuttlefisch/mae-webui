@@ -36,8 +36,9 @@ export function origenVite(): string {
 }
 
 /** Lo de TLS de todo cliente: el certificado del entorno como única autoridad, y el nombre comprobado. */
-function tls(): { ca: string } {
-  return { ca: certificadoWs() };
+function tls(): { ca: string; rejectUnauthorized: true } {
+  // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.
+  return { ca: certificadoWs(), rejectUnauthorized: true };
 }
 
 export interface RespuestaHttp {

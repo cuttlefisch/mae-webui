@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El transporte C de MAE (ADR-099, enmienda 1; MAE 0.14.151) en el SharedWorker: la conexión del
+// proveedor sobre el WebSocket del demonio, sin puente (ADR-0004, enmienda del 2026-11-14).
+//
+// Cada conexión: un token de la fuente (FuenteDeToken: en desarrollo, el servidor de Vite; en la Fase
+// 2, la de verdad), POST /ws/ticket con «Authorization: Bearer», y el WebSocket con los subprotocolos
+// ["mae.v1", "mae.ticket.<ticket>"]. La primera trama es session/hello: el principal (la huella de la
+// identidad, el mismo que da kb/join) y los límites de la sesión. Lo de la sesión se queda aquí:
+// session/renew_needed se contesta con session/renew y un token nuevo de la fuente; el resto del sobre
+// pasa tal cual al proveedor. Un mensaje que no cabe en una trama (limits.max_frame_bytes) no sale:
+// falla esa petición (TramaDemasiadoGrande), no el socket.
+//
+// Los tokens y los tickets no salen de aquí: ni en una URL, ni en un registro, ni a las pestañas (el
+// ticket va en el subprotocolo, que es donde lo pide MAE; nunca en la consulta).
+import { comprobarTrama, conexionWebSocket, type WebSocketMinimo } from "./conexion.ts";
+import type { Conexion, LimitesSesion } from "./proveedor.ts";
+
+type Mensaje = Record<string, unknown>;
+
+/** El protocolo que se habla (B2): el único que se ofrece, y el que tiene que elegir el demonio. */
+export const PROTOCOLO_C = "mae.v1";
+const PREFIJO_TICKET = "mae.ticket.";
+
+/** De dónde sale un token para la identidad de esta sesión. */
+export interface FuenteDeToken {
+  /** Un token nuevo. No se guarda: uno por conexión y otro por cada renovación. */
+  token(): Promise<string>;
+}
+
+/** Lo que se usa de fetch (en Node, las pruebas ponen el suyo). */
+export type PedirHttp = (
+  url: string,
+  init: {
+    method: "POST";
+    headers?: Record<string, string>;
+    cache?: "no-store";
+    credentials?: "omit" | "same-origin";
+    redirect?: "error";
+  },
+) => Promise<{ status: number; text(): Promise<string> }>;
+
+/** Un JWT: tres trozos base64url (sin mirar más: lo valida el demonio). */
+const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+/** Un ticket (B1: 43 caracteres base64url; se acepta algo de margen, nunca otros caracteres). */
+const TICKET = /^[A-Za-z0-9_-]{16,256}$/;
+
+/**
+ * La fuente de tokens del entorno de desarrollo: el servidor de Vite, del mismo origen que la página
+ * (desarrollo/pasarela-c.ts), con un POST (así el navegador manda Origin, que el servidor comprueba).
+ * `base`: el origen (en el SharedWorker, el suyo).
+ */
+export function fuenteDeTokenDesarrollo(
+  editor: string,
+  base: string,
+  pedir: PedirHttp = (u, i) => fetch(u, i),
+): FuenteDeToken {
+  const url = new URL(`/__desarrollo/token?editor=${encodeURIComponent(editor)}`, base).href;
+  return {
+    async token() {
+      const r = await pedir(url, {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+        redirect: "error",
+      });
+      // Lo que diga el cuerpo no va al error: podría ser cualquier cosa.
+      if (r.status !== 200) {
+        throw new Error(`el servidor de desarrollo no dio un token (${String(r.status)})`);
+      }
+      const t = (await r.text()).trim();
+      if (!JWT.test(t)) throw new Error("el servidor de desarrollo no dio un JWT");
+      return t;
+    },
+  };
+}
+
+/** La URL de /ws/ticket que va con la de /ws: la misma, por HTTP(S), con «/ticket» en la ruta. */
+export function urlTicket(urlWs: string): string {
+  const u = new URL(urlWs);
+  if (u.protocol !== "ws:" && u.protocol !== "wss:") {
+    throw new Error(`la URL de C no es ws: ni wss: (${u.protocol})`);
+  }
+  u.protocol = u.protocol === "wss:" ? "https:" : "http:";
+  u.pathname = `${u.pathname.replace(/\/$/, "")}/ticket`;
+  return u.href;
+}
+
+export interface SaludoC {
+  principal: string;
+  /** El plazo de la autorización (auth_deadline), en milisegundos desde 1970. */
+  plazo: number;
+  limites: LimitesSesion;
+}
+
+const natural = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** session/hello (B2), si `m` lo es y bien formado; si no, nada. */
+export function leerSaludo(m: Mensaje): SaludoC | undefined {
+  if (m["method"] !== "session/hello" || "id" in m) return undefined;
+  const p = m["params"] as Record<string, unknown> | null | undefined;
+  if (typeof p !== "object" || p === null) return undefined;
+  const limites = p["limits"] as Record<string, unknown> | null | undefined;
+  const { principal, auth_deadline: plazo } = p;
+  if (p["protocol"] !== PROTOCOLO_C || typeof principal !== "string" || principal === "") {
+    return undefined;
+  }
+  const ms = typeof plazo === "string" ? Date.parse(plazo) : NaN;
+  if (!Number.isFinite(ms) || typeof limites !== "object" || limites === null) return undefined;
+  const { max_frame_bytes: trama, max_open_docs: docs } = limites;
+  if (!natural(trama) || trama === 0 || !natural(docs)) return undefined;
+  return { principal, plazo: ms, limites: { maxBytesTrama: trama, maxDocs: docs } };
+}
+
+export interface OpcionesC {
+  /** La URL de /ws (ws: o wss:). La de /ws/ticket sale de ella (urlTicket). */
+  url: string;
+  fuente: FuenteDeToken;
+  pedir?: PedirHttp;
+  crearWebSocket?: (url: string, protocolos: string[]) => WebSocketMinimo;
+  /** Cuánto se espera a session/hello tras abrir, en milisegundos (15 s si no). */
+  plazoSaludoMs?: number;
+}
+
+/** Una Conexion de C, con lo que dijo session/hello y el plazo de ahora (cambia al renovar). */
+export interface ConexionC extends Conexion {
+  readonly principal: string;
+  readonly limites: LimitesSesion;
+  /** El plazo de la autorización de ahora, en milisegundos desde 1970. */
+  readonly plazo: number;
+}
+
+/** El ticket de /ws/ticket, o un error que no lleva ni el token ni el ticket. */
+async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promise<string> {
+  const r = await pedir(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+  });
+  const cuerpo = await r.text();
+  let v: unknown;
+  try {
+    v = JSON.parse(cuerpo);
+  } catch {
+    v = undefined;
+  }
+  const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  if (r.status !== 200) {
+    // El cliente decide por kind (el guion de tramas); error, si no lo hay. Nada más del cuerpo.
+    const tipo = typeof o["kind"] === "string" ? o["kind"] : o["error"];
+    const que = typeof tipo === "string" && /^[a-z_]{1,64}$/.test(tipo) ? ` ${tipo}` : "";
+    throw new Error(`/ws/ticket: ${String(r.status)}${que}`);
+  }
+  const ticket = o["ticket"];
+  if (typeof ticket !== "string" || !TICKET.test(ticket)) {
+    throw new Error("/ws/ticket no dio un ticket");
+  }
+  return ticket;
+}
+
+/**
+ * Abre una sesión de C: token, ticket, WebSocket y session/hello. Resuelve con la conexión cuando ha
+ * llegado el saludo; rechaza (y cierra) si algo falla antes.
+ */
+export async function conexionC(op: OpcionesC): Promise<ConexionC> {
+  const pedir = op.pedir ?? ((u, i) => fetch(u, i));
+  const crear = op.crearWebSocket ?? ((u, p) => new WebSocket(u, p));
+  const ticket = await pedirTicket(urlTicket(op.url), await op.fuente.token(), pedir);
+  let ws: WebSocketMinimo | undefined;
+  const base = await conexionWebSocket(
+    () => (ws = crear(op.url, [PROTOCOLO_C, `${PREFIJO_TICKET}${ticket}`])),
+  );
+  const socket = ws as unknown as WebSocketMinimo;
+  if (socket.protocol !== PROTOCOLO_C) {
+    base.cerrar();
+    throw new Error(`el demonio no eligió ${PROTOCOLO_C}`);
+  }
+
+  return new Promise((resolver, rechazar) => {
+    const oyentes: ((m: Mensaje) => void)[] = [];
+    const cola: Mensaje[] = [];
+    let saludo: SaludoC | undefined;
+    let plazoActual = 0;
+    let renovaciones = 0;
+    const pendientes = new Set<string>();
+
+    const plazoSaludo = setTimeout(() => {
+      rechazar(new Error("session/hello no llegó a tiempo"));
+      base.cerrar();
+    }, op.plazoSaludoMs ?? 15_000);
+
+    const conexion = (s: SaludoC): ConexionC => ({
+      principal: s.principal,
+      limites: s.limites,
+      get plazo() {
+        return plazoActual;
+      },
+      enviar(m) {
+        const texto = JSON.stringify(m);
+        comprobarTrama(texto, s.limites.maxBytesTrama);
+        if (socket.readyState === 1) socket.send(texto);
+      },
+      alRecibir(o) {
+        oyentes.push(o);
+        // Lo que llegó antes de que hubiera quién lo leyera, en orden.
+        for (const m of cola.splice(0)) for (const x of oyentes) x(m);
+      },
+      alCerrar(o) {
+        base.alCerrar(o);
+      },
+      cerrar() {
+        base.cerrar();
+      },
+    });
+
+    const renovar = async () => {
+      let t: string;
+      try {
+        t = await op.fuente.token();
+      } catch (e) {
+        // Sin token no hay renovación: el demonio cierra al vencer el plazo (4401), y el proveedor
+        // reconecta con uno nuevo.
+        console.warn(`C: no se pudo renovar: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+      const id = `r-${String(++renovaciones)}`;
+      pendientes.add(id);
+      if (socket.readyState === 1) {
+        socket.send(
+          JSON.stringify({ jsonrpc: "2.0", id, method: "session/renew", params: { token: t } }),
+        );
+      }
+    };
+
+    base.alCerrar((motivo) => {
+      clearTimeout(plazoSaludo);
+      if (!saludo) rechazar(new Error(`se cerró antes de session/hello (${motivo})`));
+    });
+    base.alRecibir((m) => {
+      if (!saludo) {
+        const s = leerSaludo(m);
+        clearTimeout(plazoSaludo);
+        if (!s) {
+          rechazar(new Error("la primera trama no es un session/hello válido"));
+          base.cerrar();
+          return;
+        }
+        saludo = s;
+        plazoActual = s.plazo;
+        resolver(conexion(s));
+        return;
+      }
+      if (m["method"] === "session/renew_needed") {
+        void renovar();
+        return;
+      }
+      const id = m["id"];
+      if (typeof id === "string" && pendientes.delete(id)) {
+        const r = m["result"] as { auth_deadline?: unknown } | null | undefined;
+        const ms = typeof r?.auth_deadline === "string" ? Date.parse(r.auth_deadline) : NaN;
+        if (Number.isFinite(ms)) plazoActual = ms;
+        else {
+          // El tipo (data.kind) y el código; el token no está en la respuesta, pero tampoco se copia.
+          const e = m["error"] as { code?: unknown; data?: { kind?: unknown } } | null | undefined;
+          const tipo = typeof e?.data?.kind === "string" ? ` ${e.data.kind}` : "";
+          const codigo = typeof e?.code === "number" ? String(e.code) : "?";
+          console.warn(`C: session/renew rechazado (${codigo}${tipo})`);
+        }
+        return;
+      }
+      if (oyentes.length === 0) cola.push(m);
+      else for (const o of oyentes) o(m);
+    });
+  });
+}

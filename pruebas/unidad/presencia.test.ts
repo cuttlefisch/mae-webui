@@ -3,6 +3,7 @@
 // con los cortes de fila de ropey.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { SUELO_PRESENCIA_MAE, TIEMPOS_PRESENCIA } from "../../src/editor/despacho.ts";
 import {
   aFilaColumna,
   dePosicionMae,
@@ -151,5 +152,15 @@ describe("el awareness de MAE", () => {
     ]) {
       expect(leerPresencia(mal), JSON.stringify(mal)).toBeUndefined();
     }
+  });
+});
+
+describe("el ritmo de la presencia", () => {
+  it("el mínimo entre dos avisos deja margen sobre el suelo de MAE (un aviso a tiempo no se tira), y no baja de 20 por segundo menos un tercio", () => {
+    expect(TIEMPOS_PRESENCIA.minimo).toBeGreaterThanOrEqual(SUELO_PRESENCIA_MAE * 1.5);
+    // Sin pasarse: un cursor que se mueve sigue viéndose fluido (MAE pide 20 por segundo como mucho).
+    expect(TIEMPOS_PRESENCIA.minimo).toBeLessThanOrEqual(100);
+    // Se repite antes de que MAE dé a alguien por ido (30 s), y quien lo recibe lo guarda hasta entonces.
+    expect(TIEMPOS_PRESENCIA.repetir).toBeLessThan(TIEMPOS_PRESENCIA.caducidad);
   });
 });

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El núcleo del editor contra el demonio de verdad, por el puente: dos editores (editor-a con
-// dos pestañas, editor-b con una), cada uno con su proveedor MAE, escriben a la vez y convergen entre
-// ellos y con lo que tiene el demonio; un "\r" y un carácter astral llegan tal cual; y
-// editor-b pierde la conexión, sigue escribiendo y converge al volver. Con `npm run test:entorno`.
+// El núcleo del editor contra el demonio de verdad, por C (la pasarela del servidor de Vite,
+// desarrollo/pasarela-c.ts, como el SharedWorker) o, con MAE_WEB_TRANSPORTE=puente, por el puente: dos
+// editores (editor-a con dos pestañas, editor-b con una), cada uno con su proveedor MAE, escriben a la
+// vez y convergen entre ellos y con lo que tiene el demonio; un "\r" y un carácter astral llegan
+// tal cual; y editor-b pierde la conexión, sigue escribiendo y converge al volver. Con
+// `npm run test:entorno`.
 import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
 import { ChangeSet, EditorState } from "@codemirror/state";
 import { randomBytes } from "node:crypto";
@@ -15,7 +17,9 @@ import {
   estadoBase64,
   idClienteKb,
   aplicarBase64,
+  type NodoSemilla,
 } from "../../src/demonio/kb.ts";
+import { abrirWs, origenVite, pedirHttps, token } from "../../desarrollo/ws.ts";
 import { CampoInvalido, leerCampos } from "../../src/editor/campos.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
@@ -23,11 +27,19 @@ import type { PresenciaMae } from "../../src/editor/presencia.ts";
 import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import * as Y from "yjs";
 import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
+import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
 import { arrancarPuente, origenesDeVite, type Puente } from "../../desarrollo/puente.ts";
+import { conectarPorC, fuenteDe } from "../comun/c-node.ts";
+
+/** Por C, salvo con MAE_WEB_TRANSPORTE=puente (el puente sigue, de momento). */
+const PUENTE = process.env["MAE_WEB_TRANSPORTE"] === "puente";
 
 const kb = `editor-${randomBytes(4).toString("hex")}`;
+/** La KB de la prueba del tope del demonio: no debe tocar la de las demás. */
+const kbTope = `tope-${randomBytes(4).toString("hex")}`;
 const INICIAL = "* Título\r\nCuerpo con 𝄞 y ñ.\n";
 let puente: Puente;
+let pasarela: Awaited<ReturnType<typeof arrancarPasarela>>;
 const proveedores: ProveedorMae[] = [];
 /** Los WebSocket de cada editor, para poder cortarlos. */
 const sockets = new Map<Editor, WebSocket[]>();
@@ -46,17 +58,30 @@ function cerrarDe(editor: Editor): void {
   porEditor.set(editor, []);
 }
 
-function proveedor(editor: Editor, extra: { topeCuerpoNodo?: number } = {}): ProveedorMae {
+function proveedor(
+  editor: Editor,
+  extra: { topeCuerpoNodo?: number; kb?: string } = {},
+): ProveedorMae {
   const p = new ProveedorMae({
     ...extra,
-    kb,
+    kb: extra.kb ?? kb,
     conectar: async () => {
       await sinRed;
+      const apuntar = (ws: WebSocket) => {
+        sockets.set(editor, [...(sockets.get(editor) ?? []), ws]);
+      };
+      if (!PUENTE) {
+        return conectarPorC({
+          puerto: pasarela.puerto,
+          fuente: fuenteDe(editor),
+          alAbrir: apuntar,
+        });
+      }
       return conexionWebSocket(() => {
         const ws = new WebSocket(`ws://127.0.0.1:${String(puente.puerto)}/${editor}`, {
           headers: { Origin: "http://127.0.0.1:5179" },
         });
-        sockets.set(editor, [...(sockets.get(editor) ?? []), ws]);
+        apuntar(ws);
         return ws;
       });
     },
@@ -107,14 +132,14 @@ async function hasta(cond: () => boolean | Promise<boolean>, ms = 15_000): Promi
 }
 
 /** Lo que tiene el demonio, leído por una sesión nueva de editor-a. */
-async function enElDemonio(nodo = "n1"): Promise<string> {
-  return cuerpoDe(await docEnElDemonio(nodo));
+async function enElDemonio(nodo = "n1", deKb = kb): Promise<string> {
+  return cuerpoDe(await docEnElDemonio(nodo, deKb));
 }
 
-async function docEnElDemonio(nodo: string): Promise<Y.Doc> {
+async function docEnElDemonio(nodo: string, deKb = kb): Promise<Y.Doc> {
   const c = await abrirComo("editor-a");
   try {
-    const r = (await c.pedir("kb/node_fetch", { kb_id: kb, node_id: nodo })) as { state: string };
+    const r = (await c.pedir("kb/node_fetch", { kb_id: deKb, node_id: nodo })) as { state: string };
     const doc = new Y.Doc();
     aplicarBase64(doc, r.state);
     return doc;
@@ -129,34 +154,39 @@ async function tituloEnElDemonio(nodo: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  pasarela = await arrancarPasarela({});
   puente = await arrancarPuente({
     puerto: 0,
     origenes: origenesDeVite(5179),
     abrir: abrirComo,
     identidad: huellaEditor,
   });
+  await compartir(kb, [
+    { id: "n1", titulo: "Uno", cuerpo: INICIAL, creado: "0" },
+    { id: "n2", titulo: "Dos", cuerpo: "dos", creado: "0" },
+    { id: "n3", titulo: "Tres", cuerpo: "tres", creado: "0" },
+    { id: "n4", titulo: "Cuatro", cuerpo: "cuatro", creado: "0" },
+    { id: "n5", titulo: "Cinco", cuerpo: "cinco", creado: "0" },
+    { id: "n6", titulo: "Seis", cuerpo: "seis", creado: "0", etiquetas: ["común"] },
+    { id: "n7", titulo: "Siete", cuerpo: "siete", creado: "0" },
+    { id: "n8", titulo: "Ocho", cuerpo: "ocho", creado: "0" },
+  ]);
+});
+
+/** Comparte la KB `id` (su dueña, editor-a) con esos nodos, y editor-b de editor. */
+async function compartir(id: string, nodos: NodoSemilla[]): Promise<void> {
   const a = await abrirComo("editor-a");
   try {
-    const id = idClienteKb(huellaEditor("editor-a"), 0n);
-    const nodos = [
-      { id: "n1", titulo: "Uno", cuerpo: INICIAL, creado: "0" },
-      { id: "n2", titulo: "Dos", cuerpo: "dos", creado: "0" },
-      { id: "n3", titulo: "Tres", cuerpo: "tres", creado: "0" },
-      { id: "n4", titulo: "Cuatro", cuerpo: "cuatro", creado: "0" },
-      { id: "n5", titulo: "Cinco", cuerpo: "cinco", creado: "0" },
-      { id: "n6", titulo: "Seis", cuerpo: "seis", creado: "0", etiquetas: ["común"] },
-      { id: "n7", titulo: "Siete", cuerpo: "siete", creado: "0" },
-      { id: "n8", titulo: "Ocho", cuerpo: "ocho", creado: "0" },
-    ];
+    const cliente = idClienteKb(huellaEditor("editor-a"), 0n);
     await a.pedir("kb/share", {
-      kb_id: kb,
-      name: kb,
+      kb_id: id,
+      name: id,
       creator: "editor-a",
-      collection_state: estadoBase64(docColeccion(kb, "editor-a", nodos, id)),
-      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+      collection_state: estadoBase64(docColeccion(id, "editor-a", nodos, cliente)),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, cliente)) })),
     });
     await a.pedir("kb/add_member", {
-      kb_id: kb,
+      kb_id: id,
       member: huellaEditor("editor-b"),
       role: "editor",
       label: "editor-b",
@@ -164,11 +194,12 @@ beforeAll(async () => {
   } finally {
     a.cerrar();
   }
-});
+}
 
 afterAll(async () => {
   for (const p of proveedores) p.cerrar();
   await puente.cerrar();
+  await pasarela.cerrar();
 });
 
 describe("el núcleo del editor contra el demonio de verdad", () => {
@@ -176,7 +207,7 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
   let nb: NodoCompartido;
   let pestañas: Pestaña[];
 
-  it("cada proveedor abre el nodo con el identificador de su editor (huella del puente, época de la KB)", async () => {
+  it("cada proveedor abre el nodo con el identificador de su editor (la huella, por C la de session/hello; la época de la KB)", async () => {
     na = await proveedor("editor-a").abrirNodo("n1");
     nb = await proveedor("editor-b").abrirNodo("n1");
     expect(na.idCliente).toBe(idClienteKb(huellaEditor("editor-a"), 0n));
@@ -383,7 +414,7 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     await hasta(() => !n3.hayPendiente && b.estado === "en-linea");
   });
 
-  it("la presencia va de un editor al otro por el puente y el demonio, con la etiqueta de verdad, y sync_update sigue llegando", async () => {
+  it("la presencia va de un editor al otro por el demonio, con la etiqueta de verdad, y sync_update sigue llegando", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");
     const a = proveedor("editor-a");
@@ -399,7 +430,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
       { fila: 1, columna: 3 },
     ]);
     await hasta(() => enA.length > 0);
-    // MAE pone la etiqueta de la identidad, no el nombre que diga el cliente.
+    // La etiqueta de la identidad (por C, la del miembro con el principal que sella MAE; por el
+    // puente, la que pone MAE), no el nombre que diga el cliente.
     expect(enA[0]).toMatchObject({
       nodo: "n1",
       p: {
@@ -423,7 +455,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
   it("sin el tope del editor, el del demonio (10 MB) para el nodo con quota_exceeded, y no se reenvía (ADR-109 D6)", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");
-    const b = proveedor("editor-b", { topeCuerpoNodo: 0 });
+    await compartir(kbTope, [{ id: "n1", titulo: "Uno", cuerpo: INICIAL, creado: "0" }]);
+    const b = proveedor("editor-b", { topeCuerpoNodo: 0, kb: kbTope });
     const nodo = await b.abrirNodo("n1");
     // Tres trozos de 3,6 MB (cada uno cabe en un cambio de MAE): el tercero pasaría de 10 MB.
     const trozo = "x".repeat(3_600_000);
@@ -436,11 +469,14 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     await hasta(() => nodo.bloqueado !== undefined, 60_000);
     expect(nodo.bloqueado?.motivo).toBe("rechazado");
     expect(nodo.bloqueado?.message).toMatch(/tope de 10485760 bytes/);
-    const enMae = await enElDemonio("n1");
+    const enMae = await enElDemonio("n1", kbTope);
     expect(enMae.length).toBeGreaterThanOrEqual(7_200_000);
     expect(new TextEncoder().encode(enMae).length).toBeLessThanOrEqual(10_485_760);
+    cerrarDe("editor-b");
   });
 
+  // Solo por C: por el puente, cada cambio va en un mensaje y el tercero se rechaza entero, y el nodo
+  // se queda en 7,2 MB, por debajo del tope de salida de MAE.
   it("dos editores cambian el título a la vez: el demonio lo acepta (ningún invalid_field), convergen y el cuerpo no cambia", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");

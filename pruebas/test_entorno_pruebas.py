@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -349,12 +350,24 @@ class Servicios(unittest.TestCase):
     def test_listos_dice_que_abrir_y_ctrl_c_lo_para_todo(self):
         import urllib.request
         texto = "\n".join(self.salida)
-        self.assertIn(f"http://127.0.0.1:{self.vite}/src/editor/indice.html?kb=demo&puente="
-                      f"{self.puente}&editor=editor-a", texto)
+        # Por C (el mismo Vite), y cómo ir por el puente.
+        self.assertIn(f"http://127.0.0.1:{self.vite}/src/editor/indice.html?kb=demo&editor=editor-a",
+                      texto)
+        self.assertIn(f"&transporte=puente&puente={self.puente}", texto)
         self.assertIn("&editor=editor-b", texto)
         self.assertTrue(escucha(self.puente))
         with urllib.request.urlopen(f"http://127.0.0.1:{self.vite}/src/editor/indice.html") as r:
             self.assertEqual(r.status, 200)
+        # El Vite de servicios da los tokens de C (desarrollo/pasarela-c.ts, con el contenedor del
+        # demonio): uno, a una página suya. El token no se escribe en ningún sitio.
+        origen = f"http://127.0.0.1:{self.vite}"
+        pet = urllib.request.Request(f"{origen}/__desarrollo/token?editor=editor-a", data=b"",
+                                     method="POST", headers={"Origin": origen})
+        with urllib.request.urlopen(pet) as r:
+            self.assertEqual(r.status, 200)
+            # assertTrue y no assertRegex: si falla, no enseña lo que llegó.
+            jwt = re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", r.read().decode())
+            self.assertTrue(jwt is not None, "no es un JWT (el valor no se enseña)")
         # «Listo» salió de una pasada de esta ejecución, no del estado que había.
         with open(os.path.join(self.lector, "estado.json"), encoding="utf-8") as fh:
             ultima = json.load(fh)["ultimaPasada"]
