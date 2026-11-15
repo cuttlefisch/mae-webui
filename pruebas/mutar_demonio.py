@@ -1385,7 +1385,7 @@ M = {
         "          for (const id of ids) {"),
     "C: session/doc_closed sin ser miembro, sin terminar": ("src/editor/proveedor.ts",
         "            this.terminar(\n              union.status === \"pending\"",
-        "            void (\n              union.status === \"pending\""),
+        "            ((_motivo: string) => undefined)(\n              union.status === \"pending\""),
     "C: la presencia con el nombre que dice quien la manda": ("src/editor/proveedor.ts",
         "        user_name: this.etiquetaDe(principal),",
         "        user_name: String((c.estado as Record<string, unknown>)[\"user_name\"]),"),
