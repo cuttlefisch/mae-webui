@@ -4,6 +4,12 @@
 # con identidades desechables por editor y una KB nativa sintética. Solo en local: nunca en la
 # plataforma, nunca en una KB cuya atribución importe.
 #
+# El demonio lleva también el transporte C (MAE 0.14.151): /ws/ticket y /ws en su escucha HTTPS, en
+# 127.0.0.1:9475, con un certificado autofirmado del entorno (.cache/entorno/tls-ws/, lo genera
+# desarrollo/identidades.ts) que los clientes fijan, y los orígenes del servidor de Vite
+# (http://127.0.0.1:PUERTO y http://localhost:PUERTO), los de MAE_WEB_PUERTO al arrancar. Solo admite
+# tokens del propio demonio, con la huella de una identidad del entorno como principal.
+#
 #   scripts/entorno.sh construir   # compila mae-daemon en el commit fijado y arma su imagen
 #   scripts/entorno.sh arrancar    # identidades, demonio (127.0.0.1) y KB sembrada
 #   scripts/entorno.sh puente      # el puente WebSocket para el navegador, hasta Ctrl-C
@@ -12,6 +18,14 @@
 #                                  # demonio que haya (el del entorno, o el de `pruebas`), hasta
 #                                  # Ctrl-C; cuando los tres están listos, dice qué abrir. Si uno se
 #                                  # cae, para los otros y sale con 1
+#   (umask 077; scripts/entorno.sh token IDENTIDAD [TTL] > fichero)
+#                                  # un token del demonio en marcha para esa identidad (editor-a,
+#                                  # editor-b, editor-c o lector), 15 min si no se dice (TTL: 900, 15m,
+#                                  # 1h…; 24 h como mucho), para /ws/ticket. Es un secreto: solo a una
+#                                  # tubería o a un fichero, nunca a la terminal. El fichero lo crea la
+#                                  # redirección con la umask de quien la escribe: con la umask 077 de
+#                                  # la subshell, nace 0600 (sin ella, con la habitual 022, sería 0644).
+#                                  # Uno que ya existe conserva sus permisos: mejor uno nuevo
 #   scripts/entorno.sh estado      # contenedores y huellas
 #   scripts/entorno.sh parar       # para el demonio; los datos quedan
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
@@ -27,7 +41,9 @@
 #   MAE_WEB_SEMILLA         la siembra que usa `pruebas` (por omisión desarrollo/semilla.ts de esta
 #                           copia; los mutantes ponen la del árbol sin mutar, salvo los de la siembra)
 #   MAE_WEB_PUERTO_PUENTE   puerto local del puente (por omisión 9474)
-#   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179)
+#   MAE_WEB_PUERTO_WS       puerto local del escucha HTTPS del demonio, el de /ws (por omisión 9475)
+#   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179), y
+#                           el de los orígenes que admite /ws (los fija el arranque del demonio)
 #   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo-<puerto>)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
 #
@@ -50,6 +66,14 @@ configuracion=$(printf '%s\n%s\n%s\n' "$sumas" "$BASE_IMAGE" "$RUST_IMAGE" | hue
 MAE_WEB_IMAGEN_DEMONIO="mae-web-demonio:$(printf '%.12s' "$MAE_COMMIT")-$configuracion"
 export MAE_WEB_IMAGEN_DEMONIO
 imagen=$MAE_WEB_IMAGEN_DEMONIO
+# Los orígenes del navegador que admite /ws: los del servidor de Vite. Van al contenedor
+# (desarrollo/compose.yml) y su arranque los escribe en la configuración.
+puerto_origen=${MAE_WEB_PUERTO:-5179}
+case "$puerto_origen" in
+    '' | *[!0-9]*) echo "MAE_WEB_PUERTO no es un puerto: $puerto_origen" >&2; exit 2 ;;
+esac
+MAE_WEB_ORIGENES_WS="http://127.0.0.1:$puerto_origen http://localhost:$puerto_origen"
+export MAE_WEB_ORIGENES_WS
 cache="$raiz/.cache/mae-daemon"
 proyecto="mae-web-$(printf '%s' "$raiz" | huella8)"
 compose() { docker compose -p "$proyecto" -f "$raiz/desarrollo/compose.yml" "$@"; }
@@ -105,6 +129,13 @@ arrancar)
         echo "el demonio no arrancó (mira su registro, arriba). Si el puerto está ocupado, otro" >&2
         echo "entorno lo usa: MAE_WEB_PUERTO_DEMONIO. Si una etiqueta ya existe, las identidades se" >&2
         echo "generaron otra vez y los datos son de las de antes: scripts/entorno.sh borrar" >&2
+        exit 1
+    fi
+    # El escucha HTTPS se abre después que el de colaboración: hasta que contesta, no está listo.
+    if ! node "$raiz/desarrollo/ws.ts" esperar; then
+        compose logs --tail 20 demonio >&2
+        echo "el escucha WebSocket del demonio no contestó (mira su registro, arriba). Si el" >&2
+        echo "puerto está ocupado: MAE_WEB_PUERTO_WS" >&2
         exit 1
     fi
     node "$raiz/desarrollo/semilla.ts"
@@ -177,6 +208,19 @@ FIN
     while vivos; do sleep 1; done
     echo "uno de los servicios se paró: se paran los demás" >&2
     exit 1
+    ;;
+token)
+    shift
+    if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+        echo "uso: (umask 077; $0 token IDENTIDAD [TTL] > fichero)" >&2
+        exit 2
+    fi
+    contenedor=$(compose ps -q demonio)
+    if [ -z "$contenedor" ]; then
+        echo "el demonio no está en marcha: scripts/entorno.sh arrancar" >&2
+        exit 1
+    fi
+    MAE_WEB_CONTENEDOR_DEMONIO=$contenedor exec node "$raiz/desarrollo/ws.ts" token "$@"
     ;;
 estado)
     compose ps
@@ -280,19 +324,28 @@ pruebas)
     # otro como si fuera el demonio).
     intento=1
     while :; do
-        # Uno libre entre 9500 y 9999, no uno que dé el sistema: Docker sin privilegios no
-        # reenvía los puertos del rango efímero (32768 en adelante), que es de donde salen esos.
-        MAE_WEB_PUERTO_DEMONIO=$(node -e '
+        # Dos libres (la colaboración y el escucha de /ws) entre 9500 y 9999, no unos que dé el
+        # sistema: Docker sin privilegios no reenvía los puertos del rango efímero (32768 en
+        # adelante), que es de donde salen esos. Los dos abiertos a la vez: no puede salir el mismo.
+        puertos=$(node -e '
             const net = require("node:net");
+            const abiertos = [];
             const probar = (n) => {
               if (n === 0) process.exit(1);
               const p = 9500 + Math.floor(Math.random() * 500);
               const s = net.createServer();
               s.once("error", () => probar(n - 1));
-              s.listen(p, "127.0.0.1", () => { console.log(p); s.close(); });
+              s.listen(p, "127.0.0.1", () => {
+                abiertos.push(s);
+                if (abiertos.length < 2) return probar(n - 1);
+                console.log(abiertos.map((a) => a.address().port).join(" "));
+                for (const a of abiertos) a.close();
+              });
             };
             probar(50);')
-        export MAE_WEB_PUERTO_DEMONIO
+        MAE_WEB_PUERTO_DEMONIO=${puertos% *}
+        MAE_WEB_PUERTO_WS=${puertos#* }
+        export MAE_WEB_PUERTO_DEMONIO MAE_WEB_PUERTO_WS
         if pruebas up -d --wait; then break; fi
         if [ "$intento" -ge 3 ]; then
             pruebas logs --tail 20 demonio >&2
@@ -302,8 +355,16 @@ pruebas)
         pruebas down -v --remove-orphans >/dev/null 2>&1 || true
         intento=$((intento + 1))
     done
+    # El escucha HTTPS se abre después que el de colaboración: hasta que contesta, no está listo.
+    if ! node "$raiz/desarrollo/ws.ts" esperar; then
+        pruebas logs --tail 20 demonio >&2
+        echo "el escucha WebSocket del demonio de las pruebas no contestó (mira su registro, arriba)" >&2
+        exit 1
+    fi
+    # Para los tokens (desarrollo/ws.ts): `mae-daemon token mint` en este contenedor.
+    MAE_WEB_CONTENEDOR_DEMONIO=$(pruebas ps -q demonio)
     MAE_WEB_DEMONIO_EFIMERO=1
-    export MAE_WEB_DEMONIO_EFIMERO
+    export MAE_WEB_CONTENEDOR_DEMONIO MAE_WEB_DEMONIO_EFIMERO
     node "${MAE_WEB_SEMILLA:-$raiz/desarrollo/semilla.ts}"
     if [ "${MAE_WEB_SIEMBRA_ORG:-}" = 1 ]; then
         # La siembra de MAE (DAEMON_ADMIN §7b) de los vectores de org-literal-v1: el plan en seco
@@ -329,6 +390,7 @@ pruebas)
         mae_aparte kb member add --kb-id org-literal --member "$(cat "$dir_entorno/identidades/editor-a.huella")" \
             --role editor --label editor-a > "$dir/miembro-editor.txt" 2>&1 || { cat "$dir/miembro-editor.txt" >&2; exit 1; }
         pruebas up -d --wait
+        node "$raiz/desarrollo/ws.ts" esperar
         MAE_WEB_SIEMBRA_DIR="$dir"
         export MAE_WEB_SIEMBRA_DIR
     fi
@@ -355,7 +417,7 @@ borrar)
     compose down -v
     ;;
 *)
-    echo "uso: $0 construir|arrancar|puente|demo|servicios|estado|pruebas|parar|borrar" >&2
+    echo "uso: $0 construir|arrancar|puente|demo|servicios|token|estado|pruebas|parar|borrar" >&2
     exit 2
     ;;
 esac

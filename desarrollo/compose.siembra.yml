@@ -8,6 +8,7 @@ services:
     volumes: !override
       - ../.cache/entorno/identidades/autorizadas.txt:/identidades/autorizadas.txt:ro,Z
       - ${MAE_WEB_DIR_PUBLICO:?usa scripts/entorno.sh pruebas}:/publico:Z
+      - ../.cache/entorno/tls-ws:/tls:ro,z
       - datos:/datos
     tmpfs: !override
       - /run/mae

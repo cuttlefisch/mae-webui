@@ -95,6 +95,17 @@ class EntornoPruebas(unittest.TestCase):
         self.assertTrue(9500 <= puerto <= 9999, puerto)
         self.assertEqual(restos(), VACIO)
 
+    def test_el_escucha_websocket_en_otro_puerto_fuera_del_rango_efimero_y_contesta(self):
+        # El escucha de /ws (MAE 0.14.151) tiene su propio puerto, distinto del de colaboración y
+        # también fuera del rango efímero, y contesta con el certificado del entorno fijado.
+        r = pruebas("sh", "-c", 'node desarrollo/ws.ts esperar && '
+                    'echo "PUERTOS $MAE_WEB_PUERTO_DEMONIO $MAE_WEB_PUERTO_WS"', cwd=RAIZ)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        demonio, ws = (int(x) for x in r.stdout.split("PUERTOS ")[1].split()[:2])
+        self.assertNotEqual(demonio, ws)
+        self.assertTrue(9500 <= ws <= 9999, ws)
+        self.assertEqual(restos(), VACIO)
+
     def test_otra_ejecucion_a_la_vez_no_quita_un_demonio_vivo_y_term_limpia(self):
         a, contenedor = en_marcha("sleep", "300")
         try:

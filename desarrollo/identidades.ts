@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Genera las identidades desechables del entorno de desarrollo (los editores y el lector), las que
 // falten, en .cache/entorno/identidades/: clave (0600), certificado, huella y la lista
-// autorizadas.txt que el demonio autoriza al arrancar. Nunca van al repositorio ni salen de la máquina.
+// autorizadas.txt que el demonio autoriza al arrancar. Y, si falta, el certificado del escucha
+// WebSocket del demonio (desarrollo/tls-ws.ts), en .cache/entorno/tls-ws/ (0700, la clave 0600), que
+// el contenedor monta de solo lectura. Nunca van al repositorio ni salen de la máquina.
 //
 // autorizadas.txt se escribe entera de golpe y solo si cambia: un demonio que la lee al arrancar
 // (otra ejecución a la vez) nunca la ve a medias. Las identidades que ya hay no se tocan, y
@@ -13,12 +15,15 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crearIdentidad } from "../src/demonio/identidad.ts";
-import { DIR_ENTORNO, DIR_IDENTIDADES, DIR_PUBLICO, IDENTIDADES } from "./entorno.ts";
+import { DIR_ENTORNO, DIR_IDENTIDADES, DIR_PUBLICO, DIR_TLS_WS, IDENTIDADES } from "./entorno.ts";
+import { crearCertificadoTls } from "./tls-ws.ts";
 
 export interface DirectoriosIdentidades {
   entorno: string;
   identidades: string;
   publico: string;
+  /** El del certificado del escucha WebSocket (ws.crt y ws.key). */
+  tls: string;
   /**
    * Cerrar a 0700 también el directorio del entorno aunque ya existiera abierto. Solo el del
    * entorno por omisión (dentro de la copia de trabajo): uno que se pasa de fuera puede ser cualquier
@@ -27,7 +32,7 @@ export interface DirectoriosIdentidades {
   cerrarEntorno: boolean;
 }
 
-/** Genera las identidades que falten y la lista autorizada; devuelve las nuevas. */
+/** Genera las identidades que falten, la lista autorizada y el certificado; devuelve lo nuevo. */
 export function generarIdentidades(d: DirectoriosIdentidades): string[] {
   mkdirSync(d.identidades, { recursive: true, mode: 0o700 });
   if (d.cerrarEntorno) chmodSync(d.entorno, 0o700);
@@ -49,8 +54,21 @@ export function generarIdentidades(d: DirectoriosIdentidades): string[] {
       renameSync(`${base}.key.nueva`, `${base}.key`);
       nuevas.push(`${editor} ${i.huella}`);
     }
+    // Cerrada aunque ya existiera abierta (una copia, un cambio a mano): en cada ejecución.
+    chmodSync(`${base}.key`, 0o600);
     lineas.push(readFileSync(`${base}.linea`, "utf8").trim());
   }
+  // El certificado, como las claves: la clave entra la última y de golpe; sin ella, se genera entero.
+  mkdirSync(d.tls, { recursive: true, mode: 0o700 });
+  chmodSync(d.tls, 0o700);
+  if (!existsSync(join(d.tls, "ws.key"))) {
+    const t = crearCertificadoTls();
+    writeFileSync(join(d.tls, "ws.crt"), t.certificado);
+    writeFileSync(join(d.tls, "ws.key.nueva"), t.clave, { mode: 0o600 });
+    renameSync(join(d.tls, "ws.key.nueva"), join(d.tls, "ws.key"));
+    nuevas.push("certificado del escucha WebSocket");
+  }
+  chmodSync(join(d.tls, "ws.key"), 0o600);
   const autorizadas = join(d.identidades, "autorizadas.txt");
   const texto = `${lineas.join("\n")}\n`;
   if (!existsSync(autorizadas) || readFileSync(autorizadas, "utf8") !== texto) {
@@ -65,8 +83,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     entorno: DIR_ENTORNO,
     identidades: DIR_IDENTIDADES,
     publico: DIR_PUBLICO,
+    tls: DIR_TLS_WS,
     cerrarEntorno: process.env["MAE_WEB_DIR_ENTORNO"] === undefined,
   })) {
-    console.log(`identidad nueva: ${n}`);
+    console.log(`generado: ${n}`);
   }
 }

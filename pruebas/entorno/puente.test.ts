@@ -2,7 +2,7 @@
 // El puente de desarrollo contra el demonio de verdad: lo que mandaría una página de Vite por
 // WebSocket llega al demonio como el editor de la ruta, y la convergencia sale igual que con la conexión directa.
 // Se corre con `npm run test:entorno` (con su propio demonio: scripts/entorno.sh pruebas).
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -129,8 +129,22 @@ beforeAll(async () => {
   }
 });
 
+/**
+ * Los procesos que arranca una prueba. Si Vitest la corta (--bail, su plazo), la da por acabada sin
+ * esperarla y su `finally` no llega a correr: el proceso seguiría vivo con el stderr del trabajador
+ * de Vitest, y Vitest, que espera a que ese stderr se cierre, no acabaría nunca. Se matan aquí.
+ */
+const hijos = new Set<ChildProcess>();
 afterAll(async () => {
   for (const p of paginas) p.ws.terminate();
+  await Promise.all(
+    [...hijos].map(async (h) => {
+      if (h.exitCode !== null || h.signalCode !== null) return;
+      const fin = once(h, "exit");
+      h.kill("SIGKILL");
+      await fin;
+    }),
+  );
   await puente.cerrar();
 });
 
@@ -209,6 +223,7 @@ describe("el puente con el demonio de verdad", () => {
       env: { ...process.env, MAE_WEB_PUERTO_PUENTE: "0", MAE_WEB_PUERTO: "5181" },
       stdio: ["ignore", "pipe", "inherit"],
     });
+    hijos.add(hijo);
     try {
       const [linea] = (await once(hijo.stdout, "data")) as [Buffer];
       const puerto = /ws:\/\/127\.0\.0\.1:(\d+)\//.exec(linea.toString())?.[1];

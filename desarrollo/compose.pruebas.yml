@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # El demonio de usar y tirar de las pruebas (scripts/entorno.sh pruebas), sobre desarrollo/compose.yml:
-# los datos en memoria (tmpfs), su propio puerto local y su propio directorio para la clave
+# los datos en memoria (tmpfs), sus propios puertos locales y su propio directorio para la clave
 # pública. Las identidades son las del entorno. Cada ejecución empieza de cero y no toca los datos del
 # demonio de desarrollo: un demonio que guarda todas las KB de prueba se vuelve lento, y las esperas
 # de las pruebas dejarían de ser fiables.
@@ -8,6 +8,7 @@ services:
   demonio:
     volumes: !override
       - ../.cache/entorno/identidades/autorizadas.txt:/identidades/autorizadas.txt:ro,Z
+      - ../.cache/entorno/tls-ws:/tls:ro,z
       - ${MAE_WEB_DIR_PUBLICO:?usa scripts/entorno.sh pruebas}:/publico:Z
     tmpfs: !override
       - /run/mae
@@ -17,3 +18,4 @@ services:
       # Solo en el bucle local. El puerto lo elige scripts/entorno.sh, fuera del rango efímero: Docker
       # sin privilegios no reenvía esos, y de ahí sale uno que elige Docker ("127.0.0.1::9473").
       - "127.0.0.1:${MAE_WEB_PUERTO_DEMONIO:?usa scripts/entorno.sh pruebas}:9473"
+      - "127.0.0.1:${MAE_WEB_PUERTO_WS:?usa scripts/entorno.sh pruebas}:9475"

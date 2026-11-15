@@ -4,6 +4,7 @@
 // nunca en el /tmp compartido: si la prueba se corta antes de borrarlos, se quedan aquí (y en una
 // copia de mutantes, se van con ella).
 import { execFileSync } from "node:child_process";
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,6 +29,7 @@ function generar(dir: string): string[] {
     entorno: dir,
     identidades: join(dir, "identidades"),
     publico: join(dir, "publico"),
+    tls: join(dir, "tls-ws"),
     cerrarEntorno: true,
   });
 }
@@ -60,6 +62,7 @@ describe("identidades del entorno de desarrollo", () => {
       entorno: dir,
       identidades: join(dir, "identidades"),
       publico: join(dir, "publico"),
+      tls: join(dir, "tls-ws"),
       cerrarEntorno: false,
     });
     expect(statSync(dir).mode & 0o777).toBe(0o755);
@@ -156,6 +159,50 @@ describe("identidades del entorno de desarrollo", () => {
     rmSync(join(ids, "editor-b.key"));
     generar(base);
     expect(statSync(join(ids, "autorizadas.txt")).ino).not.toBe(antes.ino);
+  });
+});
+
+describe("el certificado del escucha WebSocket del demonio", () => {
+  it("en tls-ws/ (0700), la clave 0600; repetir no lo cambia y uno a medias se genera entero", () => {
+    const base = temporal();
+    temporales.push(base);
+    const tls = join(base, "tls-ws");
+    mkdirSync(tls, { mode: 0o755 });
+    chmodSync(tls, 0o755);
+    expect(generar(base)).toContain("certificado del escucha WebSocket");
+    expect(statSync(tls).mode & 0o777).toBe(0o700);
+    expect(statSync(join(tls, "ws.key")).mode & 0o777).toBe(0o600);
+    const cert = readFileSync(join(tls, "ws.crt"), "utf8");
+    const clave = readFileSync(join(tls, "ws.key"), "utf8");
+    expect(new X509Certificate(cert).checkPrivateKey(createPrivateKey(clave))).toBe(true);
+    expect(generar(base)).toEqual([]);
+    expect(readFileSync(join(tls, "ws.crt"), "utf8")).toBe(cert);
+    rmSync(join(tls, "ws.key"));
+    expect(generar(base)).toEqual(["certificado del escucha WebSocket"]);
+    const otro = new X509Certificate(readFileSync(join(tls, "ws.crt"), "utf8"));
+    expect(otro.raw.equals(new X509Certificate(cert).raw)).toBe(false);
+    expect(otro.checkPrivateKey(createPrivateKey(readFileSync(join(tls, "ws.key"), "utf8")))).toBe(
+      true,
+    );
+  });
+});
+
+describe("las claves que ya había, abiertas", () => {
+  it("se cierran a 0600 en cada ejecución: la del certificado y las de las identidades", () => {
+    const base = temporal();
+    temporales.push(base);
+    generar(base);
+    const claves = [
+      join(base, "tls-ws", "ws.key"),
+      join(base, "identidades", "editor-a.key"),
+      join(base, "identidades", "lector.key"),
+    ];
+    const antes = claves.map((c) => readFileSync(c, "utf8"));
+    for (const c of claves) chmodSync(c, 0o644);
+    expect(generar(base)).toEqual([]);
+    for (const c of claves) expect(statSync(c).mode & 0o777, c).toBe(0o600);
+    // Las mismas claves: se cierran, no se cambian.
+    expect(claves.map((c) => readFileSync(c, "utf8"))).toEqual(antes);
   });
 });
 

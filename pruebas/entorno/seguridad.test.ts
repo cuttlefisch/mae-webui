@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lo que hace seguro el entorno de desarrollo, comprobado desde fuera contra el demonio en marcha:
-// solo escucha en el bucle local, solo habla TLS con certificado de cliente, y las claves privadas
-// no las lee nadie más.
+// solo escucha en el bucle local (también el escucha de /ws), solo habla TLS con certificado de
+// cliente, y las claves privadas no las lee nadie más.
 import { statSync } from "node:fs";
 import { connect as tcp } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -12,14 +12,16 @@ import { enmarcar } from "../../src/demonio/marcos.ts";
 import {
   DIR_ENTORNO,
   DIR_IDENTIDADES,
+  DIR_TLS_WS,
   IDENTIDADES,
   puertoDemonio,
+  puertoWs,
 } from "../../desarrollo/entorno.ts";
 
 /** Lo que devuelve el demonio en `ms` milisegundos a un `$/ping` sin TLS, o el error. */
-function pingEnClaro(host: string, ms = 1500): Promise<string> {
+function pingEnClaro(host: string, puerto = puertoDemonio(), ms = 1500): Promise<string> {
   return new Promise((resolver) => {
-    const s = tcp({ host, port: puertoDemonio() });
+    const s = tcp({ host, port: puerto });
     let recibido = "";
     const fin = (r: string) => {
       s.destroy();
@@ -39,14 +41,22 @@ function pingEnClaro(host: string, ms = 1500): Promise<string> {
   });
 }
 
+const externas = (): string[] =>
+  Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && !i.internal && i.family === "IPv4")
+    .map((i) => i?.address ?? "");
+
 describe("seguridad del entorno de desarrollo", () => {
   it("el demonio no escucha en ninguna dirección que no sea del bucle local", async () => {
-    const externas = Object.values(networkInterfaces())
-      .flat()
-      .filter((i) => i && !i.internal && i.family === "IPv4")
-      .map((i) => i?.address ?? "");
-    expect(externas.length, "hace falta una interfaz no local para probarlo").toBeGreaterThan(0);
-    for (const ip of externas) expect(await pingEnClaro(ip)).toMatch(/^error /);
+    expect(externas().length, "hace falta una interfaz no local para probarlo").toBeGreaterThan(0);
+    for (const ip of externas()) expect(await pingEnClaro(ip)).toMatch(/^error /);
+  });
+
+  it("el escucha de /ws tampoco (y en el bucle local, sí está)", async () => {
+    expect(externas().length, "hace falta una interfaz no local para probarlo").toBeGreaterThan(0);
+    for (const ip of externas()) expect(await pingEnClaro(ip, puertoWs())).toMatch(/^error /);
+    expect(await pingEnClaro("127.0.0.1", puertoWs())).not.toMatch(/^error ECONNREFUSED/);
   });
 
   it("sin TLS, el demonio no contesta", async () => {
@@ -83,5 +93,7 @@ describe("seguridad del entorno de desarrollo", () => {
     for (const e of IDENTIDADES) {
       expect(statSync(join(DIR_IDENTIDADES, `${e}.key`)).mode & 0o777, e).toBe(0o600);
     }
+    expect(statSync(DIR_TLS_WS).mode & 0o777).toBe(0o700);
+    expect(statSync(join(DIR_TLS_WS, "ws.key")).mode & 0o777).toBe(0o600);
   });
 });

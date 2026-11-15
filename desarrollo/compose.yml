@@ -6,11 +6,19 @@ services:
     image: ${MAE_WEB_IMAGEN_DEMONIO:?usa scripts/entorno.sh}
     volumes:
       - ../.cache/entorno/identidades/autorizadas.txt:/identidades/autorizadas.txt:ro,Z
+      # El certificado del escucha WebSocket y su clave (desarrollo/identidades.ts). «z», compartido:
+      # lo montan a la vez el demonio de desarrollo y los de las pruebas.
+      - ../.cache/entorno/tls-ws:/tls:ro,z
       - ../.cache/entorno/publico:/publico:Z
       - demonio:/datos
+    environment:
+      # Los orígenes del navegador que admite /ws (los pone scripts/entorno.sh; arrancar.sh los escribe
+      # en la configuración).
+      MAE_WEB_ORIGENES_WS: ${MAE_WEB_ORIGENES_WS:?usa scripts/entorno.sh}
     ports:
-      # Solo en el bucle local de la máquina.
+      # Solo en el bucle local de la máquina: la colaboración (mTLS) y el escucha HTTPS de /ws.
       - "127.0.0.1:${MAE_WEB_PUERTO_DEMONIO:-9473}:9473"
+      - "127.0.0.1:${MAE_WEB_PUERTO_WS:-9475}:9475"
     mem_limit: 2g
     read_only: true
     tmpfs:
