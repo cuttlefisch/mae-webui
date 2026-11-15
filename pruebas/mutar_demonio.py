@@ -191,7 +191,15 @@ M = {
     "guion C v2: sin max_outbound_bytes": ("pruebas/datos/c-guion-v2.json",
         '"max_open_docs": 64,\n                  "max_outbound_bytes": 15029592\n',
         '"max_open_docs": 64\n'),
-    # kb/query.my_kbs (MAE 0.14.153): que la prueba mire a quién pertenece cada KB, el nombre que
+    # El documento lento del guion (B4): el aviso se compara con su plantilla (el motivo solo lo mira
+    # la prueba del entorno: la unitaria del guion admite not_member y slow_consumer), y el lector
+    # vuelve leyendo del socket aunque el aviso llegue con la inundación en marcha (lo que con la
+    # máquina cargada lo dejaba en pausa y «n2 sigue» no llegaba nunca, 2026-11-15).
+    "guion C v2: el documento lento con otro motivo": ("pruebas/datos/c-guion-v2.json",
+        '"reason": "slow_consumer"', '"reason": "not_member"'),
+    "C: el lector lento vuelve en pausa": ("pruebas/entorno/c-guion.test.ts",
+        "    // Lo que viene después se lee de este socket: nunca vuelve en pausa.\n    r.reanudar();\n",
+        "    // Lo que viene después se lee de este socket: nunca vuelve en pausa.\n"),
     # lleva y que la pregunta llegue de verdad (kb/query.* va por POST, con cuerpo).
     "my_kbs: las KB, de editor-c y no de editor-b": ("pruebas/entorno/c-guion.test.ts",
         '        member: huellaEditor("editor-b"),\n        role,\n',
