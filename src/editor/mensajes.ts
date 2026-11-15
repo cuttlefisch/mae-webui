@@ -19,8 +19,8 @@ export interface ModoNodo {
 
 export type DePestana =
   /**
-   * El primer mensaje de cada pestaña: con qué editor, KB y transporte trabaja el SharedWorker (`url`:
-   * la ruta de /ws de C, o la URL del puente; parametros.ts).
+   * El primer mensaje de cada pestaña: con qué editor y KB trabaja el SharedWorker (`url`: la ruta de
+   * /ws de C; parametros.ts).
    */
   | { t: "hola"; editor: string; kb: string; url: string }
   | { t: "abrir"; nodo: string }

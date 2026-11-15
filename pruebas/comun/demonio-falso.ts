@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Un mae-daemon de mentira, en memoria, para probar el proveedor del editor sin red. Lo que hace, como
 // el de verdad (comprobado contra él en pruebas/entorno/ y con sondas, 2026-11-08):
-// - puente/identidad, kb/join (a quien no es miembro: {status: "pending"}), kb/node_fetch y
+// - el principal de la sesión, como session/hello (la huella de quien conecta, salvo que se diga otro
+//   o ninguno); kb/join (a quien no es miembro: {status: "pending"}), kb/node_fetch y
 //   kb/node_update (los dos sin exigir kb/join antes);
 // - un documento de colección (kbc:<kb>) con "nodes" (id → título) y "member_roles" (huella →
 //   {role, label, epoch}, la época como texto); cada cambio en él se reparte como sync_update a las
@@ -30,10 +31,10 @@
 //   (notifications/subscribe, o haber mandado una) y suscritas al documento, con la huella de quien la
 //   manda por cada clientID; el primero que usa un clientID en un documento se lo queda
 //   (awareness_not_owned para otra huella). Como petición, contesta {relayed: true}.
-// - lo de C, si se pide al conectar: el principal y los límites de session/hello (un mensaje que no
-//   cabe en la trama no sale: TramaDemasiadoGrande, como en transporte-c.ts), cerrar con un código
-//   (4401, 4403, 1009), session/doc_closed, y un tope de trama que el cliente no conoce (el demonio
-//   cierra con 1009).
+// - lo de C, si se pide al conectar: los límites de session/hello (un mensaje que no cabe en la trama
+//   no sale: TramaDemasiadoGrande, como en transporte-c.ts), cerrar con un código (4401, 4403, 1009,
+//   1011), session/doc_closed, y un tope de trama que el cliente no conoce (el demonio cierra con
+//   1009).
 // Con ganchos para retrasar, cortar y rechazar.
 import { createHash } from "node:crypto";
 import * as decoding from "lib0/decoding";
@@ -45,8 +46,10 @@ import type { Conexion, LimitesSesion } from "../../src/editor/proveedor.ts";
 
 /** Lo de C de una conexión de mentira. */
 export interface OpcionesConexionFalsa {
-  /** El principal de session/hello (si no, la conexión no lo dice: el proveedor pregunta al puente). */
+  /** El principal de session/hello (si no se dice, la huella de quien conecta). */
   principal?: string;
+  /** La conexión no dice principal (una que no sería de C: el proveedor no sigue sin él). */
+  sinPrincipal?: boolean;
   /** Los límites de session/hello: con ellos, lo que no cabe en una trama no sale (lanza). */
   limites?: LimitesSesion;
   /** Un tope de trama que el cliente no conoce: una más grande cierra la conexión con 1009. */
@@ -340,7 +343,7 @@ export class DemonioFalso {
     };
     this.sesiones.add(s);
     return Promise.resolve({
-      ...(c.principal === undefined ? {} : { principal: c.principal }),
+      ...(c.sinPrincipal ? {} : { principal: c.principal ?? huella }),
       ...(c.limites === undefined ? {} : { limites: c.limites }),
       enviar: (m) => {
         if (!s.abierta) return;
@@ -439,9 +442,6 @@ export class DemonioFalso {
       });
     };
     switch (m["method"]) {
-      case "puente/identidad":
-        ok({ editor: "falso", huella: s.huella });
-        return;
       case "kb/join": {
         if (this.retenerJoin) await this.retenerJoin;
         if (this.fallarJoin > 0) {

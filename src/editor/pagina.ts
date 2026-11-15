@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La página del editor: /src/editor/editor.html?editor=editor-a&kb=demo&nodo=n01
-// (por C; con &transporte=puente, por el puente, y &puente=9474 si no está en su puerto). Las pestañas de un mismo editor y KB comparten
-// un SharedWorker (el nombre lo dice): uno por navegador (ADR-0004).
+// La página del editor: /src/editor/editor.html?editor=editor-a&kb=demo&nodo=n01 (por
+// C). Las pestañas de un mismo editor y KB comparten un SharedWorker (el nombre lo dice): uno por
+// navegador (ADR-0004).
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import { montarBarra } from "./barra.ts";

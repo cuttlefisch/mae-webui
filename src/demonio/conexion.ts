@@ -5,8 +5,8 @@
 // cliente, va antes por fuerza). El sobre (JSON-RPC 2.0 con marcos Content-Length) pasa tal cual:
 // este módulo no interpreta métodos.
 //
-// `pedir` usa identificadores de texto con un prefijo propio; `enviar`, que lleva mensajes ajenos
-// (los del puente), rechaza ese prefijo: las respuestas nunca se cruzan.
+// `pedir` usa identificadores de texto con un prefijo propio; lo que llega sin ser respuesta a una
+// petición en curso (las notificaciones) va a los oyentes de `alRecibir`.
 //
 // Ojo: en TLS 1.3 el cliente da por hecho el saludo antes de que el demonio compruebe su certificado.
 // Que el demonio aceptó la clave solo se sabe con la primera respuesta.
@@ -73,7 +73,6 @@ export class ConexionDemonio {
     { ok: (r: unknown) => void; mal: (e: Error) => void }
   >();
   private readonly oyentes: ((m: Mensaje) => void)[] = [];
-  private readonly alCerrar: ((e: Error) => void)[] = [];
   private siguiente = 1;
   private muerto: Error | undefined;
   private readonly socket: TLSSocket;
@@ -148,15 +147,6 @@ export class ConexionDemonio {
     });
   }
 
-  /** Envía un mensaje tal cual (petición o notificación). */
-  enviar(mensaje: Mensaje): void {
-    const id = mensaje["id"];
-    if (typeof id === "string" && id.startsWith(PREFIJO_PEDIR)) {
-      throw new Error(`el identificador ${id} está reservado para pedir()`);
-    }
-    this.escribir(mensaje);
-  }
-
   private escribir(mensaje: Mensaje): void {
     if (this.muerto) throw this.muerto;
     this.socket.write(enmarcar(mensaje));
@@ -182,15 +172,9 @@ export class ConexionDemonio {
     });
   }
 
-  /** Todo lo que llega y no es respuesta a `pedir` (notificaciones y respuestas a `enviar`). */
+  /** Todo lo que llega y no es respuesta a `pedir` (las notificaciones). */
   alRecibir(oyente: (m: Mensaje) => void): void {
     this.oyentes.push(oyente);
-  }
-
-  /** Se llama una vez cuando la conexión muere, con el motivo. */
-  alMorir(oyente: (e: Error) => void): void {
-    if (this.muerto) oyente(this.muerto);
-    else this.alCerrar.push(oyente);
   }
 
   cerrar(): void {
@@ -240,6 +224,5 @@ export class ConexionDemonio {
     this.socket.destroy();
     for (const p of this.pendientes.values()) p.mal(e);
     this.pendientes.clear();
-    for (const o of this.alCerrar.splice(0)) o(e);
   }
 }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Cómo abre el SharedWorker cada conexión (src/editor/conector.ts): por C en el mismo origen, o por el
-// puente; y que el token nunca va a otro origen.
+// Cómo abre el SharedWorker cada conexión (src/editor/conector.ts): por C en el mismo origen, el único
+// transporte; y que el token nunca va a otro origen.
 import { describe, expect, it } from "vitest";
-import type { WebSocketMinimo } from "../../src/editor/conexion.ts";
-import { conectorPara, esDelPuente, urlC } from "../../src/editor/conector.ts";
+import { conectorPara, urlC } from "../../src/editor/conector.ts";
 
 const ORIGEN = "http://127.0.0.1:5179/src/editor/trabajador-compartido.ts?worker_file&type=module";
 
@@ -70,36 +69,30 @@ describe("el conector del SharedWorker", () => {
     ]);
   });
 
-  it("la URL del puente se abre tal cual, sin token", async () => {
-    expect(esDelPuente("ws://127.0.0.1:9474/editor-a")).toBe(true);
-    expect(esDelPuente("/mae/ws")).toBe(false);
-    const abiertas: [string, string[] | undefined][] = [];
-    const conectar = conectorPara(
-      { editor: "editor-a", url: "ws://127.0.0.1:9474/editor-a" },
-      ORIGEN,
-      {
-        fuente: () => {
-          throw new Error("el puente no usa tokens");
+  it("una URL absoluta, como la del puente de desarrollo (ya quitado), no se abre: ni token, ni ticket, ni WebSocket", async () => {
+    for (const url of ["ws://127.0.0.1:9474/editor-a", "ws://127.0.0.1:5179/mae/ws"]) {
+      let tokens = 0;
+      const pedidos: string[] = [];
+      const abiertas: string[] = [];
+      const conectar = conectorPara({ editor: "editor-a", url }, ORIGEN, {
+        fuente: () => ({
+          token: () => {
+            tokens++;
+            return Promise.resolve("a.b.c");
+          },
+        }),
+        pedir: (u) => {
+          pedidos.push(u);
+          return Promise.reject(new Error("no"));
         },
-        crearWebSocket: (u, p) => {
-          abiertas.push([u, p]);
-          // Se cierra sin abrir: basta para ver qué URL se abrió.
-          return {
-            readyState: 3,
-            send: () => undefined,
-            close: () => undefined,
-            addEventListener: (tipo: string, f: (e: { code: number; reason: string }) => void) => {
-              if (tipo === "close") {
-                setTimeout(() => {
-                  f({ code: 1006, reason: "" });
-                }, 0);
-              }
-            },
-          } as unknown as WebSocketMinimo;
+        crearWebSocket: (u) => {
+          abiertas.push(u);
+          throw new Error("no se abre");
         },
-      },
-    );
-    await expect(conectar()).rejects.toThrow(/antes de abrir/);
-    expect(abiertas).toEqual([["ws://127.0.0.1:9474/editor-a", undefined]]);
+      });
+      // ws: en una página http: es otro origen (otro esquema): ni por el puerto de Vite vale.
+      await expect(conectar(), url).rejects.toThrow(/mismo origen/);
+      expect([tokens, pedidos, abiertas], url).toEqual([0, [], []]);
+    }
   });
 });

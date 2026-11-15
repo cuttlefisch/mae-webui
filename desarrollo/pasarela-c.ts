@@ -29,8 +29,12 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type { Plugin } from "vite";
 import { DIR_ENTORNO, EDITORES, type Editor, puertoWs } from "./entorno.ts";
-import { origenesDeVite } from "./puente.ts";
 import { certificadoWs, token as tokenDelDemonio } from "./ws.ts";
+
+/** Los orígenes de las páginas del servidor de Vite del entorno, en su puerto. */
+export function origenesDeVite(puertoVite: number): string[] {
+  return [`http://127.0.0.1:${String(puertoVite)}`, `http://localhost:${String(puertoVite)}`];
+}
 
 /** Las rutas del mismo origen. */
 export const RUTA_WS = "/mae/ws";
