@@ -1494,9 +1494,10 @@ M = {
     "pasarela C: el ticket sin el certificado fijado": ("desarrollo/pasarela-c.ts",
         "      path: \"/ws/ticket\",\n      ca: d.ca,\n",
         "      path: \"/ws/ticket\",\n"),
-    "pasarela C: el plazo de la subida corta el WebSocket": ("desarrollo/pasarela-c.ts",
-        "        otro.setTimeout(0);\n",
-        ""),
+    # Sin mutante para «otro.setTimeout(0)» tras la subida: es equivalente. Medido con Node 22.22.2: al
+    # subir, Node quita el oyente de «timeout» de la petición (quedan 0 en el socket); el socket emite
+    # «timeout» pero nadie lo corta. La línea se queda por si eso cambia; la prueba «un WebSocket quieto
+    # no se corta con el plazo de la subida» guarda el comportamiento.
     "pasarela C: los cortes no cortan": ("desarrollo/pasarela-c.ts",
         "      if (!cortada(kb)) continue;\n      for (const s of sockets) s.destroy();\n",
         "      if (!cortada(kb)) continue;\n"),
