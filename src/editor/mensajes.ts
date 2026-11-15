@@ -4,6 +4,14 @@
 // Los campos (ADR-0016) viajan como intención (de la pestaña) y como valor (del SharedWorker).
 import type { CamposNodo, Conjunto, Marca } from "./campos.ts";
 
+/** Un nodo del índice de la KB, como llega a la pestaña. */
+export interface NodoDelIndice {
+  id: string;
+  titulo: string;
+  alias: string[];
+  etiquetas: string[];
+}
+
 /** Un cambio de collab, serializable: ChangeSet.toJSON y quién lo hizo. */
 export interface CambioSerial {
   changes: unknown;
@@ -115,5 +123,5 @@ export type DeTrabajador =
     }
   /** Ese otro ya no está (pasó un rato sin decir nada, o se fue). */
   | { t: "presencia-fuera"; nodo: string; quien: number }
-  /** Los nodos de la KB, con su título (a quien pidió el índice). */
-  | { t: "indice"; nodos: { id: string; titulo: string }[] };
+  /** Los nodos de la KB, con su título, sus alias y sus etiquetas (a quien pidió el índice). */
+  | { t: "indice"; nodos: NodoDelIndice[] };

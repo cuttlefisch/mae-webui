@@ -8,9 +8,11 @@
 // Quitar un énfasis usa las posiciones de mae-org (los elementos del modo). El prefijo de una línea
 // (las estrellas de un encabezado, la viñeta de una lista) es lo único que se mira en el texto: es
 // la definición de org, de una sola línea, y las pruebas la comparan con lo que da mae-org.
+import { isolateHistory } from "@codemirror/commands";
 import {
   EditorSelection,
   type Extension,
+  MapMode,
   Prec,
   type ChangeSpec,
   type EditorState,
@@ -18,8 +20,10 @@ import {
   StateEffect,
   StateField,
   type Text,
+  type Transaction,
 } from "@codemirror/state";
-import { type EditorView, keymap } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
+import type { NodoBuscable } from "./difuso.ts";
 import { cambioCasilla, estadoFormato } from "./formato-cm.ts";
 
 /** Los énfasis que tienen orden, con su marcador. */
@@ -404,42 +408,87 @@ export const atajosFormato: Extension = Prec.high(
   ]),
 );
 
-/** Un nodo al que se puede enlazar: su ID y su título (los del índice de la KB). */
-export interface NodoEnlazable {
-  id: string;
-  titulo: string;
-}
+/** Un nodo al que se puede enlazar: su ID, su título, y sus alias y etiquetas si los hay (los del
+ * índice de la KB). */
+export type NodoEnlazable = NodoBuscable;
+
+/** El espacio de anchura cero: lo que pone org (org-link-make-string) para que una descripción no
+ * cierre el enlace antes de tiempo. */
+const ANCHO_CERO = "\u200b";
 
 /**
- * La descripción de un enlace: sin corchetes, que la cerrarían o abrirían otro enlace
- * («]]» acaba la descripción en org), y en una línea.
+ * La descripción de un enlace, en una línea. En org (y en mae-org, que lo sigue) la descripción
+ * acaba en el primer «]]»: un «]» seguido de otro, o al final (que se juntaría con el «]]» que
+ * cierra), lleva detrás un espacio de anchura cero, como lo escribe org. Lo demás va tal cual: un
+ * «[» o un «]» suelto no cierran nada, y la barra invertida no escapa nada en una descripción.
  */
 export function descripcionDeEnlace(texto: string): string {
   return texto
-    .replaceAll("[", "(")
-    .replaceAll("]", ")")
-    .replace(/\s*\n\s*/g, " ");
+    .replace(/\s*[\r\n]+\s*/g, " ")
+    .replace(/\](?=\])/g, `]${ANCHO_CERO}`)
+    .replace(/\]$/, `]${ANCHO_CERO}`);
 }
 
 /**
- * Enlaza a `nodo`: con una selección de una línea, la selección pasa a ser la
- * descripción (=[[id:X][lo seleccionado]]=); sin ella, o si ocupa varias líneas, se
- * escribe el enlace con el título del nodo en el cursor, sin tocar el texto.
+ * El destino de un enlace a `id`, escapado como org (org-link-escape) y como lo lee mae-org: «[» y
+ * «]» con una barra invertida delante, y las barras invertidas que van antes de uno de ellos o al
+ * final, dobladas. Un ID con un salto de línea no se puede enlazar: null.
+ */
+export function destinoDeEnlace(id: string): string | null {
+  if (/[\r\n]/.test(id)) return null;
+  const escapado = id.replace(
+    /(\\*)([[\]]|$)/g,
+    (_, barras: string, c: string) => barras + barras + (c ? `\\${c}` : ""),
+  );
+  return `id:${escapado}`;
+}
+
+/** El enlace de org a `nodo` con `descripcion` (sin escapar), o null si no se puede enlazar. */
+export function textoDeEnlace(nodo: NodoEnlazable, descripcion: string): string | null {
+  const destino = destinoDeEnlace(nodo.id);
+  if (destino === null) return null;
+  return `[[${destino}][${descripcionDeEnlace(descripcion) || descripcionDeEnlace(nodo.id)}]]`;
+}
+
+/**
+ * Los «[[» que abrieron el buscador (su posición), mientras está abierto: siguen a los cambios
+ * que lleguen entretanto (de esta pestaña o de otros), y al elegir se cambian por el enlace.
+ */
+export const ponerCorchetes = StateEffect.define<number | null>();
+const corchetesPendientes = StateField.define<number | null>({
+  create: () => null,
+  update(valor, tr) {
+    for (const e of tr.effects) if (e.is(ponerCorchetes)) return e.value;
+    if (valor === null || !tr.docChanged) return valor;
+    return tr.changes.mapPos(valor, 1, MapMode.TrackDel);
+  },
+});
+
+/**
+ * Enlaza a `nodo`, en una sola transacción (un solo paso de deshacer, que no se junta con lo que
+ * se escriba antes ni después). Si el buscador lo abrieron unos «[[» que siguen ahí, se cambian por
+ * el enlace con el título del nodo. Si no, con una selección de una línea, la selección pasa a ser
+ * la descripción (=[[id:X][lo seleccionado]]=); sin ella, o si ocupa varias líneas, se escribe el
+ * enlace con el título del nodo en el cursor, sin tocar el texto.
  */
 export function insertarEnlace(nodo: NodoEnlazable): StateCommand {
   return ({ state, dispatch }) => {
     if (!puede(state)) return false;
     const r = state.selection.main;
+    const corchetes = state.field(corchetesPendientes, false) ?? null;
+    const conCorchetes = corchetes !== null && state.sliceDoc(corchetes, corchetes + 2) === "[[";
     const seleccion = state.sliceDoc(r.from, r.to);
-    const envolver = !r.empty && !seleccion.includes("\n");
-    const descripcion = descripcionDeEnlace(envolver ? seleccion : nodo.titulo) || nodo.id;
-    const enlace = `[[id:${nodo.id}][${descripcion}]]`;
-    const desde = envolver ? r.from : r.head;
-    const hasta = envolver ? r.to : r.head;
+    const envolver = !conCorchetes && !r.empty && !seleccion.includes("\n");
+    const enlace = textoDeEnlace(nodo, envolver ? seleccion : nodo.titulo);
+    if (enlace === null) return false;
+    const desde = conCorchetes ? corchetes : envolver ? r.from : r.head;
+    const hasta = conCorchetes ? corchetes + 2 : envolver ? r.to : r.head;
     dispatch(
       state.update({
         changes: { from: desde, to: hasta, insert: enlace },
         selection: { anchor: desde + enlace.length },
+        effects: ponerCorchetes.of(null),
+        annotations: isolateHistory.of("full"),
         scrollIntoView: true,
         userEvent: "input.formato",
       }),
@@ -468,34 +517,83 @@ const seleccionAlAbrir = StateField.define<EditorSelection | null>({
 });
 
 /**
- * Ctrl+K: elige un nodo con `elegir` (el buscador) y enlaza a él. Con el modo quitado o
- * en solo lectura, false: la tecla sigue a CodeMirror. Lo elegido se aplica al texto de
- * ese momento (lo escrito mientras el buscador estaba abierto cuenta), sobre la selección de
- * cuando se abrió. Lleva lo que necesita abrirEnlace (también para el botón de la barra).
+ * Si `tr` es teclear un «[» que deja «[[» justo antes del cursor (sin selección), dónde empiezan
+ * esos «[[»; si no, null. Solo lo tecleado: pegar o lo que llega de otros no abre nada.
+ */
+export function corchetesTecleados(tr: Transaction): number | null {
+  if (!tr.docChanged || !tr.isUserEvent("input.type")) return null;
+  const cambios: { borra: boolean; hasta: number; texto: string }[] = [];
+  tr.changes.iterChanges((fromA, toA, _fromB, toB, texto) => {
+    cambios.push({ borra: toA > fromA, hasta: toB, texto: texto.toString() });
+  });
+  const i = cambios[0];
+  if (cambios.length !== 1 || !i || i.borra || i.texto !== "[") return null;
+  const r = tr.state.selection.main;
+  if (!r.empty || r.head !== i.hasta || r.head < 2) return null;
+  return tr.state.sliceDoc(r.head - 2, r.head) === "[[" ? r.head - 2 : null;
+}
+
+/**
+ * Los tres caminos al buscador del enlace: Ctrl+K (Cmd+K en macOS; el de los editores de documentos,
+ * que CodeMirror no usa), teclear «[[» y el botón de la barra (barra.ts). Con el modo quitado o en
+ * solo lectura, nada: la tecla sigue a CodeMirror y los «[[» se quedan como se escribieron. Lo
+ * elegido se aplica al texto de ese momento (lo que llegue mientras el buscador está abierto
+ * cuenta), sobre la selección de cuando se abrió. Lleva los campos que necesita abrirEnlace (también
+ * para el botón de la barra): la selección de cuando se abrió y los «[[» pendientes.
  */
 export function atajoEnlace(elegir: () => Promise<NodoEnlazable | null>): Extension {
   return [
     seleccionAlAbrir,
+    corchetesPendientes,
     Prec.high(keymap.of([{ key: "Mod-k", run: (vista) => abrirEnlace(vista, elegir) }])),
+    EditorView.updateListener.of((u) => {
+      for (const tr of u.transactions) {
+        const corchetes = corchetesTecleados(tr);
+        // Fuera de la actualización: abrir el buscador mueve el foco, y eso despacha.
+        if (corchetes !== null) {
+          queueMicrotask(() => {
+            abrirEnlace(u.view, elegir, corchetes);
+          });
+        }
+      }
+    }),
   ];
 }
 
 /**
- * Abre el buscador y enlaza a lo elegido (la barra y Ctrl+K). Al cerrarse, elija o no, el editor
- * vuelve a la selección de cuando se abrió (movida con lo escrito mientras), y el enlace va ahí.
- * Esa selección la guarda el campo que pone atajoEnlace.
+ * Abre el buscador y enlaza a lo elegido (la barra, Ctrl+K y «[[», que da `corchetes`).
+ *
+ * Al abrirlo, en una transacción, guarda la selección (por los tres caminos; con «[[», el cursor
+ * vacío justo detrás de ellos) y, con «[[», dónde empiezan. Las dos se mueven con lo que se escriba
+ * mientras está abierto: lo que llegue justo delante de los «[[» los deja delante (su sitio va con
+ * ellos, y el cursor también), y lo que llegue justo detrás, detrás (el cursor se queda pegado a los
+ * «[[», delante de lo nuevo).
+ *
+ * Al cerrarse, elija o no, lo primero es volver a esa selección (al volver el foco, Firefox puede
+ * haber movido la del editor: seleccionAlAbrir); lo demás se hace sobre ese estado. Con un enlace,
+ * insertarEnlace cambia por él los «[[» si siguen ahí, y si no (otro los borró), lo pone en la
+ * selección guardada; el cursor, detrás del enlace. Sin enlace (Escape, o un nodo que no se puede
+ * enlazar) no cambia el texto: los «[[» se quedan como se escribieron, con el cursor detrás, y dejan
+ * de esperar. Al final, el foco vuelve al editor.
  */
 export function abrirEnlace(
   vista: EditorView,
   elegir: () => Promise<NodoEnlazable | null>,
+  corchetes: number | null = null,
 ): boolean {
   if (!puede(vista.state)) return false;
-  vista.dispatch({ effects: guardarSeleccion.of(vista.state.selection) });
+  vista.dispatch({
+    effects: [guardarSeleccion.of(vista.state.selection), ponerCorchetes.of(corchetes)],
+  });
   void elegir().then((nodo) => {
     // Sin ella (el estado se cambió entero mientras, al recargar el nodo), la de ahora.
     const seleccion = vista.state.field(seleccionAlAbrir, false) ?? vista.state.selection;
     vista.dispatch({ selection: seleccion, effects: guardarSeleccion.of(null) });
-    if (nodo) insertarEnlace(nodo)(vista);
+    const hecho = nodo !== null && insertarEnlace(nodo)(vista);
+    // Sin enlace (Escape, o un nodo que no se puede enlazar), los «[[» ya no esperan a nada.
+    if (!hecho && vista.state.field(corchetesPendientes, false) != null) {
+      vista.dispatch({ effects: ponerCorchetes.of(null) });
+    }
     vista.focus();
   });
   return true;

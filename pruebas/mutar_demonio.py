@@ -146,7 +146,7 @@ M = {
         '    if (!vistos.includes(r)) {\n', '    if (false) {\n'),
     # el enlace a otro nodo en la página del editor
     'enlace: el buscador sin los nodos del índice': ('src/editor/pagina.ts',
-        '  nodosIndice = nodos;\n', ''),
+        '  nodosIndice.poner(nodos);\n', ''),
     'enlace: sin Ctrl+K en la página': ('src/editor/pagina.ts',
         '      elegirNodo,\n    ),', '    ),'),
     # la barra de formato en la página del editor
@@ -629,7 +629,23 @@ M = {
         "    this.ponerEstado(\"cerrado\");\n", ""),
     # el índice
     "el índice no se pone al día": ("src/editor/proveedor.ts",
-        "      this.avisarNodos([...nuevos].map(([id, titulo]) => ({ id, titulo })));\n", ""),
+        "      this.avisarNodos([...nuevos].map(([id, titulo]) => ({ id, titulo, ...conjuntos(id) })));\n",
+        ""),
+    # los alias y las etiquetas en el índice (el buscador del enlace)
+    "el índice sin los alias ni las etiquetas": ("src/editor/proveedor.ts",
+        "({ id, titulo, ...conjuntos(id) })", "({ id, titulo, alias: [], etiquetas: [] })"),
+    "el índice no sale si solo cambian los alias": ("src/editor/proveedor.ts",
+        "          mismos(n.alias, o.alias) &&\n", ""),
+    "el índice no sale si solo cambian las etiquetas": ("src/editor/proveedor.ts",
+        "          mismos(n.etiquetas, o.etiquetas)\n", "          true\n"),
+    "uno no disponible pierde sus alias": ("src/editor/proveedor.ts",
+        "if (!n || n.unavailable) {", "if (!n) {"),
+    "la lista sin los alias": ("src/demonio/lista-kb.ts",
+        "      ...(aliases ? { aliases } : {}),\n", ""),
+    "la lista sin las etiquetas": ("src/demonio/lista-kb.ts",
+        "      ...(tags ? { tags } : {}),\n", ""),
+    "la lista, con alias que no son texto": ("src/demonio/lista-kb.ts",
+        'v.filter((x): x is string => typeof x === "string")', "(v as string[])"),
     "el índice a todas las pestañas": ("src/editor/despacho.ts",
         "for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);",
         "for (const q of this.pestanas) this.enviarIndice(q);"),

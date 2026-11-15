@@ -255,8 +255,13 @@ header {
 #barra-formato[hidden] {
   display: none;
 }
-/* El buscador del enlace: un diálogo modal con el cuadro y la lista. */
+/* El buscador del enlace: un diálogo modal con el cuadro y la lista. Neutro, con
+   variables que quien dé estilo al editor puede cambiar; los valores de omisión, los de antes. */
 .buscador-nodos {
+  --buscador-activo-fondo: #d0e2ff;
+  --buscador-activo-borde: #0f62fe;
+  --buscador-resaltado: inherit;
+  --buscador-secundario: #525252;
   width: min(32rem, 90vw);
 }
 .buscador-nodos input {
@@ -276,8 +281,23 @@ header {
 }
 /* La opción activa, con fondo y con borde: no depende sólo del color. */
 .buscador-nodos li[aria-selected="true"] {
-  background: #d0e2ff;
-  outline: 2px solid #0f62fe;
+  background: var(--buscador-activo-fondo);
+  outline: 2px solid var(--buscador-activo-borde);
+}
+/* Lo que casó con lo escrito: en negrita (no sólo un color), sin el fondo amarillo de <mark>. */
+.buscador-nodos mark {
+  background: transparent;
+  color: var(--buscador-resaltado);
+  font-weight: bold;
+}
+/* Lo que casó cuando no fue el título (un alias, una etiqueta, el ID). */
+.buscador-nodos-via {
+  color: var(--buscador-secundario);
+  font-size: 0.875em;
+}
+.buscador-nodos-estado {
+  margin: 0.5em 0 0;
+  color: var(--buscador-secundario);
 }
 .cm-fmt-negrita {
   font-weight: bold;

@@ -11,6 +11,7 @@ export interface NodoSemilla {
   titulo: string;
   cuerpo: string;
   etiquetas?: readonly string[];
+  alias?: readonly string[];
   /** Segundos Unix, como texto (MAE lo guarda así). */
   creado: string;
 }
@@ -59,7 +60,9 @@ export function docNodo(n: NodoSemilla, idCliente?: number): Y.Doc {
     etiquetas.push([...(n.etiquetas ?? [])]);
     raiz.set("links", new Y.Array());
     raiz.set("meta", new Y.Map());
-    raiz.set("aliases", new Y.Array());
+    const alias = new Y.Array<string>();
+    raiz.set("aliases", alias);
+    alias.push([...(n.alias ?? [])]);
     raiz.set("props", new Y.Map());
     raiz.set("created", n.creado);
   });

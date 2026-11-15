@@ -172,8 +172,13 @@ export class DemonioFalso {
   }
 
   /** Un nodo nuevo, con su documento (título y cuerpo), en la colección. */
-  crearNodo(id: string, titulo: string, cuerpo = ""): void {
-    this.nodos.set(id, docNodo({ id, titulo, cuerpo, creado: "0" }, 1));
+  crearNodo(
+    id: string,
+    titulo: string,
+    cuerpo = "",
+    conjuntos: { alias?: string[]; etiquetas?: string[] } = {},
+  ): void {
+    this.nodos.set(id, docNodo({ id, titulo, cuerpo, creado: "0", ...conjuntos }, 1));
     (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).set(id, titulo);
   }
 
@@ -188,6 +193,16 @@ export class DemonioFalso {
   }
 
   /** Cambia el título en el documento del nodo (el que vale), no en la colección. */
+  /** Cambia los alias o las etiquetas de un nodo (como si otro los editara). */
+  cambiarConjunto(id: string, campo: "aliases" | "tags", valores: string[]): void {
+    const a = this.nodos.get(id)?.getMap("node").get(campo);
+    if (!(a instanceof Y.Array)) throw new Error(`sin nodo ${id}`);
+    a.doc?.transact(() => {
+      a.delete(0, a.length);
+      a.push(valores);
+    });
+  }
+
   renombrar(id: string, titulo: string): void {
     const doc = this.nodos.get(id);
     const t = doc?.getMap("node").get("title");
@@ -590,11 +605,19 @@ export class DemonioFalso {
           nodes: pagina.map((id) => {
             const doc = this.nodos.get(id);
             if (this.noDisponibles.has(id) || !doc) return { id, unavailable: true };
-            const titulo = doc.getMap("node").get("title");
+            const raiz = doc.getMap("node");
+            const titulo = raiz.get("title");
+            // Como MAE: los alias y las etiquetas, listas de textos.
+            const lista = (campo: string) => {
+              const v = raiz.get(campo);
+              return v instanceof Y.Array ? (v.toArray() as unknown[]) : [];
+            };
             return {
               id,
               version: createHash("sha256").update(Y.encodeStateAsUpdate(doc)).digest("hex"),
               title: titulo instanceof Y.Text ? titulo.toJSON() : "",
+              aliases: lista("aliases"),
+              tags: lista("tags"),
             };
           }),
           next_after: resto.length > limite ? (pagina.at(-1) ?? null) : null,

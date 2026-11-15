@@ -166,10 +166,16 @@ const MAX_INTENTOS_ABRIR = 6;
 /** Los roles que pueden escribir (los demás, como "viewer", solo leen). */
 const ROLES_QUE_ESCRIBEN = new Set(["owner", "editor"]);
 
-/** Un nodo de la KB tal como lo da la lista del demonio (kb/query.list): su identificador y su título. */
+const mismos = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Un nodo de la KB tal como lo da la lista del demonio (kb/query.list): su identificador, su título,
+ * y sus alias y etiquetas (para el buscador del enlace; vacíos si la lista no los trae). */
 export interface NodoDeLaKb {
   id: string;
   titulo: string;
+  alias: string[];
+  etiquetas: string[];
 }
 
 /** Lo que dice la colección: los nodos de la KB y, si es miembro, el rol y la época de `huella`. */
@@ -641,12 +647,24 @@ export class ProveedorMae {
       // que se fue o llegó después de esta foto, lo trae la siguiente (ya pedida).
       const nuevos = titulosDeLista(lista, this.titulos);
       this.titulos = nuevos;
+      // Los alias y las etiquetas, con la regla de los títulos: uno que no se puede leer ahora se
+      // queda con los que tenía (los que lleguen con él no valen), y si no tenía, ninguno.
+      const anteriores = new Map((this.ultimaLista ?? []).map((n) => [n.id, n]));
+      const porId = new Map(lista.map((n) => [n.id, n]));
+      const conjuntos = (id: string) => {
+        const n = porId.get(id);
+        if (!n || n.unavailable) {
+          const a = anteriores.get(id);
+          return { alias: a?.alias ?? [], etiquetas: a?.etiquetas ?? [] };
+        }
+        return { alias: n.aliases ?? [], etiquetas: n.tags ?? [] };
+      };
       if (this.errorTitulos !== undefined) {
         this.errorTitulos = undefined;
         this.estadoTrasCambio();
       }
       this.fallosTitulos = 0;
-      this.avisarNodos([...nuevos].map(([id, titulo]) => ({ id, titulo })));
+      this.avisarNodos([...nuevos].map(([id, titulo]) => ({ id, titulo, ...conjuntos(id) })));
     } catch (e) {
       // Se intenta otra vez, cada vez más tarde; la lista que había (si la había) sigue, y el estado
       // dice por qué no llega (sin conexión ya lo dice el estado de la conexión).
@@ -683,7 +701,13 @@ export class ProveedorMae {
       antes?.length === lista.length &&
       antes.every((n, i) => {
         const o = lista[i];
-        return o !== undefined && n.id === o.id && n.titulo === o.titulo;
+        return (
+          o !== undefined &&
+          n.id === o.id &&
+          n.titulo === o.titulo &&
+          mismos(n.alias, o.alias) &&
+          mismos(n.etiquetas, o.etiquetas)
+        );
       })
     ) {
       return;

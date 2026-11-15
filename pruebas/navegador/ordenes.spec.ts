@@ -127,10 +127,13 @@ test("órdenes: en solo lectura, los botones de la barra, desactivados", async (
   await expect(page.locator("#orden-negrita")).toBeDisabled();
 });
 
-const ponerNodos = (page: Page, nodos: { id: string; titulo: string }[]) =>
+const ponerNodos = (
+  page: Page,
+  nodos: { id: string; titulo: string; alias?: string[]; etiquetas?: string[] }[],
+) =>
   page.evaluate((nodos) => {
     const g = globalThis as unknown as Global;
-    g.pruebas.formato.nodos.splice(0, Infinity, ...nodos);
+    g.pruebas.formato.nodos.poner(nodos);
   }, nodos);
 
 const ID_APUNTES = "0f000000-0000-4000-8000-0000000000b2";
@@ -250,13 +253,164 @@ test("enlace: Escape cierra el buscador sin escribir nada; el botón de la barra
   await expect.poll(() => texto(page)).toBe(`uno[[id:${ID_VIAJE}][Viaje a Lisboa]]\n`);
 });
 
-test("enlace: con el modo quitado, Ctrl+K no abre el buscador", async ({ page }) => {
+const ID_CAMION = "0f000000-0000-4000-8000-0000000000d4";
+const VEHICULOS = [
+  { id: "0f000000-0000-4000-8000-0000000000e5", titulo: "Casa del mar" },
+  { id: "0f000000-0000-4000-8000-0000000000f6", titulo: "Escampada" },
+  { id: "0f000000-0000-4000-8000-000000000107", titulo: "El camión viejo" },
+  { id: ID_CAMION, titulo: "Camión de bomberos" },
+  {
+    id: "0f000000-0000-4000-8000-000000000118",
+    titulo: "Vehículo de reparto",
+    alias: ["Furgoneta"],
+  },
+];
+
+test("enlace: «[[cam» abre el buscador con «Camión…» primero; Intro cambia los «[[» por el enlace, y la vista previa lo enseña como enlace", async ({
+  page,
+}) => {
+  await montar(page, "Ver \n");
+  await ponerNodos(page, VEHICULOS);
+  await seleccionar(page, 4, 4);
+  await page.keyboard.type("[[cam");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  const cuadro = dialogo.getByRole("combobox");
+  await expect(cuadro).toBeFocused();
+  await expect(cuadro).toHaveValue("cam");
+  await expect(cuadro).toHaveAttribute("aria-expanded", "true");
+  // Empieza, empieza una palabra, dentro de una palabra, subsecuencia.
+  await expect(dialogo.getByRole("option")).toHaveText([
+    "Camión de bomberos",
+    "El camión viejo",
+    "Escampada",
+    "Casa del mar",
+  ]);
+  const primera = dialogo.getByRole("option").first();
+  await expect(primera).toHaveAttribute("aria-selected", "true");
+  await expect(primera.locator("mark")).toHaveText(["Cam"]);
+  await expect(cuadro).toHaveAttribute("aria-activedescendant", /-0$/);
+  await page.keyboard.press("Enter");
+  await expect(dialogo).toHaveCount(0);
+  // El <dialog> avisa del cierre en otra tarea (Chromium): se espera al texto.
+  await expect.poll(() => texto(page)).toBe(`Ver [[id:${ID_CAMION}][Camión de bomberos]]\n`);
+  expect(await page.evaluate(() => (globalThis as unknown as Global).ed.vista.hasFocus)).toBe(true);
+  // Lo que se teclea después sigue en el editor, tras el enlace.
+  await page.keyboard.type("!");
+  await expect.poll(() => texto(page)).toBe(`Ver [[id:${ID_CAMION}][Camión de bomberos]]!\n`);
+  // La vista previa (mae-org, con el mapa de enlaces de la KB): un enlace a la página del nodo.
+  await page.evaluate(() => {
+    (globalThis as unknown as Global).ed.previa();
+  });
+  const enlace = page.frameLocator("#vista-previa iframe").locator("a");
+  await expect(enlace).toHaveText("Camión de bomberos");
+  await expect(enlace).toHaveAttribute("href", `/${ID_CAMION}`);
+});
+
+test("enlace: tras «[[», Escape deja los «[[» como estaban y el foco vuelve al editor", async ({
+  page,
+}) => {
+  await montar(page, "Ver \n");
+  await ponerNodos(page, VEHICULOS);
+  await seleccionar(page, 4, 4);
+  await page.keyboard.type("[[");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  await expect(dialogo.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("ca");
+  await page.keyboard.press("Escape");
+  await expect(dialogo).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => (globalThis as unknown as Global).ed.vista.hasFocus))
+    .toBe(true);
+  expect(await texto(page)).toBe("Ver [[\n");
+  expect(await seleccion(page)).toEqual([6, 6]);
+  // Se sigue escribiendo a mano: el enlace de org, como siempre.
+  await page.keyboard.type("https://ejemplo.org]]");
+  await expect.poll(() => texto(page)).toBe("Ver [[https://ejemplo.org]]\n");
+});
+
+test("enlace: con «[[», el editor vuelve a la selección de cuando se abrió el buscador, y el enlace cambia los «[[» donde estén, aunque el navegador mueva la selección del editor", async ({
+  page,
+}) => {
+  await montar(page, "Ver esto ya\n");
+  await ponerNodos(page, NODOS);
+  await relojQueSaltaAlEnfocar(page);
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  const cuadro = dialogo.getByRole("combobox");
+  const moverSeleccionAlPrincipio = () =>
+    page.evaluate(() => {
+      (globalThis as unknown as Global).ed.vista.dispatch({ selection: { anchor: 0 } });
+    });
+  // Sin elegir nada: los «[[» como se teclearon y el cursor detrás (Firefox lo dejaba al principio;
+  // aquí, en los dos navegadores, algo mueve la selección del editor con el buscador abierto).
+  await seleccionar(page, 4, 4);
+  await page.keyboard.type("[[");
+  await expect(cuadro).toBeFocused();
+  await moverSeleccionAlPrincipio();
+  await alCerrarse(page, () => page.keyboard.press("Escape"));
+  expect(await texto(page)).toBe("Ver [[esto ya\n");
+  expect(await seleccion(page)).toEqual([6, 6]);
+  // Eligiendo: con el buscador abierto, otros escriben al principio, justo delante de los «[[» y
+  // justo detrás. Los «[[» y el cursor van con ellos: el enlace los cambia ahí, no al principio, y
+  // el cursor queda detrás del enlace, delante de lo que llegó detrás de los «[[».
+  await seleccionar(page, 13, 13);
+  await page.keyboard.type(" [[");
+  await expect(cuadro).toBeFocused();
+  await page.evaluate(() => {
+    const { vista } = (globalThis as unknown as Global).ed;
+    vista.dispatch({ changes: { from: 0, insert: "» " } });
+    vista.dispatch({ changes: { from: 16, insert: "(" } });
+    vista.dispatch({ changes: { from: 19, insert: ")" } });
+  });
+  expect(await texto(page)).toBe("» Ver [[esto ya ([[)\n");
+  await moverSeleccionAlPrincipio();
+  await cuadro.fill("apuntes");
+  await expect(dialogo.getByRole("option")).toHaveText(["Apuntes: receta del pan"]);
+  await alCerrarse(page, () => page.keyboard.press("Enter"));
+  const enlace = `[[id:${ID_APUNTES}][Apuntes: receta del pan]]`;
+  expect(await texto(page)).toBe(`» Ver [[esto ya (${enlace})\n`);
+  expect(await seleccion(page)).toEqual([17 + enlace.length, 17 + enlace.length]);
+});
+
+test("enlace: mientras no llega la lista, el buscador lo dice; al llegar, busca; un alias se enseña, y Tab elige", async ({
+  page,
+}) => {
+  await montar(page, "uno \n");
+  await seleccionar(page, 4, 4);
+  await page.keyboard.press("Control+k");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  const cuadro = dialogo.getByRole("combobox");
+  await expect(dialogo.getByRole("status")).toHaveText("Cargando la lista de páginas…");
+  await expect(cuadro).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.type("furgo");
+  await expect(dialogo.getByRole("option")).toHaveCount(0);
+  await ponerNodos(page, VEHICULOS);
+  await expect(dialogo.getByRole("option")).toHaveText(["Vehículo de reparto alias: Furgoneta"]);
+  await expect(dialogo.getByRole("option").locator("mark")).toHaveText(["Furgo"]);
+  await expect(dialogo.getByRole("status")).toHaveText("");
+  await page.keyboard.type("xyz");
+  await expect(dialogo.getByRole("status")).toHaveText("Ninguna página coincide.");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Backspace");
+  await page.keyboard.press("Tab");
+  await expect(dialogo).toHaveCount(0);
+  await expect
+    .poll(() => texto(page))
+    .toBe("uno [[id:0f000000-0000-4000-8000-000000000118][Vehículo de reparto]]\n");
+});
+
+test("enlace: con el modo quitado, ni Ctrl+K ni «[[» abren el buscador", async ({
+  page,
+}) => {
   await montar(page, "uno\n", false);
   await ponerNodos(page, NODOS);
   await seleccionar(page, 0, 3);
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await texto(page)).toBe("uno\n");
+  // «[[» se queda como se escribe, y lo que sigue va al editor (no a un buscador abierto).
+  await seleccionar(page, 3, 3);
+  await page.keyboard.type("[[x");
+  await expect.poll(() => texto(page)).toBe("uno[[x\n");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("tablas: Tab va de celda en celda y alinea la tabla; desde la última, una fila; la barra inserta una tabla", async ({

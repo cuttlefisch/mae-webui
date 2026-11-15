@@ -27,6 +27,27 @@ describe("la lista de nodos de una KB", () => {
     ]);
   });
 
+  it("los alias y las etiquetas, si vienen como listas: solo sus textos; si no, no están", async () => {
+    const p = await listarPagina(
+      con({
+        nodes: [
+          { id: "a", version: "1", aliases: ["Uno", 2, null], tags: ["x"] },
+          { id: "b", version: "1", aliases: "Dos", tags: { x: 1 } },
+          { id: "c", version: "1" },
+        ],
+        next_after: null,
+      }),
+      "kb1",
+      undefined,
+    );
+    expect(p.nodes.map((n) => [n.aliases, n.tags])).toEqual([
+      [["Uno"], ["x"]],
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
+    expect("aliases" in (p.nodes[2] ?? {})).toBe(false);
+  });
+
   it("una lista que no avanza (la misma, o un ciclo) es un error, no un bucle sin fin", async () => {
     let n = 0;
     const atascada: Pedir = () => {

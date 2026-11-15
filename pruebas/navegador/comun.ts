@@ -24,12 +24,15 @@ export interface Pruebas {
       pedidos: PedidoFormato[];
       recargar(texto: string): void;
       barra: { pintar(activo: boolean, soloLectura: boolean): void };
+      previa(): void;
     };
     cambiarModo: typeof cambiarModo;
     EditorSelection: typeof EditorSelection;
     EditorState: typeof EditorState;
     StateEffect: typeof StateEffect;
-    nodos: { id: string; titulo: string }[];
+    nodos: {
+      poner(nodos: { id: string; titulo: string; alias?: string[]; etiquetas?: string[] }[]): void;
+    };
   };
 }
 
