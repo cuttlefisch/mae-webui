@@ -269,27 +269,48 @@ test("si el marco se va de su documento, lo de mae-org no se escribe allí: vuel
   const marco = () => page.locator('iframe[title="vista previa"]');
   const f = page.frameLocator('iframe[title="vista previa"]');
   await expect(f.locator("#antes")).toHaveCount(1);
-  // Como si un enlace hubiera escapado: el marco, a otra página del mismo origen (sin la CSP).
-  await marco().evaluate((m: HTMLIFrameElement) => {
-    (m.contentWindow as Window).location.href = "/pruebas/navegador/pagina.html?fuera";
-  });
-  // Lo siguiente que se pinta, con una imagen que, sin la CSP, se pediría.
-  await page.evaluate(() => {
+  // Como si un enlace hubiera escapado: el marco, a otra página del mismo origen (sin la CSP). Lo
+  // siguiente se pinta cuando el marco ya está allí (en la carga de esa página), con una imagen que,
+  // sin la CSP, se pediría. Pintar sin esperar a que se vaya no vale: la navegación se confirma más
+  // tarde, lo pintado cae en su documento de antes y la prueba lo vería allí (también sin la guarda),
+  // y con la máquina cargada, la página de fuera llegaba entre una comprobación y la siguiente.
+  const fuera = await marco().evaluate(async (m: HTMLIFrameElement) => {
+    const alli = await new Promise<Document>((ok) => {
+      const alCargar = () => {
+        const d = m.contentDocument;
+        if (!d?.URL.endsWith("?fuera")) return;
+        m.removeEventListener("load", alCargar);
+        ok(d);
+      };
+      m.addEventListener("load", alCargar);
+      (m.contentWindow as Window).location.href = "/pruebas/navegador/pagina.html?fuera";
+    });
     (globalThis as unknown as { pintor: { pintar(h: string): void } }).pintor.pintar(
       "<p id='despues'>después</p><img src='/img-tras-irse.png'>",
     );
+    return {
+      // Que de verdad se pintó con el marco allí (si no, la prueba no probaría nada).
+      seguiaAlli: m.contentDocument === alli,
+      escrito: alli.getElementById("despues") !== null,
+    };
   });
-  await expect(f.locator("#despues")).toHaveCount(1);
-  expect(await marco().evaluate((m: HTMLIFrameElement) => m.contentDocument?.URL)).toBe(
-    "about:srcdoc",
-  );
-  expect(
-    await marco().evaluate(
-      (m: HTMLIFrameElement) =>
-        m.contentDocument
-          ?.querySelector('meta[http-equiv="Content-Security-Policy"]')
-          ?.getAttribute("content") ?? "",
-    ),
-  ).toBe(CSP_MARCO);
+  expect(fuera).toEqual({ seguiaAlli: true, escrito: false });
+  // Y vuelve a su documento, con su CSP y lo último: de una vez, para que no cambie entre una cosa y
+  // otra (el de antes ya no puede ser: lo de "después" se pintó cuando el marco ya se había ido).
+  await expect
+    .poll(() =>
+      marco().evaluate((m: HTMLIFrameElement) => {
+        const d = m.contentDocument;
+        return {
+          url: d?.URL,
+          csp:
+            d
+              ?.querySelector('meta[http-equiv="Content-Security-Policy"]')
+              ?.getAttribute("content") ?? "",
+          despues: d?.getElementById("despues")?.textContent ?? null,
+        };
+      }),
+    )
+    .toEqual({ url: "about:srcdoc", csp: CSP_MARCO, despues: "después" });
   expect(rutas).not.toContain("/img-tras-irse.png");
 });
