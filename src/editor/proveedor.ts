@@ -37,7 +37,7 @@ import { datosDeError, tipoDeError } from "../demonio/errores.ts";
 import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
-import { TramaDemasiadoGrande } from "./conexion.ts";
+import { SesionRechazada, TramaDemasiadoGrande } from "./conexion.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import {
   estadoAwareness,
@@ -741,6 +741,11 @@ export class ProveedorMae {
     try {
       c = await conPlazo(this.op.conectar(), this.op.plazoMs);
     } catch (e) {
+      // El demonio no admite esta sesión (sin vincular, fuera del grupo…): reconectar no lo arregla.
+      if (e instanceof SesionRechazada) {
+        this.terminar(e.message);
+        return;
+      }
       this.perdida(undefined, e instanceof Error ? e.message : String(e));
       return;
     }
@@ -878,7 +883,9 @@ export class ProveedorMae {
     if (c !== undefined && this.conexion !== c) return;
     // C (B3): la renovación traía otra identidad. Nunca se sigue como otro, ni se reconecta.
     if (codigo === 4403) {
-      this.terminar(`MAE cerró la sesión: la renovación traía otra identidad (${motivo})`);
+      this.terminar(
+        `MAE cerró la sesión: la renovación traía otra identidad, o la cuenta se desvinculó de su clave (${motivo})`,
+      );
       return;
     }
     // La respuesta (la de kb/join, con todos los nodos) no cabe en el tope de salida del demonio:

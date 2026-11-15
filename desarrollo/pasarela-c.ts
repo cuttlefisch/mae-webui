@@ -4,6 +4,8 @@
 // propio origen; esto lo pasa al escucha HTTPS del demonio del entorno (127.0.0.1, MAE_WEB_PUERTO_WS):
 //
 //   POST /mae/ws/ticket   → POST /ws/ticket (Authorization y Origin tal cual)
+//   POST /mae/kb/query    → POST / (kb/query.*: Authorization, Origin y el cuerpo JSON tal cual,
+//                           hasta 1 MiB)
 //   GET  /mae/ws          → GET /ws, la subida a WebSocket (Origin y Sec-WebSocket-Protocol tal cual)
 //   POST /__desarrollo/token?editor=E → un token del demonio para la identidad E del entorno
 //
@@ -39,6 +41,9 @@ export function origenesDeVite(puertoVite: number): string[] {
 /** Las rutas del mismo origen. */
 export const RUTA_WS = "/mae/ws";
 export const RUTA_TICKET = "/mae/ws/ticket";
+export const RUTA_CONSULTA = "/mae/kb/query";
+/** Lo más que pasa de un cuerpo de kb/query.* (el max_request_body_bytes de omisión de MAE). */
+export const MAX_CUERPO_CONSULTA = 1_048_576;
 export const RUTA_TOKEN = "/__desarrollo/token";
 
 /** Cada cuánto se miran los cortes de las KB con conexiones abiertas. */
@@ -277,9 +282,92 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
     arriba.end();
   }
 
+  /**
+   * kb/query.* (el escucha HTTPS del demonio, POST /), con el token de quien pregunta: lo que hará el
+   * proxy de delante del demonio. Como el ticket: del bucle local, con el Host propio y con Origin
+   * (el demonio no mira el Origin aquí, pero sin él no es una página). Solo JSON, y hasta
+   * MAX_CUERPO_CONSULTA (uno más largo se corta aquí, sin llegar al demonio).
+   */
+  function atenderConsulta(req: IncomingMessage, res: ServerResponse): void {
+    if (req.method !== "POST") {
+      responder(res, 405, "solo POST");
+      return;
+    }
+    const origen = una(req.headers.origin);
+    if (
+      !deBucleLocal(req.socket.remoteAddress) ||
+      !hostPropio(req.headers, op.puerto()) ||
+      origen === undefined
+    ) {
+      responder(res, 403, "no es de esta máquina, Host no es el de este servidor, o falta Origin");
+      return;
+    }
+    if (!/^application\/json(;|$)/.test(una(req.headers["content-type"]) ?? "")) {
+      responder(res, 415, "solo application/json");
+      return;
+    }
+    const trozos: Buffer[] = [];
+    let largo = 0;
+    let cortada = false;
+    req.on("data", (t: Buffer) => {
+      if (cortada) return;
+      largo += t.length;
+      if (largo > MAX_CUERPO_CONSULTA) {
+        cortada = true;
+        responder(res, 413, "el cuerpo pasa del tope");
+        req.destroy();
+        return;
+      }
+      trozos.push(t);
+    });
+    req.on("end", () => {
+      if (cortada) return;
+      const cuerpo = Buffer.concat(trozos);
+      const d = destino();
+      const autorizacion = una(req.headers.authorization);
+      const arriba = request({
+        host: "127.0.0.1",
+        port: d.puerto,
+        method: "POST",
+        path: "/",
+        ca: d.ca,
+        // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.
+        rejectUnauthorized: true,
+        agent: false,
+        timeout: plazo,
+        headers: {
+          Host: `127.0.0.1:${String(d.puerto)}`,
+          Origin: origen,
+          "Content-Type": "application/json",
+          "Content-Length": String(cuerpo.length),
+          ...(autorizacion === undefined ? {} : { Authorization: autorizacion }),
+        },
+      });
+      arriba.on("timeout", () => arriba.destroy(new Error("el demonio no contestó a tiempo")));
+      arriba.on("error", (e) => {
+        if (!res.headersSent) responder(res, 502, `el demonio no contestó (${codigoDe(e)})`);
+        else res.destroy();
+      });
+      arriba.on("response", (r) => {
+        const cabeceras: Record<string, string> = {};
+        for (const [k, v] of Object.entries(r.headers)) {
+          if (DE_VUELTA.has(k) && typeof v === "string") cabeceras[k] = v;
+        }
+        cabeceras["cache-control"] ??= "no-store";
+        res.writeHead(r.statusCode ?? 502, cabeceras);
+        r.pipe(res);
+      });
+      arriba.end(cuerpo);
+    });
+  }
+
   return {
     http(req, res, siguiente) {
       const url = new URL(req.url ?? "/", "http://pasarela");
+      if (url.pathname === RUTA_CONSULTA) {
+        atenderConsulta(req, res);
+        return;
+      }
       if (url.pathname === RUTA_TOKEN) {
         void atenderToken(req, res, url);
         return;

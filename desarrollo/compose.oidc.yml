@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# El demonio de desarrollo con OIDC (MAE_WEB_OIDC=1 scripts/entorno.sh arrancar | pruebas): encima de
+# desarrollo/compose.yml (y del de las pruebas), con la configuración que genera scripts/entorno.sh
+# (la de la imagen más jwks_url e issuer del authentik de desarrollo) en lugar de la de la imagen, y
+# unido a la red por la que lee el JWKS del servidor de authentik (desarrollo/compose.authentik.yml).
+# Sin MAE_WEB_OIDC, nada de esto: el entorno de siempre.
+services:
+  demonio:
+    volumes:
+      - ${MAE_WEB_CONFIG_OIDC:?usa MAE_WEB_OIDC=1 scripts/entorno.sh}:/etc/mae-web/daemon.toml:ro,z
+    environment:
+      # Con jwks_url, mae-daemon 0.14.153 crea un cliente HTTP que carga las CA del sistema, y la
+      # imagen no tiene ninguna: sin esto, el demonio se para al arrancar (panic en reqwest,
+      # «No CA certificates were loaded from the system»). El JWKS del entorno va por http por la red
+      # de authentik, sin TLS: basta con que haya una, y la única es el certificado autofirmado del
+      # propio escucha del entorno (desarrollo/identidades.ts), que no firma nada más.
+      SSL_CERT_FILE: /tls/ws.crt
+    networks:
+      - default
+      - jwks
+
+networks:
+  jwks:
+    name: ${MAE_WEB_RED_AUTHENTIK:?usa scripts/entorno.sh}
+    external: true

@@ -11,7 +11,9 @@ import { montarPropiedades } from "./propiedades.ts";
 import { abrirBuscador, fuenteDeNodos } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { identidad } from "./identidad.ts";
 import { ClientePestana } from "./pestana.ts";
+import { ClienteSesion, montarSesion } from "./sesion.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
 import { ControlVistaPrevia, pintorDeMarco } from "./vista-previa.ts";
 
@@ -29,6 +31,14 @@ const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import
   name: nombreTrabajador(parametros),
 });
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
+// Con OIDC (la configuración, nunca la URL: identidad.ts), la sesión: entrar, salir y quién es.
+if (identidad().tipo === "oidc") {
+  montarSesion(
+    document.querySelector("header") as HTMLElement,
+    new ClienteSesion(trabajador.port),
+    { conKbs: false },
+  );
+}
 cliente.alCambiarEstado = (e) => {
   elEstado.dataset["estado"] = e.estado;
   elEstado.textContent = e.detalle ? `${e.estado}: ${e.detalle}` : e.estado;

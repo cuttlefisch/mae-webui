@@ -29,8 +29,17 @@ function puertos(texto: string): string[] {
 }
 
 describe("los puertos de los compose del entorno", () => {
-  it("se miran los tres, y el de base y el de las pruebas publican algo", () => {
-    expect(ficheros.sort()).toEqual(["compose.pruebas.yml", "compose.siembra.yml", "compose.yml"]);
+  it("se miran todos, y el de base, el de las pruebas y el de authentik publican algo", () => {
+    expect(ficheros.sort()).toEqual([
+      "compose.authentik.yml",
+      "compose.oidc.yml",
+      "compose.pruebas.yml",
+      "compose.siembra.yml",
+      "compose.yml",
+    ]);
+    expect(puertos(readFileSync(new URL("compose.authentik.yml", dir), "utf8"))).toEqual([
+      '- "127.0.0.1:${MAE_WEB_PUERTO_AUTHENTIK:-9476}:9000"',
+    ]);
     expect(puertos(readFileSync(new URL("compose.yml", dir), "utf8"))).toHaveLength(2);
     expect(
       puertos(readFileSync(new URL("compose.pruebas.yml", dir), "utf8")).length,

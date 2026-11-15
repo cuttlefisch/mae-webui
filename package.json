@@ -14,6 +14,7 @@
     "test:navegador": "playwright test",
     "test:entorno": "scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run",
     "test:navegador:entorno": "scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test",
+    "test:navegador:oidc": "MAE_WEB_OIDC=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test",
     "test:siembra": "MAE_WEB_SIEMBRA_ORG=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run pruebas/entorno/siembra-org.test.ts",
     "check": "npm run typecheck && npm run lint && npm run format && npm run test"
   },
