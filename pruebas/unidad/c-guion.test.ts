@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El guion de tramas de C (pruebas/datos/c-guion-v1.json), el de ADR-099 de MAE: que
+// El guion de tramas de C (pruebas/datos/c-guion-v2.json), el de ADR-099 de MAE: que
 // sigue diciendo lo mismo. El cliente que lo use se prueba contra él; MAE lo copia a
 // sus pruebas.
 import { readFileSync } from "node:fs";
@@ -15,14 +15,14 @@ interface Paso {
   };
 }
 const g = JSON.parse(
-  readFileSync(new URL("../datos/c-guion-v1.json", import.meta.url), "utf-8"),
+  readFileSync(new URL("../datos/c-guion-v2.json", import.meta.url), "utf-8"),
 ) as { formato: string; escenarios: { nombre: string; pasos: Paso[] }[] };
 const pasos = g.escenarios.flatMap((e) => e.pasos);
 const demonio = pasos.flatMap((p) => (p.demonio ? [p.demonio] : []));
 
 describe("el guion de tramas de C", () => {
-  it("es c-guion-v1, sin supuestos por confirmar", () => {
-    expect(g.formato).toBe("c-guion-v1");
+  it("es c-guion-v2, sin supuestos por confirmar", () => {
+    expect(g.formato).toBe("c-guion-v2");
     expect(JSON.stringify(g)).not.toContain('"supuesto"');
   });
 
