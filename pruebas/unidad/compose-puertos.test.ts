@@ -54,4 +54,3 @@ describe("el certificado del escucha WebSocket en los compose del entorno", () =
     expect(texto, f).toMatch(/^\s*- \.\.\/\.cache\/entorno\/tls-ws:\/tls:ro,z$/m);
   });
 });
-
