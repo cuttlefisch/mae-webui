@@ -6,6 +6,12 @@ sustituye un fragmento del comprobador (que tiene que aparecer una sola vez) y e
 contra esa copia. Sale con 1 si algún mutante sobrevive o si un fragmento ya no existe (el
 comprobador cambió y la lista de mutantes también tiene que cambiar).
 
+También los de las otras comprobaciones en Python que no tienen corredor propio (M_PRUEBAS): cada
+entrada dice su fichero, el fragmento, el cambio y la prueba que tiene que caer («fichero:filtro», el
+-k de unittest). Esas corren en una copia de pruebas/, y antes, sin mutar, tienen que pasar en ella.
+Las del comprobador corren solo test_comprobar_enlaces.py: las demás pruebas no lo miran, y la de las
+anclas (test_mutantes_anclas.py) cae en cualquier copia mutada (su ancla ya no está).
+
 Uso: python3 pruebas/mutar_comprobar_enlaces.py
 """
 import os, shutil, subprocess, sys, tempfile
@@ -65,13 +71,51 @@ M = {
  "sin org pasa": ('        print("\\nNo hay ningún fichero org: ¿raíz equivocada?")\n        return 1', '        print("\\nNo hay ningún fichero org: ¿raíz equivocada?")\n        return 0'),
  "fallos salen 0": ('        print(f"\\n{len(fallos)} fallo(s).")\n        return 1', '        print(f"\\n{len(fallos)} fallo(s).")\n        return 0'),
 }
+# Las anclas de pruebas/test_mutantes_anclas.py: que caiga si deja pasar lo que tiene que ver.
+M_PRUEBAS = {
+ "anclas: una que está dos veces vale": ("pruebas/test_mutantes_anclas.py", "            if veces != 1:", "            if veces == 0:", "test_mutantes_anclas.py:Comprobador"),
+ "anclas: una que no está vale": ("pruebas/test_mutantes_anclas.py", "            if veces != 1:", "            if veces > 1:", "test_mutantes_anclas.py:Comprobador"),
+ "anclas: un nombre repetido vale": ("pruebas/test_mutantes_anclas.py", '                    problemas.append(f"{lista}: el mutante «{n}» está más de una vez")\n', "                    pass\n", "test_mutantes_anclas.py:Comprobador"),
+ "anclas: solo la lista M": ("pruebas/test_mutantes_anclas.py", '(destino.id == "M" or destino.id.startswith("M_"))', '(destino.id == "M")', "test_mutantes_anclas.py:Comprobador"),
+}
+
+
+def unittest_en(d, patron, filtro=None):
+    orden = [sys.executable, "-B", "-m", "unittest", "discover", "-s", f"{d}/pruebas", "-p", patron]
+    return subprocess.run(orden + (["-k", filtro] if filtro else []), capture_output=True, text=True)
+
+
+def copia_de_pruebas():
+    d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
+    shutil.copytree(f"{WT}/pruebas", f"{d}/pruebas", ignore=shutil.ignore_patterns("__pycache__"))
+    return d
+
+
 vivos = []
+for prueba in sorted({p for *_, p in M_PRUEBAS.values()}):
+    d = copia_de_pruebas()
+    r = unittest_en(d, *prueba.split(":"))
+    shutil.rmtree(d)
+    if r.returncode != 0:
+        print(f"ERROR  sin mutar, {prueba} no pasa en la copia:\n{r.stderr}", flush=True)
+        sys.exit(1)
+for nombre, (fichero, a, b, prueba) in M_PRUEBAS.items():
+    d = copia_de_pruebas()
+    texto = open(f"{WT}/{fichero}", encoding="utf-8").read()
+    assert texto.count(a) == 1, f"patrón no único o ausente: {nombre}"
+    open(f"{d}/{fichero}", "w", encoding="utf-8").write(texto.replace(a, b))
+    r = unittest_en(d, *prueba.split(":"))
+    estado = "MUERTO" if r.returncode != 0 else "VIVO"
+    if estado == "VIVO": vivos.append(nombre)
+    fallidas = [l for l in r.stderr.splitlines() if l.startswith(("FAIL:", "ERROR:"))]
+    print(f"{estado:6} {nombre}: {len(fallidas)} prueba(s) caen", flush=True)
+    shutil.rmtree(d)
 for nombre, (a, b) in M.items():
     assert src.count(a) == 1, f"patrón no único o ausente: {nombre}"
     d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
     os.makedirs(f"{d}/scripts"); shutil.copytree(f"{WT}/pruebas", f"{d}/pruebas")
     open(f"{d}/scripts/comprobar-enlaces.py", "w", encoding="utf-8").write(src.replace(a, b))
-    r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", f"{d}/pruebas"], capture_output=True, text=True)
+    r = unittest_en(d, "test_comprobar_enlaces.py")
     estado = "MUERTO" if r.returncode != 0 else "VIVO"
     if estado == "VIVO": vivos.append(nombre)
     fallidas = [l for l in r.stderr.splitlines() if l.startswith(("FAIL:", "ERROR:"))]

@@ -168,9 +168,9 @@ M = {
     # Lo que se lee, con el tope de lo que se manda: un nodo en el tope de MAE no se podría traer.
     "lo leído, con el tope de lo enviado": ("src/demonio/marcos.ts",
         "  if (largo > MAX_RECIBIDO) {", "  if (largo > MAX_CUERPO) {"),
-    # La prueba del tope del demonio, en la KB de las demás: la KB del tope se queda sin el nodo en su
-    # tope, y la prueba siguiente (kb/join de esa KB contesta por C, MAE 0.14.153) ve una respuesta de
-    # menos de 10 MiB: la prueba no dice nada si no es la del tope.
+    # La prueba del tope del demonio, en la KB de las demás. Si no cae la propia prueba
+    # del tope, la siguiente (kb/join de la KB del tope contesta por C, MAE
+    # 0.14.153) vería una respuesta de menos de 10 MiB, y su aserción de tamaño caería.
     "el tope del demonio, en la KB compartida": ("pruebas/entorno/editor.test.ts",
         'const b = proveedor("editor-b", { topeCuerpoNodo: 0, kb: kbTope });',
         'const b = proveedor("editor-b", { topeCuerpoNodo: 0 });'),
