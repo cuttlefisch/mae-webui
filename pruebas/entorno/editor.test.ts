@@ -587,7 +587,9 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     t.escribir(0, "[otra KB] ");
     t.sincronizar();
     await hasta(async () => (await enElDemonio("n1", kbOtra)) === "[otra KB] uno");
-    expect(otra.estado).toBe("en-linea");
+    // El texto llega al demonio un poco antes que su acuse al cliente: se espera a «en-linea» en vez
+    // de exigirlo en el acto (lo que importa es que no haya habido ningún corte, abajo).
+    await hasta(() => otra.estado === "en-linea");
     // (Escribir pasa por «sincronizando»: es la misma conexión.)
     expect(estadosOtra.filter((e) => e !== "en-linea" && e !== "sincronizando")).toEqual([]);
     expect(nOtra.bloqueado).toBeUndefined();
