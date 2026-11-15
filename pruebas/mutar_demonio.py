@@ -104,9 +104,11 @@ M = {
     'C: el certificado firmado con otra clave': ('desarrollo/tls-ws.ts',
         'sign("sha256", tbs, { key: privateKey, dsaEncoding: "der" })',
         'sign("sha256", tbs, { key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey, dsaEncoding: "der" })'),
-    'C: la clave del certificado legible por todos': ('desarrollo/identidades.ts',
-        'writeFileSync(join(d.tls, "ws.key.nueva"), t.clave, { mode: 0o600 });',
-        'writeFileSync(join(d.tls, "ws.key.nueva"), t.clave, { mode: 0o644 });'),
+    # Sin mutante para el { mode: 0o600 } al escribir la clave (la del certificado y las de las
+    # identidades): es equivalente. El chmodSync(…, 0o600) de cada ejecución la cierra unas líneas
+    # después, dentro de un directorio 0700; lo guardan «C: la clave del certificado que ya había,
+    # abierta» e «identidades: una clave que ya había, abierta». El modo al escribir solo acorta ese
+    # rato, y nada de fuera del directorio lo puede ver.
     'C: el directorio del certificado abierto': ('desarrollo/identidades.ts',
         '  chmodSync(d.tls, 0o700);\n', ''),
     # las plantillas del guion de C (pruebas/comun/plantilla.ts): que la prueba no pase sin mirar
@@ -261,9 +263,6 @@ M = {
         "        this.morir(e instanceof Error ? e : new Error(String(e)));\n        return;\n      }\n      for (const m of mensajes)",
         "        return;\n      }\n      for (const m of mensajes)"),
     # identidades
-    "clave legible por todos": ("desarrollo/identidades.ts",
-        "writeFileSync(`${base}.key.nueva`, i.clave, { mode: 0o600 });",
-        "writeFileSync(`${base}.key.nueva`, i.clave, { mode: 0o644 });"),
     "directorio del entorno abierto": ("desarrollo/identidades.ts",
         "  if (d.cerrarEntorno) chmodSync(d.entorno, 0o700);\n", ""),
     "se cierra cualquier directorio del entorno": ("desarrollo/identidades.ts",
