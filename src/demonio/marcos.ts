@@ -3,8 +3,17 @@
 // demonio responde siempre así (shared/mcp/src/lib.rs de MAE); nosotros enviamos igual. TLS entrega
 // los bytes en trozos arbitrarios: la cabecera y el cuerpo llegan a menudo por separado.
 
-/** Lo mismo que acepta el demonio por mensaje entrante (10 MiB). */
+/** Lo mismo que acepta el demonio por mensaje entrante (10 MiB): lo más que se le manda. */
 export const MAX_CUERPO = 10 * 1024 * 1024;
+/** El tope del cuerpo de un nodo en MAE (ADR-109 D6): 10 MiB. */
+export const TOPE_NODO_MAE = 10 * 1024 * 1024;
+/**
+ * Lo más que se lee de un mensaje del demonio. Lo que manda puede pasar de MAX_CUERPO (ese tope es
+ * solo de entrada): kb/node_fetch de un nodo en su tope lleva su estado en base64 (×4/3), y 1 MiB más
+ * para el sobre y lo que añade Yjs. MAE va a poner su tope de salida en session/hello con la misma
+ * cuenta; si da otro número, se sigue el suyo.
+ */
+export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 1024 * 1024;
 /** Una cabecera más larga no es un marco: el demonio corta en 16 KB. */
 const MAX_CABECERA = 16 * 1024;
 const FIN_CABECERA = Buffer.from("\r\n\r\n");
@@ -74,8 +83,8 @@ function longitud(cabecera: string): number {
     largo = Number(valor);
   }
   if (largo === undefined) throw new MarcoInvalido("marco sin Content-Length");
-  if (largo > MAX_CUERPO) {
-    throw new MarcoInvalido(`marco de ${String(largo)} bytes: más de ${String(MAX_CUERPO)}`);
+  if (largo > MAX_RECIBIDO) {
+    throw new MarcoInvalido(`marco de ${String(largo)} bytes: más de ${String(MAX_RECIBIDO)}`);
   }
   return largo;
 }

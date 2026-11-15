@@ -163,7 +163,17 @@ M = {
     "acepta Content-Length no numérico": ("src/demonio/marcos.ts",
         "if (!/^[0-9]+$/.test(valor))", "if (false)"),
     "sin límite de cuerpo al leer": ("src/demonio/marcos.ts",
-        "  if (largo > MAX_CUERPO) {", "  if (false) {"),
+        "  if (largo > MAX_RECIBIDO) {", "  if (false) {"),
+    # Lo que se lee, con el tope de lo que se manda: un nodo en el tope de MAE no se podría traer.
+    "lo leído, con el tope de lo enviado": ("src/demonio/marcos.ts",
+        "  if (largo > MAX_RECIBIDO) {", "  if (largo > MAX_CUERPO) {"),
+    # La prueba del tope del demonio, en la KB de las demás, aparte, para no tocar la de las demás.
+    "el tope del demonio, en la KB compartida": ("pruebas/entorno/editor.test.ts",
+        'const b = proveedor("editor-b", { topeCuerpoNodo: 0, kb: kbTope });',
+        'const b = proveedor("editor-b", { topeCuerpoNodo: 0 });'),
+    "el tope de lo leído, sin contar el base64": ("src/demonio/marcos.ts",
+        "export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 1024 * 1024;",
+        "export const MAX_RECIBIDO = TOPE_NODO_MAE + 1024 * 1024;"),
     "sin límite de cuerpo al enviar": ("src/demonio/marcos.ts",
         "  if (cuerpo.length > MAX_CUERPO) {", "  if (false) {"),
     "sin límite de cabecera": ("src/demonio/marcos.ts",
