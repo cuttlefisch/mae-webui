@@ -223,8 +223,12 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
       return;
     }
     const origen = una(req.headers.origin);
-    if (!hostPropio(req.headers, op.puerto()) || origen === undefined) {
-      responder(res, 403, "Host no es el de este servidor, o falta Origin");
+    if (
+      !deBucleLocal(req.socket.remoteAddress) ||
+      !hostPropio(req.headers, op.puerto()) ||
+      origen === undefined
+    ) {
+      responder(res, 403, "no es de esta máquina, Host no es el de este servidor, o falta Origin");
       return;
     }
     if (cortada(etiquetaDe(url)?.kb)) {
@@ -241,6 +245,8 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
       method: "POST",
       path: "/ws/ticket",
       ca: d.ca,
+      // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.
+      rejectUnauthorized: true,
       agent: false,
       timeout: plazo,
       headers: {
@@ -286,8 +292,16 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
       if (url.pathname !== RUTA_WS) return false;
       socket.on("error", () => socket.destroy());
       const origen = una(req.headers.origin);
-      if (!hostPropio(req.headers, op.puerto()) || origen === undefined) {
-        negarSubida(socket, 403, "Host no es el de este servidor, o falta Origin");
+      if (
+        !deBucleLocal(req.socket.remoteAddress) ||
+        !hostPropio(req.headers, op.puerto()) ||
+        origen === undefined
+      ) {
+        negarSubida(
+          socket,
+          403,
+          "no es de esta máquina, Host no es el de este servidor, o falta Origin",
+        );
         return true;
       }
       const etiqueta = etiquetaDe(url);
@@ -312,6 +326,8 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
         method: "GET",
         path: "/ws",
         ca: d.ca,
+        // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.
+        rejectUnauthorized: true,
         agent: false,
         timeout: plazo,
         headers: cabeceras,

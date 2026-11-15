@@ -13,7 +13,18 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { arrancarPasarela, deBucleLocal, etiquetaDe } from "../../desarrollo/pasarela-c.ts";
+import { IncomingMessage as PeticionHttp, type ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { PassThrough } from "node:stream";
+import {
+  arrancarPasarela,
+  crearPasarela,
+  deBucleLocal,
+  etiquetaDe,
+  RUTA_TICKET,
+  RUTA_TOKEN,
+  RUTA_WS,
+} from "../../desarrollo/pasarela-c.ts";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import type { Editor } from "../../desarrollo/entorno.ts";
 
@@ -291,6 +302,23 @@ describe("la pasarela de C del servidor de Vite", () => {
     expect(vistos).toEqual([]);
   });
 
+  it("el certificado fijado no se apaga desde el entorno: con NODE_TLS_REJECT_UNAUTHORIZED=0, un demonio con otro tampoco recibe nada", async () => {
+    vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", "0");
+    try {
+      const p = await pasarela({ ca: OTRO_TLS.certificado });
+      const r = await pedir(p.puerto, "POST", "/mae/ws/ticket", {
+        Host: `127.0.0.1:${String(p.puerto)}`,
+        Origin: ORIGEN,
+        Authorization: `Bearer ${TOKEN}`,
+      });
+      expect(r.estado).toBe(502);
+      expect(await abrir(p.puerto, "/mae/ws", { Origin: ORIGEN })).toMatchObject({ estado: 502 });
+      expect(vistos).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("el token de desarrollo: solo por POST, a una página de este servidor (Origin y Host), para un editor del entorno; sin guardarlo en un registro", async () => {
     const consola = [
       vi.spyOn(console, "log"),
@@ -424,5 +452,92 @@ describe("la pasarela de C del servidor de Vite", () => {
     ]) {
       expect(e(malo), malo).toBeUndefined();
     }
+  });
+});
+
+describe("la pasarela, desde otra máquina (Vite con --host)", () => {
+  const PUERTO = 5179;
+  const HOST = `127.0.0.1:${String(PUERTO)}`;
+
+  /** Una petición como la que llega por la red, con la dirección de quien la manda. */
+  function peticion(
+    direccion: string,
+    metodo: string,
+    ruta: string,
+    cabeceras: Record<string, string>,
+  ) {
+    const s = new Socket();
+    Object.defineProperty(s, "remoteAddress", { value: direccion });
+    const req = new PeticionHttp(s);
+    req.method = metodo;
+    req.url = ruta;
+    req.headers = Object.fromEntries(
+      Object.entries(cabeceras).map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    req.push(null);
+    return req;
+  }
+
+  /** La respuesta HTTP: el estado, en cuanto se escribe. */
+  function respuesta(): { res: ServerResponse; estado: Promise<number> } {
+    let escribir: (n: number) => void = () => undefined;
+    const estado = new Promise<number>((r) => (escribir = r));
+    const res = {
+      writeHead(n: number) {
+        escribir(n);
+        return res;
+      },
+      end() {
+        return res;
+      },
+      setHeader() {
+        return res;
+      },
+    } as unknown as ServerResponse;
+    return { res, estado };
+  }
+
+  it("ni el token, ni el ticket, ni la subida: aunque Host y Origin sean los de este servidor, nada llega al demonio", async () => {
+    const p = crearPasarela({
+      puerto: () => PUERTO,
+      destino: () => ({ puerto: puertoDemonio, ca: TLS.certificado }),
+      token: () => Promise.resolve(TOKEN),
+    });
+    cerrar.push(() => {
+      p.cerrar();
+    });
+    const buenas = { Host: HOST, Origin: ORIGEN, Authorization: `Bearer ${TOKEN}` };
+    for (const direccion of ["10.0.0.7", "::ffff:192.168.1.20"]) {
+      for (const ruta of [`${RUTA_TOKEN}?editor=editor-a`, RUTA_TICKET]) {
+        const { res, estado } = respuesta();
+        p.http(peticion(direccion, "POST", ruta, buenas), res, () => undefined);
+        expect(await estado, `${direccion} ${ruta}`).toBe(403);
+      }
+      const socket = new PassThrough();
+      const trozos: Buffer[] = [];
+      socket.on("data", (t: Buffer) => trozos.push(t));
+      const fin = once(socket, "finish");
+      const req = peticion(direccion, "GET", RUTA_WS, {
+        ...buenas,
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Protocol": "mae.v1",
+      });
+      expect(p.subida(req, socket, Buffer.alloc(0)), direccion).toBe(true);
+      await fin;
+      expect(Buffer.concat(trozos).toString("utf8"), direccion).toMatch(/^HTTP\/1\.1 403 /);
+    }
+    // Y desde el bucle local, con lo mismo, sí: la prueba no pasa por otra razón (el token, que
+    // contesta sin pasar por el demonio).
+    const { res, estado } = respuesta();
+    p.http(
+      peticion("127.0.0.1", "POST", `${RUTA_TOKEN}?editor=editor-a`, buenas),
+      res,
+      () => undefined,
+    );
+    expect(await estado).toBe(200);
+    expect(vistos).toEqual([]);
   });
 });
