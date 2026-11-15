@@ -1297,8 +1297,15 @@ M = {
         "  return [`http://127.0.0.1:${String(puertoVite)}`, `http://localhost:${String(puertoVite)}`];",
         "  return [`http://localhost:${String(puertoVite)}`];"),
     "C: kb/join con otro principal no termina": ("src/editor/proveedor.ts",
-        "      if (union.principal !== undefined && union.principal !== null && union.principal !== huella) {",
+        "      if (union.principal !== huella) {",
         "      if (false) {"),
+    # kb/join tiene que decir el principal; antes, ausente, null o vacío valía.
+    "C: kb/join sin principal se sigue": ("src/editor/proveedor.ts",
+        "      if (typeof union.principal !== \"string\" || union.principal === \"\") {\n"
+        "        throw new Error(\"kb/join no dice con qué principal autorizó\");\n"
+        "      }\n"
+        "      if (union.principal !== huella) {",
+        "      if (union.principal !== undefined && union.principal !== null && union.principal !== huella) {"),
     "C: 4403 reconecta como si nada": ("src/editor/proveedor.ts",
         "    if (codigo === 4403) {",
         "    if (codigo === -4403) {"),

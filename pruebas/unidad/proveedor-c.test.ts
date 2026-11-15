@@ -159,6 +159,21 @@ describe("el proveedor con lo de C", () => {
     expect(p.estado).toBe("bloqueado");
   });
 
+  it("si kb/join no dice el principal (ausente, null o vacío), termina: no se sabe con quién autorizó", async () => {
+    for (const caso of ["ausente", null, ""] as const) {
+      const d = demonio();
+      if (caso === "ausente") d.joinSinPrincipal = true;
+      else d.principalDelJoin = caso;
+      const { p, estados } = montar(d, HB);
+      await expect(p.abrirNodo("n1")).rejects.toThrow(/no dice con qué principal/);
+      expect(p.estado).toBe("bloqueado");
+      expect(estados.at(-1)?.detalle).toMatch(/no dice con qué principal/);
+      await esperar(50);
+      expect(d.conexiones).toBe(1);
+      p.cerrar();
+    }
+  });
+
   it("4403 (la renovación traía otra identidad): termina y no reconecta", async () => {
     const d = demonio();
     const { p, estados } = montar(d, HB);

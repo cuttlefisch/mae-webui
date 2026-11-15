@@ -113,8 +113,13 @@ export class DemonioFalso {
   demasiadosDocsFetch = false;
   /** Si es true, kb/node_update también llega a quien lo manda (el eco). */
   eco = false;
-  /** Si está, kb/join dice este principal en vez de la huella de la sesión. */
-  principalDelJoin: string | undefined;
+  /**
+   * Si está, kb/join dice este principal en vez de la huella de la sesión; null o "" también se
+   * mandan tal cual.
+   */
+  principalDelJoin: unknown;
+  /** Si es true, kb/join no lleva principal (como MAE antes de 0.14.144). */
+  joinSinPrincipal = false;
   /** Documento → clientID de presencia → huella de quien lo usó primero (B5). */
   private readonly dueñosPresencia = new Map<string, Map<number, string>>();
   private readonly quitados = new Set<string>();
@@ -477,7 +482,11 @@ export class DemonioFalso {
           kb_id: this.kb,
           collection_state: estadoBase64(this.coleccion),
           nodes: [...this.nodos.keys()].map((n) => ({ id: n })),
-          principal: this.principalDelJoin ?? s.huella,
+          ...(this.joinSinPrincipal
+            ? {}
+            : {
+                principal: this.principalDelJoin === undefined ? s.huella : this.principalDelJoin,
+              }),
           epoch: (this.miembro(s.huella) as { epoch: string }).epoch,
         });
         return;

@@ -751,17 +751,23 @@ export class ProveedorMae {
         collection_state?: unknown;
         principal?: unknown;
       };
-      // kb/join dice con qué principal autorizó (MAE: el mismo que session/hello): si fuera otro, el
-      // identificador de cliente no sería el que espera la valla.
-      if (union.principal !== undefined && union.principal !== null && union.principal !== huella) {
-        throw new Error("kb/join autorizó a otro principal que el de la sesión");
-      }
       if (typeof union.collection_state !== "string") {
         throw new Error(
           union.status === "pending"
             ? "esta identidad no es miembro de la KB (solicitud pendiente)"
             : "kb/join sin estado de la colección",
         );
+      }
+      // Antes de usar la colección: kb/join dice con qué principal autorizó (MAE: el mismo que
+      // session/hello, desde 0.14.144); si fuera otro, el identificador de cliente no
+      // sería el que espera la valla. Si no lo dice (ausente, null o vacío), tampoco se sabe con quién
+      // autorizó: no se sigue. Una solicitud pendiente («pending») no trae ni colección ni principal, y
+      // se dice como tal.
+      if (typeof union.principal !== "string" || union.principal === "") {
+        throw new Error("kb/join no dice con qué principal autorizó");
+      }
+      if (union.principal !== huella) {
+        throw new Error("kb/join autorizó a otro principal que el de la sesión");
       }
       this.aplicarColeccion(union.collection_state);
       if (this.detenido()) return;
