@@ -78,8 +78,8 @@ M = {
     'tapar: mostrar corta antes de tapar': ('pruebas/comun/tapar.ts',
         '  return tapar(s).slice(0, max);', '  return tapar(s.slice(0, max));'),
     'C: una trama en un mensaje, sin tapar': ('pruebas/entorno/c-guion.test.ts',
-        '  expect(r["error"], mostrar(r)).toBeUndefined();',
-        '  expect(r["error"], JSON.stringify(r)).toBeUndefined();'),
+        '  });\n  expect(r["error"], mostrar(r)).toBeUndefined();\n}',
+        '  });\n  expect(r["error"], JSON.stringify(r)).toBeUndefined();\n}'),
     'C: un cuerpo en un mensaje, sin tapar': ('pruebas/entorno/c-guion.test.ts',
         '  expect(r.estado, r.estado === 200 ? "" : mostrar(r.cuerpo)).toBe(200);',
         '  expect(r.estado, r.estado === 200 ? "" : r.cuerpo).toBe(200);'),
@@ -93,7 +93,8 @@ M = {
         '      - "127.0.0.1:${MAE_WEB_PUERTO_WS:?usa scripts/entorno.sh pruebas}:9475"',
         '      - "${MAE_WEB_PUERTO_WS:?usa scripts/entorno.sh pruebas}:9475"'),
     'C: el cliente no fija el certificado': ('desarrollo/ws.ts',
-        '  return { ca: certificadoWs() };', '  return { rejectUnauthorized: false } as never;'),
+        '  return { ca: certificadoWs(), rejectUnauthorized: true };',
+        '  return { rejectUnauthorized: false } as never;'),
     'C: el token con la huella de otra identidad': ('desarrollo/ws.ts',
         '    huellaEditor(identidad),\n    "--ttl",', '    huellaEditor("editor-c"),\n    "--ttl",'),
     'C: el token sin el tiempo de vida pedido': ('desarrollo/ws.ts',
@@ -167,10 +168,36 @@ M = {
     # Lo que se lee, con el tope de lo que se manda: un nodo en el tope de MAE no se podría traer.
     "lo leído, con el tope de lo enviado": ("src/demonio/marcos.ts",
         "  if (largo > MAX_RECIBIDO) {", "  if (largo > MAX_CUERPO) {"),
-    # La prueba del tope del demonio, en la KB de las demás, aparte, para no tocar la de las demás.
+    # La prueba del tope del demonio, en la KB de las demás: la KB del tope se queda sin el nodo en su
+    # tope, y la prueba siguiente (kb/join de esa KB contesta por C, MAE 0.14.153) ve una respuesta de
+    # menos de 10 MiB: la prueba no dice nada si no es la del tope.
     "el tope del demonio, en la KB compartida": ("pruebas/entorno/editor.test.ts",
         'const b = proveedor("editor-b", { topeCuerpoNodo: 0, kb: kbTope });',
         'const b = proveedor("editor-b", { topeCuerpoNodo: 0 });'),
+    # El tope de salida de C (MAE 0.14.153). kb/join de una KB que cabe en él contesta: la prueba del
+    # 1011 tiene que ver el cierre, no pasar sin él.
+    "C: el 1011, con una KB que cabe en el tope de salida": ("pruebas/entorno/editor.test.ts",
+        's.enviar({ jsonrpc: "2.0", id: 1, method: "kb/join", params: { kb_id: kbSuma } });',
+        's.enviar({ jsonrpc: "2.0", id: 1, method: "kb/join", params: { kb_id: kbTope } });'),
+    # MAX_RECIBIDO, más de lo que el demonio dice que manda en session/hello (max_outbound_bytes): un
+    # nodo de ese tamaño no llegaría por C.
+    "C: lo leído, más que el tope de salida del demonio": ("src/demonio/marcos.ts",
+        "export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 1024 * 1024;",
+        "export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 2 * 1024 * 1024;"),
+    # El guion v2: session/hello con limits.max_outbound_bytes, y su valor, comparado.
+    "guion C v2: otro max_outbound_bytes": ("pruebas/datos/c-guion-v2.json",
+        '"max_outbound_bytes": 15029592', '"max_outbound_bytes": 15029591'),
+    "guion C v2: sin max_outbound_bytes": ("pruebas/datos/c-guion-v2.json",
+        '"max_open_docs": 64,\n                  "max_outbound_bytes": 15029592\n',
+        '"max_open_docs": 64\n'),
+    # kb/query.my_kbs (MAE 0.14.153): que la prueba mire a quién pertenece cada KB, el nombre que
+    # lleva y que la pregunta llegue de verdad (kb/query.* va por POST, con cuerpo).
+    "my_kbs: las KB, de editor-c y no de editor-b": ("pruebas/entorno/c-guion.test.ts",
+        '        member: huellaEditor("editor-b"),\n        role,\n',
+        '        member: huellaEditor("editor-c"),\n        role,\n'),
+    "my_kbs: el nombre de la KB, su kb_id": ("pruebas/entorno/c-guion.test.ts",
+        "  const coleccion = docColeccion(\n    nombre,", "  const coleccion = docColeccion(\n    kb,"),
+    "pedirHttps sin el cuerpo": ("desarrollo/ws.ts", "    pet.end(cuerpo);", "    pet.end();"),
     "el tope de lo leído, sin contar el base64": ("src/demonio/marcos.ts",
         "export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 1024 * 1024;",
         "export const MAX_RECIBIDO = TOPE_NODO_MAE + 1024 * 1024;"),
@@ -1477,11 +1504,11 @@ M = {
         "        Origin: origen,\n        \"Content-Length\": \"0\",",
         "        Origin: `http://127.0.0.1:${String(op.puerto())}`,\n        \"Content-Length\": \"0\","),
     "pasarela C: la subida sin Origin pasa": ("desarrollo/pasarela-c.ts",
-        "      if (!hostPropio(req.headers, op.puerto()) || origen === undefined) {\n        negarSubida(",
-        "      if (!hostPropio(req.headers, op.puerto())) {\n        negarSubida("),
+        "        !hostPropio(req.headers, op.puerto()) ||\n        origen === undefined\n      ) {\n        negarSubida(",
+        "        !hostPropio(req.headers, op.puerto())\n      ) {\n        negarSubida("),
     "pasarela C: el ticket sin Origin pasa": ("desarrollo/pasarela-c.ts",
-        "    if (!hostPropio(req.headers, op.puerto()) || origen === undefined) {\n      responder(",
-        "    if (!hostPropio(req.headers, op.puerto())) {\n      responder("),
+        "      !hostPropio(req.headers, op.puerto()) ||\n      origen === undefined\n    ) {\n      responder(",
+        "      !hostPropio(req.headers, op.puerto())\n    ) {\n      responder("),
     "pasarela C: cualquier Host vale": ("desarrollo/pasarela-c.ts",
         "  return host === `127.0.0.1:${String(puerto)}` || host === `localhost:${String(puerto)}`;",
         "  return host !== undefined;"),

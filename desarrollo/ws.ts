@@ -66,19 +66,20 @@ function huellaDe(m: IncomingMessage): string {
   return lineas.join("\n");
 }
 
-/** Una petición HTTPS al escucha, sin cuerpo. */
+/** Una petición HTTPS al escucha, sin cuerpo o con `cuerpo` (kb/query.*: JSON-RPC por POST). */
 export function pedirHttps(
   metodo: string,
   ruta: string,
   cabeceras: Record<string, string> = {},
   destino: Destino = {},
+  cuerpo = "",
 ): Promise<RespuestaHttp> {
   const op: RequestOptions = {
     host: "127.0.0.1",
     port: destino.puerto ?? puertoWs(),
     method: metodo,
     path: ruta,
-    headers: { ...cabeceras, "Content-Length": "0" },
+    headers: { ...cabeceras, "Content-Length": String(Buffer.byteLength(cuerpo)) },
     agent: false,
     timeout: destino.plazoMs ?? 15_000,
     ...tls(),
@@ -99,7 +100,7 @@ export function pedirHttps(
     });
     pet.on("timeout", () => pet.destroy(new Error(`${metodo} ${ruta}: sin respuesta a tiempo`)));
     pet.on("error", mal);
-    pet.end();
+    pet.end(cuerpo);
   });
 }
 

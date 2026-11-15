@@ -186,10 +186,10 @@ M = {
         'entrada.setAttribute("aria-activedescendant",', 'entrada.setAttribute("data-activa",'),
     'barra: sin el botón del enlace': ('src/editor/barra.ts',
         '  if (elegirNodo)\n    botones.push(', '  if (false)\n    botones.push('),
-    # el guion de tramas de C (pruebas/datos/c-guion-v1.json)
-    'guion C: otra identidad cierra con 4401': ('pruebas/datos/c-guion-v1.json',
+    # el guion de tramas de C (pruebas/datos/c-guion-v2.json)
+    'guion C: otra identidad cierra con 4401': ('pruebas/datos/c-guion-v2.json',
         '"codigo": 4403', '"codigo": 4401'),
-    'guion C: ticket_invalid sin kind': ('pruebas/datos/c-guion-v1.json',
+    'guion C: ticket_invalid sin kind': ('pruebas/datos/c-guion-v2.json',
         '"kind": "ticket_invalid"', '"tipo": "ticket_invalid"'),
     # Formato a la vista: las tablas (formato.ts, formato-cm.ts, ordenes-cm.ts)
     'tablas: sin filas': ('src/mae-org/formato.ts',

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El guion de tramas de C (pruebas/datos/c-guion-v1.json) contra el demonio de verdad (MAE 0.14.151): el
+// El guion de tramas de C (pruebas/datos/c-guion-v2.json) contra el demonio de verdad (MAE 0.14.153): el
 // de usar y tirar de `npm run test:entorno`, por su escucha HTTPS, con el certificado del entorno
 // fijado y tokens de las identidades del entorno. Lo mismo que hace MAE con este guion
 // (daemon/tests/ws_client_script_e2e.rs), desde este lado: cada escenario, con las peticiones como las
@@ -33,6 +33,7 @@ import {
   estadoBase64,
   idClienteKb,
 } from "../../src/demonio/kb.ts";
+import { MAX_RECIBIDO } from "../../src/demonio/marcos.ts";
 import { type Comprobacion, diferencias, type Sustituciones } from "../comun/plantilla.ts";
 import { mostrar, tapar } from "../comun/tapar.ts";
 
@@ -52,7 +53,7 @@ interface Escenario {
   pasos: Obj[];
 }
 const guion = JSON.parse(
-  readFileSync(new URL("../datos/c-guion-v1.json", import.meta.url), "utf-8"),
+  readFileSync(new URL("../datos/c-guion-v2.json", import.meta.url), "utf-8"),
 ) as { formato: string; escenarios: Escenario[] };
 
 function escenario(nombre: string): Escenario {
@@ -159,23 +160,27 @@ async function conectarComo(identidad: Identidad, ttl = "1h") {
   return conectar(await token(identidad, ttl));
 }
 
-/** Comparte una KB nueva desde la sesión `s` (su dueño), con `nodos` como [id, título, cuerpo]. */
+/**
+ * Comparte una KB nueva desde la sesión `s` (su dueño), con `nodos` como [id, título, cuerpo]. Su
+ * nombre, `nombre` (el kb_id, si no se dice).
+ */
 async function compartir(
   s: SesionWs,
   kb: string,
   dueno: Identidad,
   nodos: [string, string, string][],
+  nombre = kb,
 ): Promise<void> {
   const id = idClienteKb(huellaEditor(dueno), 0n);
   const coleccion = docColeccion(
-    kb,
+    nombre,
     huellaEditor(dueno),
     nodos.map(([n, titulo]) => ({ id: n, titulo })),
     id,
   );
   const r = await s.llamar("kb/share", {
     kb_id: kb,
-    name: kb,
+    name: nombre,
     collection_state: estadoBase64(coleccion),
     nodes: nodos.map(([n, titulo, cuerpo]) => ({
       id: n,
@@ -682,9 +687,9 @@ const ESCENARIOS: [string, (sc: Escenario) => Promise<void>][] = [
 /** Va solo y al final: es el que más carga (una inundación de cambios). */
 const SOLO = "dos documentos en un socket; uno lento";
 
-describe("el guion de C contra el demonio (MAE 0.14.151)", () => {
+describe("el guion de C contra el demonio (MAE 0.14.153)", () => {
   it("cada escenario del guion tiene su prueba, y nada corre fuera del guion", () => {
-    expect(guion.formato).toBe("c-guion-v1");
+    expect(guion.formato).toBe("c-guion-v2");
     expect(guion.escenarios.map((e) => e.nombre)).toEqual(ESCENARIOS.map(([n]) => n));
   });
 
@@ -725,6 +730,72 @@ describe.concurrent("C en el entorno, más allá del guion", () => {
       expect(obj(hola["params"])["principal"]).toBe(huellaEditor(quien));
       s.cerrar();
     }
+  });
+
+  it("session/hello da limits.max_outbound_bytes, un entero no menor que MAX_RECIBIDO (un nodo en el tope de MAE, en base64, y su sobre): el demonio puede mandar ese nodo entero (MAE 0.14.153)", async () => {
+    const { s, hola } = await conectarComo("editor-b");
+    s.cerrar();
+    const tope = obj(obj(hola["params"])["limits"])["max_outbound_bytes"];
+    expect(Number.isSafeInteger(tope), mostrar(tope)).toBe(true);
+    expect(tope as number).toBeGreaterThanOrEqual(MAX_RECIBIDO);
+  });
+
+  it("kb/query.my_kbs, por el escucha HTTPS con el token de cada uno, le da sus KB con su rol, en el orden de kb_id, sin nada de los demás miembros; la de la que no es miembro no sale (MAE 0.14.153)", async () => {
+    const { s: a } = await conectarComo("editor-a");
+    // Dos KB nuevas, compartidas al revés del orden en que tienen que salir; editor-b, de editor en
+    // una y de lector en la otra; editor-c, en ninguna. Una con nombre (el título) y otra sin él.
+    const sufijo = randomBytes(4).toString("hex");
+    const editora = `mias-z-${sufijo}`;
+    const lectora = `mias-a-${sufijo}`;
+    for (const [kb, role, nombre] of [
+      [editora, "editor", "Las de editor-b"],
+      [lectora, "viewer", ""],
+    ] as const) {
+      await compartir(a, kb, "editor-a", [["n1", "Uno", "uno"]], nombre);
+      const r = await a.llamar("kb/add_member", {
+        kb_id: kb,
+        member: huellaEditor("editor-b"),
+        role,
+        label: "editor-b",
+      });
+      expect(r["error"], mostrar(r)).toBeUndefined();
+    }
+    a.cerrar();
+    // kb/query.* va por POST al escucha HTTPS, con el token de quien pregunta (no por el socket).
+    const de = async (quien: Identidad): Promise<Obj[]> => {
+      const pregunta = { jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs", params: {} };
+      const h = await pedirHttps(
+        "POST",
+        "/",
+        {
+          Authorization: `Bearer ${await token(quien, "60")}`,
+          "Content-Type": "application/json",
+        },
+        {},
+        JSON.stringify(pregunta),
+      );
+      expect(h.estado, mostrar(h.cuerpo)).toBe(200);
+      const r = obj(JSON.parse(h.cuerpo), "la respuesta");
+      expect(r["error"], mostrar(r)).toBeUndefined();
+      const kbs = obj(r["result"], "kb/query.my_kbs")["kbs"];
+      if (!Array.isArray(kbs)) throw new Error(`kb/query.my_kbs sin kbs: ${mostrar(r)}`);
+      return kbs.map((k) => obj(k, "una KB de kb/query.my_kbs"));
+    };
+    const nuestras = (l: Obj[]) =>
+      l.filter((k) => k["kb_id"] === editora || k["kb_id"] === lectora);
+    const deB = await de("editor-b");
+    for (const k of deB) {
+      expect(Object.keys(k).sort()).toEqual(["encryption", "kb_id", "role", "title"]);
+      expect(["owner", "editor", "viewer"]).toContain(k["role"]);
+    }
+    const ids = deB.map((k) => txt(k["kb_id"], "kb_id"));
+    expect(ids).toEqual([...ids].sort((x, y) => Buffer.compare(Buffer.from(x), Buffer.from(y))));
+    expect(nuestras(deB)).toEqual([
+      { kb_id: lectora, title: null, role: "viewer", encryption: "none" },
+      { kb_id: editora, title: "Las de editor-b", role: "editor", encryption: "none" },
+    ]);
+    expect(nuestras(await de("editor-a")).map((k) => k["role"])).toEqual(["owner", "owner"]);
+    expect(nuestras(await de("editor-c"))).toEqual([]);
   });
 
   it("los clientes del entorno no hablan con un escucha que presenta otro certificado", async () => {

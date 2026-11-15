@@ -19,7 +19,7 @@ import {
   aplicarBase64,
   type NodoSemilla,
 } from "../../src/demonio/kb.ts";
-import { abrirWs, origenVite, pedirHttps, token } from "../../desarrollo/ws.ts";
+import { abrirWs, origenVite, pedirHttps, type SesionWs, token } from "../../desarrollo/ws.ts";
 import { CampoInvalido, leerCampos } from "../../src/editor/campos.ts";
 import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
@@ -35,7 +35,8 @@ import { conectarPorC, fuenteDe } from "../comun/c-node.ts";
 const PUENTE = process.env["MAE_WEB_TRANSPORTE"] === "puente";
 
 const kb = `editor-${randomBytes(4).toString("hex")}`;
-/** La KB de la prueba del tope del demonio: no debe tocar la de las demás. */
+/** La KB de la prueba del tope del demonio: un nodo en su tope, que la prueba siguiente trae entero
+ * con kb/join por C. No toca la de las demás. */
 const kbTope = `tope-${randomBytes(4).toString("hex")}`;
 const INICIAL = "* Título\r\nCuerpo con 𝄞 y ñ.\n";
 let puente: Puente;
@@ -128,6 +129,24 @@ async function hasta(cond: () => boolean | Promise<boolean>, ms = 15_000): Promi
   while (!(await cond())) {
     if (Date.now() > fin) throw new Error("no llegó a tiempo");
     await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** Una sesión nueva por /ws, directa (sin proveedor ni pasarela), y su session/hello. */
+async function sesionC(editor: Editor): Promise<{ s: SesionWs; hola: Record<string, unknown> }> {
+  const r = await pedirHttps("POST", "/ws/ticket", {
+    Authorization: `Bearer ${await token(editor, "15m")}`,
+    Origin: origenVite(),
+  });
+  expect(r.estado).toBe(200);
+  const ticket = String((JSON.parse(r.cuerpo) as Record<string, unknown>)["ticket"]);
+  const a = await abrirWs("/ws", ["mae.v1", `mae.ticket.${ticket}`], { Origin: origenVite() });
+  if (!a.abierto) throw new Error(`no abrió: ${String(a.respuesta.estado)}`);
+  try {
+    return { s: a.sesion, hola: await a.sesion.hasta((v) => v["method"] === "session/hello") };
+  } catch (e) {
+    a.sesion.cerrar();
+    throw e;
   }
 }
 
@@ -476,7 +495,83 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
   });
 
   // Solo por C: por el puente, cada cambio va en un mensaje y el tercero se rechaza entero, y el nodo
-  // se queda en 7,2 MB, por debajo del tope de salida de MAE.
+  // se queda en 7,2 MB. Por C, los cambios van en partes que caben en una trama y el nodo llega casi a
+  // los 10 MB: en base64, la respuesta de kb/join pasa de 10 MiB. En el tope de salida de mae-daemon (el
+  // limits.max_outbound_bytes de session/hello) cabe un nodo en el de MAE, en base64 y con su sobre.
+  it.skipIf(PUENTE)(
+    "kb/join de una KB con un nodo en su tope (el de la prueba anterior) contesta por C: su id, un resultado con el nodo entero y ningún error, en una respuesta de más de 10 MiB",
+    async () => {
+      const { s } = await sesionC("editor-a");
+      try {
+        s.enviar({ jsonrpc: "2.0", id: 1, method: "kb/join", params: { kb_id: kbTope } });
+        const r = await s.hasta((v) => v["id"] === 1, 30_000);
+        expect(r["error"]).toBeUndefined();
+        expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeGreaterThan(
+          10 * 1024 * 1024,
+        );
+        const nodos = (r["result"] as { nodes?: { id: string; state: string }[] }).nodes ?? [];
+        const n1 = nodos.find((n) => n.id === "n1");
+        if (!n1) throw new Error("kb/join sin el nodo n1");
+        const doc = new Y.Doc();
+        aplicarBase64(doc, n1.state);
+        expect(cuerpoDe(doc)).toBe(await enElDemonio("n1", kbTope));
+      } finally {
+        s.cerrar();
+      }
+    },
+  );
+
+  // Solo por C: el tope de salida es del WebSocket de MAE (session/hello, limits.max_outbound_bytes).
+  // kb/join lleva el estado de cada nodo en base64 (×4/3): con dos nodos de CUERPO bytes, la respuesta
+  // pasa de 2 × 4/3 × CUERPO. Con 7 MB por nodo son unos 18,7 MB, más que los 15 029 592 bytes del
+  // tope de omisión (un nodo en los 10 MB de MAE, en base64, y 1 MiB de sobre), y aun así cada nodo,
+  // solo, cabe en una respuesta y en el tope de un nodo. Cada nodo se escribe en dos cambios de 3,5 MB
+  // (como en la prueba del tope, cada uno cabe en un cambio de MAE).
+  it.skipIf(PUENTE)(
+    "kb/join de una KB cuyos nodos suman más que max_outbound_bytes cierra el WebSocket con 1011 y response_too_large, y sin respuesta",
+    async () => {
+      const CUERPO = 7_000_000;
+      const kbSuma = `suma-${randomBytes(4).toString("hex")}`;
+      await compartir(kbSuma, [
+        { id: "n1", titulo: "Uno", cuerpo: "", creado: "0" },
+        { id: "n2", titulo: "Dos", cuerpo: "", creado: "0" },
+      ]);
+      const b = proveedor("editor-b", { topeCuerpoNodo: 0, kb: kbSuma });
+      const nodos = [await b.abrirNodo("n1"), await b.abrirNodo("n2")];
+      const trozo = "x".repeat(CUERPO / 2);
+      for (const nodo of nodos) {
+        for (let i = 0; i < 2; i++) {
+          const largo = nodo.autoridad.longitud;
+          nodo.empujar(nodo.autoridad.version, [
+            {
+              changes: ChangeSet.of({ from: largo, insert: trozo }, largo, "\n"),
+              clientID: "suma",
+            },
+          ]);
+        }
+      }
+      await hasta(() => nodos.every((n) => !n.hayPendiente || n.bloqueado !== undefined), 120_000);
+      for (const n of nodos) expect(n.bloqueado).toBeUndefined();
+      cerrarDe("editor-b");
+      for (const n of ["n1", "n2"]) expect((await enElDemonio(n, kbSuma)).length).toBe(CUERPO);
+
+      const { s, hola } = await sesionC("editor-a");
+      try {
+        const tope = (hola["params"] as { limits: { max_outbound_bytes: number } }).limits
+          .max_outbound_bytes;
+        // Que los tamaños sigan diciendo lo de arriba si MAE cambia su tope.
+        expect(2 * Math.ceil(CUERPO / 3) * 4).toBeGreaterThan(tope);
+        expect(Math.ceil(CUERPO / 3) * 4 + 1024 * 1024).toBeLessThanOrEqual(tope);
+        s.enviar({ jsonrpc: "2.0", id: 1, method: "kb/join", params: { kb_id: kbSuma } });
+        expect(await s.cierre(60_000)).toEqual({ codigo: 1011, motivo: "response_too_large" });
+        expect(s.tomar((v) => v["id"] === 1)).toBeUndefined();
+      } finally {
+        s.cerrar();
+      }
+    },
+    180_000,
+  );
+
   it("dos editores cambian el título a la vez: el demonio lo acepta (ningún invalid_field), convergen y el cuerpo no cambia", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");

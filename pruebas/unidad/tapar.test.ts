@@ -70,6 +70,9 @@ describe("las pruebas del entorno que hablan con /ws", () => {
     /expect\(JSON\.stringify\(a\.cabeceras\)\.includes\(ticket\), "el ticket nunca vuelve"\)/,
     /awareness\(\d+, JSON\.stringify\(/,
     /Buffer\.from\(JSON\.stringify\(o\)\)/,
+    // El cuerpo de la pregunta a kb/query.my_kbs: lo que se manda, sin credencial (el token va en la
+    // cabecera), y no se escribe.
+    /^\s*JSON\.stringify\(pregunta\),$/,
   ];
   it.each([["c-guion.test.ts"]])("%s no escribe una trama ni un cuerpo sin tapar", (f) => {
     expect(ficheros).toContain(f);
