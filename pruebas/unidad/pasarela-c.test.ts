@@ -27,8 +27,9 @@ import {
 } from "../../desarrollo/pasarela-c.ts";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import type { Editor } from "../../desarrollo/entorno.ts";
+import { tokenDePrueba } from "../comun/token-de-prueba.ts";
 
-const TOKEN = "token-de-prueba-1-xxxxxxxxxxxxxxxxxxxxxxxxxx";
+const TOKEN = tokenDePrueba("x", "firma");
 const TLS = crearCertificadoTls();
 const OTRO_TLS = crearCertificadoTls();
 const RAIZ_TMP = join(process.cwd(), ".cache", "tmp");
@@ -521,7 +522,8 @@ describe("la pasarela, desde otra máquina (Vite con --host)", () => {
         ...buenas,
         Connection: "Upgrade",
         Upgrade: "websocket",
-        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+        // El nonce de ejemplo de la RFC 6455.
+        "Sec-WebSocket-Key": Buffer.from("the sample nonce").toString("base64"),
         "Sec-WebSocket-Version": "13",
         "Sec-WebSocket-Protocol": "mae.v1",
       });

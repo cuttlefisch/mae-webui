@@ -13,9 +13,10 @@ import {
   type PedirHttp,
   urlTicket,
 } from "../../src/editor/transporte-c.ts";
+import { tokenDePrueba } from "../comun/token-de-prueba.ts";
 
-const TOKEN = "token-de-prueba-1-xxxxxxxxxxxxxxxxxxxxxxxxxx";
-const TOKEN_2 = "token-de-prueba-2-xxxxxxxxxxxxxxxxxxxxxxxxx";
+const TOKEN = tokenDePrueba("x", "firma");
+const TOKEN_2 = tokenDePrueba("y", "otra");
 const TICKET = "T".repeat(43);
 const URL_WS = "ws://127.0.0.1:5179/mae/ws?editor=editor-a&kb=demo";
 
