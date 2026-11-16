@@ -39,10 +39,10 @@ class LienzoMemoria implements Lienzo {
   }
 }
 
-async function hasta(cond: () => boolean, ms = 3000): Promise<void> {
+async function hasta(cond: () => boolean, ms = 3000, que?: string): Promise<void> {
   const fin = Date.now() + ms;
   while (!cond()) {
-    if (Date.now() > fin) throw new Error("no llegó a tiempo");
+    if (Date.now() > fin) throw new Error(`no llegó a tiempo${que ? `: ${que}` : ""}`);
     await new Promise((r) => setTimeout(r, 5));
   }
 }
@@ -529,8 +529,13 @@ describe("presencia", () => {
     await hasta(() => cursoresDe(ta.lienzo.state).length === 1);
     const antes = avisos(d, HB);
     await hasta(() => avisos(d, HB) >= antes + 3);
-    // Sigue ahí aunque haya pasado más que la caducidad: las repeticiones lo mantienen.
-    await new Promise((r) => setTimeout(r, 500));
+    // Sigue ahí aunque haya pasado más que la caducidad: las repeticiones lo mantienen. Siete
+    // repeticiones más, a no menos de 60 ms cada una, son más de los 400 de la caducidad.
+    await hasta(
+      () => avisos(d, HB) >= antes + 3 + Math.ceil(400 / 60),
+      3000,
+      "siete repeticiones más del cursor quieto (más que la caducidad)",
+    );
     expect(cursoresDe(ta.lienzo.state)).toHaveLength(1);
     // La pestaña cierra el nodo: no se repite más, y en A caduca.
     cb.cerrar("n1");
@@ -611,8 +616,7 @@ describe("presencia", () => {
     escribir(ta, 0, "¡");
     await hasta(() => texto(tb) === "¡uno\r\n");
     const antes = avisos(d, HB);
-    await new Promise((r) => setTimeout(r, 600));
-    expect(avisos(d, HB)).toBeGreaterThan(antes + 3);
+    await hasta(() => avisos(d, HB) > antes + 3, 3000, "más de tres avisos del cursor quieto");
     expect(cursoresDe(ta.lienzo.state)[0]?.head).toBe(3);
   });
 
@@ -719,7 +723,14 @@ describe("presencia", () => {
     }[];
     expect(presencias.length).toBeLessThanOrEqual(2);
     expect(presencias.at(-1)?.head).toBe(3);
-    await new Promise((r) => setTimeout(r, 300));
+    // Uno más de 77, que sale tras su `minimo`: lo de 99 (de otra KB), llegado antes, ya habría
+    // salido también si se hubiera tomado por de esta.
+    d.inyectar(HA, awareness("kbn:kb1:n1", 1));
+    await hasta(
+      () => cursoresDe(t.lienzo.state).some((c) => c.quien === 77 && c.head === 1),
+      3000,
+      "el aviso siguiente de 77, tras su `minimo`",
+    );
     expect(cursoresDe(t.lienzo.state).map((c) => c.quien)).toEqual([77]);
   });
 

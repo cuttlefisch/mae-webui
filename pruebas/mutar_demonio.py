@@ -7,13 +7,15 @@ Corre las pruebas unitarias y las del entorno (pruebas/entorno/, contra el demon
 suite del entorno y del navegador con un demonio de usar y tirar nuevo (scripts/entorno.sh pruebas):
 hace falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo. Las copias enlazan
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
-mutante solo cuenta como muerto si fallan aserciones; una suite que no corre es un ERROR. También
-como allí: la foto de la copia de trabajo, las pruebas unitarias del fichero primero, la línea base de
-las pruebas que pasan en cada suite, sin caché de módulos en disco, --desde REF, varios a la vez con
-los núcleos repartidos, los canarios y cómo se para.
+mutante solo cuenta como muerto si fallan aserciones; los veredictos aparte (NO VIABLE, SIN
+RESULTADO, ERROR, FRAGMENTO). También como allí: la foto de la copia de trabajo, primero la prueba
+del registro de asesinos (pruebas/mutantes/asesinos-demonio.json, de cualquier suite) y las unitarias
+del fichero, la línea base de cada suite una vez por pasada, sin caché de módulos en disco, --desde
+REF, --continuar, los resultados en .cache/mutantes/resultados-demonio.jsonl, varios a la vez con
+los núcleos repartidos y cómo se para.
 
 Uso, desde la raíz:
-  python3 pruebas/mutar_demonio.py [--desde REF] [--trabajos N] [nombre-de-mutante ...]
+  python3 pruebas/mutar_demonio.py [--desde REF] [--trabajos N] [--continuar] [nombre-de-mutante ...]
 Antes de cada pull request, la pasada entera (sin --desde): docs/contribuir.org.
 """
 import hashlib
@@ -1599,21 +1601,50 @@ def quitar_demonios(d, interrumpido=False):
     return avisos
 
 
-def correr(d, siembra_mutada=False, fichero=None, asesinos=None, *, hilos):
-    """(caídas, errores, avisos), como base.correr más los avisos de `quitar_demonios`.
-
-    La siembra de cada demonio es la del árbol sin mutar: si no, un mutante de lo que importa
-    (entorno.ts, identidad.ts, conexion.ts…) rompería la siembra antes de las pruebas y saldría ERROR
-    en vez de MUERTO. Solo un mutante de la propia siembra siembra con la suya. El entorno es de esta
-    llamada, no del proceso: con varios mutantes a la vez, uno no puede cambiar la siembra de otro.
-    `hilos`: los de cada Vitest y cada Playwright (base.hilos_por_mutante)."""
+def entorno_de(d, siembra_mutada=False):
+    """El entorno de las órdenes de la copia `d`: su caché de Vite y la siembra. La siembra de cada
+    demonio es la del árbol sin mutar: si no, un mutante de lo que importa (entorno.ts, identidad.ts,
+    conexion.ts…) rompería la siembra antes de las pruebas y saldría ERROR en vez de MUERTO. Solo un
+    mutante de la propia siembra siembra con la suya. El entorno es de esta llamada, no del proceso:
+    con varios mutantes a la vez, uno no puede cambiar la siembra de otro."""
     entorno = dict(os.environ, **base.cache_vite(d))
     if siembra_mutada:
         entorno.pop("MAE_WEB_SEMILLA", None)  # la de la copia (entorno.sh toma la de su raíz)
     else:
         entorno["MAE_WEB_SEMILLA"] = os.path.join(base.FOTO or RAIZ, "desarrollo", "semilla.ts")
+    return entorno
+
+
+def correr_suite(d, suite, *, hilos, siembra_mutada=False, fase=None, **filtro):
+    """Una suite (o la parte de `filtro`) en la copia `d` -> base.Veredicto: las unitarias, las del
+    entorno (el demonio de verdad, uno de usar y tirar nuevo para cada ejecución) o las de navegador
+    contra el entorno (el editor en Chromium y Firefox, lo único que ve vista.ts y la página).
+    Lo que escriben va a <suite>.log en la copia (`guardar_registros`)."""
+    entorno = entorno_de(d, siembra_mutada)
+    registro = os.path.join(d, f"{(fase or suite).replace(':', '-')}.log")
+    envolver = lambda orden: demonio(d, orden)  # noqa: E731
+    if suite == "unidad":
+        return base.vitest(d, "unidad", entorno, hilos, fase=fase, registro=registro, **filtro)
+    if suite == "entorno":
+        return base.vitest(d, "entorno", dict(entorno, MAE_WEB_ENTORNO="1"), hilos, fase=fase,
+                           envolver=envolver, registro=registro, **filtro)
+    if suite == "navegador":
+        return base.playwright(d, dict(entorno, MAE_WEB_ENTORNO="1",
+                                       MAE_WEB_PUERTO=str(base.puerto_libre())),
+                               hilos, fase=fase, envolver=envolver, registro=registro, **filtro)
+    raise ValueError(f"suite desconocida: {suite}")
+
+
+SUITES = ("unidad", "entorno", "navegador")
+
+
+def correr(d, siembra_mutada=False, fichero=None, asesino=None, *, hilos):
+    """(caídas, errores, avisos), como base.correr más los avisos de `quitar_demonios`: primero la
+    prueba que lo mató la última vez (`asesino`, de cualquier suite), después las unitarias que
+    importan `fichero`, después las suites enteras en orden (unitarias, entorno, navegador), cada
+    una con su línea base. `hilos`: los de cada Vitest y cada Playwright (base.hilos_por_mutante)."""
     try:
-        caidas, errores = _correr(d, fichero, asesinos, entorno, hilos)
+        caidas, errores = _correr(d, fichero, asesino, siembra_mutada, hilos)
     except BaseException:
         # Se está parando: no hay resultado que lleve los avisos al hilo principal.
         for aviso in quitar_demonios(d, interrumpido=True):
@@ -1622,69 +1653,19 @@ def correr(d, siembra_mutada=False, fichero=None, asesinos=None, *, hilos):
     return caidas, errores, quitar_demonios(d)
 
 
-def _correr(d, fichero, asesinos, entorno, hilos):
-    if asesinos:
-        caidas = base.asesinos_primero(d, asesinos, entorno, hilos)
+def _correr(d, fichero, asesino, siembra_mutada, hilos):
+    def suite(d_, s, **k):
+        return correr_suite(d_, s, hilos=hilos, siembra_mutada=siembra_mutada, **k)
+
+    if asesino:
+        caidas = base.asesino_primero(d, asesino, suite)
         if caidas:
             return caidas, []
     if fichero:
-        caidas = base.relacionadas(d, fichero, entorno, hilos)
+        caidas = base.relacionadas(d, fichero, entorno_de(d, siembra_mutada), hilos)
         if caidas:
             return caidas, []
-    return correr_suites(d, entorno, hilos)
-
-
-def correr_suites(d, entorno_base, hilos):
-    """(suites con pruebas que fallan, suites que no llegaron a correr).
-
-    Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1) y
-    las caras van detrás, solo si las de antes no mataron al mutante: las unitarias, las del entorno
-    (el demonio de verdad, plazos largos) y las de navegador contra el entorno (el editor en Chromium y
-    Firefox, lo único que ve vista.ts y la página). Sin esto, un mutante que cuelga pruebas esperaba el
-    plazo de cada una.
-    """
-    caidas, errores = [], []
-    for suite, extra in (("unidad", {}), ("entorno", {"MAE_WEB_ENTORNO": "1"})):
-        salida = os.path.join(d, f"vitest-{suite}.json")
-        orden = ["npx", "vitest", "run", "--bail=1", base.SIN_CACHE, base.vitest_hilos(hilos),
-                 "--reporter=json", "--reporter=verbose", f"--outputFile.json={salida}"]
-        if suite == "entorno":
-            orden = demonio(d, orden)
-        if not base.ejecutar(orden, d, dict(entorno_base, **extra), 300,
-                             os.path.join(d, f"{suite}.log")):
-            errores.append(f"{suite} (colgada)")
-            return caidas, errores
-        v = base.leer_json(salida)
-        if v is None or v.get("numTotalTests", 0) == 0:
-            errores.append(suite)
-        elif v.get("numFailedTests", 0) > 0:
-            caidas.append(base.caida(suite, base.fallidas_vitest(v)))
-            return caidas, errores
-        elif not v.get("success", False):
-            errores.append(suite)
-        elif (menos := base.menos_pruebas(suite, base.pasaron_vitest(v, d))):
-            errores.append(menos)
-    if errores:
-        return caidas, errores
-    salida = os.path.join(d, "playwright.json")
-    entorno = dict(entorno_base, MAE_WEB_ENTORNO="1", MAE_WEB_PUERTO=str(base.puerto_libre()),
-                   PLAYWRIGHT_JSON_OUTPUT_NAME=salida)
-    if not base.ejecutar(demonio(d, ["npx", "playwright", "test", "--max-failures=1",
-                                     base.playwright_hilos(hilos), "--reporter=json,list"]),
-                         d, entorno, 600, os.path.join(d, "navegador.log")):
-        errores.append("navegador (colgada)")
-        return caidas, errores
-    p = base.leer_json(salida)
-    estad = (p or {}).get("stats", {})
-    if estad.get("unexpected", 0) > 0:
-        caidas.append(base.caida("navegador", base.fallidas_playwright(p)))
-    elif p is None or p.get("errors"):
-        errores.append("navegador")
-    elif estad.get("expected", 0) == 0:
-        errores.append("navegador")
-    elif (menos := base.menos_pruebas("navegador", base.pasaron_playwright(p))):
-        errores.append(menos)
-    return caidas, errores
+    return base.suites_enteras(d, SUITES, suite)
 
 
 REGISTROS = os.path.join(RAIZ, ".cache", "mutantes-registros")
@@ -1700,10 +1681,14 @@ def guardar_registros(d, nombre):
     return destino
 
 
-REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-demonio.json")
+# Quién mató a cada mutante la última vez, en el repositorio (ver base.REGISTRO).
+REGISTRO = os.path.join(RAIZ, "pruebas", "mutantes", "asesinos-demonio.json")
+RESULTADOS = os.path.join(RAIZ, ".cache", "mutantes", "resultados-demonio.jsonl")
+LISTA = "demonio"
 
 
 def main(argv):
+    argv, continuar = base.quitar_continuar(argv)
     try:
         elegidos = base.elegir(argv, M, REGISTRO)
         _, _, modo, trabajos = base.leer_argumentos(argv, M)
@@ -1715,37 +1700,43 @@ def main(argv):
         return 0
     try:
         enlazar_entorno(base.instantanea())
-        r = mutar(elegidos, trabajos)
+        r = mutar(elegidos, trabajos, continuar)
+    except base.SinBase as e:
+        print(f"{e}; ¿está construida la imagen del demonio (scripts/entorno.sh construir)?",
+              flush=True)
+        r = None
     finally:
         base.quitar_instantanea()
     return base.cerrar(r, len(elegidos), len(M), modo)
 
 
-def mutar(elegidos, trabajos=1):
-    """Corre los mutantes `elegidos`: (los que quedan vivos o con error, por qué la pasada no es
-    fiable), o None si la copia sin mutar no pasa."""
+def mutar(elegidos, trabajos=1, continuar=False):
+    """Corre los mutantes `elegidos`: (los que no salen MUERTO, por qué la pasada no es fiable). La
+    línea base de cada suite, la primera vez que un mutante la necesita (base.Bases); si no pasa,
+    base.SinBase."""
     hilos = base.hilos_por_mutante(trabajos)
-    d = copia()
+    print(f"{trabajos} a la vez, {hilos} hilos cada uno", flush=True)
+
+    def correr_base(d, s):
+        # Como cada mutante: lo que deje de sus demonios una suite matada, fuera.
+        try:
+            return correr_suite(d, s, hilos=hilos, fase=f"base:{s}")
+        finally:
+            for aviso in quitar_demonios(d):
+                base.avisar(aviso)
+
+    base.BASES = base.Bases(copia, correr_base,
+                            al_fallar=lambda d, n: f"; registros: {guardar_registros(d, n)}")
+    base.LINEA_BASE.clear()
     try:
-        caidas, errores, avisos = correr(d, hilos=hilos)
-        for aviso in avisos:
-            print(aviso, flush=True)
-        if caidas or errores:
-            print(f"registros: {guardar_registros(d, 'sin-mutar')}", flush=True)
+        return base.ejecutar_mutantes(
+            elegidos, M, REGISTRO, copia,
+            lambda d, _n, f, a: correr(d, siembra_mutada=f == "desarrollo/semilla.ts", fichero=f,
+                                       asesino=a, hilos=hilos),
+            trabajos, al_error=lambda d, n: f"; registros: {guardar_registros(d, n)}",
+            resultados=RESULTADOS, lista=LISTA, continuar=continuar)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
-    if caidas or errores:
-        print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): ¿está construida "
-              "la imagen del demonio (scripts/entorno.sh construir)?", flush=True)
-        return None
-    k = base.canarios_para(trabajos, len(elegidos))
-    print(f"sin mutar: todo pasa ({trabajos} a la vez, {hilos} hilos cada uno; canarios: {k})",
-          flush=True)
-    return base.ejecutar_mutantes(
-        elegidos, M, REGISTRO, copia,
-        lambda d, _n, f, a: correr(d, siembra_mutada=f == "desarrollo/semilla.ts", fichero=f,
-                                   asesinos=a, hilos=hilos),
-        trabajos, al_error=lambda d, n: f"; registros: {guardar_registros(d, n)}", canarios=k)
+        base.BASES = None
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
