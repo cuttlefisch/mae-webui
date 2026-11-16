@@ -1645,6 +1645,8 @@ CANARIOS_FALLIDOS = os.path.join(RAIZ, ".cache", "canarios-fallidos")
 def guardar_informes(d, nombre):
     """Los informes de las suites (vitest*.json, playwright*.json) y los registros (.log) de la copia
     `d`, en CANARIOS_FALLIDOS; dice dónde. No los .json del proyecto (la copia es el árbol entero)."""
+    if not os.path.isdir(d):
+        return f"(la copia {d} ya no está)"
     destino = os.path.join(CANARIOS_FALLIDOS,
                            f"{nombre.replace('/', '_').replace(' ', '_')}-{time.strftime('%Y%m%d-%H%M%S')}")
     os.makedirs(destino, exist_ok=True)

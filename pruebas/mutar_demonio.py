@@ -1673,6 +1673,8 @@ REGISTROS = os.path.join(RAIZ, ".cache", "mutantes-registros")
 
 def guardar_registros(d, nombre):
     """Lo que escribieron las suites de una copia que se colgó o no corrió: en .cache, para ver dónde."""
+    if not os.path.isdir(d):
+        return f"(la copia {d} ya no está)"  # alguien la borró: no puede tumbar la pasada
     destino = os.path.join(REGISTROS, nombre.replace("/", "_").replace(" ", "_"))
     os.makedirs(destino, exist_ok=True)
     for f in os.listdir(d):
