@@ -1102,8 +1102,7 @@ def olvidar_matanza(registro, nombre):
 def escribir_registro(registro, datos):
     """El registro, un mutante por línea (en orden, para que un cambio se vea en el diff)."""
     os.makedirs(os.path.dirname(registro), exist_ok=True)
-    lineas = [f"{json.dumps(n, ensure_ascii=False)}: "
-              f"{json.dumps(datos[n], ensure_ascii=False, sort_keys=True)}" for n in sorted(datos)]
+    lineas = [f"{a_json(n)}: {a_json(datos[n], sort_keys=True)}" for n in sorted(datos)]
     with open(registro + ".nuevo", "w", encoding="utf-8") as fh:
         fh.write("{\n" + ",\n".join(lineas) + ("\n" if lineas else "") + "}\n")
         fh.flush()
@@ -1152,13 +1151,25 @@ def leer_resultados(ruta, lista, huella, mutantes):
     return hechos
 
 
+def a_json(valor, **k):
+    """`valor` en JSON legible (sin escapar lo que no es ASCII), salvo si lleva un sustituto suelto
+    (el mensaje de una prueba de sustitutos, p. ej.), que en UTF-8 no se puede escribir: entonces,
+    escapado."""
+    texto = json.dumps(valor, ensure_ascii=False, **k)
+    try:
+        texto.encode("utf-8")
+    except UnicodeEncodeError:
+        texto = json.dumps(valor, **k)
+    return texto
+
+
 def anadir_resultado(ruta, fila):
     """Añade `fila` (una línea JSON) a los resultados, en el acto."""
     if ruta is None:
         return
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(fila, ensure_ascii=False) + "\n")
+        fh.write(a_json(fila) + "\n")
         fh.flush()
         os.fsync(fh.fileno())
 

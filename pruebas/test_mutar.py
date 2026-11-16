@@ -858,6 +858,19 @@ class Mutantes(unittest.TestCase):
             self.assertEqual(f["fases"][0]["fase"], "copia")
             self.assertGreaterEqual(f["total_s"], 0)
 
+    def test_un_mensaje_con_un_sustituto_suelto_se_escribe(self):
+        # Por qué: el mensaje de una prueba de sustitutos (posiciones.test.ts) llevaba uno suelto, y
+        # escribir su línea en UTF-8 paraba la pasada entera.
+        try:
+            self.pasar(lambda d, n, f, a: matar(d, rel="pruebas/unidad/x\udc80.test.ts",
+                                               mensaje="esperaba \ud800"), ["m0"])
+        except UnicodeEncodeError as e:
+            self.fail(f"la pasada se para: {e}")
+        m0 = self.filas()[0]
+        self.assertEqual(m0["mensaje"], "esperaba \ud800")
+        self.assertEqual(base.leer_registro(self.registro)["m0"]["fichero"],
+                         "pruebas/unidad/x\udc80.test.ts")
+
     def test_las_fases_de_cada_mutante_con_sus_segundos(self):
         def correr(d, nombre, fichero, asesino_):
             base._medir("unidad", 1.5, 0)

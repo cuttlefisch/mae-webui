@@ -224,7 +224,10 @@ M_PRUEBAS = {
  'corredor: guardar los informes de una copia borrada lanza': ('pruebas/mutar_mae_org.py',
   '    if not os.path.isdir(d):\n        return f"(la copia {d} ya no está)"\n    destino',
   '    destino',
-  'test_mutar.py:CopiaBorrada.test_guardar_lo_de_una_copia_que_ya_no_esta_no_tumba_la_pasada'),
+  'test_mutar.py:CopiaBorrada.test_guardar_lo_de_una_copia_que_ya_no_esta_no_tumba_la_pasada'), 'corredor: un sustituto suelto en el mensaje para la pasada': ('pruebas/mutar_mae_org.py',
+  '        texto.encode("utf-8")\n    except UnicodeEncodeError:\n        texto = json.dumps(valor, **k)\n',
+  '        pass\n    except UnicodeEncodeError:\n        texto = json.dumps(valor, **k)\n',
+  'test_mutar.py:Mutantes.test_un_mensaje_con_un_sustituto_suelto_se_escribe'),
 }
 
 
