@@ -15,6 +15,8 @@ import {
   type ChangeSpec,
   type EditorState,
   type StateCommand,
+  StateEffect,
+  StateField,
   type Text,
 } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
@@ -446,22 +448,53 @@ export function insertarEnlace(nodo: NodoEnlazable): StateCommand {
   };
 }
 
+/** Guarda (o, con null, olvida) la selección de cuando se abrió el buscador. */
+const guardarSeleccion = StateEffect.define<EditorSelection | null>();
+
+/**
+ * La selección de cuando se abrió el buscador, movida con lo que se escriba mientras está abierto
+ * (en la coedición, los demás siguen escribiendo); null con el buscador cerrado. Es la que cuenta
+ * al cerrarlo, no la del editor en ese momento: al volver el foco al editor, Firefox pone la
+ * selección del DOM al principio del texto, y CodeMirror solo lo deshace si lee ese cambio en los
+ * 200 ms siguientes al foco. Con la máquina cargada llega más tarde, CodeMirror lo toma por una
+ * selección de verdad, y el enlace iba al principio del documento en vez de envolver lo seleccionado.
+ */
+const seleccionAlAbrir = StateField.define<EditorSelection | null>({
+  create: () => null,
+  update(valor, tr) {
+    for (const e of tr.effects) if (e.is(guardarSeleccion)) return e.value;
+    return valor && tr.docChanged ? valor.map(tr.changes) : valor;
+  },
+});
+
 /**
  * Ctrl+K: elige un nodo con `elegir` (el buscador) y enlaza a él. Con el modo quitado o
- * en solo lectura, false: la tecla sigue a CodeMirror. Lo elegido se aplica al estado de
- * ese momento (lo escrito mientras el buscador estaba abierto cuenta).
+ * en solo lectura, false: la tecla sigue a CodeMirror. Lo elegido se aplica al texto de
+ * ese momento (lo escrito mientras el buscador estaba abierto cuenta), sobre la selección de
+ * cuando se abrió. Lleva lo que necesita abrirEnlace (también para el botón de la barra).
  */
 export function atajoEnlace(elegir: () => Promise<NodoEnlazable | null>): Extension {
-  return Prec.high(keymap.of([{ key: "Mod-k", run: (vista) => abrirEnlace(vista, elegir) }]));
+  return [
+    seleccionAlAbrir,
+    Prec.high(keymap.of([{ key: "Mod-k", run: (vista) => abrirEnlace(vista, elegir) }])),
+  ];
 }
 
-/** Abre el buscador y enlaza a lo elegido (la barra y Ctrl+K). */
+/**
+ * Abre el buscador y enlaza a lo elegido (la barra y Ctrl+K). Al cerrarse, elija o no, el editor
+ * vuelve a la selección de cuando se abrió (movida con lo escrito mientras), y el enlace va ahí.
+ * Esa selección la guarda el campo que pone atajoEnlace.
+ */
 export function abrirEnlace(
   vista: EditorView,
   elegir: () => Promise<NodoEnlazable | null>,
 ): boolean {
   if (!puede(vista.state)) return false;
+  vista.dispatch({ effects: guardarSeleccion.of(vista.state.selection) });
   void elegir().then((nodo) => {
+    // Sin ella (el estado se cambió entero mientras, al recargar el nodo), la de ahora.
+    const seleccion = vista.state.field(seleccionAlAbrir, false) ?? vista.state.selection;
+    vista.dispatch({ selection: seleccion, effects: guardarSeleccion.of(null) });
     if (nodo) insertarEnlace(nodo)(vista);
     vista.focus();
   });

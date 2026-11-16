@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El proveedor MAE (src/editor/proveedor.ts) con lo que trae el transporte C (ADR-0004, enmienda del
 // 2026-11-14), contra el demonio de mentira: el principal de session/hello, los límites de la trama,
-// los cierres 4401, 4403 y 1009, session/doc_closed, too_many_open_docs, la presencia de y-protocols y
-// el eco de lo propio. Contra el demonio de verdad: pruebas/entorno/cliente-c.test.ts.
+// los cierres 4401, 4403, 1009 y 1011 (response_too_large), session/doc_closed, too_many_open_docs, la
+// presencia de y-protocols y el eco de lo propio. Contra el demonio de verdad:
+// pruebas/entorno/cliente-c.test.ts y pruebas/entorno/editor.test.ts.
 import { ChangeSet } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -14,6 +15,7 @@ import type { PresenciaMae } from "../../src/editor/presencia.ts";
 import {
   bytesDeUpdateParaTrama,
   type Conexion,
+  KB_DEMASIADO_GRANDE,
   type EstadoProveedor,
   type LimitesSesion,
   ProveedorMae,
@@ -85,12 +87,68 @@ describe("el proveedor con lo de C", () => {
   const metodos = (d: DemonioFalso, huella: string) =>
     d.peticiones.filter((x) => x.huella === huella).map((x) => x.metodo);
 
-  it("con el principal de session/hello no pregunta al puente, y el identificador sale de él", async () => {
+  it("el identificador sale del principal de session/hello: el primer mensaje es kb/join", async () => {
     const d = demonio();
     const { p } = montar(d, HB);
     const n1 = await p.abrirNodo("n1");
     expect(n1.idCliente).toBe(idClienteKb(HB, 0n));
-    expect(metodos(d, HB)).not.toContain("puente/identidad");
+    expect(metodos(d, HB)[0]).toBe("kb/join");
+  });
+
+  it("una conexión sin principal (no es de C) no sigue: bloqueado, sin mandar nada ni reconectar", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB, { sinPrincipal: true });
+    await expect(p.abrirNodo("n1")).rejects.toThrow(/principal de la sesión/);
+    expect(p.estado).toBe("bloqueado");
+    expect(estados.at(-1)?.detalle).toMatch(/principal de la sesión/);
+    await esperar(50);
+    expect(metodos(d, HB)).toEqual([]);
+    expect(d.conexiones).toBe(1);
+  });
+
+  it("1011 response_too_large al unirse (la KB no cabe en el tope de salida): para esta KB con el aviso, sin volver a unirse", async () => {
+    const d = demonio();
+    let suelta: () => void = () => undefined;
+    d.retenerJoin = new Promise<void>((r) => (suelta = r));
+    const { p, estados } = montar(d, HB);
+    const abierto = p.abrirNodo("n1");
+    await hasta(() => metodos(d, HB).includes("kb/join"));
+    // Como mae-daemon 0.14.153: cierra sin respuesta, con el tipo en el motivo.
+    d.cerrarCon(HB, 1011, "1011 response_too_large");
+    suelta();
+    await expect(abierto).rejects.toThrow(KB_DEMASIADO_GRANDE);
+    expect(p.estado).toBe("bloqueado");
+    expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: KB_DEMASIADO_GRANDE });
+    expect(KB_DEMASIADO_GRANDE).toBe(
+      "Esta KB es demasiado grande para abrirla así; hace falta la carga por páginas",
+    );
+    // Con una espera de 5 ms, un bucle de reconexión habría abierto decenas en este tiempo.
+    await esperar(100);
+    expect(d.conexiones).toBe(1);
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(1);
+    expect(estados.map((x) => x.e)).not.toContain("sin-conexion");
+  });
+
+  it("1011 response_too_large con la KB ya abierta (al volver a unirse): también para, y los nodos se detienen con su texto", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    d.cerrarCon(HB, 1011, "response_too_large");
+    await hasta(() => p.estado === "bloqueado");
+    expect(n1.bloqueado?.message).toBe(KB_DEMASIADO_GRANDE);
+    await esperar(100);
+    expect(d.conexiones).toBe(1);
+  });
+
+  it("otro 1011 (un error del demonio, sin response_too_large) es un corte más: reconecta", async () => {
+    for (const motivo of ["1011 internal_error", "1011", "1011 response_too_large_x"]) {
+      const d = demonio();
+      const { p } = montar(d, HB);
+      await p.abrirNodo("n1");
+      d.cerrarCon(HB, 1011, motivo);
+      await hasta(() => p.estado === "en-linea" && d.conexiones === 2);
+      p.cerrar();
+    }
   });
 
   it("si kb/join autorizó a otro principal que el de la sesión, termina (no escribe como otro)", async () => {
@@ -99,6 +157,21 @@ describe("el proveedor con lo de C", () => {
     const { p } = montar(d, HB);
     await expect(p.abrirNodo("n1")).rejects.toThrow(/otro principal/);
     expect(p.estado).toBe("bloqueado");
+  });
+
+  it("si kb/join no dice el principal (ausente, null o vacío), termina: no se sabe con quién autorizó", async () => {
+    for (const caso of ["ausente", null, ""] as const) {
+      const d = demonio();
+      if (caso === "ausente") d.joinSinPrincipal = true;
+      else d.principalDelJoin = caso;
+      const { p, estados } = montar(d, HB);
+      await expect(p.abrirNodo("n1")).rejects.toThrow(/no dice con qué principal/);
+      expect(p.estado).toBe("bloqueado");
+      expect(estados.at(-1)?.detalle).toMatch(/no dice con qué principal/);
+      await esperar(50);
+      expect(d.conexiones).toBe(1);
+      p.cerrar();
+    }
   });
 
   it("4403 (la renovación traía otra identidad): termina y no reconecta", async () => {
@@ -144,7 +217,7 @@ describe("el proveedor con lo de C", () => {
   it("los límites de una conexión nueva valen para los nodos que ya estaban abiertos", async () => {
     const d = demonio();
     let n = 0;
-    // La primera conexión sin límites (como el puente); la segunda, con una trama de 64 KiB.
+    // La primera conexión sin límites; la segunda, con una trama de 64 KiB.
     const { p } = montar(d, HB, () => (++n === 1 ? {} : { limites: limites(64 * 1024) }));
     const n1 = await p.abrirNodo("n1");
     d.cortar(HB);

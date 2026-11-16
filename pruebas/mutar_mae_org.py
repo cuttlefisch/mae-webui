@@ -172,6 +172,15 @@ M = {
         '|| nodo.id;', ';'),
     'enlace: Ctrl+K con el modo quitado': ('src/editor/ordenes-cm.ts',
         '  if (!puede(vista.state)) return false;\n', ''),
+    # lo que se enlaza es lo seleccionado al abrir el buscador (ordenes.spec.ts: «cuenta lo
+    # seleccionado al abrir el buscador…»; Firefox, con la máquina cargada, la dejaba al principio)
+    'enlace: al cerrar el buscador, la selección del editor de ese momento': ('src/editor/ordenes-cm.ts',
+        'vista.dispatch({ selection: seleccion, effects: guardarSeleccion.of(null) });',
+        'vista.dispatch({ effects: guardarSeleccion.of(null) });'),
+    'enlace: no se guarda la selección al abrir el buscador': ('src/editor/ordenes-cm.ts',
+        'effects: guardarSeleccion.of(vista.state.selection)', 'effects: guardarSeleccion.of(null)'),
+    'enlace: la selección guardada no se mueve con lo escrito': ('src/editor/ordenes-cm.ts',
+        'return valor && tr.docChanged ? valor.map(tr.changes) : valor;', 'return valor;'),
     'buscador: con acentos': ('src/editor/buscador-nodos.ts',
         '.replace(/\\p{M}/gu, "")', ''),
     'buscador: basta una palabra': ('src/editor/buscador-nodos.ts',

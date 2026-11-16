@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El editor en un navegador de verdad (Chromium y Firefox), contra el demonio del entorno
-// por C, por el mismo servidor de Vite (desarrollo/pasarela-c.ts), o por el puente con
-// MAE_WEB_TRANSPORTE=puente: la página abre un nodo con el resaltado de mae-org; dos pestañas del
-// mismo navegador (un solo SharedWorker) escriben a la vez y convergen con el demonio, y dos
-// navegadores (editor-a y editor-b) también; lo que se escribe llega tal cual; sin
-// conexión se sigue escribiendo, la página lo dice, y al volver llega aunque el rol haya cambiado
-// mientras; y el formato a la vista: se ve el formato, el marcado solo donde está el cursor,
-// y el texto, la copia y la coedición son los del texto plano. Con
-// npm run test:navegador:entorno (con su propio demonio).
+// por C, por el mismo servidor de Vite (desarrollo/pasarela-c.ts): la página abre un nodo con
+// el resaltado de mae-org; dos pestañas del mismo navegador (un solo SharedWorker) escriben a la
+// vez y convergen con el demonio, y dos navegadores (editor-a y editor-b) también; lo que se
+// escribe llega tal cual; sin conexión se sigue escribiendo, la página lo dice, y al volver llega
+// aunque el rol haya cambiado mientras; el formato a la vista: se ve el formato, el marcado
+// solo donde está el cursor, y el texto, la copia y la coedición son los del texto plano; y
+// una KB que no cabe en el tope de salida del demonio (1011) dice por qué no se abre, sin bucle, y
+// otra KB del mismo navegador sigue. Con npm run test:navegador:entorno (con su propio demonio).
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +24,6 @@ import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
 import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
 import { maeOrgNode } from "../comun.ts";
 import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
-import { arrancarPuente, origenesDeVite, type Puente } from "../../../desarrollo/puente.ts";
 import {
   aplicarBase64,
   cuerpoDe,
@@ -34,7 +33,6 @@ import {
   idClienteKb,
 } from "../../../src/demonio/kb.ts";
 
-let puente: Puente;
 const kb = `pagina-${randomBytes(4).toString("hex")}`;
 const NODOS = [
   { id: "n1", titulo: "Uno", cuerpo: "* Título uno\nTexto con *negrita*.\n", creado: "0" },
@@ -44,58 +42,24 @@ const NODOS = [
   { id: "n4", titulo: "Cuatro", cuerpo: "* Cuatro\r\nUno \r dos 𝄞\r\n", creado: "0" },
 ];
 
-/** Las sesiones con el demonio que abre el puente, por editor (una por SharedWorker). */
-const sesiones = new Map<string, number>();
-const conPuente = (puerto: number) =>
-  arrancarPuente({
-    puerto,
-    origenes: origenesDeVite(puertoVite()),
-    abrir: (editor) => {
-      sesiones.set(editor, (sesiones.get(editor) ?? 0) + 1);
-      return abrirComo(editor);
-    },
-    identidad: huellaEditor,
-  });
-
-test.beforeAll(async () => {
-  puente = await conPuente(0);
-  // Cada proyecto (Chromium, Firefox) en su KB, por si corren a la vez.
-});
-
-test.afterAll(async () => {
-  await puente.cerrar();
-});
-
-/** Por C, salvo con MAE_WEB_TRANSPORTE=puente (el puente sigue, de momento). */
-const PUENTE = process.env["MAE_WEB_TRANSPORTE"] === "puente";
-/** Lo que lleva la URL de una página para el transporte: nada con C (el de omisión); el puente, si no. */
-const transporte = () => (PUENTE ? `&transporte=puente&puente=${String(puente.puerto)}` : "");
 /** El directorio de control de la pasarela de C del Vite de las pruebas (cortes y sesiones). */
 const CONTROL = dirControlDe(puertoVite());
 
 /** Cuántas sesiones con el demonio ha abierto `editor` en la KB (una por SharedWorker). */
 function sesionesDe(editor: Editor, nombre: string): number {
-  if (PUENTE) return sesiones.get(editor) ?? 0;
   const f = join(CONTROL, "sesiones", `${nombre}@${editor}`);
   return existsSync(f) ? Number(readFileSync(f, "utf8")) : 0;
 }
 
-/** Se cae la red de una KB: con C, la pasarela corta sus conexiones y no deja abrir otras; o el puente. */
-async function cortar(nombre: string): Promise<() => Promise<void>> {
-  if (PUENTE) {
-    const puerto = puente.puerto;
-    await puente.cerrar();
-    return async () => {
-      puente = await conPuente(puerto);
-    };
-  }
+/** Se cae la red de una KB: la pasarela de C corta sus conexiones y no deja abrir otras. */
+function cortar(nombre: string): Promise<() => Promise<void>> {
   const f = join(CONTROL, "cortes", nombre);
   mkdirSync(join(CONTROL, "cortes"), { recursive: true, mode: 0o700 });
   writeFileSync(f, "");
-  return () => {
+  return Promise.resolve(() => {
     rmSync(f, { force: true });
     return Promise.resolve();
-  };
+  });
 }
 
 async function crearKb(
@@ -156,9 +120,7 @@ async function enElDemonio(nombre: string, nodo: string): Promise<string> {
 }
 
 async function abrir(page: Page, editor: Editor, nombre: string, nodo: string): Promise<void> {
-  await page.goto(
-    `/src/editor/editor.html?editor=${editor}&kb=${nombre}&nodo=${nodo}${transporte()}`,
-  );
+  await page.goto(`/src/editor/editor.html?editor=${editor}&kb=${nombre}&nodo=${nodo}`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
 }
@@ -370,7 +332,7 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
 }, info) => {
   const nombre = `${kb}-${info.project.name}-indice`;
   await crearKb(nombre);
-  await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${nombre}${transporte()}`);
+  await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${nombre}`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
   // Abre "Dos" en el editor.
@@ -384,10 +346,10 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   // El índice y el editor, a la vez en dos pestañas, son un SharedWorker: una sesión con el demonio.
   const otra = await page.context().newPage();
   const antes = sesionesDe("editor-b", nombre);
-  await otra.goto(`/src/editor/indice.html?editor=editor-b&kb=${nombre}${transporte()}`);
+  await otra.goto(`/src/editor/indice.html?editor=editor-b&kb=${nombre}`);
   await expect(otra.locator("#nodos li a")).toHaveCount(4);
   const editorB = await page.context().newPage();
-  await editorB.goto(`/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1${transporte()}`);
+  await editorB.goto(`/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1`);
   await expect(editorB.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(editorB.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
   expect(sesionesDe("editor-b", nombre) - antes).toBe(1);
@@ -1265,4 +1227,75 @@ test("las propiedades: se añaden con su clave y su valor, se cambian en su camp
     await ca.close();
     await cb.close();
   }
+});
+
+/**
+ * Escribe `bytes` bytes de «x» al final del cuerpo del nodo, como editor-a por la sesión mTLS, en
+ * cambios de `porCambio` (cada uno cabe en un cambio de MAE).
+ */
+async function crecer(
+  nombre: string,
+  nodo: string,
+  bytes: number,
+  porCambio: number,
+): Promise<void> {
+  const a = await abrirComo("editor-a");
+  try {
+    const r = (await a.pedir("kb/node_fetch", { kb_id: nombre, node_id: nodo })) as {
+      state: string;
+    };
+    const doc = new Y.Doc();
+    aplicarBase64(doc, r.state);
+    // Después de aplicar: un estado con operaciones de este identificador haría que Yjs lo cambiara,
+    // y la valla de época rechazaría el cambio.
+    doc.clientID = idClienteKb(huellaEditor("editor-a"), 0n);
+    const cuerpo = doc.getMap("node").get("body") as Y.Text;
+    for (let hecho = 0; hecho < bytes; hecho += porCambio) {
+      const antes = Y.encodeStateVector(doc);
+      cuerpo.insert(cuerpo.length, "x".repeat(Math.min(porCambio, bytes - hecho)));
+      const update = Buffer.from(Y.encodeStateAsUpdate(doc, antes)).toString("base64");
+      await a.pedir("kb/node_update", { kb_id: nombre, node_id: nodo, update });
+    }
+  } finally {
+    a.cerrar();
+  }
+}
+
+test("una KB que no cabe en el tope de salida del demonio (1011 response_too_large) dice por qué no se abre, sin volver a conectar; otra KB del mismo navegador sigue", async ({
+  page,
+  context,
+}, info) => {
+  test.setTimeout(240_000);
+  // Como en pruebas/entorno/editor.test.ts: dos nodos de 7 MB, unos 18,7 MB en base64 en la
+  // respuesta de kb/join, más que limits.max_outbound_bytes (15 029 592 en el entorno).
+  const grande = `${kb}-${info.project.name}-grande`;
+  await crearKb(grande, [
+    { id: "n1", titulo: "Uno", cuerpo: "", creado: "0" },
+    { id: "n2", titulo: "Dos", cuerpo: "", creado: "0" },
+  ]);
+  for (const n of ["n1", "n2"]) await crecer(grande, n, 7_000_000, 3_500_000);
+  const otra = `${kb}-${info.project.name}-junto-a-la-grande`;
+  await crearKb(otra);
+
+  // La otra KB, abierta antes y durante: su propio SharedWorker, su propia sesión.
+  const pagOtra = await context.newPage();
+  await abrir(pagOtra, "editor-a", otra, "n2");
+
+  await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${grande}`);
+  const estado = page.locator("#estado");
+  await expect(estado).toHaveAttribute("data-estado", "bloqueado");
+  await expect(estado).toHaveText(
+    "bloqueado: Esta KB es demasiado grande para abrirla así; hace falta la carga por páginas",
+  );
+  // Sin bucle: el proveedor espera de 0,5 s en adelante entre intentos; en 5 s habría abierto más.
+  await page.waitForTimeout(5000);
+  expect(sesionesDe("editor-a", grande)).toBe(1);
+  await expect(estado).toHaveAttribute("data-estado", "bloqueado");
+
+  // La otra KB no se enteró: sigue en línea, con una sola sesión, y lo que se escribe llega.
+  await expect(pagOtra.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+  await escribirAlFinal(pagOtra, "[junto a la grande]");
+  await expect.poll(() => enElDemonio(otra, "n2")).toContain("[junto a la grande]");
+  expect(sesionesDe("editor-a", otra)).toBe(1);
+  await pagOtra.close();
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El nodo compartido (src/editor/nodo.ts) y el proveedor MAE (src/editor/proveedor.ts), contra un
-// demonio de mentira (pruebas/comun/demonio-falso.ts). Contra el de verdad, por el puente:
+// demonio de mentira (pruebas/comun/demonio-falso.ts). Contra el de verdad, por C:
 // pruebas/entorno/editor.test.ts.
 import { ChangeSet } from "@codemirror/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -552,7 +552,7 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     await hasta(() => d.conexiones === 2);
     escribir(nodo, 0, "pronto ");
     await new Promise((r) => setTimeout(r, 30));
-    expect(metodos(d, 2)).toEqual(["puente/identidad", "kb/join"]);
+    expect(metodos(d, 2)).toEqual(["kb/join"]);
     expect(p.estado).toBe("sin-conexion");
     d.retenerJoin = undefined;
     soltar();
@@ -560,14 +560,13 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     // El saludo entero, en orden, antes de escribir nada; después, lo suyo y los títulos de los nodos
     // (kb/query.list), en cualquier orden.
     const m = metodos(d, 2);
-    expect(m.slice(0, 4)).toEqual([
-      "puente/identidad",
+    expect(m.slice(0, 3)).toEqual([
       "kb/join",
       // La presencia, con sync_update en la misma lista.
       "notifications/subscribe",
       "kb/node_fetch",
     ]);
-    expect(m.slice(4).sort()).toEqual(["kb/node_update", "kb/query.list"]);
+    expect(m.slice(3).sort()).toEqual(["kb/node_update", "kb/query.list"]);
   });
 
   it("un nodo quitado de la KB se para solo él, con su texto; los demás siguen", async () => {
@@ -748,6 +747,7 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
       const c = await d.conectar(HB);
       const traer = new Set<unknown>();
       return {
+        ...(c.principal === undefined ? {} : { principal: c.principal }),
         enviar(m) {
           if (m["method"] === "kb/node_fetch") traer.add(m["id"]);
           c.enviar(m);
@@ -1065,9 +1065,8 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     d.cortar(HB);
     await hasta(() => p.estado === "bloqueado");
     expect(nodo.bloqueado?.motivo).toBe("detenido");
-    expect(d.peticiones.filter((x) => x.huella === HA).map((x) => x.metodo)).toEqual([
-      "puente/identidad",
-    ]);
+    // Ni un mensaje como la otra identidad: lo dice session/hello, antes de pedir nada.
+    expect(d.peticiones.filter((x) => x.huella === HA).map((x) => x.metodo)).toEqual([]);
   });
 
   it("un reintento que vence durante el saludo no se pierde: el nodo se trae y manda al estar lista", async () => {

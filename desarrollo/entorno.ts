@@ -31,7 +31,7 @@ export type Editor = (typeof EDITORES)[number];
 /**
  * Todas las identidades del entorno: los editores y el lector, el principal de solo lectura del
  * almacén de lectura (docs/arquitectura.org): miembro =viewer=, así una credencial suya filtrada
- * no escribe. El puente (desarrollo/puente.ts) solo admite editores.
+ * no escribe.
  */
 export const IDENTIDADES = [...EDITORES, "lector"] as const;
 export type Identidad = (typeof IDENTIDADES)[number];
@@ -43,20 +43,15 @@ export function puertoDemonio(): number {
   return Number(process.env["MAE_WEB_PUERTO_DEMONIO"] ?? "9473");
 }
 
-/** El puerto del puente de desarrollo. */
-export function puertoPuente(): number {
-  return Number(process.env["MAE_WEB_PUERTO_PUENTE"] ?? "9474");
-}
-
 /**
  * El puerto local del escucha HTTPS del demonio, el de /ws y /ws/ticket (el transporte C). No el 9474
- * de omisión de MAE, que es el del puente.
+ * de omisión de MAE (el que usaba el puente de desarrollo, ya quitado).
  */
 export function puertoWs(): number {
   return Number(process.env["MAE_WEB_PUERTO_WS"] ?? "9475");
 }
 
-/** El puerto del servidor de Vite (el mismo que en vite.config.ts): sus páginas usan el puente. */
+/** El puerto del servidor de Vite (el mismo que en vite.config.ts): sus páginas van al demonio por C. */
 export function puertoVite(): number {
   return Number(process.env["MAE_WEB_PUERTO"] ?? "5179");
 }

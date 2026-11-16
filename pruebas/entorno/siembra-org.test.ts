@@ -6,20 +6,19 @@
 // vuelta (exportar y comparar con N(F), byte a byte) la hace entorno.sh después, con el demonio
 // parado. Y el lector, que entorno.sh da de alta como viewer (kb member, MAE #887, 0.14.150), la lee
 // con kb/query.list y get: cada nodo, compuesto con sus campos, es N(F) de su vector. Y editor-a,
-// editora: cambia títulos con el editor de verdad (por el puente), y la vuelta comprueba lo que
+// editora: cambia títulos con el editor de verdad (por C), y la vuelta comprueba lo que
 // exporta MAE de esos nodos contra lo esperado (cambios.json), sacado de N(F) a mano.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import WebSocket from "ws";
-import { abrirComo, huellaEditor } from "../../desarrollo/entorno.ts";
-import { arrancarPuente, origenesDeVite } from "../../desarrollo/puente.ts";
+import { abrirComo } from "../../desarrollo/entorno.ts";
+import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
 import { rutaDeVector } from "../../desarrollo/repo-org-literal.ts";
-import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import { CampoInvalido } from "../../src/editor/campos.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import { textoOrgLiteral } from "../../src/lector/org-literal.ts";
+import { conectarPorC, fuenteDe } from "../comun/c-node.ts";
 
 const dir = process.env["MAE_WEB_SIEMBRA_DIR"];
 
@@ -125,25 +124,15 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
       writeFileSync(join(dir ?? "", "cambios.json"), JSON.stringify(Object.fromEntries(esperados)));
   });
 
-  /** Un proveedor de editor-a por el puente, y el nodo de cada vector (por su ID). */
+  /** Un proveedor de editor-a por C (la pasarela de Vite, como el SharedWorker), y el nodo de cada
+   * vector (por su ID). */
   async function conEditor(
     f: (abrir: (i: number) => Promise<NodoCompartido>) => Promise<NodoCompartido[]>,
   ): Promise<void> {
-    const puente = await arrancarPuente({
-      puerto: 0,
-      origenes: origenesDeVite(5179),
-      abrir: abrirComo,
-      identidad: huellaEditor,
-    });
+    const pasarela = await arrancarPasarela({});
     const p = new ProveedorMae({
       kb: "org-literal",
-      conectar: () =>
-        conexionWebSocket(
-          () =>
-            new WebSocket(`ws://127.0.0.1:${String(puente.puerto)}/editor-a`, {
-              headers: { Origin: "http://127.0.0.1:5179" },
-            }),
-        ),
+      conectar: () => conectarPorC({ puerto: pasarela.puerto, fuente: fuenteDe("editor-a") }),
       espera: () => 100,
     });
     try {
@@ -177,7 +166,7 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
       for (const n of nodos) expect(n.bloqueado).toBeUndefined();
     } finally {
       p.cerrar();
-      await puente.cerrar();
+      await pasarela.cerrar();
     }
   }
 

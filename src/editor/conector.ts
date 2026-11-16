@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Cómo abre el SharedWorker cada conexión del proveedor, según lo que dice la página (parametros.ts):
-// por C (ADR-0004, enmienda del 2026-11-14), con la ruta de /ws en el mismo origen que el SharedWorker;
-// o por el puente de desarrollo, con su URL (hasta que se quite).
+// por C (ADR-0004, enmienda del 2026-11-14), con la ruta de /ws en el mismo origen que el SharedWorker.
+// Es el único transporte (el puente de desarrollo se quitó).
 //
-// Con C, el token va a /ws/ticket: tiene que ser del mismo origen, o se mandaría a otro sitio. Una URL
-// que no lo es no se abre nunca (la conexión falla y lo dice).
-import { conexionWebSocket, type WebSocketMinimo } from "./conexion.ts";
+// El token va a /ws/ticket: tiene que ser del mismo origen, o se mandaría a otro sitio. Una URL que no
+// lo es (también una absoluta, ws://…, como la del puente) no se abre nunca: la conexión falla y lo
+// dice.
+import type { WebSocketMinimo } from "./conexion.ts";
 import type { Conexion } from "./proveedor.ts";
 import {
   conexionC,
@@ -16,7 +17,7 @@ import {
 
 export interface ConfiguracionConexion {
   editor: string;
-  /** La de parametros.ts: la ruta de /ws (C) o la URL del puente (ws://…). */
+  /** La de parametros.ts: la ruta de /ws de C, en el mismo origen. */
   url: string;
 }
 
@@ -25,11 +26,6 @@ export interface Dependencias {
   /** La fuente de tokens (si no, la de desarrollo: el servidor de Vite del mismo origen). */
   fuente?: (editor: string, origen: string) => FuenteDeToken;
   pedir?: OpcionesC["pedir"];
-}
-
-/** Si la URL es la del puente (absoluta, ws: o wss:). */
-export function esDelPuente(url: string): boolean {
-  return /^wss?:\/\//i.test(url);
 }
 
 /**
@@ -53,7 +49,6 @@ export function conectorPara(
 ): () => Promise<Conexion> {
   const crear =
     d.crearWebSocket ?? ((url: string, protocolos?: string[]) => new WebSocket(url, protocolos));
-  if (esDelPuente(c.url)) return () => conexionWebSocket(() => crear(c.url));
   return async () => {
     const url = urlC(c.url, origen);
     const fuente = (d.fuente ?? fuenteDeTokenDesarrollo)(c.editor, origen);

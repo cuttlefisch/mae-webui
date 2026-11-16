@@ -180,22 +180,13 @@ describe("conexión con mae-daemon", () => {
     }
   });
 
-  it("si el demonio cierra, lo pendiente y lo nuevo se rechazan y alMorir avisa una vez", async () => {
+  it("si el demonio cierra, lo pendiente y lo nuevo se rechazan", async () => {
     const f = await falso((_m, s) => {
       s.end();
     });
     const c = await ConexionDemonio.abrir(f.opciones);
-    const muertes: Error[] = [];
-    c.alMorir((e) => muertes.push(e));
     await expect(c.pedir("x")).rejects.toThrow();
     await expect(c.pedir("y")).rejects.toThrow();
-    expect(() => {
-      c.enviar({ jsonrpc: "2.0", method: "z" });
-    }).toThrow();
-    expect(muertes).toHaveLength(1);
-    const tarde: Error[] = [];
-    c.alMorir((e) => tarde.push(e));
-    expect(tarde).toHaveLength(1);
   });
 
   it("un marco roto o algo que no es un objeto JSON-RPC matan la conexión", async () => {
@@ -219,8 +210,12 @@ describe("conexión con mae-daemon", () => {
     );
   });
 
-  it("los identificadores de pedir y los de enviar nunca se cruzan", async () => {
+  it("una respuesta con un identificador que no es de pedir va a alRecibir, no a la petición en curso", async () => {
     const f = await falso((m, s) => {
+      // Antes de la respuesta, una con otro identificador (el 1, y uno con el prefijo que no está en
+      // curso): ninguna es de la petición.
+      s.write(enmarcar({ jsonrpc: "2.0", id: 1, result: "ajena" }));
+      s.write(enmarcar({ jsonrpc: "2.0", id: `${PREFIJO_PEDIR}9`, result: "ajena-9" }));
       setTimeout(() => s.write(enmarcar({ jsonrpc: "2.0", id: m["id"], result: m["method"] })), 5);
     });
     const c = await ConexionDemonio.abrir(f.opciones);
@@ -231,20 +226,11 @@ describe("conexión con mae-daemon", () => {
     c.alRecibir((m) => {
       ajenos.push(m);
     });
-    // Un mensaje del puente con id 1 y una petición propia, a la vez.
-    c.enviar({ jsonrpc: "2.0", id: 1, method: "del-navegador" });
     await expect(c.pedir("propia")).resolves.toBe("propia");
-    await new Promise((r) => setTimeout(r, 30));
-    expect(ajenos).toEqual([{ jsonrpc: "2.0", id: 1, result: "del-navegador" }]);
-    expect(() => {
-      c.enviar({ jsonrpc: "2.0", id: `${PREFIJO_PEDIR}9`, method: "x" });
-    }).toThrow(/reservado/);
-    // Tampoco el de una petición propia en curso: es justo el que robaría su respuesta.
-    const enCurso = c.pedir("propia-2");
-    expect(() => {
-      c.enviar({ jsonrpc: "2.0", id: `${PREFIJO_PEDIR}2`, method: "ajena" });
-    }).toThrow(/reservado/);
-    await expect(enCurso).resolves.toBe("propia-2");
+    expect(ajenos).toEqual([
+      { jsonrpc: "2.0", id: 1, result: "ajena" },
+      { jsonrpc: "2.0", id: `${PREFIJO_PEDIR}9`, result: "ajena-9" },
+    ]);
   });
 
   it("un oyente que falla corta la conexión con su error", async () => {

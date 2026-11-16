@@ -221,12 +221,12 @@ def escucha(puerto):
 @unittest.skipUnless(os.environ.get("MAE_WEB_ENTORNO") == "1", "necesita Docker y la imagen")
 class Servicios(unittest.TestCase):
     """`entorno.sh servicios` (lo que `demo` lanza tras arrancar), contra un demonio de usar y tirar:
-    los tres servicios arrancan, dice qué abrir con sus puertos, y al parar (Ctrl-C, un TERM solo a
+    los dos servicios arrancan, dice qué abrir con sus puertos, y al parar (Ctrl-C, un TERM solo a
     servicios, o uno que se cae) no queda ninguno escuchando ni corriendo."""
 
     def setUp(self):
         self.assertEqual(restos(), VACIO, "quedan restos de antes: no se puede saber qué deja esta")
-        self.vite, self.puente = puerto_local_libre(), puerto_local_libre()
+        self.vite = puerto_local_libre()
         self.lector = tempfile.mkdtemp(prefix="lector-", dir=os.path.join(RAIZ, ".cache"))
         self.addCleanup(shutil.rmtree, self.lector, ignore_errors=True)
         # El estado de una ejecución anterior: «listo» no puede salir de él (se quita al empezar).
@@ -249,8 +249,7 @@ class Servicios(unittest.TestCase):
                      f' {RETRASO_LECTOR_MS});\n'
                      '}\n')
         opciones = f"{os.environ.get('NODE_OPTIONS', '')} --import {pathlib.Path(precarga).as_uri()}"
-        entorno = dict(os.environ, MAE_WEB_PUERTO=str(self.vite),
-                       MAE_WEB_PUERTO_PUENTE=str(self.puente), MAE_WEB_DIR_LECTOR=self.lector,
+        entorno = dict(os.environ, MAE_WEB_PUERTO=str(self.vite), MAE_WEB_DIR_LECTOR=self.lector,
                        NODE_OPTIONS=opciones.strip(),
                        # Una sola pasada: estado.json es entonces el de la pasada que dio «listo», no
                        # el de una posterior (cada pasada lo reescribe).
@@ -338,7 +337,6 @@ class Servicios(unittest.TestCase):
     def esperar_fin(self, codigo):
         self.assertEqual(self.p.wait(timeout=120), codigo)
         self.assertFalse(escucha(self.vite), "Vite sigue escuchando")
-        self.assertFalse(escucha(self.puente), "el puente sigue escuchando")
         self.assertEqual(self.procesos(), [], "quedan procesos de la ejecución")
         # Uno que se fue de la sesión (setsid, doble fork) no sale en ps -s, pero tendría la salida
         # abierta: el hilo que la lee no vería el final.
@@ -350,12 +348,11 @@ class Servicios(unittest.TestCase):
     def test_listos_dice_que_abrir_y_ctrl_c_lo_para_todo(self):
         import urllib.request
         texto = "\n".join(self.salida)
-        # Por C (el mismo Vite), y cómo ir por el puente.
+        # Por C (el mismo Vite). El puente ya no existe: ni se arranca ni se ofrece.
         self.assertIn(f"http://127.0.0.1:{self.vite}/src/editor/indice.html?kb=demo&editor=editor-a",
                       texto)
-        self.assertIn(f"&transporte=puente&puente={self.puente}", texto)
         self.assertIn("&editor=editor-b", texto)
-        self.assertTrue(escucha(self.puente))
+        self.assertNotIn("puente", texto)
         with urllib.request.urlopen(f"http://127.0.0.1:{self.vite}/src/editor/indice.html") as r:
             self.assertEqual(r.status, 200)
         # El Vite de servicios da los tokens de C (desarrollo/pasarela-c.ts, con el contenedor del

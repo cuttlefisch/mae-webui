@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El cliente de C del SharedWorker (src/editor/transporte-c.ts y el proveedor) contra el demonio de
-// verdad, por la pasarela del servidor de Vite (desarrollo/pasarela-c.ts), como el navegador: la misma
-// identidad que por el puente (el principal es la huella, y el identificador de cliente Yjs, el mismo),
-// un origen ajeno no pasa de punta a punta, la renovación del token, los cierres 4401 y 4403, si MAE
+// verdad, por la pasarela del servidor de Vite (desarrollo/pasarela-c.ts), como el navegador: la
+// identidad de la clave del entorno (el principal es su huella, el identificador de cliente Yjs sale de
+// ella y la valla de época lo acepta), un origen ajeno no pasa de punta a punta, la renovación del token, los cierres 4401 y 4403, si MAE
 // devuelve a quien escribe lo suyo, y los cambios más grandes que una trama. Con `npm run test:entorno`.
 import { ChangeSet } from "@codemirror/state";
 import { randomBytes } from "node:crypto";
@@ -11,7 +11,6 @@ import WebSocket from "ws";
 import * as Y from "yjs";
 import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
 import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
-import { arrancarPuente, origenesDeVite, type Puente } from "../../desarrollo/puente.ts";
 import { origenVite, token } from "../../desarrollo/ws.ts";
 import { aBase64 } from "../../src/comun/base64.ts";
 import {
@@ -22,7 +21,6 @@ import {
   estadoBase64,
   idClienteKb,
 } from "../../src/demonio/kb.ts";
-import { conexionWebSocket } from "../../src/editor/conexion.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import { type Conexion, epocaDe, ProveedorMae } from "../../src/editor/proveedor.ts";
 import type { ConexionC, FuenteDeToken } from "../../src/editor/transporte-c.ts";
@@ -30,7 +28,6 @@ import { conectarPorC, fuenteDe, pedirCon } from "../comun/c-node.ts";
 import { tapar } from "../comun/tapar.ts";
 
 let pasarela: Awaited<ReturnType<typeof arrancarPasarela>>;
-let puente: Puente;
 const proveedores: ProveedorMae[] = [];
 const OTRO_ORIGEN = "http://otro.example";
 
@@ -131,45 +128,35 @@ const escribir = (n: NodoCompartido, pos: number, texto: string) =>
 
 beforeAll(async () => {
   pasarela = await arrancarPasarela({});
-  puente = await arrancarPuente({
-    puerto: 0,
-    origenes: origenesDeVite(5179),
-    abrir: abrirComo,
-    identidad: huellaEditor,
-  });
 });
 
 afterAll(async () => {
   for (const p of proveedores) p.cerrar();
-  await puente.cerrar();
   await pasarela.cerrar();
 });
 
 describe("el cliente de C contra el demonio de verdad", () => {
-  it("la misma identidad que por el puente: el principal es la huella, kb/join dice el mismo, y el identificador de cliente Yjs es igual", async () => {
+  // Antes se comparaba con el puente, que abría la sesión mTLS con la misma clave: ahora,
+  // con lo que eso garantizaba. El principal es la huella de esa clave, el identificador de cliente Yjs
+  // es el que deriva de ella, y la valla de época del demonio acepta lo que se escribe con él
+  // (con otro, «rebase required» pararía el nodo). Que kb/join diga el mismo principal lo comprueba el
+  // proveedor al unirse (si no, termina).
+  it("la identidad es la de la clave del entorno: el principal es la huella, el identificador de cliente Yjs sale de ella y la valla de época acepta lo que escribe", async () => {
     const kb = await kbNueva({ n1: "uno" });
     for (const editor of ["editor-a", "editor-b"] as Editor[]) {
       const c = await conectarPorC({ puerto: pasarela.puerto, fuente: fuenteDe(editor) });
       expect(c.principal).toBe(huellaEditor(editor));
       c.cerrar();
       const porC = proveedorC(kb, fuenteDe(editor)).p;
-      const porPuente = new ProveedorMae({
-        kb,
-        conectar: () =>
-          conexionWebSocket(
-            () =>
-              new WebSocket(`ws://127.0.0.1:${String(puente.puerto)}/${editor}`, {
-                headers: { Origin: origenVite() },
-              }),
-          ),
-      });
-      proveedores.push(porPuente);
       const nC = await porC.abrirNodo("n1");
-      const nPuente = await porPuente.abrirNodo("n1");
-      expect(nC.idCliente).toBe(nPuente.idCliente);
+      expect(porC.estado).toBe("en-linea");
       expect(nC.idCliente).toBe(idClienteKb(huellaEditor(editor), 0n));
+      escribir(nC, 0, `[${editor}] `);
+      await hasta(() => !nC.hayPendiente);
+      expect(nC.bloqueado).toBeUndefined();
+      // Leído por la sesión mTLS de editor-a (otra clave, otro camino): lo escrito está.
+      expect(cuerpoDe(await enElDemonio(kb, "n1"))).toContain(`[${editor}] `);
       porC.cerrar();
-      porPuente.cerrar();
     }
   });
 

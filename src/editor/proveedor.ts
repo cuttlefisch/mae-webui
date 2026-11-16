@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El proveedor MAE (ADR-0004): habla el sobre de MAE (JSON-RPC) por una conexión (al principio, el
-// puente de desarrollo), une la sesión a la KB, abre nodos y les lleva y trae cambios. Vive en el
-// SharedWorker; no sabe de pestañas ni de CodeMirror. La conexión es la del transporte C de MAE
-// (transporte-c.ts) o, mientras exista, la del puente: el sobre es el mismo.
+// El proveedor MAE (ADR-0004): habla el sobre de MAE (JSON-RPC) por una conexión, une la sesión a la
+// KB, abre nodos y les lleva y trae cambios. Vive en el SharedWorker; no sabe de pestañas ni de
+// CodeMirror. La conexión es la del transporte C de MAE (transporte-c.ts), la única.
 //
 // - Se une a la KB con kb/join, que es lo que suscribe la sesión a los cambios de otros. La
 //   presencia pide además awareness_update con notifications/subscribe, siempre con
@@ -28,6 +27,10 @@
 //   termina la sesión, uno 4401 reconecta, y uno 1009 para los nodos con un cambio en vuelo (no se
 //   reenvía); session/doc_closed vuelve a unirse a la KB y trae otra vez lo cerrado. La presencia va en
 //   la forma de y-protocols, y el nombre de quien la manda sale del principal que sella MAE.
+// - Un cierre 1011 «response_too_large» (la respuesta de kb/join de la KB pasa del tope de salida del
+//   demonio, limits.max_outbound_bytes) para esta KB sin reintentar: volver a unirse daría otra vez lo
+//   mismo. Lo arregla kb/join por páginas (mae-daemon 0.14.154). Cada KB tiene su proveedor (su
+//   SharedWorker): las demás siguen.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { datosDeError, tipoDeError } from "../demonio/errores.ts";
@@ -62,7 +65,10 @@ export interface Conexion {
   /** Una vez, cuando la conexión se cierra (por cualquier lado), con el código de cierre si lo hay. */
   alCerrar(oyente: (motivo: string, codigo?: number) => void): void;
   cerrar(): void;
-  /** El principal de la sesión, si lo dice el transporte (C: session/hello). Si no, puente/identidad. */
+  /**
+   * El principal de la sesión (C: session/hello). Sin él no se sigue: el identificador de cliente Yjs
+   * sale de él.
+   */
   readonly principal?: string;
   /** Los límites de la sesión, si los dice el transporte (C: session/hello). */
   readonly limites?: LimitesSesion;
@@ -138,6 +144,21 @@ class SinConexion extends Error {
 }
 
 const esperaPorOmision = (n: number) => Math.min(500 * 2 ** (n - 1), 10_000);
+
+/**
+ * Lo que se dice cuando el demonio cierra con 1011 «response_too_large» (el estado «bloqueado» de la
+ * página lo enseña tal cual).
+ */
+export const KB_DEMASIADO_GRANDE =
+  "Esta KB es demasiado grande para abrirla así; hace falta la carga por páginas";
+
+/**
+ * Si el motivo de un cierre (el de Conexion.alCerrar: «<código> <motivo del WebSocket>») es
+ * «response_too_large»: el tipo que da mae-daemon (0.14.153) en el motivo del cierre 1011.
+ */
+function esDemasiadoGrande(motivo: string): boolean {
+  return motivo.replace(/^\d+ /, "") === "response_too_large";
+}
 
 /** Cuántas veces se intenta traer un nodo que está en la colección pero MAE no da. */
 const MAX_INTENTOS_ABRIR = 6;
@@ -716,12 +737,11 @@ export class ProveedorMae {
       this.perdida(c, motivo, codigo);
     });
     try {
-      // Quién es la sesión: con C, el principal de session/hello; por el puente, se le pregunta.
-      let huella: unknown = c.principal;
-      if (huella === undefined) {
-        huella = ((await this.pedir("puente/identidad")) as { huella?: unknown }).huella;
+      // Quién es la sesión: el principal de session/hello.
+      const huella = c.principal;
+      if (typeof huella !== "string" || huella === "") {
+        throw new Error("la conexión no dice el principal de la sesión (session/hello)");
       }
-      if (typeof huella !== "string") throw new Error("sin huella de la sesión");
       if (this.huella !== undefined && huella !== this.huella) {
         throw new Error("la sesión volvió con otra identidad");
       }
@@ -731,17 +751,23 @@ export class ProveedorMae {
         collection_state?: unknown;
         principal?: unknown;
       };
-      // kb/join dice con qué principal autorizó (MAE: el mismo que session/hello): si fuera otro, el
-      // identificador de cliente no sería el que espera la valla.
-      if (union.principal !== undefined && union.principal !== null && union.principal !== huella) {
-        throw new Error("kb/join autorizó a otro principal que el de la sesión");
-      }
       if (typeof union.collection_state !== "string") {
         throw new Error(
           union.status === "pending"
             ? "esta identidad no es miembro de la KB (solicitud pendiente)"
             : "kb/join sin estado de la colección",
         );
+      }
+      // Antes de usar la colección: kb/join dice con qué principal autorizó (MAE: el mismo que
+      // session/hello, desde 0.14.144); si fuera otro, el identificador de cliente no
+      // sería el que espera la valla. Si no lo dice (ausente, null o vacío), tampoco se sabe con quién
+      // autorizó: no se sigue. Una solicitud pendiente («pending») no trae ni colección ni principal, y
+      // se dice como tal.
+      if (typeof union.principal !== "string" || union.principal === "") {
+        throw new Error("kb/join no dice con qué principal autorizó");
+      }
+      if (union.principal !== huella) {
+        throw new Error("kb/join autorizó a otro principal que el de la sesión");
       }
       this.aplicarColeccion(union.collection_state);
       if (this.detenido()) return;
@@ -829,6 +855,13 @@ export class ProveedorMae {
     // C (B3): la renovación traía otra identidad. Nunca se sigue como otro, ni se reconecta.
     if (codigo === 4403) {
       this.terminar(`MAE cerró la sesión: la renovación traía otra identidad (${motivo})`);
+      return;
+    }
+    // La respuesta (la de kb/join, con todos los nodos) no cabe en el tope de salida del demonio:
+    // reconectar pediría lo mismo y volvería a cerrar, en bucle. Se para esta KB (este proveedor) y
+    // se dice por qué. Otro 1011 (un error del demonio) es un corte más.
+    if (codigo === 1011 && esDemasiadoGrande(motivo)) {
+      this.terminar(KB_DEMASIADO_GRANDE);
       return;
     }
     // Una trama más grande que el tope (el demonio cierra con 1009). No debería salir ninguna

@@ -415,6 +415,16 @@ async function plazoVencido(sc: Escenario): Promise<void> {
 // lee a unos 1,7 MB/s, en pasos cortos, y se inunda con 3000 cambios de 32 KiB (unos 130 MB por el
 // socket, 8 s): medido, el aviso llegó tras 490 a 1241 tramas de las de aquí; con los 1500 de 4 KiB de
 // MAE, en una ejecución, no llegó.
+//
+// Un solo camino, sea cual sea la carga de la máquina (2026-11-15). Antes, leerDespacio tenía dos
+// salidas: si la inundación acababa antes de ver el aviso (lo normal en una máquina libre: el aviso
+// está detrás de lo que guardan los reenvíos de Docker), reanudaba y leía a toda velocidad; si el aviso
+// llegaba con la inundación aún en marcha (con la máquina cargada, el demonio y quien escribe van más
+// despacio), volvía con el socket en pausa, y «n2 sigue» no se leía nunca: la prueba caía a los 60 s.
+// Ahora el lector lee siempre despacio hasta el aviso, acabe o no la inundación, y vuelve con el socket
+// leyendo. Sin plazo de reloj: si ya leyó más tramas que cambios se mandaron y no hay aviso, el demonio
+// lo entregó todo sin cerrar n1, y la prueba cae. TOTAL es el tope de la inundación: en cuanto el lector
+// tiene el aviso, quien escribe no empieza otra ventana.
 const RELLENO = 32 * 1024;
 const TOTAL = 3000;
 const VENTANA = 20;
@@ -436,10 +446,16 @@ function relleno(semilla: number, largo: number): string {
   return s;
 }
 
-async function inundar(w: SesionWs, kb: string, doc: Y.Doc, fin: { hecho: boolean }) {
+/**
+ * `hecho`: quien escribe acabó; `enviados`: los cambios que mandó; `avisado`: el lector tiene el aviso
+ * (session/doc_closed).
+ */
+type Fin = { hecho: boolean; enviados: number; avisado: boolean };
+
+async function inundar(w: SesionWs, kb: string, doc: Y.Doc, fin: Fin) {
   try {
     let id = 100;
-    while (id < 100 + TOTAL) {
+    while (id < 100 + TOTAL && !fin.avisado) {
       for (let k = 0; k < VENTANA; k++) {
         const update = ponerMeta(doc, "pad", relleno(id, RELLENO));
         w.enviar({
@@ -448,6 +464,7 @@ async function inundar(w: SesionWs, kb: string, doc: Y.Doc, fin: { hecho: boolea
           method: "kb/node_update",
           params: { kb_id: kb, node_id: "n1", update },
         });
+        fin.enviados++;
         id++;
       }
       const ultima = id - 1;
@@ -459,18 +476,30 @@ async function inundar(w: SesionWs, kb: string, doc: Y.Doc, fin: { hecho: boolea
   }
 }
 
-async function leerDespacio(r: SesionWs, fin: { hecho: boolean }): Promise<Obj> {
+async function leerDespacio(r: SesionWs, fin: Fin): Promise<Obj> {
   const cerrado = (v: Obj) => v["method"] === "session/doc_closed";
-  while (!fin.hecho) {
-    const ya = r.tomar(cerrado);
-    if (ya) return ya;
+  const antes = r.recibidas;
+  try {
+    for (;;) {
+      const ya = r.tomar(cerrado);
+      if (ya) return ya;
+      if (r.ws.readyState !== r.ws.OPEN) throw new Error("la sesión se cerró antes del aviso");
+      const leidas = r.recibidas - antes;
+      if (fin.hecho && leidas > fin.enviados) {
+        throw new Error(
+          `${String(leidas)} tramas para ${String(fin.enviados)} cambios y ningún aviso: el demonio no cerró n1`,
+        );
+      }
+      r.reanudar();
+      await r.otras(LOTE, TICK_MS);
+      r.pausar();
+      await new Promise((x) => setTimeout(x, TICK_MS));
+    }
+  } finally {
+    // Lo que viene después se lee de este socket: nunca vuelve en pausa.
     r.reanudar();
-    await r.otras(LOTE, TICK_MS);
-    r.pausar();
-    await new Promise((x) => setTimeout(x, TICK_MS));
+    fin.avisado = true;
   }
-  r.reanudar();
-  return r.hasta(cerrado, 120_000);
 }
 
 /**
@@ -518,7 +547,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
   const wj = await w.llamar("kb/join", { kb_id: kb });
   const wn1 = escritor(wj, "n1", yo);
   const wn2 = escritor(wj, "n2", yo);
-  const fin = { hecho: false };
+  const fin: Fin = { hecho: false, enviados: 0, avisado: false };
   const [aviso] = await Promise.all([leerDespacio(r, fin), inundar(w, kb, wn1, fin)]);
   const subs: Sustituciones = new Map([
     ["<nombre del documento en el sobre>", { igual: `kbn:${kb}:n1` }],

@@ -12,15 +12,13 @@
 #
 #   scripts/entorno.sh construir   # compila mae-daemon en el commit fijado y arma su imagen
 #   scripts/entorno.sh arrancar    # identidades, demonio (127.0.0.1) y KB sembrada
-#   scripts/entorno.sh puente      # el puente WebSocket para el navegador, hasta Ctrl-C
 #   scripts/entorno.sh demo        # todo con una orden: arrancar, y después servicios
-#   scripts/entorno.sh servicios   # el puente, el servidor de Vite y el almacén de lectura contra el
-#                                  # demonio que haya (el del entorno, o el de `pruebas`), hasta
-#                                  # Ctrl-C; cuando los tres están listos, dice qué abrir. Si uno se
-#                                  # cae, para los otros y sale con 1. Las páginas del editor van al
-#                                  # demonio por C, por el mismo Vite (desarrollo/pasarela-c.ts, que da
-#                                  # los tokens con el contenedor del demonio); con
-#                                  # &transporte=puente, por el puente
+#   scripts/entorno.sh servicios   # el servidor de Vite y el almacén de lectura contra el demonio
+#                                  # que haya (el del entorno, o el de `pruebas`), hasta Ctrl-C;
+#                                  # cuando los dos están listos, dice qué abrir. Si uno se cae, para
+#                                  # el otro y sale con 1. Las páginas del editor van al demonio por
+#                                  # C, por el mismo Vite (desarrollo/pasarela-c.ts, que da los tokens
+#                                  # con el contenedor del demonio)
 #   (umask 077; scripts/entorno.sh token IDENTIDAD [TTL] > fichero)
 #                                  # un token del demonio en marcha para esa identidad (editor-a,
 #                                  # editor-b, editor-c o lector), 15 min si no se dice (TTL: 900, 15m,
@@ -43,10 +41,9 @@
 #   MAE_WEB_PUERTO_DEMONIO  puerto local del demonio (por omisión 9473)
 #   MAE_WEB_SEMILLA         la siembra que usa `pruebas` (por omisión desarrollo/semilla.ts de esta
 #                           copia; los mutantes ponen la del árbol sin mutar, salvo los de la siembra)
-#   MAE_WEB_PUERTO_PUENTE   puerto local del puente (por omisión 9474)
 #   MAE_WEB_PUERTO_WS       puerto local del escucha HTTPS del demonio, el de /ws (por omisión 9475)
-#   MAE_WEB_PUERTO          puerto del servidor de Vite, el único origen que admite el puente (5179), y
-#                           el de los orígenes que admite /ws (los fija el arranque del demonio)
+#   MAE_WEB_PUERTO          puerto del servidor de Vite (5179), el de los orígenes que admite /ws (los
+#                           fija el arranque del demonio)
 #   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo-<puerto>)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
 #
@@ -143,19 +140,15 @@ arrancar)
     fi
     node "$raiz/desarrollo/semilla.ts"
     ;;
-puente)
-    exec node "$raiz/desarrollo/arrancar-puente.ts"
-    ;;
 demo)
     "$raiz/scripts/entorno.sh" arrancar
     exec "$raiz/scripts/entorno.sh" servicios
     ;;
 servicios)
     puerto_vite="${MAE_WEB_PUERTO:-5179}"
-    puerto_puente="${MAE_WEB_PUERTO_PUENTE:-9474}"
     # Uno por puerto de Vite: dos demos a la vez (en otros puertos) no comparten almacén ni estado.
     dir_lector="${MAE_WEB_DIR_LECTOR:-$raiz/.cache/lector/demo-$puerto_vite}"
-    export MAE_WEB_PUERTO="$puerto_vite" MAE_WEB_PUERTO_PUENTE="$puerto_puente"
+    export MAE_WEB_PUERTO="$puerto_vite"
     export MAE_WEB_DIR_LECTOR="$dir_lector"
     # Los tokens de C que da el servidor de Vite (desarrollo/pasarela-c.ts) salen del contenedor del
     # demonio: el de `pruebas` ya lo dice; si no, el del entorno.
@@ -168,7 +161,7 @@ servicios)
         export MAE_WEB_CONTENEDOR_DEMONIO
     fi
     hijos=""
-    # Al salir (al acabar, con Ctrl-C, TERM o HUP; un KILL no se puede atender) se paran los tres y se
+    # Al salir (al acabar, con Ctrl-C, TERM o HUP; un KILL no se puede atender) se paran los dos y se
     # espera a que acaben: no queda nada escuchando.
     # Con Ctrl-C, el SIGINT llega a todo el grupo, pero Vite lo atiende sin terminar; y con un TERM a
     # este proceso solo (por ejemplo, desde otra terminal), los hijos no reciben nada. En los dos
@@ -188,23 +181,19 @@ servicios)
             s.on("connect", () => process.exit(0)); s.on("error", () => process.exit(1));' "$1"
     }
     vivos() { for p in $hijos; do kill -0 "$p" 2>/dev/null || return 1; done; }
-    for p in "$puerto_puente" "$puerto_vite"; do
-        if escucha "$p"; then
-            echo "el puerto $p ya está ocupado (¿otra demo?): MAE_WEB_PUERTO_PUENTE o MAE_WEB_PUERTO" >&2
-            exit 1
-        fi
-    done
-    node "$raiz/desarrollo/arrancar-puente.ts" &
-    hijos="$hijos $!"
+    if escucha "$puerto_vite"; then
+        echo "el puerto $puerto_vite ya está ocupado (¿otra demo?): MAE_WEB_PUERTO" >&2
+        exit 1
+    fi
     (cd "$raiz" && exec node node_modules/vite/bin/vite.js --clearScreen false) &
     hijos="$hijos $!"
     # El estado de una ejecución anterior no vale: «listo» es que este almacén terminó su primera pasada.
     rm -f "$dir_lector/estado.json"
     node "$raiz/desarrollo/lector.ts" &
     hijos="$hijos $!"
-    # Listos: el puente y Vite escuchan, y el almacén terminó su primera pasada (estado.json).
+    # Listos: Vite escucha, y el almacén terminó su primera pasada (estado.json).
     limite=$(($(date +%s) + 120))
-    until escucha "$puerto_puente" && escucha "$puerto_vite" && [ -f "$dir_lector/estado.json" ]; do
+    until escucha "$puerto_vite" && [ -f "$dir_lector/estado.json" ]; do
         if ! vivos; then echo "algo no arrancó (mira arriba)" >&2; exit 1; fi
         if [ "$(date +%s)" -gt "$limite" ]; then echo "no estuvo listo en 120 s" >&2; exit 1; fi
         sleep 1
@@ -212,7 +201,7 @@ servicios)
     base="http://127.0.0.1:$puerto_vite/src/editor/indice.html?kb=demo"
     cat <<FIN
 
-Listo. En el navegador (por C; con &transporte=puente&puente=$puerto_puente, por el puente):
+Listo. En el navegador (por C, por el mismo Vite):
   como editor-a: $base&editor=editor-a
   como editor-b: $base&editor=editor-b   (en otro navegador o en una ventana privada)
 Las páginas del almacén de lectura: $dir_lector/paginas/ (índice en indice.json)
@@ -430,7 +419,7 @@ borrar)
     compose down -v
     ;;
 *)
-    echo "uso: $0 construir|arrancar|puente|demo|servicios|token|estado|pruebas|parar|borrar" >&2
+    echo "uso: $0 construir|arrancar|demo|servicios|token|estado|pruebas|parar|borrar" >&2
     exit 2
     ;;
 esac

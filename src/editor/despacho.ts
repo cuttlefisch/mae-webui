@@ -107,7 +107,7 @@ export interface Configuracion {
 
 interface Pestana {
   puerto: Puerto;
-  /** Si se la rechazó al saludar (otro editor, KB o transporte): no se le atiende nada más. */
+  /** Si se la rechazó al saludar (otro editor, KB o ruta de C): no se le atiende nada más. */
   rechazada?: string;
   /** Nodos que pidió abrir y aún no tiene (si los cierra antes, no se le dan). */
   abriendo: Set<string>;
@@ -259,7 +259,7 @@ export class Despachador {
         ) {
           // Un SharedWorker es de un editor y una KB (su nombre lo dice): otra cosa es un error, y a
           // esa pestaña no se le atiende nada más.
-          p.rechazada = "este SharedWorker es de otro editor, otra KB u otro transporte";
+          p.rechazada = "este SharedWorker es de otro editor, otra KB u otra ruta de C";
           this.enviar(p, { t: "estado", estado: "bloqueado", detalle: p.rechazada });
           return;
         }
