@@ -2,8 +2,8 @@
 """Pruebas de lo que hace barato al corredor de mutantes sin que pruebe menos (pruebas/mutar_mae_org.py,
 que también usa pruebas/mutar_demonio.py): la foto de la copia de trabajo, la línea base de pruebas
 que pasan, los ficheros de prueba que mataron a un mutante y la elección con --desde; y de lo que lo
-hace correr varios a la vez sin mentir: los hilos de cada suite, los canarios, la siembra de cada
-llamada y cómo se para (un fallo o un Ctrl-C).
+hace correr varios a la vez sin mentir: los hilos de cada suite, la confirmación sin mutar de cada
+MUERTO, la siembra de cada llamada y cómo se para (un fallo o un Ctrl-C).
 
 Cada prueba está pensada para caer si se quita el mecanismo que nombra; se comprueba rompiéndolo.
 Solo biblioteca estándar.
@@ -361,6 +361,77 @@ class MutarOlvida(unittest.TestCase):
     def test_demonio(self):
         import mutar_demonio
         self.probar(mutar_demonio, lambda d, *a, **k: ([], [], []))
+
+
+class ConfirmarEnMutar(unittest.TestCase):
+    """mutar(), en los dos corredores: cada MUERTO se confirma con su correr_suite, sola la prueba
+    que lo mató; si sin mutar tampoco pasa, NO FIABLE y nada en el registro."""
+
+    def probar(self, modulo, sin_mutar, quitar_demonios=False):
+        dir_ = tempfile.mkdtemp(prefix="mutar-")
+        self.addCleanup(subprocess.run, ["rm", "-rf", dir_], check=True)
+        registro = os.path.join(dir_, "m.json")
+        rel = {"a.txt": "pruebas/unidad/a.test.ts", "b.txt": "pruebas/unidad/b.test.ts"}
+
+        def copia():
+            d = tempfile.mkdtemp(prefix="copia-", dir=dir_)
+            for f in rel:
+                with open(os.path.join(d, f), "w", encoding="utf-8") as fh:
+                    fh.write("uno\n")
+            return d
+
+        def correr(d, *a, **k):
+            fichero = k.get("fichero", a[0] if a else None)
+            caidas, errores = matar(d, rel=rel[fichero])
+            return (caidas, errores, []) if modulo is not base else (caidas, errores)
+
+        llamadas = []
+
+        def correr_suite(d, suite, *, hilos, fase=None, **filtro):
+            llamadas.append((suite, fase, filtro, hilos))
+            return sin_mutar((filtro.get("ficheros") or [""])[0])
+
+        claves = ["M", "REGISTRO", "RESULTADOS", "copia", "correr", "correr_suite"]
+        if quitar_demonios:
+            claves.append("quitar_demonios")
+        antes = {k: getattr(modulo, k) for k in claves}
+        modulo.M = {"a": ("a.txt", "uno", "dos"), "b": ("b.txt", "uno", "dos")}
+        modulo.REGISTRO = registro
+        modulo.RESULTADOS = os.path.join(dir_, "r.jsonl")
+        modulo.copia = copia
+        modulo.correr = correr
+        modulo.correr_suite = correr_suite
+        if quitar_demonios:
+            modulo.quitar_demonios = lambda d, interrumpido=False: []
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                r = modulo.mutar(["a", "b"], trabajos=2)
+        finally:
+            for k, v in antes.items():
+                setattr(modulo, k, v)
+        self.assertEqual(sorted(llamadas, key=repr), [
+            ("unidad", "confirmar", {"ficheros": [rel[f]], "prueba": "g > t"},
+             base.hilos_por_mutante(2)) for f in sorted(rel)])
+        return r, base.leer_registro(registro)
+
+    def casos(self, modulo, **k):
+        cae = lambda f: base.Veredicto("cae", "unidad (carga)") if "b." in f else (  # noqa: E731
+            base.Veredicto("pasa", pasaron={"t"}))
+        (malos, no_fiable), registro = self.probar(modulo, cae, **k)
+        self.assertEqual(malos, ["b"])
+        self.assertEqual(len(no_fiable), 1)
+        self.assertEqual(registro, {})
+        (malos, no_fiable), registro = self.probar(
+            modulo, lambda f: base.Veredicto("pasa", pasaron={"t"}), **k)
+        self.assertEqual((malos, no_fiable), ([], []))
+        self.assertEqual(sorted(registro), ["a", "b"])
+
+    def test_mae_org(self):
+        self.casos(base)
+
+    def test_demonio(self):
+        import mutar_demonio
+        self.casos(mutar_demonio, quitar_demonios=True)
 
 
 class EnParalelo(unittest.TestCase):
@@ -796,13 +867,13 @@ class Mutantes(unittest.TestCase):
             fh.write("uno\n")
         return d
 
-    def pasar(self, correr, elegidos=None, trabajos=2, continuar=False, M=None):
+    def pasar(self, correr, elegidos=None, trabajos=2, continuar=False, M=None, confirmar=None):
         salida = io.StringIO()
         M = M or self.M
         with contextlib.redirect_stdout(salida):
             r = base.ejecutar_mutantes(elegidos or list(M), M, self.registro, self.copia, correr,
                                        trabajos, resultados=self.resultados, lista="x",
-                                       continuar=continuar)
+                                       continuar=continuar, confirmar_fn=confirmar)
         return r, salida.getvalue()
 
     def filas(self, tipo="mutante"):
@@ -1029,6 +1100,91 @@ class Mutantes(unittest.TestCase):
         self.assertEqual(base.leer_registro(self.registro), {})
         # Pero sus resultados sí quedaron, para --continuar.
         self.assertEqual([f["nombre"] for f in self.filas()], ["m0", "m1"])
+
+    def test_una_muerte_que_tampoco_pasa_sin_mutar_no_vale(self):
+        # Por qué: con la máquina cargada, una prueba con plazos cae sin que el mutante tenga que ver,
+        # y un VIVO sale MUERTO. La línea base sola no lo ve (corre al empezar, casi sin carga). Aquí,
+        # la carga se simula: la prueba que mató a m1 también cae sin mutar, y la de m2 se cuelga. De
+        # m3 no se sabe qué prueba lo mató. Ninguno de los tres vale, ni se repite (la pasada ya no
+        # es fiable), y el registro no apunta ningún MUERTO de esta pasada, ni el de m0, confirmado.
+        antes = {"m0": asesino("pruebas/unidad/almacen.test.ts")}
+        base.escribir_registro(self.registro, antes)
+        rel = {"m0": "pruebas/unidad/x.test.ts", "m1": "pruebas/unidad/carga.test.ts",
+               "m2": "pruebas/unidad/cuelga.test.ts"}
+        sin_mutar = {"pruebas/unidad/x.test.ts": base.Veredicto("pasa", pasaron={"t"}),
+                     "pruebas/unidad/carga.test.ts": base.Veredicto("cae", "unidad (carga › t)"),
+                     "pruebas/unidad/cuelga.test.ts": base.Veredicto("colgada", "unidad")}
+        veces, confirmadas = {}, []
+
+        def correr(d, nombre, fichero, asesino_):
+            veces[nombre] = veces.get(nombre, 0) + 1
+            if nombre == "m3":
+                return ["unidad (x)"], []  # cae, pero sin informe: no se sabe qué prueba
+            return matar(d, rel=rel[nombre])
+
+        def confirmar(d, quien):
+            ruta = os.path.join(d, "f.txt")
+            texto = open(ruta, encoding="utf-8").read() if os.path.exists(ruta) else None
+            confirmadas.append((quien["fichero"], quien["prueba"], texto))
+            return sin_mutar[quien["fichero"]]
+
+        M = {n: self.M[n] for n in ("m0", "m1", "m2", "m3")}
+        (malos, no_fiable), salida = self.pasar(correr, list(M), trabajos=1, M=M,
+                                                confirmar=confirmar)
+        filas = {f["nombre"]: f for f in self.filas()}
+        self.assertEqual({n: (f["resultado"], f["intentos"]) for n, f in filas.items()},
+                         {"m0": ("MUERTO", 1), "m1": ("SIN RESULTADO", 1),
+                          "m2": ("SIN RESULTADO", 1), "m3": ("SIN RESULTADO", 1)})
+        self.assertEqual(veces, {"m0": 1, "m1": 1, "m2": 1, "m3": 1})
+        # La prueba que lo mató, en otra copia, sin mutar.
+        self.assertEqual(confirmadas, [(rel[n], "g > t", "uno\n") for n in ("m0", "m1", "m2")])
+        self.assertIn("copia:confirmar", [f["fase"] for f in filas["m0"]["fases"]])
+        self.assertEqual(malos, ["m1", "m2", "m3"])
+        self.assertEqual([m.split(":")[0] for m in no_fiable], ["m1", "m2", "m3"])
+        self.assertIn("carga.test.ts › g > t tampoco pasa (cae", no_fiable[0])
+        self.assertIn("(colgada", no_fiable[1])
+        self.assertIn("no se sabe qué prueba lo mató", no_fiable[2])
+        self.assertEqual(filas["m1"]["no_fiable"], no_fiable[0].split(": ", 1)[1])
+        self.assertEqual(base.leer_registro(self.registro), antes)
+        fin = io.StringIO()
+        with contextlib.redirect_stdout(fin):
+            self.assertEqual(base.cerrar((malos, no_fiable), 4, 4, "nombrados"), 1)
+        self.assertIn("NO FIABLE (3), los MUERTO no valen", fin.getvalue())
+
+    def test_una_pasada_con_cada_muerte_confirmada_apunta_el_registro(self):
+        confirmadas = []
+
+        def confirmar(d, quien):
+            confirmadas.append(quien["fichero"])
+            return base.Veredicto("pasa", pasaron={"t"})
+
+        M = {n: self.M[n] for n in ("m0", "m1", "m2")}
+        (malos, no_fiable), _ = self.pasar(
+            lambda d, n, f, a: matar(d) if n != "m1" else ([], []), list(M), M=M,
+            confirmar=confirmar)
+        self.assertEqual((malos, no_fiable), (["m1"], []))
+        self.assertEqual(confirmadas, ["pruebas/unidad/x.test.ts"] * 2)  # solo los MUERTO
+        self.assertEqual(sorted(base.leer_registro(self.registro)), ["m0", "m2"])
+
+    def test_con_un_proceso_matado_una_confirmacion_que_no_pasa_se_repite(self):
+        # La causa ya se sabe (el núcleo mató algo, quizá la propia confirmación): se repite, como
+        # cualquier SIN RESULTADO, y la segunda vez dice lo de verdad; la pasada sigue siendo fiable.
+        veces = []
+
+        def correr(d, nombre, fichero, asesino_):
+            veces.append(nombre)
+            return matar(d)
+
+        def confirmar(d, quien):
+            if len(veces) == 1:
+                base._medir("confirmar", 0.1, -9)
+                return base.Veredicto("cae", "unidad (x)")
+            return base.Veredicto("pasa", pasaron={"t"})
+
+        (malos, no_fiable), _ = self.pasar(correr, ["m0"], confirmar=confirmar)
+        self.assertEqual((veces, malos, no_fiable), (["m0", "m0"], [], []))
+        self.assertEqual((self.filas()[0]["resultado"], self.filas()[0]["intentos"]), ("MUERTO", 2))
+        self.assertEqual(list(base.leer_registro(self.registro)), ["m0"])
 
     def test_los_avisos_se_imprimen_en_el_hilo_principal(self):
         import threading

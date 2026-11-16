@@ -1715,7 +1715,7 @@ def main(argv):
 def mutar(elegidos, trabajos=1, continuar=False):
     """Corre los mutantes `elegidos`: (los que no salen MUERTO, por qué la pasada no es fiable). La
     línea base de cada suite, la primera vez que un mutante la necesita (base.Bases); si no pasa,
-    base.SinBase."""
+    base.SinBase. Cada MUERTO, confirmado sin mutar (base.confirmar), con su demonio."""
     hilos = base.hilos_por_mutante(trabajos)
     print(f"{trabajos} a la vez, {hilos} hilos cada uno", flush=True)
 
@@ -1730,13 +1730,27 @@ def mutar(elegidos, trabajos=1, continuar=False):
     base.BASES = base.Bases(copia, correr_base,
                             al_fallar=lambda d, n: f"; registros: {guardar_registros(d, n)}")
     base.LINEA_BASE.clear()
+
+    def confirmar(d, quien):
+        # Sin mutar: con la siembra sin mutar, también si el mutante era de la siembra. Sus
+        # demonios, fuera al acabar, como en `correr`.
+        try:
+            v = base.confirmar(d, quien, lambda d_, s, **k: correr_suite(d_, s, hilos=hilos, **k))
+        except BaseException:
+            for aviso in quitar_demonios(d, interrumpido=True):
+                print(aviso, flush=True)
+            raise
+        for aviso in quitar_demonios(d):
+            base.avisar(aviso)
+        return v
+
     try:
         return base.ejecutar_mutantes(
             elegidos, M, REGISTRO, copia,
             lambda d, _n, f, a: correr(d, siembra_mutada=f == "desarrollo/semilla.ts", fichero=f,
                                        asesino=a, hilos=hilos),
             trabajos, al_error=lambda d, n: f"; registros: {guardar_registros(d, n)}",
-            resultados=RESULTADOS, lista=LISTA, continuar=continuar)
+            resultados=RESULTADOS, lista=LISTA, continuar=continuar, confirmar_fn=confirmar)
     finally:
         base.BASES = None
 

@@ -14,7 +14,7 @@ una aserción (lo dicen los informes JSON), y como VIVO solo si pasa todas las s
 pruebas que pasan sin mutar. Lo demás se dice aparte:
 - NO VIABLE: el mutante no carga (un fichero de pruebas no compila o no se puede importar);
 - SIN RESULTADO: mientras corría, el núcleo mató algún proceso (falta de memoria, una señal); se
-  repite una vez antes de decirlo;
+  repite una vez antes de decirlo. O la prueba que lo mató tampoco pasa sin mutar (ver abajo);
 - ERROR: una suite no llegó a correr (el servidor no arranca, no hay informe, se colgó): un puerto
   ocupado no puede pasar por una prueba que cae;
 - FRAGMENTO: el fragmento ya no está una sola vez (el código cambió y la lista también tiene que
@@ -37,6 +37,11 @@ Para que cueste poco sin probar menos:
 - La línea base: cada suite, sin mutar, una vez por pasada y solo si algún mutante la necesita
   (`Bases`); tiene que pasar entera, o la pasada se para. Una suite en la que pasan menos pruebas que
   sin mutar es un ERROR, no un VIVO: alguna no corrió (o se saltó).
+- Cada MUERTO, confirmado (`confirmar`): en cuanto un mutante cae, la prueba que lo mató corre otra
+  vez, sola y sin mutar, en otra copia y con los demás mutantes aún corriendo (la misma carga). Si
+  ahí también cae (o no llega a pasar), la muerte puede ser de la carga y no del mutante: el mutante
+  sale SIN RESULTADO (no se repite) y la pasada, NO FIABLE, sin apuntar ningún MUERTO en el
+  registro. La línea base sola no lo ve: corre al empezar, casi sin carga.
 - Sin la caché de módulos de Vitest en disco: cada copia tiene su ruta, así que no se reaprovechaba y
   solo crecía.
 - Varios mutantes a la vez (--trabajos N, o MAE_WEB_MUTANTES_TRABAJOS; por omisión 8:
@@ -823,7 +828,8 @@ class Bases:
     """La línea base de la pasada, suite a suite, cuando un mutante la necesita por primera vez: la
     copia sin mutar (de `copia_fn`) corre la suite entera con `correr_suite(d, suite)` -> Veredicto.
     Tiene que pasar entera; si no, SinBase (y la pasada se para). Los demás que la necesitan esperan
-    a que acabe; los que no, siguen. Es el único canario de la pasada (antes, hasta 3 por pasada)."""
+    a que acabe; los que no, siguen. Corre al empezar, casi sin carga: una prueba que cae por la
+    carga la ve la confirmación de cada MUERTO (`confirmar`), no esta."""
 
     def __init__(self, copia_fn, correr_suite, al_fallar=None):
         self.copia_fn, self.correr_suite, self.al_fallar = copia_fn, correr_suite, al_fallar
@@ -869,20 +875,26 @@ def avisar(texto):
         avisos.append(texto)
 
 
+def filtro_de(asesino):
+    """(suite, filtro de `correr_suite`) para correr sola la prueba `asesino` ({suite, fichero,
+    prueba[, proyecto]}); la suite es None si el fichero no es de ninguna."""
+    suite = asesino.get("suite") or suite_de(asesino.get("fichero", ""))
+    if suite == "navegador":
+        return suite, {"fichero": asesino["fichero"], "prueba": asesino.get("prueba"),
+                       "proyecto": asesino.get("proyecto")}
+    return suite, {"ficheros": [asesino["fichero"]], "prueba": asesino.get("prueba")}
+
+
 def asesino_primero(d, asesino, correr_suite):
     """La prueba que mató al mutante la última vez (el registro, `asesino`), sola, con la línea base
     de su suite: [caída] si cae; si no, [] (sin decidir nada: siguen las demás, también si la prueba
     ya no está o no casa, y eso se avisa). `correr_suite(d, suite, **filtro)` -> Veredicto."""
-    suite = asesino.get("suite") or suite_de(asesino.get("fichero", ""))
+    suite, filtro = filtro_de(asesino)
     if suite is None:
         avisar(f"aviso: el registro nombra {asesino.get('fichero')!r}, que no es de ninguna suite:"
                " se corren las suites")
         return []
     asegurar_base(suite)
-    filtro = {"ficheros": [asesino["fichero"]], "prueba": asesino.get("prueba")}
-    if suite == "navegador":
-        filtro = {"fichero": asesino["fichero"], "prueba": asesino.get("prueba"),
-                  "proyecto": asesino.get("proyecto")}
     v = correr_suite(d, suite, fase="asesino", **filtro)
     if v.tipo == "cae":
         return [v.detalle]
@@ -893,6 +905,16 @@ def asesino_primero(d, asesino, correr_suite):
         avisar(f"aviso: la prueba del registro ({asesino['fichero']} › {asesino.get('prueba')})"
                f" no llegó a decir nada ({v.tipo}: {v.detalle}): se corren las suites")
     return []
+
+
+def confirmar(d, asesino, correr_suite):
+    """La prueba que acaba de matar a un mutante (`asesino`), sola y sin mutar, en la copia sin mutar
+    `d`: su Veredicto. Tiene que pasar; si no, la muerte puede ser de la carga (ver
+    `ejecutar_mutantes`). `correr_suite(d, suite, **filtro)` -> Veredicto."""
+    suite, filtro = filtro_de(asesino)
+    if suite is None:
+        return Veredicto("no corre", f"{asesino.get('fichero')!r} no es de ninguna suite")
+    return correr_suite(d, suite, fase="confirmar", **filtro)
 
 
 def relacionadas(d, fichero, entorno, hilos):
@@ -1241,7 +1263,7 @@ _MEDIDA = threading.local()
 
 
 def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajos, al_error=None,
-                      resultados=None, lista=None, continuar=False):
+                      resultados=None, lista=None, continuar=False, confirmar_fn=None):
     """Corre los mutantes `elegidos`, `trabajos` a la vez, cada uno en su copia (de `copia_fn`), con
     `correr_fn(d, nombre, fichero, asesino)` -> (caídas, errores[, avisos]); `asesino`: lo que lo
     mató la última vez (el registro), si aún sirve. La línea base de cada suite la pone `BASES`.
@@ -1255,13 +1277,19 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
     o una señal a una de sus órdenes) no tiene resultado: se repite una vez; si vuelve a pasar,
     SIN RESULTADO. Un VIVO no lo puede dar un proceso matado (tiene que pasar todo lo de sin mutar).
 
-    Devuelve (los que no salieron MUERTO, en el orden pedido; por qué la pasada no es fiable: hoy,
-    nunca nada, porque cada caso dudoso se dice en su mutante).
+    Con `confirmar_fn(d, asesino)` -> Veredicto, cada MUERTO se confirma en seguida, en el mismo
+    hilo (los demás mutantes siguen corriendo: la misma carga): la prueba que lo mató, sola, en otra
+    copia sin mutar (de `copia_fn`). Si no pasa (o no se sabe qué prueba lo mató), una prueba puede
+    estar cayendo por la carga y no por el mutante: este sale SIN RESULTADO, sin repetirlo, y la
+    pasada no es fiable.
+
+    Devuelve (los que no salieron MUERTO, en el orden pedido; por qué la pasada no es fiable: los
+    MUERTO que no se confirmaron, uno por línea).
 
     El registro: un mutante que no sale MUERTO pierde el suyo en cuanto llega (así --desde lo vuelve
     a correr aunque la pasada no acabe; olvidar nunca hace saltarse nada). Los MUERTO de esta pasada
     se escriben de una vez, al final, solo si la pasada acabó entera: si muere antes (SIGKILL,
-    SIGHUP, un Ctrl-C en cualquier momento), no queda ninguno a medias.
+    SIGHUP, un Ctrl-C en cualquier momento), no queda ninguno a medias. Ni si no es fiable.
 
     Un fallo (o Ctrl-C) para todo en seguida (`matar_grupos`) y sale de aquí cuando los hilos han
     parado: hasta entonces pueden estar copiando de la foto."""
@@ -1282,7 +1310,28 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                                   "huella": HUELLA, "mutantes": len(elegidos),
                                   "saltados": len(hechos), "trabajos": trabajos})
 
+    def confirmar_muerte(nombre, quien, copiar):
+        """None si la prueba que mató a `nombre` (`quien`) pasa sin mutar, en una copia de
+        `copiar()`; si no, por qué no vale."""
+        if quien is None:
+            return "no se sabe qué prueba lo mató: no se puede confirmar sin mutar"
+        inicio = time.monotonic()
+        dc = copiar()
+        _MEDIDA.fases.append({"fase": "copia:confirmar", "s": round(time.monotonic() - inicio, 2)})
+        try:
+            v = confirmar_fn(dc, quien)
+            if v.tipo == "pasa":
+                return None
+            motivo = (f"sin mutar, {quien.get('fichero')} › {quien.get('prueba')} tampoco pasa"
+                      f" ({v.tipo}: {v.detalle})")
+            if al_error:
+                motivo += al_error(dc, f"confirmar-{nombre}")
+            return motivo
+        finally:
+            shutil.rmtree(dc, ignore_errors=True)
+
     def intento(nombre, fichero, a, b, asesino):
+        """(veredicto, detalle, quien, mensaje, avisos, por qué la pasada no es fiable o None)."""
         _MEDIDA.fases, _MEDIDA.senal, _MEDIDA.avisos = [], False, []
         oom_antes = oom_kills(cg)
         inicio = time.monotonic()
@@ -1294,7 +1343,7 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
             with open(ruta, encoding="utf-8") as fh:
                 texto = fh.read()
             if texto.count(a) != 1:
-                return FRAGMENTO, "fragmento no único o ausente", None, "", []
+                return FRAGMENTO, "fragmento no único o ausente", None, "", [], None
             with open(ruta, "w", encoding="utf-8") as fh:
                 fh.write(texto.replace(a, b))
             caidas, errores, *avisos = correr_fn(d, nombre, fichero, asesino)
@@ -1312,14 +1361,21 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 caidas_ = ficheros_que_caen(d)
                 if caidas_:
                     quien, mensaje = caidas_[0][0], primeras_lineas(caidas_[0][1])
+            sospecha = None
+            if estado == MUERTO and confirmar_fn is not None:
+                sospecha = confirmar_muerte(nombre, quien, copia_fn)
             oom_despues = oom_kills(cg)
             oom = (oom_despues - oom_antes if None not in (oom_antes, oom_despues) else 0)
             if estado != VIVO and (oom or _MEDIDA.senal):
                 motivo = (f"{oom} procesos matados por falta de memoria (oom_kill)" if oom
                           else "una orden murió por una señal")
                 detalle = f"{motivo} mientras corría; era {estado}: {detalle}"
+                estado, sospecha = SIN_RESULTADO, None  # se repite: la causa ya se sabe
+            elif sospecha:
+                detalle = (f"{sospecha}: puede caer por la carga y no por el mutante; era {estado}:"
+                           f" {detalle}")
                 estado = SIN_RESULTADO
-            return estado, detalle, quien, mensaje, avisos + _MEDIDA.avisos
+            return estado, detalle, quien, mensaje, avisos + _MEDIDA.avisos, sospecha
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -1335,10 +1391,11 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
         inicio = time.monotonic()
         fases, avisos = [], list(aviso_registro)
         for n in (1, 2):
-            estado, detalle, quien, mensaje, avisos_ = intento(nombre, fichero, a, b, asesino)
+            estado, detalle, quien, mensaje, avisos_, sospecha = intento(nombre, fichero, a, b,
+                                                                        asesino)
             fases += [dict(f, intento=n) for f in _MEDIDA.fases]
             avisos += avisos_
-            if estado != SIN_RESULTADO:
+            if estado != SIN_RESULTADO or sospecha:
                 break
             if n == 1:
                 avisos.append(f"aviso: {nombre}: sin resultado ({detalle}); se repite una vez")
@@ -1350,8 +1407,10 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 "resultado": estado, "asesino": quien, "mensaje": mensaje,
                 "registro": ("caducado" if aviso_registro else "usado" if asesino else "sin"),
                 "intentos": n, "fases": fases, "total_s": round(total, 2)}
+        if sospecha:
+            fila["no_fiable"] = sospecha
         linea = f"{estado:13} {nombre} ({total:.1f} s): {detalle}"
-        return nombre, estado, linea, quien, avisos, fila
+        return nombre, estado, linea, quien, avisos, fila, sospecha
 
     def tarea(fn, arg):
         # Un hilo que acaba uno coge el siguiente antes de que el principal pueda cancelar nada: por
@@ -1378,7 +1437,9 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
             r = futuro.result()
             if r is None:
                 continue  # parado: el fallo que lo paró llega por su futuro
-            nombre, estado, linea, quien, avisos, fila = r
+            nombre, estado, linea, quien, avisos, fila, sospecha = r
+            if sospecha:
+                no_fiable.append(f"{nombre}: {sospecha}")
             for aviso in avisos:
                 print(aviso, flush=True)
             print(linea, flush=True)
@@ -1713,17 +1774,22 @@ def cerrar(r, corridos, total, modo):
 def mutar(elegidos, trabajos=1, continuar=False):
     """Corre los mutantes `elegidos`: (los que no salen MUERTO, por qué la pasada no es fiable). La
     línea base de cada suite, la primera vez que un mutante la necesita (`Bases`); si no pasa,
-    SinBase."""
+    SinBase. Cada MUERTO, confirmado sin mutar (`confirmar`)."""
     global BASES
     hilos = hilos_por_mutante(trabajos)
     print(f"{trabajos} a la vez, {hilos} hilos cada uno", flush=True)
     BASES = Bases(copia, lambda d, s: correr_suite(d, s, hilos=hilos, fase=f"base:{s}"),
                   al_fallar=lambda d, n: f"; informes: {guardar_informes(d, n)}")
     LINEA_BASE.clear()
+
+    def confirmar_(d, quien):
+        return confirmar(d, quien, lambda d_, s, **k: correr_suite(d_, s, hilos=hilos, **k))
+
     try:
         return ejecutar_mutantes(elegidos, M, REGISTRO, copia,
                                  lambda d, _n, f, a: correr(d, f, a, hilos=hilos), trabajos,
-                                 resultados=RESULTADOS, lista=LISTA, continuar=continuar)
+                                 resultados=RESULTADOS, lista=LISTA, continuar=continuar,
+                                 confirmar_fn=confirmar_)
     finally:
         BASES = None
 
