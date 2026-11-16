@@ -168,6 +168,69 @@ test("enlace: Ctrl+K abre el buscador; se busca, se elige con las flechas e Intr
   expect(await page.evaluate(() => (globalThis as unknown as Global).ed.vista.hasFocus)).toBe(true);
 });
 
+/**
+ * Como con la máquina cargada: el reloj de la página salta un segundo cada vez que el editor recibe
+ * el foco. Al volver el foco al editor, Firefox pone la selección del DOM al principio del texto, y
+ * CodeMirror solo lo deshace si lo lee en los 200 ms siguientes al foco (lo mide con Date.now): con
+ * el salto, nunca. Así caía, de tarde en tarde, la prueba de Ctrl+K con la máquina cargada.
+ */
+const relojQueSaltaAlEnfocar = (page: Page) =>
+  page.evaluate(() => {
+    const g = globalThis as unknown as Global;
+    const real = Date.now.bind(Date);
+    let salto = 0;
+    Date.now = () => real() + salto;
+    // Detrás del de CodeMirror (puesto al crear la vista): él apunta la hora del foco sin el salto.
+    g.ed.vista.contentDOM.addEventListener("focus", () => {
+      salto += 1000;
+    });
+  });
+
+/** Espera a que el buscador abierto se cierre y a que el editor haya hecho lo suyo con ello. */
+const alCerrarse = async (page: Page, cerrar: () => Promise<void>) => {
+  await page.evaluate(() => {
+    const dialogo = document.querySelector("dialog");
+    if (!dialogo) throw new Error("sin buscador");
+    (globalThis as unknown as { cerrado: Promise<void> }).cerrado = new Promise((ok) => {
+      dialogo.addEventListener("close", () => setTimeout(ok, 0));
+    });
+  });
+  await cerrar();
+  await page.evaluate(() => (globalThis as unknown as { cerrado: Promise<void> }).cerrado);
+};
+
+test("enlace: cuenta lo seleccionado al abrir el buscador, movido con lo escrito mientras, aunque el navegador mueva la selección del editor", async ({
+  page,
+}) => {
+  await montar(page, "Ver esto ya\n");
+  await ponerNodos(page, NODOS);
+  await relojQueSaltaAlEnfocar(page);
+  await seleccionar(page, 4, 8);
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  const cuadro = dialogo.getByRole("combobox");
+  // Sin elegir nada: el editor vuelve a lo seleccionado (Firefox lo dejaba al principio).
+  await page.keyboard.press("Control+k");
+  await expect(cuadro).toBeFocused();
+  await alCerrarse(page, () => page.keyboard.press("Escape"));
+  expect(await seleccion(page)).toEqual([4, 8]);
+  expect(await texto(page)).toBe("Ver esto ya\n");
+  // Eligiendo: mientras el buscador está abierto, otro escribe delante (la coedición) y algo mueve
+  // la selección del editor (como Firefox al volver el foco, aquí en los dos navegadores). El enlace
+  // envuelve lo que se seleccionó, donde esté ahora.
+  await page.keyboard.press("Control+k");
+  await expect(cuadro).toBeFocused();
+  await page.evaluate(() => {
+    const { vista } = (globalThis as unknown as Global).ed;
+    vista.dispatch({ changes: { from: 0, insert: "» " } });
+    vista.dispatch({ selection: { anchor: 0 } });
+  });
+  await cuadro.fill("apuntes");
+  await expect(dialogo.getByRole("option")).toHaveText(["Apuntes: receta del pan"]);
+  await alCerrarse(page, () => page.keyboard.press("Enter"));
+  expect(await texto(page)).toBe(`» Ver [[id:${ID_APUNTES}][esto]] ya\n`);
+  expect(await seleccion(page)).toEqual([55, 55]);
+});
+
 test("enlace: Escape cierra el buscador sin escribir nada; el botón de la barra también lo abre", async ({
   page,
 }) => {
