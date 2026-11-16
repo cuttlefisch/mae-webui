@@ -1038,6 +1038,21 @@ class Mutantes(unittest.TestCase):
         self.assertTrue(all(hilos), "se imprimió desde un hilo de los mutantes")
 
 
+class CopiaBorrada(unittest.TestCase):
+    def test_guardar_lo_de_una_copia_que_ya_no_esta_no_tumba_la_pasada(self):
+        # Por qué: una copia que algo de fuera borró a medias acaba en ERROR; al guardar sus
+        # registros, un FileNotFoundError paraba la pasada entera.
+        import mutar_demonio
+        d = os.path.join(tempfile.mkdtemp(prefix="borrada-"), "no-esta")
+        self.addCleanup(subprocess.run, ["rm", "-rf", os.path.dirname(d)], check=True)
+        for guardar in (mutar_demonio.guardar_registros, base.guardar_informes):
+            try:
+                dice = guardar(d, "x")
+            except OSError as e:
+                self.fail(f"{guardar.__name__} lanza {e!r}")
+            self.assertIn("ya no está", dice)
+
+
 class Huella(unittest.TestCase):
     def test_cambia_con_el_arbol_y_no_con_los_registros(self):
         d = tempfile.mkdtemp(prefix="huella-")

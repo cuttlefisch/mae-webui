@@ -217,7 +217,14 @@ M_PRUEBAS = {
  'enlaces: una prueba que no corre pasa la línea base': ('pruebas/corredor_enlaces.py',
   '    if not r.get("corridas"):\n        return ERROR',
   '    if False:\n        return ERROR',
-  'test_mutar.py:Enlaces.test_solo_una_asercion_que_falla_es_muerto'),
+  'test_mutar.py:Enlaces.test_solo_una_asercion_que_falla_es_muerto'), 'corredor (demonio): guardar lo de una copia borrada lanza': ('pruebas/mutar_demonio.py',
+  '    if not os.path.isdir(d):\n        return f"(la copia {d} ya no está)"  # alguien la borró: no puede tumbar la pasada\n',
+  '',
+  'test_mutar.py:CopiaBorrada.test_guardar_lo_de_una_copia_que_ya_no_esta_no_tumba_la_pasada'),
+ 'corredor: guardar los informes de una copia borrada lanza': ('pruebas/mutar_mae_org.py',
+  '    if not os.path.isdir(d):\n        return f"(la copia {d} ya no está)"\n    destino',
+  '    destino',
+  'test_mutar.py:CopiaBorrada.test_guardar_lo_de_una_copia_que_ya_no_esta_no_tumba_la_pasada'),
 }
 
 
