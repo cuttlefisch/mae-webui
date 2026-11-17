@@ -79,7 +79,10 @@ export async function consultarKb(
   }
   const error = o["error"] as { code?: unknown; data?: { kind?: unknown } } | undefined;
   if (error !== undefined) {
-    const tipo = typeof error.data?.kind === "string" ? ` ${error.data.kind}` : "";
+    // data.kind, con la misma guarda que el código del escucha: solo un identificador, nunca texto
+    // libre de la respuesta (llega a la pestaña como mensaje).
+    const k = error.data?.kind;
+    const tipo = typeof k === "string" && /^[a-z_]{1,64}$/.test(k) ? ` ${k}` : "";
     throw new Error(
       `${metodo}: ${typeof error.code === "number" ? String(error.code) : "?"}${tipo}`,
     );

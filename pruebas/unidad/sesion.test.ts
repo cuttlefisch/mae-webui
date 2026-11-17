@@ -150,6 +150,21 @@ describe("consultarKb y leerMisKbs", () => {
     ).resolves.toEqual({ kbs: [] });
   });
 
+  it("un data.kind que no es un identificador (espacios, mayúsculas, largo) no se muestra", async () => {
+    for (const kind of ["no vale", "NOT_MEMBER", "a".repeat(65), `not_member\n${TOKEN}`]) {
+      await expect(
+        consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+          respuesta(200, { error: { code: -32002, message: "x", data: { kind } } }),
+        ),
+      ).rejects.toThrow(/^kb\/query\.my_kbs: -32002$/);
+    }
+    await expect(
+      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+        respuesta(200, { error: { code: -32002, message: "x", data: { kind: "a".repeat(64) } } }),
+      ),
+    ).rejects.toThrow(/^kb\/query\.my_kbs: -32002 a{64}$/);
+  });
+
   it("una negativa del escucha: el estado y el kind de MAE si lo hay (group_required); si no, error", async () => {
     await expect(
       consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
