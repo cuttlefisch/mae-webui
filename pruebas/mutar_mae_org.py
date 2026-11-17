@@ -308,6 +308,20 @@ M = {
     "C: group_required reconecta": ("src/editor/transporte-c.ts",
         "  group_required: \"Tu cuenta no está en el grupo que da acceso a MAE.\",\n",
         ""),
+    # la barra de la sesión: «Entrar» no se mueve con la primera respuesta del SharedWorker ni con los
+    # textos de estado (src/editor/sesion.ts y estilos.css: pruebas/navegador/sesion.spec.ts)
+    "sesion: el estado de la sesión y su aviso, delante y detrás de «Entrar»": ("src/editor/sesion.ts",
+        "barra.append(estado, \" \", aviso, \" \", ...(op.conKbs ? [otraVez, \" \"] : []), entrar, \" \", salir);",
+        "barra.append(estado, \" \", entrar, \" \", salir, \" \", ...(op.conKbs ? [otraVez, \" \"] : []), aviso);"),
+    "sesion: «Salir» ocupa sitio hasta la primera respuesta": ("src/editor/sesion.ts",
+        "  salir.hidden = true;\n",
+        ""),
+    "estilos: la barra de la sesión, detrás de los textos de la cabecera": ("src/editor/estilos.css",
+        "#sesion {\n  margin-left: auto;\n",
+        "#sesion {\n"),
+    "estilos: un aviso largo parte la barra de la sesión": ("src/editor/estilos.css",
+        "  margin-left: auto;\n  display: flex;\n",
+        "  margin-left: auto;\n"),
     # la cabecera de org-literal-v1 rehecha desde los campos (src/lector/org-literal.ts), contra los
     # vectores compartidos con MAE (pruebas/datos/org-literal-v1.json)
     "org-literal: sin espacio entre la clave y el valor": ("src/lector/org-literal.ts",

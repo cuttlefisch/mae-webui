@@ -312,6 +312,11 @@ export class ClienteSesion {
 /**
  * La barra de la sesión (indice.html y editor.html, solo con OIDC): el estado, Entrar y Salir; con
  * `conKbs`, también la lista de las KB de quien entró. Todo con textContent: nada se lee como marcado.
+ *
+ * Los botones, al final de la barra, y la barra, al final de la cabecera (estilos.css, #sesion): así
+ * «Entrar» no se mueve cuando cambia un texto, ni el estado de la sesión, ni su aviso, ni el de la
+ * conexión. Antes de la primera respuesta del SharedWorker el estado está vacío; si lo escribiera
+ * delante del botón, lo correría justo cuando alguien va a pulsarlo, y el clic caería en la cabecera.
  */
 export function montarSesion(
   donde: HTMLElement,
@@ -330,6 +335,9 @@ export function montarSesion(
   salir.id = "salir";
   salir.type = "button";
   salir.textContent = "Salir";
+  // Hasta que el SharedWorker diga que hay sesión: si no, «Salir» ocupa sitio detrás de «Entrar» y,
+  // al ocultarse con la primera respuesta, lo corre.
+  salir.hidden = true;
   const otraVez = document.createElement("button");
   otraVez.id = "mis-kbs-otra-vez";
   otraVez.type = "button";
@@ -337,7 +345,7 @@ export function montarSesion(
   otraVez.hidden = true;
   const aviso = document.createElement("span");
   aviso.id = "sesion-aviso";
-  barra.append(estado, " ", entrar, " ", salir, " ", ...(op.conKbs ? [otraVez, " "] : []), aviso);
+  barra.append(estado, " ", aviso, " ", ...(op.conKbs ? [otraVez, " "] : []), entrar, " ", salir);
   const lista = document.createElement("ul");
   lista.id = "mis-kbs";
   donde.append(barra);

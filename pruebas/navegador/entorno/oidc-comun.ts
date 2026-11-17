@@ -48,10 +48,12 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
  * sesión (data-estado «fuera»).
  */
 export async function abrirEntrada(page: Page, ctx: BrowserContext): Promise<Page> {
-  // Antes de que el SharedWorker conteste a sesion/hola, #sesion-estado está vacío; su respuesta
-  // escribe «fuera» delante del botón y lo corre a la derecha. Un clic en ese momento caía en la
-  // cabecera, no en el botón: sin clic no hay ventana (medido en Firefox: el clic, en HEADER 2 ms
-  // después del estado, y window.open sin llamar). Con el estado ya puesto, el botón no se mueve.
+  // Se pulsa en un estado conocido: la página ya sabe que no hay sesión. Antes, la respuesta del
+  // SharedWorker a sesion/hola escribía «fuera» delante del botón y lo corría, y un clic en ese
+  // momento caía en la cabecera (medido en Firefox: el clic, en HEADER 2 ms después del estado, y
+  // window.open sin llamar). Ahora el botón no se mueve (montarSesion en src/editor/sesion.ts;
+  // pruebas/navegador/sesion.spec.ts), pero pulsar antes de saber el estado seguiría siendo una
+  // carrera con lo que conteste el SharedWorker.
   await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
   const ventana = ctx.waitForEvent("page");
   await page.locator("#entrar").click();
