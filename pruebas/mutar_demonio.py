@@ -1514,11 +1514,14 @@ M = {
     # los procesos de prueba, de lo que tiene el trabajo (desarrollo/recursos.ts): unitarias en
     # pruebas/unidad/recursos.test.ts
     "recursos: sin SLURM_CPUS_PER_TASK": ("desarrollo/recursos.ts",
-        "  return Math.max(1, entero(s.entorno[\"SLURM_CPUS_PER_TASK\"]) ?? s.paralelismo?.() ?? s.cpus());",
-        "  return Math.max(1, s.paralelismo?.() ?? s.cpus());"),
+        "  return Math.max(1, slurm === undefined ? afinidad : Math.min(slurm, afinidad));",
+        "  return Math.max(1, afinidad);"),
+    "recursos: SLURM_CPUS_PER_TASK aunque la afinidad diga menos": ("desarrollo/recursos.ts",
+        "  return Math.max(1, slurm === undefined ? afinidad : Math.min(slurm, afinidad));",
+        "  return Math.max(1, slurm ?? afinidad);"),
     "recursos: los núcleos de la máquina, no los de la afinidad": ("desarrollo/recursos.ts",
-        "  return Math.max(1, entero(s.entorno[\"SLURM_CPUS_PER_TASK\"]) ?? s.paralelismo?.() ?? s.cpus());",
-        "  return Math.max(1, entero(s.entorno[\"SLURM_CPUS_PER_TASK\"]) ?? s.cpus());"),
+        "  const afinidad = s.paralelismo?.() ?? s.cpus();",
+        "  const afinidad = s.cpus();"),
     "recursos: un SLURM_CPUS_PER_TASK de cero vale": ("desarrollo/recursos.ts",
         "  return n > 0 ? n : undefined;", "  return n;"),
     "recursos: sin SLURM_MEM_PER_NODE": ("desarrollo/recursos.ts",

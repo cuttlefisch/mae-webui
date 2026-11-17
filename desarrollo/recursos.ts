@@ -45,10 +45,14 @@ function entero(texto: string | undefined): number | undefined {
   return n > 0 ? n : undefined;
 }
 
-/** Los núcleos del trabajo: SLURM_CPUS_PER_TASK si está; si no, los de la afinidad del proceso
- * (os.availableParallelism); si no, los de la máquina. Al menos 1. */
+/** Los núcleos del trabajo: los de la afinidad del proceso (os.availableParallelism; si no, los de
+ * la máquina), y no más de SLURM_CPUS_PER_TASK si está. Lo menor de los dos: un trabajo
+ * de 4 núcleos puede tener 3 en su afinidad, y fuera de un cpuset la afinidad es la máquina
+ * entera. Al menos 1. */
 export function nucleos(s: Sistema = SISTEMA): number {
-  return Math.max(1, entero(s.entorno["SLURM_CPUS_PER_TASK"]) ?? s.paralelismo?.() ?? s.cpus());
+  const afinidad = s.paralelismo?.() ?? s.cpus();
+  const slurm = entero(s.entorno["SLURM_CPUS_PER_TASK"]);
+  return Math.max(1, slurm === undefined ? afinidad : Math.min(slurm, afinidad));
 }
 
 /** El tope de memoria del cgroup v2 del proceso: el menor memory.max de su cgroup y de los de

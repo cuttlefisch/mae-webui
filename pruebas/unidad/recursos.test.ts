@@ -53,9 +53,11 @@ function cgroupSlurm(mem: number): Record<string, string> {
 }
 
 describe("los núcleos del trabajo", () => {
-  it("SLURM_CPUS_PER_TASK, si está, aunque la afinidad diga otra cosa", () => {
+  it("SLURM_CPUS_PER_TASK, si está, aunque la afinidad diga más", () => {
     expect(nucleos(sistema({ SLURM_CPUS_PER_TASK: "2" }))).toBe(2);
-    expect(nucleos(sistema({ SLURM_CPUS_PER_TASK: "4" }, { paralelismo: 2 }))).toBe(4);
+  });
+  it("y la afinidad, si dice menos que SLURM_CPUS_PER_TASK (un trabajo de 4 núcleos puede tener 3)", () => {
+    expect(nucleos(sistema({ SLURM_CPUS_PER_TASK: "4" }, { paralelismo: 3 }))).toBe(3);
   });
   it("sin Slurm, la afinidad del proceso (availableParallelism), no los de la máquina", () => {
     expect(nucleos(sistema({}, { paralelismo: 3 }))).toBe(3);
