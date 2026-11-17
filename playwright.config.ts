@@ -2,6 +2,7 @@
 // Arnés de navegador: lo que corre en el navegador se prueba en Chromium y en Firefox. Corre
 // en local antes de cada cambio (docs/contribuir.org).
 import { defineConfig, devices } from "@playwright/test";
+import { trabajadoresPlaywright } from "./desarrollo/recursos.ts";
 
 // Las pruebas de pruebas/navegador/entorno/ van contra el demonio de verdad, solo contra uno
 // de usar y tirar: con `npm run test:navegador:entorno` (scripts/entorno.sh pruebas).
@@ -17,6 +18,9 @@ export default defineConfig({
   testDir: entorno ? "pruebas/navegador/entorno" : "pruebas/navegador",
   ...(entorno ? {} : { testIgnore: "entorno/**" }),
   fullyParallel: true,
+  // Los navegadores a la vez, de lo que tiene el trabajo (núcleos y memoria), no de la máquina:
+  // desarrollo/recursos.ts. --workers lo cambia.
+  workers: trabajadoresPlaywright(),
   forbidOnly: true,
   retries: 0,
   reporter: [["list"]],
