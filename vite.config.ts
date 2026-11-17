@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Vite sirve la página de pruebas del navegador (pruebas/navegador/) y resuelve "mae-org" al
-// cargador que lleva vendor/mae-org/. Vitest usa esta misma configuración. Al servir, lleva el
+// Vite sirve la página de pruebas del navegador (pruebas/navegador/) y resuelve "mae-org" y
+// "mae-crypto" a los cargadores que lleva vendor/. Vitest usa esta misma configuración. Al servir, lleva el
 // transporte C al demonio del entorno por el mismo origen (desarrollo/pasarela-c.ts): /mae/ws,
 // /mae/ws/ticket y los tokens de desarrollo.
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { trabajadoresVitest } from "./desarrollo/recursos.ts";
 // los mutantes, no choquen.
 const puerto = Number(process.env["MAE_WEB_PUERTO"] ?? "5179");
 const maeOrg = fileURLToPath(new URL("./vendor/mae-org/mae-org.mjs", import.meta.url));
+const maeCrypto = fileURLToPath(new URL("./vendor/mae-crypto/mae-crypto.mjs", import.meta.url));
 // La caché de Vite, en otro sitio si se pide (MAE_WEB_VITE_CACHE): las copias de los mutantes
 // enlazan el node_modules de la copia de trabajo, y en node_modules/.vite, la de varias a la vez,
 // cada una con otra raíz, se pisarían. Sin la variable, la de siempre.
@@ -28,7 +29,7 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
 
 export default defineConfig({
   ...(cacheVite ? { cacheDir: cacheVite } : {}),
-  resolve: { alias: { "mae-org": maeOrg } },
+  resolve: { alias: { "mae-org": maeOrg, "mae-crypto": maeCrypto } },
   plugins: [pasarelaC()],
   worker: { format: "es" },
   // Lo de .cache (el almacén de lectura reescribe su estado cada segundo; la fuente de MAE) no se vigila.
