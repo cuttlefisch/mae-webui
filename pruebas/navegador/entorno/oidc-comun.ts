@@ -43,11 +43,16 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
   }
 }
 
-/** Abre la ventana de entrar desde la página (el clic en «Entrar»). */
+/**
+ * Abre la ventana de entrar desde la página (el clic en «Entrar»), cuando la página ya sabe que no hay
+ * sesión (data-estado «fuera»).
+ */
 export async function abrirEntrada(page: Page, ctx: BrowserContext): Promise<Page> {
-  // La página, delante: Firefox no abre la ventana desde una pestaña de fondo (y la de la prueba
-  // anterior, en otro contexto, puede haberse quedado delante).
-  await page.bringToFront();
+  // Antes de que el SharedWorker conteste a sesion/hola, #sesion-estado está vacío; su respuesta
+  // escribe «fuera» delante del botón y lo corre a la derecha. Un clic en ese momento caía en la
+  // cabecera, no en el botón: sin clic no hay ventana (medido en Firefox: el clic, en HEADER 2 ms
+  // después del estado, y window.open sin llamar). Con el estado ya puesto, el botón no se mueve.
+  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
   const ventana = ctx.waitForEvent("page");
   await page.locator("#entrar").click();
   return ventana;
@@ -61,7 +66,6 @@ export async function entrar(
   url = INDICE,
 ): Promise<void> {
   await page.goto(url);
-  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
   const v = await abrirEntrada(page, ctx);
   await rellenarEntrada(v, u, true);
   await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro", {
