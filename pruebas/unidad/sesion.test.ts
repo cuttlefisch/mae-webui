@@ -111,14 +111,17 @@ describe("ControlSesion", () => {
     const c = new ControlSesion(s, "https://mae-web.example");
     const a = puerto();
     const b = puerto();
+    const callada = puerto();
     c.conectar(a.p);
     c.conectar(b.p);
+    c.conectar(callada.p);
     await a.mandar({ t: "sesion/hola" });
     await b.mandar({ t: "sesion/hola" });
     await b.mandar({ t: "adios" });
     await s.completar({});
     expect(a.recibido.filter((m) => m.t === "sesion/estado")).toHaveLength(2);
     expect(b.recibido.filter((m) => m.t === "sesion/estado")).toHaveLength(1);
+    expect(callada.recibido).toEqual([]);
   });
 
   it("un error de MAE o del escucha llega como error, con el código y el tipo, sin el cuerpo", async () => {
@@ -145,6 +148,23 @@ describe("consultarKb y leerMisKbs", () => {
     await expect(
       consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () => respuesta(200, { result: { kbs: [] } })),
     ).resolves.toEqual({ kbs: [] });
+  });
+
+  it("una negativa del escucha: el estado y el kind de MAE si lo hay (group_required); si no, error", async () => {
+    await expect(
+      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+        respuesta(403, {
+          error: "insufficient_scope",
+          error_description: "x",
+          kind: "group_required",
+        }),
+      ),
+    ).rejects.toThrow(/^kb\/query\.my_kbs: 403 group_required$/);
+    await expect(
+      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+        respuesta(403, { error: "insufficient_scope", kind: "no vale" }),
+      ),
+    ).rejects.toThrow(/^kb\/query\.my_kbs: 403$/);
   });
 
   it("la forma de MAE: kb_id, title (o null), role y encryption; otra cosa, un error", () => {

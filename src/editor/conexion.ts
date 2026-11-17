@@ -18,10 +18,6 @@ export interface WebSocketMinimo {
 const ABIERTO = 1;
 
 /**
- * Un mensaje que no cabe en una trama del demonio (limits.max_frame_bytes de session/hello, en C): no
- * se manda. Falla esa petición, no la conexión (si llegara una, el demonio cerraría el socket: 1009).
- */
-/**
  * El demonio no admite esta sesión, y reconectar no lo arregla (la cuenta del proveedor sin vincular,
  * fuera del grupo, o un demonio que aún no admite sus tokens en /ws): el proveedor termina con el
  * mensaje, sin bucle de reconexión. `tipo`: el kind de MAE.
@@ -35,6 +31,10 @@ export class SesionRechazada extends Error {
   }
 }
 
+/**
+ * Un mensaje que no cabe en una trama del demonio (limits.max_frame_bytes de session/hello, en C): no
+ * se manda. Falla esa petición, no la conexión (si llegara una, el demonio cerraría el socket: 1009).
+ */
 export class TramaDemasiadoGrande extends Error {
   override name = "TramaDemasiadoGrande";
   readonly bytes: number;

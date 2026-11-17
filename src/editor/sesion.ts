@@ -71,7 +71,9 @@ export async function consultarKb(
   }
   const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
   if (r.status !== 200) {
-    const e = o["error"];
+    // El tipo de MAE (kind: group_required, identity_not_bound…) si lo hay; si no, error (un 401
+    // invalid_token no lleva kind). Como /ws/ticket (transporte-c.ts). Nada más del cuerpo.
+    const e = typeof o["kind"] === "string" ? o["kind"] : o["error"];
     const codigo = typeof e === "string" && /^[a-z_]{1,64}$/.test(e) ? ` ${e}` : "";
     throw new Error(`${metodo}: ${String(r.status)}${codigo}`);
   }

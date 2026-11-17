@@ -3,74 +3,42 @@
 // Firefox, contra el authentik de desarrollo (scripts/entorno.sh authentik) y un demonio de usar y
 // tirar que admite sus tokens (MAE_WEB_OIDC=1): npm run test:navegador:oidc.
 //
-// Lo que prueba con mae-daemon 0.14.153:
+// Lo que prueba (mae-daemon 0.14.158, con la configuración de desarrollo/authentik.ts,
+// configuracionDemonio):
 // - Se entra con usuario, contraseña y TOTP (el código sale de la semilla, aquí) por la ventana del
 //   proveedor; la sesión es de quien entró, y los tokens no están en ningún almacenamiento de la
 //   página ni en su URL.
-// - El token del proveedor vale en el escucha HTTPS: kb/query.my_kbs contesta 200. Sin la vinculación
-//   (iss, sub) → huella (Fase C de ADR-098, 0.14.155), el sub no es la huella de ningún miembro: la
-//   lista sale vacía. Dos veces: la segunda, con un token renovado.
-// - /ws no lo admite: /ws/ticket lo rechaza (401, issuer_not_supported; ADR-099 B6), y el editor
-//   termina con un mensaje claro, sin reconectar. Es el límite conocido que levanta la enmienda 2 de
-//   ADR-099 de MAE (0.14.156, oauth.ws_accept_bound_idp; sin vincular: 403 identity_not_bound).
-// - usuario2, fuera de grupo-prueba-editores, no pasa la puerta del proveedor (el demonio 0.14.153 no
-//   tiene la suya: oauth.allowed_groups llega en 0.14.155).
+// - El token del proveedor vale en el escucha HTTPS: kb/query.my_kbs contesta 200. Sin vincular la
+//   cuenta a una clave (Fase C de ADR-098), es de nadie: la lista sale vacía. Dos veces: la segunda,
+//   con un token renovado.
+// - /ws con una cuenta sin vincular: /ws/ticket la rechaza (403 identity_not_bound), y el editor
+//   termina con un mensaje claro, sin reconectar. Con una fuera del grupo del demonio (usuario3), lo mismo
+//   con group_required (la puerta del demonio, oauth.allowed_groups). Lo que pasa con una vinculada,
+//   en oidc-vinculada.spec.ts.
+// - usuario2, fuera de grupo-prueba-editores, no pasa la puerta del proveedor.
 // - Sin PKCE S256, el proveedor no autoriza.
 // - Una sesión sin segundo factor (una entrada solo con contraseña: amr ["pwd"]) no se acepta: la
 //   página pide volver a entrar.
 // - Salir revoca el token de renovación en el proveedor y cierra su sesión.
 // - Los tipos de concesión: el cliente solo admite el código de autorización y la renovación.
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import {
-  akShell,
-  CLIENTE,
-  codigoNuevo,
-  emisor,
-  puertoAuthentik,
-  secretosDe,
-  type Usuario,
-} from "../../../desarrollo/authentik.ts";
+import { expect, test } from "@playwright/test";
+import { akShell, CLIENTE, emisor, type Usuario } from "../../../desarrollo/authentik.ts";
 import { MENSAJE_SIN_SEGUNDO_FACTOR } from "../../../src/editor/oidc.ts";
+import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
+import {
+  abrirEntrada,
+  AUTHENTIK,
+  campo,
+  cuentaDe,
+  desvincular,
+  entrar,
+  INDICE,
+  rellenarEntrada,
+} from "./oidc-comun.ts";
 
 // Entrar lleva su tiempo (la ventana de authentik y, a veces, esperar al paso TOTP siguiente: authentik
 // no acepta dos veces el mismo).
 test.describe.configure({ mode: "serial", timeout: 120_000 });
-
-const INDICE = "/src/editor/indice.html?kb=demo&editor=editor-a";
-const AUTHENTIK = `http://localhost:${String(puertoAuthentik())}`;
-
-/** Un campo de authentik (los suyos, no las copias ocultas para los gestores de contraseñas). */
-const campo = (p: Page, nombre: string) => p.locator(`input.pf-c-form-control[name="${nombre}"]`);
-
-/** Rellena la entrada de authentik en `p` (la ventana): usuario, contraseña y, si `totp`, el código. */
-async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promise<void> {
-  const s = secretosDe(u);
-  await campo(p, "uidField").fill(u);
-  await campo(p, "uidField").press("Enter");
-  await campo(p, "password").fill(s.contrasena);
-  await campo(p, "password").press("Enter");
-  if (totp) {
-    await campo(p, "code").fill(await codigoNuevo(u));
-    await campo(p, "code").press("Enter");
-  }
-}
-
-/** Abre la ventana de entrar desde la página (el clic en «Entrar»). */
-async function abrirEntrada(page: Page, ctx: BrowserContext): Promise<Page> {
-  const ventana = ctx.waitForEvent("page");
-  await page.locator("#entrar").click();
-  return ventana;
-}
-
-async function entrar(page: Page, ctx: BrowserContext, u: Usuario): Promise<void> {
-  await page.goto(INDICE);
-  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
-  const v = await abrirEntrada(page, ctx);
-  await rellenarEntrada(v, u, true);
-  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro", {
-    timeout: 30_000,
-  });
-}
 
 /** Cuántos tokens de renovación vivos (sin revocar) tiene `u` en el proveedor (ak shell). */
 async function renovacionesVivas(u: Usuario): Promise<number> {
@@ -110,10 +78,11 @@ test("usuario1 entra con contraseña y TOTP: la sesión es suya, con su grupo; l
   });
 });
 
-test("kb/query.my_kbs por el escucha HTTPS con el token del proveedor: 200, y sin vincular, ninguna KB (0.14.153); otra vez con un token renovado", async ({
+test("kb/query.my_kbs por el escucha HTTPS con el token del proveedor: 200, y sin vincular, ninguna KB; otra vez con un token renovado", async ({
   page,
   context,
 }) => {
+  await desvincular(await cuentaDe("usuario1"));
   await entrar(page, context, "usuario1");
   const lista = page.locator("#mis-kbs");
   await expect(lista).toHaveAttribute("data-estado", "lista", { timeout: 30_000 });
@@ -126,17 +95,33 @@ test("kb/query.my_kbs por el escucha HTTPS con el token del proveedor: 200, y si
   await expect(lista.locator("li")).toHaveCount(0);
 });
 
-test("/ws con el token del proveedor: /ws/ticket lo rechaza (0.14.153, ADR-099 B6; lo levanta la enmienda 2 de ADR-099)", async ({
+test("/ws con una cuenta sin vincular: /ws/ticket la rechaza (403 identity_not_bound), y el editor termina con su mensaje, sin reconectar", async ({
   page,
   context,
 }) => {
+  await desvincular(await cuentaDe("usuario1"));
   await entrar(page, context, "usuario1");
   // El proveedor del editor intenta conectar con un token de la sesión, y el demonio no lo admite: la
   // sesión termina con el mensaje (no reconecta: reconectar no lo arregla).
   await expect(page.locator("#estado")).toHaveText(
-    "bloqueado: Este demonio de MAE todavía no admite entrar con la cuenta del proveedor para editar. (/ws/ticket: 401 issuer_not_supported)",
+    `bloqueado: ${String(NEGATIVAS_TERMINALES["identity_not_bound"])} (/ws/ticket: 403 identity_not_bound)`,
     { timeout: 30_000 },
   );
+});
+
+test("/ws con una cuenta fuera del grupo del demonio (usuario3: pasa la puerta de authentik, no la del demonio): 403 group_required, y el editor termina con su mensaje", async ({
+  page,
+  context,
+}) => {
+  await entrar(page, context, "usuario3");
+  await expect(page.locator("#sesion-estado")).toHaveText("dentro: Usuario 3 (pruebas)");
+  await expect(page.locator("#estado")).toHaveText(
+    `bloqueado: ${String(NEGATIVAS_TERMINALES["group_required"])} (/ws/ticket: 403 group_required)`,
+    { timeout: 30_000 },
+  );
+  // Y kb/query.*, también: la puerta del demonio está en cada ruta del escucha.
+  const lista = page.locator("#mis-kbs");
+  await expect(lista).toHaveAttribute("data-error", /group_required/, { timeout: 30_000 });
 });
 
 test("usuario2, fuera de grupo-prueba-editores, no pasa la puerta del proveedor: no hay sesión", async ({

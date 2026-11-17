@@ -18,17 +18,20 @@
 #   código TOTP obligatorio; quien no tiene uno no entra («deny»). Así el token trae amr
 #   ["pwd", "mfa"].
 # - PKCE: authentik no lo exige a un cliente público; aquí una política de la aplicación exige S256.
-# - La puerta: solo el grupo grupo-prueba-editores puede autorizar la aplicación. mae-daemon 0.14.153
-#   no tiene puerta de grupo (oauth.allowed_groups llega en 0.14.155): hasta entonces, la de aquí es la
-#   única.
+# - Dos puertas: solo el grupo grupo-prueba-editores puede autorizar la aplicación (la de aquí); y
+#   el demonio solo admite un token con el grupo grupo-prueba-demonio en «groups»
+#   (oauth.allowed_groups, la que pone scripts/entorno.sh con MAE_WEB_OIDC=1; desarrollo/authentik.ts).
+#   Otro grupo para que la del demonio se pruebe sola: usuario3 pasa la de aquí y no la del demonio.
+#   Los dos nombres son sintéticos, de prueba.
 # - La audiencia: mae-daemon solo admite un token cuyo «aud» sea su canonical_resource_uri
 #   (https://127.0.0.1:9475 en el entorno, desarrollo/demonio/daemon.toml). authentik pone en «aud» el
 #   client_id; el alcance «mae-daemon» añade el del demonio (authentik da a las reclamaciones de los
 #   alcances la última palabra, también sobre «aud»). El cliente lo pide, y comprueba que no haya otra
 #   audiencia.
-# - Dos usuarios de prueba: usuario1 (en el grupo) y usuario2 (fuera). Sin contraseña aquí: la contraseña y la
-#   semilla TOTP las genera desarrollo/authentik.ts en .cache (0600) y las pone con `ak shell` por la
-#   entrada estándar. Nunca en este fichero, en el entorno de un contenedor ni en argumentos.
+# - Tres usuarios de prueba: usuario1 (en los dos grupos), usuario2 (en ninguno) y usuario3 (solo en
+#   grupo-prueba-editores). Sin contraseña aquí: la contraseña y la semilla TOTP las genera
+#   desarrollo/authentik.ts en .cache (0600) y las pone con `ak shell` por la entrada estándar. Nunca en
+#   este fichero, en el entorno de un contenedor ni en argumentos.
 # - Una entrada sin segundo factor (mae-web-pruebas-sin-segundo-factor), SOLO para la prueba que
 #   comprueba que el editor rechaza una sesión sin «mfa» en amr.
 version: 1
@@ -42,6 +45,10 @@ entries:
     id: grupo
     identifiers:
       name: grupo-prueba-editores
+  - model: authentik_core.group
+    id: grupo-demonio
+    identifiers:
+      name: grupo-prueba-demonio
   - model: authentik_core.user
     identifiers:
       username: usuario1
@@ -51,6 +58,7 @@ entries:
       is_active: true
       groups:
         - !KeyOf grupo
+        - !KeyOf grupo-demonio
   - model: authentik_core.user
     identifiers:
       username: usuario2
@@ -59,6 +67,15 @@ entries:
       path: mae-web-pruebas
       is_active: true
       groups: []
+  - model: authentik_core.user
+    identifiers:
+      username: usuario3
+    attrs:
+      name: Usuario 3 (pruebas)
+      path: mae-web-pruebas
+      is_active: true
+      groups:
+        - !KeyOf grupo
 
   # --- la entrada con segundo factor obligatorio ---
   - model: authentik_stages_identification.identificationstage

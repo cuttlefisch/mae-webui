@@ -6,14 +6,25 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  anadirUsuarios,
   codigoTotp,
+  configuracionDemonio,
+  emisor,
+  GRUPO_APLICACION,
+  GRUPO_DEMONIO,
   guionUsuarios,
   IMAGEN_AUTHENTIK,
   pasoTotp,
+  TOPE_SESION_S,
+  USUARIOS,
 } from "../../desarrollo/authentik.ts";
 
 const BLUEPRINT = readFileSync(
   new URL("../../desarrollo/authentik/mae-web.yaml", import.meta.url),
+  "utf8",
+);
+const DAEMON_TOML = readFileSync(
+  new URL("../../desarrollo/demonio/daemon.toml", import.meta.url),
   "utf8",
 );
 const COMPOSE = readFileSync(
@@ -65,6 +76,101 @@ describe("los secretos de los usuarios de prueba", () => {
     expect(
       fuente.match(/"ak",\s*"shell",\s*"-c",\s*"import sys; exec\(sys\.stdin\.read\(\)\)"/g),
     ).toHaveLength(2);
+  });
+});
+
+describe("los usuarios de prueba que faltan", () => {
+  it("se añaden con secretos nuevos; los que ya estaban no se tocan (siguen valiendo en authentik)", () => {
+    let n = 0;
+    const nuevo = () => ({ contrasena: `c${String(++n)}`, totp: `t${String(n)}` });
+    const antes = { usuario1: { contrasena: "vieja", totp: "00" } };
+    const r = anadirUsuarios(antes, nuevo);
+    expect(r.anadidos).toEqual(USUARIOS.filter((u) => u !== "usuario1"));
+    expect(r.todos["usuario1"]).toEqual({ contrasena: "vieja", totp: "00" });
+    expect(Object.keys(r.todos).sort()).toEqual([...USUARIOS].sort());
+    expect(antes).toEqual({ usuario1: { contrasena: "vieja", totp: "00" } });
+    // Con todos, nada.
+    expect(anadirUsuarios(r.todos, nuevo).anadidos).toEqual([]);
+  });
+});
+
+/** El valor de `clave` en las líneas que se añaden a la configuración del demonio (texto TOML). */
+function valor(config: string, clave: string): string | undefined {
+  const m = config.split("\n").filter((l) => l.startsWith(`${clave} = `));
+  if (m.length > 1) throw new Error(`${clave}, más de una vez`);
+  return m[0]?.slice(clave.length + 3);
+}
+
+describe("la configuración del demonio con el authentik de desarrollo (configuracionDemonio)", () => {
+  const arrancar = configuracionDemonio(9476, "arrancar");
+  const pruebas = configuracionDemonio(9476, "pruebas");
+
+  it("el JWKS por la red de authentik, con el certificado del escucha como única CA, y el emisor que ve el navegador", () => {
+    expect(valor(arrancar, "jwks_url")).toBe('"http://servidor:9000/application/o/mae-web/jwks/"');
+    expect(valor(arrancar, "jwks_ca_file")).toBe('"/tls/ws.crt"');
+    expect(valor(arrancar, "issuer")).toBe(`"${emisor(9476)}"`);
+    expect(valor(configuracionDemonio(9500, "arrancar"), "issuer")).toBe(`"${emisor(9500)}"`);
+  });
+
+  it("la puerta de grupo: solo el del demonio, en «groups»; otro que el de la aplicación (si no, usuario3 no probaría nada)", () => {
+    expect(valor(arrancar, "groups_claim")).toBe('"groups"');
+    expect(valor(arrancar, "allowed_groups")).toBe(`["${GRUPO_DEMONIO}"]`);
+    expect(GRUPO_DEMONIO).not.toBe(GRUPO_APLICACION);
+    // usuario1 está en los dos; usuario3, solo en el de la aplicación.
+    expect(BLUEPRINT).toMatch(
+      /username: usuario1\n[\s\S]*?groups:\n {8}- !KeyOf grupo\n {8}- !KeyOf grupo-demonio\n/,
+    );
+    expect(BLUEPRINT).toMatch(/username: usuario3\n[\s\S]*?groups:\n {8}- !KeyOf grupo\n(?! {8}- )/);
+    expect(entrada("grupo-demonio")).toContain(`name: ${GRUPO_DEMONIO}\n`);
+    expect(entrada("grupo")).toContain(`name: ${GRUPO_APLICACION}\n`);
+  });
+
+  it("la vinculación de identidad y /ws con un token del proveedor vinculado, encendidos", () => {
+    expect(valor(arrancar, "identity_binding_enabled")).toBe("true");
+    expect(valor(arrancar, "ws_accept_bound_idp")).toBe("true");
+  });
+
+  it("el tope de una sesión de /ws: 900 s en desarrollo (lo de omisión de MAE); en las pruebas, por encima del aviso para renovar y por debajo de la vida del token", () => {
+    expect(valor(arrancar, "ws_max_idp_session_secs")).toBe("900");
+    const tope = Number(valor(pruebas, "ws_max_idp_session_secs"));
+    expect(tope).toBe(TOPE_SESION_S.pruebas);
+    // Con el tope igual o por debajo del aviso, MAE deja /ws apagado.
+    const aviso = Number(/^ws_renew_lead_secs = (\d+)$/m.exec(DAEMON_TOML)?.[1]);
+    expect(tope).toBeGreaterThan(aviso);
+    // Por debajo de la vida del token de acceso, con un margen: si no, el plazo sería el del token y las
+    // pruebas no verían el tope.
+    const vida = Number(/access_token_validity: minutes=(\d+)\n/.exec(BLUEPRINT)?.[1]) * 60;
+    expect(tope + 60).toBeLessThan(vida);
+    // Y el resto, igual en los dos.
+    expect(pruebas.replace(/ws_max_idp_session_secs = \d+/, "")).toBe(
+      arrancar.replace(/ws_max_idp_session_secs = \d+/, ""),
+    );
+  });
+
+  it("nada más que esas claves, cada una con su porqué (un comentario encima), y se añade a [oauth], la última sección", () => {
+    const lineas = arrancar.split("\n").filter((l) => l !== "");
+    const claves = lineas.filter((l) => !l.startsWith("#")).map((l) => l.split(" = ")[0]);
+    expect(claves).toEqual([
+      "jwks_url",
+      "jwks_ca_file",
+      "issuer",
+      "groups_claim",
+      "allowed_groups",
+      "identity_binding_enabled",
+      "ws_accept_bound_idp",
+      "ws_max_idp_session_secs",
+    ]);
+    for (const [i, l] of lineas.entries()) {
+      if (!l.startsWith("#")) expect(lineas[i - 1]?.startsWith("#"), l).toBe(true);
+    }
+    expect(DAEMON_TOML.match(/^\[.*\]$/gm)?.at(-1)).toBe("[oauth]");
+    // Ninguna de esas claves está ya en la de la imagen (TOML no admite una clave dos veces).
+    for (const c of claves) expect(DAEMON_TOML).not.toMatch(new RegExp(`^${String(c)} =`, "m"));
+  });
+
+  it("un puerto que no lo es, no", () => {
+    expect(() => configuracionDemonio(0, "arrancar")).toThrow(/puerto/);
+    expect(() => configuracionDemonio(70000, "arrancar")).toThrow(/puerto/);
   });
 });
 

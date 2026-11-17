@@ -32,7 +32,7 @@
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
 #   scripts/entorno.sh authentik   # el authentik de desarrollo (OIDC, ADR-0005): secretos en
 #                                  # .cache/authentik, base, servidor y trabajador, y su configuración
-#                                  # (desarrollo/authentik/mae-web.yaml, usuarios usuario1 y usuario2). Con
+#                                  # (desarrollo/authentik/mae-web.yaml, usuarios usuario1, usuario2 y usuario3). Con
 #                                  # MAE_WEB_OIDC=1, arrancar, demo, servicios y pruebas usan sus tokens
 #   scripts/entorno.sh authentik-parar | authentik-borrar
 #   scripts/entorno.sh pruebas ORDEN [ARGS…]
@@ -92,8 +92,8 @@ compose_authentik() {
     docker compose -p "$proyecto-authentik" -f "$raiz/desarrollo/compose.authentik.yml" "$@"
 }
 # Con MAE_WEB_OIDC=1, el demonio (el del entorno y el de las pruebas) admite además los tokens del
-# authentik de desarrollo (desarrollo/compose.oidc.yml, que monta desarrollo/demonio/daemon-oidc.toml
-# en vez de la configuración de la imagen y une el demonio a la red del JWKS). Sin ella, como siempre.
+# authentik de desarrollo (desarrollo/compose.oidc.yml, que monta .cache/entorno/daemon-oidc-*.toml en
+# vez de la configuración de la imagen y une el demonio a la red del JWKS). Sin ella, como siempre.
 oidc=()
 if [ "${MAE_WEB_OIDC:-}" = 1 ]; then
     oidc=(-f "$raiz/desarrollo/compose.oidc.yml")
@@ -102,11 +102,14 @@ if [ "${MAE_WEB_OIDC:-}" = 1 ]; then
         '' | *[!0-9]* | 0*) echo "MAE_WEB_PUERTO_AUTHENTIK no es un puerto: $puerto_authentik" >&2; exit 2 ;;
     esac
     # La configuración del demonio con OIDC: la de la imagen (desarrollo/demonio/daemon.toml, la misma
-    # que da la etiqueta de la imagen) y, al final (en su sección [oauth], la última), de dónde lee el
-    # JWKS (el servidor de authentik, por su red) y qué emisor admite (el que ve el navegador: authentik
-    # lo forma con el Host, http://localhost:PUERTO). Sin oauth.allowed_groups: mae-daemon 0.14.153 no
-    # la tiene (llega en 0.14.155); la puerta de grupo, hasta entonces, es la de authentik.
-    MAE_WEB_CONFIG_OIDC="$raiz/.cache/entorno/daemon-oidc.toml"
+    # que da la etiqueta de la imagen) y, al final (en su sección [oauth], la última), lo que lo une al
+    # authentik de desarrollo (desarrollo/authentik.ts, configuracionDemonio, cada clave con su porqué):
+    # el JWKS y el emisor, la puerta de grupo, la vinculación de identidad y /ws con un token del
+    # proveedor vinculado. Una para el demonio de desarrollo y otra para el de las pruebas, que solo
+    # cambia en el tope de una sesión de /ws con un token del proveedor (75 s en vez de 900).
+    modo_oidc=arrancar
+    [ "$modo" != pruebas ] || modo_oidc=pruebas
+    MAE_WEB_CONFIG_OIDC="$raiz/.cache/entorno/daemon-oidc-$modo_oidc.toml"
     export MAE_WEB_CONFIG_OIDC
     mkdir -p -m 700 "$raiz/.cache/entorno"
     if [ "$(tail -c 1 "$raiz/desarrollo/demonio/daemon.toml" | od -An -c | tr -d ' ')" != '\n' ]; then
@@ -120,9 +123,7 @@ if [ "${MAE_WEB_OIDC:-}" = 1 ]; then
     fi
     {
         cat "$raiz/desarrollo/demonio/daemon.toml"
-        printf '\n# Con MAE_WEB_OIDC=1 (scripts/entorno.sh): los tokens del authentik de desarrollo.\n'
-        printf 'jwks_url = "http://servidor:9000/application/o/mae-web/jwks/"\n'
-        printf 'issuer = "http://localhost:%s/application/o/mae-web/"\n' "$puerto_authentik"
+        node "$raiz/desarrollo/authentik.ts" demonio "$puerto_authentik" "$modo_oidc"
     } > "$MAE_WEB_CONFIG_OIDC.nuevo"
     mv "$MAE_WEB_CONFIG_OIDC.nuevo" "$MAE_WEB_CONFIG_OIDC"
     # Y para Vite (vite.config.ts, src/editor/identidad.ts): las páginas entran con OIDC.
@@ -515,7 +516,7 @@ authentik)
     export MAE_WEB_CONTENEDOR_TRABAJADOR
     node "$raiz/desarrollo/authentik.ts" configurar
     cat <<FIN
-authentik de desarrollo en http://localhost:${MAE_WEB_PUERTO_AUTHENTIK:-9476}/ (usuarios usuario1 y usuario2;
+authentik de desarrollo en http://localhost:${MAE_WEB_PUERTO_AUTHENTIK:-9476}/ (usuarios usuario1, usuario2 y usuario3;
 sus secretos, en .cache/authentik/usuarios.json). El demonio con OIDC: MAE_WEB_OIDC=1 scripts/entorno.sh
 arrancar (o pruebas). Para parar: scripts/entorno.sh authentik-parar.
 FIN
