@@ -6,3 +6,6 @@ playwright-report/
 package-lock.json
 *.org
 *.md
+# El registro de asesinos lo escribe el ejecutor de mutantes, un mutante por línea (para que
+# un cambio sea una línea en el diff); Prettier lo partiría en varias.
+pruebas/mutantes/asesinos-*.json

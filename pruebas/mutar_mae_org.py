@@ -9,50 +9,61 @@ a una copia del repositorio (con node_modules enlazado) y se corren las pruebas 
 las de navegador (Playwright, Chromium y Firefox), cada copia en su propio puerto.
 
 Basta con una prueba que caiga: cada suite para en su primer fallo, y la de navegador solo corre si
-las unitarias no mataron al mutante. Un mutante cuenta como muerto solo si alguna prueba *falla* (lo
-dicen los informes JSON). Si una
-suite no llega a correr (el servidor no arranca, la configuración falla, no hay informe), es un
-ERROR, no una muerte: un puerto ocupado no puede pasar por una prueba que cae. Antes de mutar se
-comprueba que la copia sin mutar pasa entera.
+las unitarias no mataron al mutante. Un mutante cuenta como MUERTO solo si alguna prueba *falla* por
+una aserción (lo dicen los informes JSON), y como VIVO solo si pasa todas las suites con todas las
+pruebas que pasan sin mutar. Lo demás se dice aparte:
+- NO VIABLE: el mutante no carga (un fichero de pruebas no compila o no se puede importar);
+- SIN RESULTADO: mientras corría, el núcleo mató algún proceso (falta de memoria, una señal); se
+  repite una vez antes de decirlo. O la prueba que lo mató tampoco pasa sin mutar (ver abajo);
+- ERROR: una suite no llegó a correr (el servidor no arranca, no hay informe, se colgó): un puerto
+  ocupado no puede pasar por una prueba que cae;
+- FRAGMENTO: el fragmento ya no está una sola vez (el código cambió y la lista también tiene que
+  cambiar).
 
-Sale con 1 si algún mutante sobrevive, si hay un ERROR o si un fragmento ya no está (el código
-cambió y la lista de mutantes también tiene que cambiar).
+Sale con 1 si algún mutante no sale MUERTO.
 
 Uso, desde la raíz:
-  python3 pruebas/mutar_mae_org.py [--desde REF] [--trabajos N] [nombre-de-mutante ...]
+  python3 pruebas/mutar_mae_org.py [--desde REF] [--trabajos N] [--continuar] [nombre-de-mutante ...]
 TMPDIR decide dónde van las copias.
 
 Para que cueste poco sin probar menos:
 - La copia de trabajo se fotografía una vez al empezar, y cada mutante sale de esa foto: lo que cambie
   en la copia de trabajo mientras corre no entra a medias.
-- Cada mutante corre primero solo las pruebas unitarias que importan su fichero (`vitest related`);
-  si ninguna cae, corren las suites enteras, como siempre. Un mutante solo sale VIVO si pasan todas.
-- Una suite en la que pasan menos pruebas que sin mutar es un ERROR, no un VIVO: alguna no corrió (o
-  se saltó).
+- Primero la prueba que lo mató la última vez, sola (sea unitaria, del entorno o de navegador): el
+  registro de asesinos, en el repositorio (pruebas/mutantes/asesinos-*.json, un mutante por línea:
+  {suite, fichero, prueba, proyecto}), así que una copia de trabajo nueva también lo tiene. Si no cae
+  (o ya no está, y se avisa), las unitarias que importan su fichero (`vitest related`), y después
+  las suites enteras, como siempre. Un mutante solo sale VIVO si pasan todas.
+- La línea base: cada suite, sin mutar, una vez por pasada y solo si algún mutante la necesita
+  (`Bases`); tiene que pasar entera, o la pasada se para. Una suite en la que pasan menos pruebas que
+  sin mutar es un ERROR, no un VIVO: alguna no corrió (o se saltó).
+- Cada MUERTO, confirmado (`confirmar`): en cuanto un mutante cae, la prueba que lo mató corre otra
+  vez, sola y sin mutar, en otra copia y con los demás mutantes aún corriendo (la misma carga). Si
+  ahí también cae (o no llega a pasar), la muerte puede ser de la carga y no del mutante: el mutante
+  sale SIN RESULTADO (no se repite) y la pasada, NO FIABLE, sin apuntar ningún MUERTO en el
+  registro. La línea base sola no lo ve: corre al empezar, casi sin carga.
 - Sin la caché de módulos de Vitest en disco: cada copia tiene su ruta, así que no se reaprovechaba y
   solo crecía.
 - Varios mutantes a la vez (--trabajos N, o MAE_WEB_MUTANTES_TRABAJOS; por omisión 8:
-  con nice y un tope de memoria, ver docs/contribuir.org). Cada uno en su
-  copia, con sus puertos, y con los núcleos repartidos (`hilos_por_mutante`): cada Vitest y cada
-  Playwright, con --maxWorkers / --workers de su parte, también la copia sin mutar.
-- Entre los mutantes, copias sin mutar (canarios, `canarios_para`): al principio, en medio y al
-  final. Con la máquina cargada, una prueba con plazos puede caer sin que nada esté mal, y un VIVO
-  saldría MUERTO. Si un canario no pasa entero, o si el núcleo mató algún proceso por falta de
-  memoria (memory.events del cgroup), la pasada no es fiable: se dice en la última línea, se sale
-  con 1 y los MUERTO de esta pasada no quedan en el registro (tampoco si se paró antes de que
-  todos los canarios pasaran).
-- Primero el fichero de prueba que lo mató la última vez (el registro), después los que importan su
-  fichero, después las suites enteras. Eso da una segunda oportunidad a un asesino apuntado en falso
-  (una prueba que cayó por la carga, no por el mutante): si vuelve a caer igual, el mutante sale
-  MUERTO sin llegar a las suites. Lo atenúan los canarios, y cada MUERTO dice qué prueba cayó.
+  con un tope de memoria, ver docs/contribuir.org). Cada uno en su copia,
+  con sus puertos, y con los núcleos repartidos (`hilos_por_mutante`): cada Vitest y cada
+  Playwright, con --maxWorkers / --workers de su parte, también la línea base.
+- Cada resultado se imprime y se añade en el acto a .cache/mutantes/resultados-<lista>.jsonl: el
+  veredicto, la prueba que lo mató y su mensaje, y los segundos de cada fase. Con --continuar, se
+  saltan los que ya tienen un veredicto final con el mismo árbol (su huella SHA-256) y la misma
+  entrada. Al final, los 10 más lentos y el tiempo de cada fase.
+- El registro: un mutante que no sale MUERTO pierde su asesino en seguida (olvidar nunca hace
+  saltarse nada); los MUERTO de la pasada se apuntan solo cuando acaba entera.
 - Un fallo o un Ctrl-C para la pasada en seguida: no empieza ningún mutante más, las suites en curso
   reciben SIGTERM (y SIGKILL si siguen tras `GRACIA` segundos), y la foto se quita solo cuando los
   hilos han parado.
 - Con --desde REF, solo los mutantes de lo que cambió desde REF (ver `elegir`): para ir rápido
   mientras se trabaja. Antes de cada pull request, la pasada entera (docs/contribuir.org).
 """
+import hashlib
 import json
 import os
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import shutil
@@ -519,15 +530,30 @@ M = {
         "    return almacen?.getItem(CLAVE_MODO) !== \"texto\";\n  } catch (e) {\n    if (e) throw e;"),
 }
 
-
 # Sin caché de módulos en disco (ver arriba): va detrás del subcomando de Vitest.
 SIN_CACHE = "--fsModuleCache=false"
 
-# La foto de la copia de trabajo de la que salen las copias (la hace `instantanea`).
+# La foto de la copia de trabajo de la que salen las copias (la hace `instantanea`), y su huella:
+# la de los ficheros fotografiados, sin los registros de asesinos (ver `huella_de`).
 FOTO = None
+HUELLA = None
 
-# Cuántas pruebas corre cada suite sin mutar: una copia mutada que pasa con menos no probó lo mismo.
+# Las pruebas que pasan en cada suite sin mutar (la línea base, `Bases`): una copia mutada que pasa
+# con menos no probó lo mismo.
 LINEA_BASE = {}
+
+# Los resultados de cada mutante, con su veredicto, van a la vez a pruebas/mutantes/ (el registro de
+# asesinos, en el repositorio) y a .cache/mutantes/ (los resultados, uno por línea).
+DIR_REGISTROS = "pruebas/mutantes/"
+
+# Los veredictos. Solo MUERTO cuenta como cazado: alguna prueba falló por una aserción. Los demás,
+# salvo VIVO, son un problema del mutante o de la pasada, no de las pruebas, y se dicen aparte.
+MUERTO, VIVO, NO_VIABLE, SIN_RESULTADO, ERROR, FRAGMENTO = (
+    "MUERTO", "VIVO", "NO VIABLE", "SIN RESULTADO", "ERROR", "FRAGMENTO")
+# Los que no cambian si se repite con el mismo árbol (--continuar se los salta).
+FINALES = (MUERTO, VIVO, NO_VIABLE, FRAGMENTO)
+# Un fallo de las suites que dice que el mutante no carga o no compila (lo pone `veredicto_vitest`).
+PREFIJO_NO_VIABLE = "no viable: "
 
 
 def ficheros():
@@ -555,15 +581,35 @@ def puerto_libre():
                 return p
 
 
+def huella_de(raiz, rutas):
+    """SHA-256 de los ficheros `rutas` de `raiz` (ruta y contenido; un enlace, su destino), sin los
+    registros de pruebas/mutantes/: cambian durante la pasada y solo deciden el orden, no el
+    resultado. --continuar solo se salta lo que se decidió con la misma huella."""
+    h = hashlib.sha256()
+    for rel in sorted(rutas):
+        if rel.startswith(DIR_REGISTROS):
+            continue
+        ruta = os.path.join(raiz, rel)
+        h.update(rel.encode() + b"\0")
+        if os.path.islink(ruta):
+            h.update(b"->" + os.readlink(ruta).encode())
+        else:
+            with open(ruta, "rb") as fh:
+                h.update(hashlib.sha256(fh.read()).digest())
+    return h.hexdigest()
+
+
 def instantanea():
     """Fotografía la copia de trabajo una vez: cada mutante sale de aquí, no de la copia viva."""
-    global FOTO
+    global FOTO, HUELLA
     d = tempfile.mkdtemp(prefix="foto-", dir=os.environ.get("TMPDIR"))
     FOTO = d  # antes de copiar: si algo falla a medias, quitar_instantanea la borra igual
-    for rel in ficheros():
+    rutas = ficheros()
+    for rel in rutas:
         destino = os.path.join(d, rel)
         os.makedirs(os.path.dirname(destino), exist_ok=True)
         shutil.copy2(os.path.join(RAIZ, rel), destino, follow_symlinks=False)
+    HUELLA = huella_de(d, rutas)
     # Para lo que corre desde la propia foto (la siembra del demonio, en pruebas/mutar_demonio.py).
     os.symlink(os.path.join(RAIZ, "node_modules"), os.path.join(d, "node_modules"))
     return d
@@ -606,35 +652,20 @@ def hilos_por_mutante(trabajos):
     return max(1, nucleos() // trabajos)
 
 
-def canarios_para(trabajos, mutantes):
-    """Cuántas copias sin mutar corren entre los mutantes: hasta 3 (al principio, en medio y al
-    final), nunca más que los que corren a la vez ni que los mutantes."""
-    return min(trabajos, 3, mutantes)
-
-
-def con_canarios(elegidos, k, trabajos):
-    """La cola: los mutantes `elegidos` con `k` canarios intercalados, (None, i) para el canario i
-    (desde 1) y (nombre, None) para cada mutante. Uno solo va al principio, con todos los huecos
-    llenos; dos, al principio y al final; tres, también en medio. «Al final» es con `trabajos`
-    mutantes aún detrás: así corre con todos los huecos llenos, no mientras la cola se vacía."""
-    cola = [(n, None) for n in elegidos]
-    if k <= 0:
-        return cola
-    ultimo = max(0, len(elegidos) - trabajos)
-    posiciones = [0] if k == 1 else [round(i * ultimo / (k - 1)) for i in range(k)]
-    for i, p in reversed(list(enumerate(posiciones, 1))):
-        cola.insert(p, (None, i))
-    return cola
+def fijar_base(suite, pasaron):
+    """Apunta las pruebas que pasan en `suite` sin mutar (solo la línea base, `Bases`)."""
+    LINEA_BASE[suite] = set(pasaron)
 
 
 def menos_pruebas(suite, pasaron):
     """Si en la suite `suite` dejó de pasar alguna prueba que sin mutar pasaba, lo que se dice; si no,
     None. `pasaron`: los identificadores de las pruebas que pasaron. Se comparan las pruebas, no su
     número (una que desaparece y otra que aparece dejan el número igual), y las que pasan, no las que
-    hay (una saltada tampoco probó nada). Sin mutar, apunta cuáles (la primera vez)."""
-    pasaron = set(pasaron)
-    base = LINEA_BASE.setdefault(suite, pasaron)
-    faltan = sorted(base - pasaron)
+    hay (una saltada tampoco probó nada). Sin línea base de la suite no se puede decidir: un mutante
+    nunca la pone (un VIVO con pruebas de menos la dejaría baja)."""
+    if suite not in LINEA_BASE:
+        raise RuntimeError(f"sin línea base de {suite}: corre antes la copia sin mutar (Bases)")
+    faltan = sorted(LINEA_BASE[suite] - set(pasaron))
     if not faltan:
         return None
     return f"{suite} (no pasaron {len(faltan)} de las de sin mutar, p. ej. {faltan[0]})"
@@ -680,31 +711,220 @@ def playwright_hilos(hilos):
     return f"--workers={hilos}"
 
 
-def asesinos_primero(d, asesinos, entorno, hilos):
-    """Los ficheros de prueba unitaria que mataron al mutante la última vez, solos: [caída] si alguno
-    cae, [] si no (sin decidir nada: siguen las demás). Es lo más barato que suele matarlo.
-    `hilos`: los procesos de Vitest (`hilos_por_mutante`)."""
-    ficheros = [q for q in (asesinos or []) if q.startswith("pruebas/unidad/")
-                and q.endswith(".test.ts") and os.path.isfile(os.path.join(d, q))]
-    if not ficheros:
+def patron(texto, exacto=True):
+    """`texto` como expresión regular de JavaScript que solo casa con él (-t de Vitest, -g de
+    Playwright, sin la bandera u): se escapan solo los caracteres especiales."""
+    escapado = "".join("\\" + c if c in "\\^$.*+?()[]{}|/" else c for c in texto)
+    return f"^{escapado}$" if exacto else escapado
+
+
+def suite_de(fichero):
+    """La suite de un fichero de prueba (relativo a la raíz), o None."""
+    for prefijo, suite in (("pruebas/unidad/", "unidad"), ("pruebas/entorno/", "entorno"),
+                           ("pruebas/navegador/", "navegador")):
+        if fichero.startswith(prefijo):
+            return suite
+    return None
+
+
+class Veredicto:
+    """Lo que dio una ejecución de una suite (o de una parte): `tipo` es «cae» (alguna prueba falló
+    por una aserción: `detalle` dice cuáles), «pasa» (`pasaron`: las que pasaron), «vacia» (no corrió
+    ninguna: un filtro que ya no casa), «no viable» (un fichero de pruebas no cargó: no compila o no
+    se puede importar), «no corre» (sin informe, o falló algo que no es una prueba) o «colgada»."""
+
+    def __init__(self, tipo, detalle="", pasaron=()):
+        self.tipo, self.detalle, self.pasaron = tipo, detalle, set(pasaron)
+
+    def __repr__(self):
+        return f"Veredicto({self.tipo!r}, {self.detalle!r})"
+
+
+def veredicto_vitest(v, d, suite):
+    """El Veredicto de un informe JSON de Vitest (None si no hubo informe) de la copia `d`."""
+    if v is None:
+        return Veredicto("no corre", suite)
+    if v.get("numFailedTests", 0) > 0:
+        return Veredicto("cae", caida(suite, fallidas_vitest(v)))
+    # Un fichero que falla sin ninguna prueba dentro no llegó a cargarse: no compila o no se puede
+    # importar (con la copia sin mutar sí cargaba).
+    sin_cargar = [tf for tf in v.get("testResults", [])
+                  if tf.get("status") == "failed" and not tf.get("assertionResults")]
+    if sin_cargar:
+        tf = sin_cargar[0]
+        return Veredicto("no viable", f"{os.path.relpath(tf.get('name', ''), d)}: "
+                         f"{primeras_lineas(tf.get('message', ''), 1)}")
+    if not v.get("success", False):
+        return Veredicto("no corre", suite)  # falló algo que no es una prueba
+    pasaron = pasaron_vitest(v, d)
+    if not pasaron:
+        return Veredicto("vacia", suite)
+    return Veredicto("pasa", pasaron=pasaron)
+
+
+def veredicto_playwright(p):
+    """El Veredicto de un informe JSON de Playwright (None si no hubo informe)."""
+    estad = (p or {}).get("stats", {})
+    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"): por eso se dice qué
+    # prueba cayó; si no es la del mecanismo mutado, es una prueba inestable. Va antes que "errors":
+    # al parar en el primer fallo, Playwright puede dejar ahí el aviso de que paró.
+    if estad.get("unexpected", 0) > 0:
+        return Veredicto("cae", caida("navegador", fallidas_playwright(p)))
+    if p is None or p.get("errors"):
+        return Veredicto("no corre", "navegador")  # p. ej., el servidor web no arrancó
+    pasaron = pasaron_playwright(p)
+    if estad.get("expected", 0) == 0 or not pasaron:
+        return Veredicto("vacia", "navegador")
+    return Veredicto("pasa", pasaron=pasaron)
+
+
+def vitest(d, suite, entorno, hilos, *, ficheros=(), prueba=None, envolver=None, fase=None,
+           informe=None, registro=None):
+    """Corre Vitest en la copia `d` (todo, o `ficheros`, y de ellos solo `prueba`, su nombre
+    completo) y da su Veredicto. Para en el primer fallo. `envolver`: lo que va delante de la orden
+    (el demonio de usar y tirar)."""
+    salida = os.path.join(d, informe or f"vitest-{fase or suite}.json".replace(":", "-"))
+    orden = ["npx", "vitest", "run", *ficheros, "--bail=1", SIN_CACHE, vitest_hilos(hilos),
+             "--reporter=json", "--reporter=verbose", f"--outputFile.json={salida}"]
+    if prueba:
+        orden[3 + len(ficheros):3 + len(ficheros)] = ["-t", patron(prueba)]
+    if envolver:
+        orden = envolver(orden)
+    if not ejecutar(orden, d, entorno, 300, registro, fase=fase or suite):
+        return Veredicto("colgada", suite)
+    return veredicto_vitest(leer_json(salida), d, suite)
+
+
+def playwright(d, entorno, hilos, *, fichero=None, prueba=None, proyecto=None, envolver=None,
+               fase=None, registro=None):
+    """Corre Playwright en la copia `d` (todo, o el fichero `fichero` y en él la prueba `prueba` del
+    navegador `proyecto`) y da su Veredicto. Para en el primer fallo."""
+    salida = os.path.join(d, f"playwright-{fase or 'navegador'}.json".replace(":", "-"))
+    orden = ["npx", "playwright", "test"]
+    if fichero:
+        orden.append(fichero)  # Playwright lo busca en la ruta de cada fichero
+    if prueba:
+        orden += ["-g", patron(prueba, exacto=False)]
+    if proyecto:
+        orden.append(f"--project={proyecto}")
+    orden += ["--max-failures=1", playwright_hilos(hilos), "--reporter=json,list"]
+    if envolver:
+        orden = envolver(orden)
+    if not ejecutar(orden, d, dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida), 600, registro,
+                    fase=fase or "navegador"):
+        return Veredicto("colgada", "navegador")
+    return veredicto_playwright(leer_json(salida))
+
+
+# La línea base: cada suite, sin mutar, una vez por pasada y solo si algún mutante la necesita.
+BASES = None
+
+
+class SinBase(Exception):
+    """La copia sin mutar no pasa una suite: no se puede mutar (ningún resultado valdría)."""
+
+
+class Bases:
+    """La línea base de la pasada, suite a suite, cuando un mutante la necesita por primera vez: la
+    copia sin mutar (de `copia_fn`) corre la suite entera con `correr_suite(d, suite)` -> Veredicto.
+    Tiene que pasar entera; si no, SinBase (y la pasada se para). Los demás que la necesitan esperan
+    a que acabe; los que no, siguen. Corre al empezar, casi sin carga: una prueba que cae por la
+    carga la ve la confirmación de cada MUERTO (`confirmar`), no esta."""
+
+    def __init__(self, copia_fn, correr_suite, al_fallar=None):
+        self.copia_fn, self.correr_suite, self.al_fallar = copia_fn, correr_suite, al_fallar
+        self.cerrojos, self.hechas, self.tiempos = {}, {}, {}
+        self.cerrojo = threading.Lock()
+
+    def asegurar(self, suite):
+        with self.cerrojo:
+            cerrojo = self.cerrojos.setdefault(suite, threading.Lock())
+        with cerrojo:
+            if suite in self.hechas:
+                if self.hechas[suite] is not True:
+                    raise SinBase(self.hechas[suite])
+                return
+            inicio = time.monotonic()
+            d = self.copia_fn()
+            try:
+                v = self.correr_suite(d, suite)
+                if v.tipo != "pasa":
+                    motivo = (f"la copia sin mutar no pasa {suite} ({v.tipo}: {v.detalle}): no se"
+                              " puede mutar")
+                    if self.al_fallar:
+                        motivo += self.al_fallar(d, f"sin-mutar-{suite}")
+                    self.hechas[suite] = motivo
+                    raise SinBase(motivo)
+                fijar_base(suite, v.pasaron)
+                self.hechas[suite] = True
+            finally:
+                self.tiempos[suite] = time.monotonic() - inicio
+                shutil.rmtree(d, ignore_errors=True)
+
+
+def asegurar_base(suite):
+    if BASES is None:
+        raise RuntimeError("sin Bases: mutar() la pone antes de correr ningún mutante")
+    BASES.asegurar(suite)
+
+
+def avisar(texto):
+    """Un aviso de este mutante: va con su resultado y lo imprime el hilo principal."""
+    avisos = getattr(_MEDIDA, "avisos", None)
+    if avisos is not None:
+        avisos.append(texto)
+
+
+def filtro_de(asesino):
+    """(suite, filtro de `correr_suite`) para correr sola la prueba `asesino` ({suite, fichero,
+    prueba[, proyecto]}); la suite es None si el fichero no es de ninguna."""
+    suite = asesino.get("suite") or suite_de(asesino.get("fichero", ""))
+    if suite == "navegador":
+        return suite, {"fichero": asesino["fichero"], "prueba": asesino.get("prueba"),
+                       "proyecto": asesino.get("proyecto")}
+    return suite, {"ficheros": [asesino["fichero"]], "prueba": asesino.get("prueba")}
+
+
+def asesino_primero(d, asesino, correr_suite):
+    """La prueba que mató al mutante la última vez (el registro, `asesino`), sola, con la línea base
+    de su suite: [caída] si cae; si no, [] (sin decidir nada: siguen las demás, también si la prueba
+    ya no está o no casa, y eso se avisa). `correr_suite(d, suite, **filtro)` -> Veredicto."""
+    suite, filtro = filtro_de(asesino)
+    if suite is None:
+        avisar(f"aviso: el registro nombra {asesino.get('fichero')!r}, que no es de ninguna suite:"
+               " se corren las suites")
         return []
-    salida = os.path.join(d, "vitest-asesinos.json")
-    if not ejecutar(["npx", "vitest", "run", *ficheros, "--bail=1", SIN_CACHE, vitest_hilos(hilos),
-                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
-        return []
-    v = leer_json(salida)
-    if v and v.get("numFailedTests", 0) > 0:
-        return [caida("unidad", fallidas_vitest(v))]
+    asegurar_base(suite)
+    v = correr_suite(d, suite, fase="asesino", **filtro)
+    if v.tipo == "cae":
+        return [v.detalle]
+    if v.tipo == "vacia":
+        avisar(f"aviso: la prueba del registro ({asesino['fichero']} › {asesino.get('prueba')})"
+               " ya no está: se corren las suites")
+    elif v.tipo != "pasa":
+        avisar(f"aviso: la prueba del registro ({asesino['fichero']} › {asesino.get('prueba')})"
+               f" no llegó a decir nada ({v.tipo}: {v.detalle}): se corren las suites")
     return []
+
+
+def confirmar(d, asesino, correr_suite):
+    """La prueba que acaba de matar a un mutante (`asesino`), sola y sin mutar, en la copia sin mutar
+    `d`: su Veredicto. Tiene que pasar; si no, la muerte puede ser de la carga (ver
+    `ejecutar_mutantes`). `correr_suite(d, suite, **filtro)` -> Veredicto."""
+    suite, filtro = filtro_de(asesino)
+    if suite is None:
+        return Veredicto("no corre", f"{asesino.get('fichero')!r} no es de ninguna suite")
+    return correr_suite(d, suite, fase="confirmar", **filtro)
 
 
 def relacionadas(d, fichero, entorno, hilos):
     """Las pruebas unitarias que importan `fichero`, en la copia `d`: [caída] si alguna cae, [] si no
     (o si ninguna lo importa). Un fallo de la propia ejecución no decide nada: siguen las suites."""
+    asegurar_base("unidad")
     salida = os.path.join(d, "vitest-relacionadas.json")
     if not ejecutar(["npx", "vitest", "related", fichero, "--run", "--bail=1", SIN_CACHE,
                      vitest_hilos(hilos), "--reporter=json", f"--outputFile={salida}"], d, entorno,
-                    300):
+                    300, fase="relacionadas"):
         return []
     v = leer_json(salida)
     if v and v.get("numFailedTests", 0) > 0:
@@ -712,29 +932,75 @@ def relacionadas(d, fichero, entorno, hilos):
     return []
 
 
+def suites_enteras(d, suites, correr_suite):
+    """(caídas, errores): cada suite de `suites`, entera y en orden, con su línea base, hasta la
+    primera que mata al mutante o no corre. Un mutante solo sale sin caídas ni errores (VIVO) si
+    todas pasan con todas las pruebas de sin mutar."""
+    for suite in suites:
+        asegurar_base(suite)
+        v = correr_suite(d, suite)
+        if v.tipo == "cae":
+            return [v.detalle], []
+        if v.tipo == "colgada":
+            return [], [f"{suite} (colgada)"]
+        if v.tipo == "no viable":
+            return [], [f"{PREFIJO_NO_VIABLE}{suite} ({v.detalle})"]
+        if v.tipo != "pasa":
+            return [], [suite]
+        if (menos := menos_pruebas(suite, v.pasaron)):
+            return [], [menos]
+    return [], []
+
+
 def ficheros_que_caen(d):
-    """Los ficheros de prueba que cayeron en la copia `d` (de sus informes JSON), relativos a la raíz."""
-    fuera = set()
-    for nombre in os.listdir(d):
+    """Las pruebas que cayeron en la copia `d` (de sus informes JSON), cada una como asesino para el
+    registro: {suite, fichero (relativo a la raíz), prueba, proyecto (Playwright)} y su mensaje."""
+    fuera = []
+    for nombre in sorted(os.listdir(d)):
         if nombre.startswith("vitest") and nombre.endswith(".json"):
             for tf in (leer_json(os.path.join(d, nombre)) or {}).get("testResults", []):
-                if any(a.get("status") == "failed" for a in tf.get("assertionResults", [])):
-                    fuera.add(os.path.relpath(tf.get("name", ""), d))
+                rel = os.path.relpath(tf.get("name", ""), d)
+                for a in tf.get("assertionResults", []):
+                    if a.get("status") == "failed":
+                        fuera.append(({"suite": suite_de(rel) or "unidad", "fichero": rel,
+                                       "prueba": " > ".join([*a.get("ancestorTitles", []),
+                                                             a.get("title", "")])},
+                                      "\n".join(a.get("failureMessages") or [])))
         elif nombre.startswith("playwright") and nombre.endswith(".json"):
+            p = leer_json(os.path.join(d, nombre)) or {}
+            raiz_pruebas = (p.get("config") or {}).get("rootDir")
+            dir_rel = (os.path.relpath(raiz_pruebas, d) if raiz_pruebas
+                       else os.path.join("pruebas", "navegador"))
+
             def recorrer(s):
                 for spec in s.get("specs", []):
-                    if any(t.get("status") == "unexpected" for t in spec.get("tests", [])):
-                        fuera.add("navegador:" + os.path.basename(spec.get("file", "")))
+                    for t in spec.get("tests", []):
+                        if t.get("status") == "unexpected":
+                            error = next((r.get("error") for r in t.get("results", [])
+                                          if r.get("error")), None) or {}
+                            fuera.append(({"suite": "navegador",
+                                           "fichero": os.path.normpath(
+                                               os.path.join(dir_rel, spec.get("file", ""))),
+                                           "prueba": spec.get("title", ""),
+                                           "proyecto": t.get("projectName", "")},
+                                          error.get("message", "")))
                 for sub in s.get("suites", []):
                     recorrer(sub)
-            for s in (leer_json(os.path.join(d, nombre)) or {}).get("suites", []):
+            for s in p.get("suites", []):
                 recorrer(s)
-    return sorted(fuera)
+    return fuera
+
+
+def primeras_lineas(texto, n=5):
+    """Las `n` primeras líneas no vacías de `texto`, sin los códigos de color de la terminal."""
+    limpio = re.sub(r"\x1b\[[0-9;]*m", "", texto or "")
+    return "\n".join([l for l in limpio.splitlines() if l.strip()][:n])
 
 
 # Lo que, si cambia, puede cambiar el resultado de cualquier mutante: con --desde, todos. Cada
 # entrada existe (lo comprueba pruebas/test_mutar.py). Además, cualquier fichero de pruebas/ que no
-# sea una prueba (=*.test.ts=, =*.spec.ts=): ayudantes y datos, que no se apuntan como asesinos.
+# sea una prueba (=*.test.ts=, =*.spec.ts=): ayudantes y datos, que no se apuntan como asesinos. No
+# los registros de pruebas/mutantes/: deciden el orden, no el resultado.
 GLOBALES = ("package.json", "package-lock.json", "vite.config.ts", "playwright.config.ts",
             "tsconfig.json", "pruebas/mutar_", "scripts/entorno.sh", "desarrollo/", "vendor/")
 
@@ -742,6 +1008,8 @@ GLOBALES = ("package.json", "package-lock.json", "vite.config.ts", "playwright.c
 def es_global(ruta):
     if ruta.startswith(GLOBALES):
         return True
+    if ruta.startswith(DIR_REGISTROS):
+        return False
     return ruta.startswith("pruebas/") and not ruta.endswith((".test.ts", ".spec.ts"))
 
 
@@ -765,7 +1033,8 @@ class Uso(Exception):
 
 
 def leer_argumentos(argv, mutantes):
-    """(nombres pedidos o todos, REF de --desde o None, modo para la última línea, trabajos)."""
+    """(nombres pedidos o todos, REF de --desde o None, modo para la última línea, trabajos).
+    --continuar lo quita antes `quitar_continuar`."""
     argv = list(argv)
     ref = None
     trabajos = os.environ.get("MAE_WEB_MUTANTES_TRABAJOS", "8")
@@ -799,22 +1068,24 @@ def leer_argumentos(argv, mutantes):
     return argv or list(mutantes), ref, modo, trabajos
 
 
-def asesino_vale(q):
-    """Un fichero de prueba apuntado como asesino que todavía sirve para decidir: dentro del árbol y
-    existente. Uno que ya no está (renombrado o borrado) obliga a correr el mutante."""
-    if q.startswith("navegador:"):
-        base = q[len("navegador:"):]
-        return bool(base) and any(base in fs for _, _, fs in os.walk(os.path.join(RAIZ, "pruebas",
-                                                                               "navegador")))
+def quitar_continuar(argv):
+    """(argv sin --continuar, si estaba)."""
+    return [a for a in argv if a != "--continuar"], "--continuar" in argv
+
+
+def asesino_vale(asesino):
+    """Un asesino del registro que todavía sirve: una prueba de alguna suite, dentro del árbol y que
+    existe. Uno que ya no está (renombrado o borrado) obliga a correr el mutante entero."""
+    q = (asesino or {}).get("fichero") if isinstance(asesino, dict) else None
     return (bool(q) and not os.path.isabs(q) and not q.startswith("..")
-            and os.path.isfile(os.path.join(RAIZ, q)))
+            and suite_de(q) is not None and os.path.isfile(os.path.join(RAIZ, q)))
 
 
 def elegir(argv, mutantes, registro):
     """Los mutantes que se corren: los nombrados, o todos; con --desde REF, solo los de lo que cambió
     desde REF: los de un fichero que cambió, los que mató alguna prueba que cambió (según `registro`,
-    lo que mató cada uno la última vez), y los que no tienen un registro que sirva (ninguno, vacío, o
-    con un asesino que ya no está). Si cambió algo común (`es_global`), todos. Es para ir rápido
+    lo que mató cada uno la última vez), y los que no tienen un registro que sirva (ninguno, o con
+    un asesino que ya no está). Si cambió algo común (`es_global`), todos. Es para ir rápido
     mientras se trabaja: antes de cada pull request, la pasada entera."""
     nombres, ref, _, _ = leer_argumentos(argv, mutantes)
     if ref is None:
@@ -823,53 +1094,121 @@ def elegir(argv, mutantes, registro):
     if any(es_global(c) for c in cambios):
         print(f"desde {ref}: cambió algo que afecta a todos; se corren todos", flush=True)
         return nombres
-    matanzas = leer_json(registro) or {}
-    base_cambios = {os.path.basename(c) for c in cambios if c.startswith("pruebas/navegador/")}
+    matanzas = leer_registro(registro)
     elegidos = []
     for n in nombres:
-        fichero = mutantes[n][0]
         quien = matanzas.get(n)
-        if (fichero in cambios or not quien or not all(asesino_vale(q) for q in quien)
-                or any(q in cambios or (q.startswith("navegador:") and q[10:] in base_cambios)
-                       for q in quien)):
+        if mutantes[n][0] in cambios or not asesino_vale(quien) or quien["fichero"] in cambios:
             elegidos.append(n)
     print(f"desde {ref}: {len(elegidos)} de {len(nombres)} mutantes", flush=True)
     return elegidos
 
 
+def leer_registro(registro):
+    """{mutante: asesino} del registro (pruebas/mutantes/asesinos-*.json); lo que no es un asesino
+    (un diccionario con su fichero) no cuenta."""
+    datos = leer_json(registro)
+    if not isinstance(datos, dict):
+        return {}
+    return {n: q for n, q in datos.items() if isinstance(q, dict) and q.get("fichero")}
+
+
 def olvidar_matanza(registro, nombre):
     """Un mutante que no salió MUERTO pierde su registro: la siguiente pasada con --desde lo corre."""
-    datos = leer_json(registro) or {}
+    datos = leer_registro(registro)
     if nombre in datos:
         del datos[nombre]
         escribir_registro(registro, datos)
 
 
 def escribir_registro(registro, datos):
+    """El registro, un mutante por línea (en orden, para que un cambio se vea en el diff)."""
     os.makedirs(os.path.dirname(registro), exist_ok=True)
+    lineas = [f"{a_json(n)}: {a_json(datos[n], sort_keys=True)}" for n in sorted(datos)]
     with open(registro + ".nuevo", "w", encoding="utf-8") as fh:
-        json.dump(datos, fh, ensure_ascii=False, indent=0, sort_keys=True)
+        fh.write("{\n" + ",\n".join(lineas) + ("\n" if lineas else "") + "}\n")
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(registro + ".nuevo", registro)
 
 
-def apuntar_matanza(registro, nombre, quien):
-    """Apunta en `registro` qué ficheros de prueba mataron al mutante `nombre` (sin ninguno, nada:
-    un registro vacío no serviría para saltárselo)."""
-    apuntar_matanzas(registro, {nombre: quien})
-
-
 def apuntar_matanzas(registro, matanzas):
-    """Apunta de una vez, en `registro`, qué ficheros de prueba mataron a cada mutante de
-    `matanzas` (nombre: ficheros); uno sin ficheros pierde su registro."""
-    datos = leer_json(registro) or {}
+    """Apunta de una vez, en `registro`, qué prueba mató a cada mutante de `matanzas` (nombre:
+    asesino); uno sin asesino pierde su registro."""
+    datos = leer_registro(registro)
     for nombre, quien in matanzas.items():
         if quien:
             datos[nombre] = quien
         else:
             datos.pop(nombre, None)
     escribir_registro(registro, datos)
+
+
+def definicion(mutante):
+    """La huella de la entrada de un mutante (fichero, fragmento, sustituto)."""
+    return hashlib.sha256(json.dumps(list(mutante[:3]), ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def leer_resultados(ruta, lista, huella, mutantes):
+    """{mutante: su última línea} de los resultados de `ruta` con veredicto final (FINALES), de esta
+    `lista`, con esta `huella` del árbol y con la misma entrada: lo que --continuar se salta."""
+    hechos = {}
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            lineas = fh.readlines()
+    except OSError:
+        return hechos
+    for linea in lineas:
+        try:
+            r = json.loads(linea)
+        except ValueError:
+            continue  # una línea a medias (se paró escribiéndola)
+        n = r.get("nombre")
+        if (r.get("tipo") == "mutante" and r.get("lista") == lista and r.get("huella") == huella
+                and n in mutantes and r.get("definicion") == definicion(mutantes[n])):
+            if r.get("resultado") in FINALES:
+                hechos[n] = r
+            else:
+                hechos.pop(n, None)  # lo último que se sabe de él no es final
+    return hechos
+
+
+def a_json(valor, **k):
+    """`valor` en JSON legible (sin escapar lo que no es ASCII), salvo si lleva un sustituto suelto
+    (el mensaje de una prueba de sustitutos, p. ej.), que en UTF-8 no se puede escribir: entonces,
+    escapado."""
+    texto = json.dumps(valor, ensure_ascii=False, **k)
+    try:
+        texto.encode("utf-8")
+    except UnicodeEncodeError:
+        texto = json.dumps(valor, **k)
+    return texto
+
+
+def anadir_resultado(ruta, fila):
+    """Añade `fila` (una línea JSON) a los resultados, en el acto."""
+    if ruta is None:
+        return
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "a", encoding="utf-8") as fh:
+        fh.write(a_json(fila) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def resumen(filas, n=10):
+    """Las líneas del resumen: los `n` mutantes más lentos y el tiempo de cada fase (las suites, la
+    línea base, la copia) sumado entre todos."""
+    lineas = [f"los {min(n, len(filas))} más lentos:"]
+    for f in sorted(filas, key=lambda f: -f["total_s"])[:n]:
+        lineas.append(f"  {f['total_s']:8.1f} s  {f['resultado']:13} {f['nombre']}")
+    por_fase = {}
+    for f in filas:
+        for fase in f.get("fases", []):
+            por_fase[fase["fase"]] = por_fase.get(fase["fase"], 0) + fase["s"]
+    lineas.append("tiempo por fase: " + ", ".join(
+        f"{k} {v:.0f} s" for k, v in sorted(por_fase.items(), key=lambda kv: -kv[1])))
+    return lineas
 
 
 # El cgroup de este proceso (cgroup v2), para ver si el núcleo mató algo por falta de memoria: con
@@ -917,78 +1256,161 @@ def pico_memoria(cg):
     return int(valor) if valor.isdecimal() else None
 
 
+# Lo que se mide de cada mutante, en el hilo que lo corre: las fases (cada orden que lanza
+# `ejecutar`, con su nombre y sus segundos), si el núcleo mató algún proceso suyo con una señal, y
+# sus avisos.
+_MEDIDA = threading.local()
+
+
 def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajos, al_error=None,
-                      canarios=0):
+                      resultados=None, lista=None, continuar=False, confirmar_fn=None):
     """Corre los mutantes `elegidos`, `trabajos` a la vez, cada uno en su copia (de `copia_fn`), con
-    `correr_fn(d, nombre, fichero, asesinos)` -> (caídas, errores[, avisos]). Entre ellos, `canarios`
-    copias sin mutar (`con_canarios`), con `correr_fn(d, nombre, None, [])`: todas las suites. Cada
-    resultado (y sus avisos) se imprime al llegar, y el registro se escribe aquí, en un solo hilo.
+    `correr_fn(d, nombre, fichero, asesino)` -> (caídas, errores[, avisos]); `asesino`: lo que lo
+    mató la última vez (el registro), si aún sirve. La línea base de cada suite la pone `BASES`.
 
-    Devuelve (los vivos o con error, en el orden pedido; por qué la pasada no es fiable: los
-    canarios que no pasaron y los procesos que el núcleo mató por falta de memoria).
+    Cada resultado se imprime al llegar y se añade a `resultados` (una línea JSON: veredicto, quién
+    lo mató y su mensaje, y los segundos de cada fase); el registro se escribe aquí, en un solo hilo.
+    Con `continuar`, se salta los que ya tienen veredicto final en `resultados` con la misma `lista`,
+    la misma huella del árbol (HUELLA) y la misma entrada.
 
-    El registro: un VIVO, ERROR o FRAGMENTO pierde el suyo en cuanto llega (así --desde lo vuelve a
-    correr aunque la pasada no acabe; olvidar nunca hace saltarse nada). Los MUERTO de esta pasada
-    se guardan aquí y se escriben de una vez, al final, solo si la pasada es fiable: todos los
-    canarios BIEN, ningún oom_kill y sin pararse. Si muere antes (SIGKILL, SIGHUP, el núcleo por
-    falta de memoria, un Ctrl-C en cualquier momento), no queda ninguno a medias.
+    Un mutante que no es VIVO y durante el que el núcleo mató algún proceso (oom_kill en el cgroup,
+    o una señal a una de sus órdenes) no tiene resultado: se repite una vez; si vuelve a pasar,
+    SIN RESULTADO. Un VIVO no lo puede dar un proceso matado (tiene que pasar todo lo de sin mutar).
+
+    Con `confirmar_fn(d, asesino)` -> Veredicto, cada MUERTO se confirma en seguida, en el mismo
+    hilo (los demás mutantes siguen corriendo: la misma carga): la prueba que lo mató, sola, en otra
+    copia sin mutar (de `copia_fn`). Si no pasa (o no se sabe qué prueba lo mató), una prueba puede
+    estar cayendo por la carga y no por el mutante: este sale SIN RESULTADO, sin repetirlo, y la
+    pasada no es fiable.
+
+    Devuelve (los que no salieron MUERTO, en el orden pedido; por qué la pasada no es fiable: los
+    MUERTO que no se confirmaron, uno por línea).
+
+    El registro: un mutante que no sale MUERTO pierde el suyo en cuanto llega (así --desde lo vuelve
+    a correr aunque la pasada no acabe; olvidar nunca hace saltarse nada). Los MUERTO de esta pasada
+    se escriben de una vez, al final, solo si la pasada acabó entera: si muere antes (SIGKILL,
+    SIGHUP, un Ctrl-C en cualquier momento), no queda ninguno a medias. Ni si no es fiable.
 
     Un fallo (o Ctrl-C) para todo en seguida (`matar_grupos`) y sale de aquí cuando los hilos han
     parado: hasta entonces pueden estar copiando de la foto."""
-    matanzas = leer_json(registro) or {}
+    matanzas = leer_registro(registro)
     cg = cgroup_propio()
     oom_inicio = oom_kills(cg)
     if oom_inicio is None:
         print("aviso: no se puede comprobar si faltó memoria (sin memory.events en el cgroup de este"
               " proceso): un proceso de prueba matado por eso daría un MUERTO falso", flush=True)
+    pasada = time.strftime("%Y%m%dT%H%M%S")
+    hechos = (leer_resultados(resultados, lista, HUELLA, mutantes)
+              if continuar and resultados else {})
+    hechos = {n: r for n, r in hechos.items() if n in elegidos}
+    if continuar:
+        print(f"--continuar: {len(hechos)} de {len(elegidos)} ya tienen veredicto con este árbol;"
+              " se saltan", flush=True)
+    anadir_resultado(resultados, {"tipo": "pasada", "pasada": pasada, "lista": lista,
+                                  "huella": HUELLA, "mutantes": len(elegidos),
+                                  "saltados": len(hechos), "trabajos": trabajos})
 
-    def uno(nombre):
-        fichero, a, b = mutantes[nombre]
+    def confirmar_muerte(nombre, quien, copiar):
+        """None si la prueba que mató a `nombre` (`quien`) pasa sin mutar, en una copia de
+        `copiar()`; si no, por qué no vale."""
+        if quien is None:
+            return "no se sabe qué prueba lo mató: no se puede confirmar sin mutar"
+        inicio = time.monotonic()
+        dc = copiar()
+        _MEDIDA.fases.append({"fase": "copia:confirmar", "s": round(time.monotonic() - inicio, 2)})
+        try:
+            v = confirmar_fn(dc, quien)
+            if v.tipo == "pasa":
+                return None
+            motivo = (f"sin mutar, {quien.get('fichero')} › {quien.get('prueba')} tampoco pasa"
+                      f" ({v.tipo}: {v.detalle})")
+            if al_error:
+                motivo += al_error(dc, f"confirmar-{nombre}")
+            return motivo
+        finally:
+            shutil.rmtree(dc, ignore_errors=True)
+
+    def intento(nombre, fichero, a, b, asesino):
+        """(veredicto, detalle, quien, mensaje, avisos, por qué la pasada no es fiable o None)."""
+        _MEDIDA.fases, _MEDIDA.senal, _MEDIDA.avisos = [], False, []
+        oom_antes = oom_kills(cg)
+        inicio = time.monotonic()
         d = copia_fn()
+        _MEDIDA.fases.append({"fase": "copia", "s": round(time.monotonic() - inicio, 2)})
+        mensaje, quien = "", None
         try:
             ruta = os.path.join(d, fichero)
             with open(ruta, encoding="utf-8") as fh:
                 texto = fh.read()
             if texto.count(a) != 1:
-                return nombre, "FRAGMENTO", f"FRAGMENTO no único o ausente: {nombre}", None, []
+                return FRAGMENTO, "fragmento no único o ausente", None, "", [], None
             with open(ruta, "w", encoding="utf-8") as fh:
                 fh.write(texto.replace(a, b))
-            asesinos = [q for q in matanzas.get(nombre) or [] if asesino_vale(q)]
-            caidas, errores, *avisos = correr_fn(d, nombre, fichero, asesinos)
-            estado = "ERROR" if errores else "MUERTO" if caidas else "VIVO"
+            caidas, errores, *avisos = correr_fn(d, nombre, fichero, asesino)
+            avisos = list(avisos[0]) if avisos else []
+            no_viable = [e for e in errores if e.startswith(PREFIJO_NO_VIABLE)]
+            estado = (MUERTO if caidas else NO_VIABLE if no_viable else ERROR if errores
+                      else VIVO)
             detalle = f"caen {', '.join(caidas) or 'ninguna'}"
             if errores:
                 detalle += f"; no corren {', '.join(errores)}"
+                mensaje = "\n".join(errores)
                 if al_error:
                     detalle += al_error(d, nombre)
-            quien = ficheros_que_caen(d) if estado == "MUERTO" else None
-            linea = f"{estado:6} {nombre}: {detalle}"
-            return nombre, estado, linea, quien, avisos[0] if avisos else []
+            if estado == MUERTO:
+                caidas_ = ficheros_que_caen(d)
+                if caidas_:
+                    quien, mensaje = caidas_[0][0], primeras_lineas(caidas_[0][1])
+            sospecha = None
+            if estado == MUERTO and confirmar_fn is not None:
+                sospecha = confirmar_muerte(nombre, quien, copia_fn)
+            oom_despues = oom_kills(cg)
+            oom = (oom_despues - oom_antes if None not in (oom_antes, oom_despues) else 0)
+            if estado != VIVO and (oom or _MEDIDA.senal):
+                motivo = (f"{oom} procesos matados por falta de memoria (oom_kill)" if oom
+                          else "una orden murió por una señal")
+                detalle = f"{motivo} mientras corría; era {estado}: {detalle}"
+                estado, sospecha = SIN_RESULTADO, None  # se repite: la causa ya se sabe
+            elif sospecha:
+                detalle = (f"{sospecha}: puede caer por la carga y no por el mutante; era {estado}:"
+                           f" {detalle}")
+                estado = SIN_RESULTADO
+            return estado, detalle, quien, mensaje, avisos + _MEDIDA.avisos, sospecha
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    def canario(i):
-        nombre = f"canario {i} de {canarios}"
-        oom_antes = oom_kills(cg)
-        d = copia_fn()
-        try:
-            caidas, errores, *avisos = correr_fn(d, nombre, None, [])
-            oom_despues = oom_kills(cg)
-            oom = (oom_despues - oom_antes if None not in (oom_antes, oom_despues) else 0)
-            if not caidas and not errores and not oom:
-                linea = f"BIEN   {nombre} (sin mutar): pasa todo"
-            else:
-                linea = (f"MAL    {nombre} (sin mutar): caen {', '.join(caidas) or 'ninguna'}; "
-                         f"no corren {', '.join(errores) or 'ninguna'}")
-                if oom:
-                    linea += f"; mientras, {oom} procesos matados por falta de memoria (oom_kill)"
-                if errores and al_error:
-                    linea += al_error(d, nombre)
-                linea += f"; informes: {guardar_informes(d, nombre)}"
-            return None, "BIEN" if linea.startswith("BIEN") else "MAL", linea, None, (
-                avisos[0] if avisos else [])
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
+    def uno(nombre):
+        fichero, a, b = mutantes[nombre][:3]
+        asesino = matanzas.get(nombre)
+        if asesino is not None and not asesino_vale(asesino):
+            aviso_registro = [f"aviso: {nombre}: el registro nombra {asesino.get('fichero')!r}, que"
+                              " ya no está: se corren las suites"]
+            asesino = None
+        else:
+            aviso_registro = []
+        inicio = time.monotonic()
+        fases, avisos = [], list(aviso_registro)
+        for n in (1, 2):
+            estado, detalle, quien, mensaje, avisos_, sospecha = intento(nombre, fichero, a, b,
+                                                                        asesino)
+            fases += [dict(f, intento=n) for f in _MEDIDA.fases]
+            avisos += avisos_
+            if estado != SIN_RESULTADO or sospecha:
+                break
+            if n == 1:
+                avisos.append(f"aviso: {nombre}: sin resultado ({detalle}); se repite una vez")
+        # La línea base que le tocó correr a este mutante va en sus fases, pero no en su tiempo.
+        total = time.monotonic() - inicio - sum(f["s"] for f in fases
+                                                if f["fase"].startswith("base:"))
+        fila = {"tipo": "mutante", "pasada": pasada, "lista": lista, "huella": HUELLA,
+                "nombre": nombre, "definicion": definicion(mutantes[nombre]),
+                "resultado": estado, "asesino": quien, "mensaje": mensaje,
+                "registro": ("caducado" if aviso_registro else "usado" if asesino else "sin"),
+                "intentos": n, "fases": fases, "total_s": round(total, 2)}
+        if sospecha:
+            fila["no_fiable"] = sospecha
+        linea = f"{estado:13} {nombre} ({total:.1f} s): {detalle}"
+        return nombre, estado, linea, quien, avisos, fila, sospecha
 
     def tarea(fn, arg):
         # Un hilo que acaba uno coge el siguiente antes de que el principal pueda cancelar nada: por
@@ -1004,28 +1426,27 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
             _PARANDO.set()
             raise
 
-    malos, no_fiable, muertos = set(), [], {}
-    canarios_bien = 0
+    malos, no_fiable, muertos, filas = set(), [], {}, []
+    for nombre, r in hechos.items():
+        if r["resultado"] != MUERTO:
+            malos.add(nombre)
     hilos = ThreadPoolExecutor(max_workers=trabajos)
     try:
-        futuros = [hilos.submit(tarea, canario, i) if nombre is None
-                   else hilos.submit(tarea, uno, nombre)
-                   for nombre, i in con_canarios(elegidos, canarios, trabajos)]
+        futuros = [hilos.submit(tarea, uno, nombre) for nombre in elegidos if nombre not in hechos]
         for futuro in as_completed(futuros):
             r = futuro.result()
             if r is None:
                 continue  # parado: el fallo que lo paró llega por su futuro
-            nombre, estado, linea, quien, avisos = r
+            nombre, estado, linea, quien, avisos, fila, sospecha = r
+            if sospecha:
+                no_fiable.append(f"{nombre}: {sospecha}")
             for aviso in avisos:
                 print(aviso, flush=True)
             print(linea, flush=True)
-            if nombre is None:
-                if estado == "BIEN":
-                    canarios_bien += 1
-                else:
-                    no_fiable.append(linea)
-            elif estado == "MUERTO":
-                muertos[nombre] = quien  # se escribe al final, si la pasada es fiable
+            anadir_resultado(resultados, fila)
+            filas.append(fila)
+            if estado == MUERTO:
+                muertos[nombre] = quien  # se escribe al final, si la pasada acaba entera
             else:
                 olvidar_matanza(registro, nombre)
                 malos.add(nombre)
@@ -1044,13 +1465,20 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
         _PARANDO.clear()
         oom_fin = oom_kills(cg)
         if None not in (oom_inicio, oom_fin) and oom_fin > oom_inicio:
-            no_fiable.append(f"memoria: {oom_fin - oom_inicio} procesos matados por falta de memoria"
-                             " (oom_kill) durante la pasada")
-            print(no_fiable[-1], flush=True)
+            print(f"memoria: {oom_fin - oom_inicio} procesos matados por falta de memoria (oom_kill)"
+                  " durante la pasada; los mutantes que los vieron se repitieron", flush=True)
         if (pico := pico_memoria(cg)) is not None:
             print(f"memoria: pico de {pico // 2**20} MiB en el cgroup de este proceso", flush=True)
     # Aquí solo se llega sin excepción: la pasada acabó entera.
-    if muertos and not no_fiable and canarios_bien == canarios:
+    if BASES is not None and BASES.tiempos:
+        anadir_resultado(resultados, {"tipo": "base", "pasada": pasada, "lista": lista, "fases": [
+            {"fase": f"base:{s}", "s": round(t, 2)} for s, t in BASES.tiempos.items()]})
+    if filas:
+        for linea in resumen(filas):
+            print(linea, flush=True)
+    anadir_resultado(resultados, {"tipo": "fin", "pasada": pasada, "lista": lista,
+                                  "malos": sorted(malos)})
+    if muertos and not no_fiable:
         apuntar_matanzas(registro, muertos)
     return [n for n in elegidos if n in malos], no_fiable
 
@@ -1078,12 +1506,10 @@ def esperar_hilos(hilos):
 
 def final(malos, corridos, total, modo, no_fiable=()):
     """La última línea, la que se pega en la solicitud: qué quedó, cuántos se corrieron y cómo
-    (pasada entera, nombrados o --desde REF). Si la pasada no es fiable (un canario que no pasó,
-    procesos matados por falta de memoria), empieza diciéndolo."""
-    linea = f"vivos o con error: {malos} ({corridos} de {total} mutantes; {modo})"
+    (pasada entera, nombrados o --desde REF). Si la pasada no es fiable, empieza diciéndolo."""
+    linea = f"no muertos: {malos} ({corridos} de {total} mutantes; {modo})"
     if no_fiable:
-        return (f"NO FIABLE ({len(no_fiable)}: canarios que no pasaron o falta de memoria), los"
-                f" MUERTO no valen; {linea}")
+        return (f"NO FIABLE ({len(no_fiable)}), los MUERTO no valen; {linea}")
     return linea
 
 
@@ -1156,16 +1582,28 @@ def matar_grupos(grupos=None, gracia=None):
     _senal({g for g in grupos if _vivo(g)}, signal.SIGKILL)
 
 
-def ejecutar(args, cwd, env, plazo, registro=None):
+def _medir(fase, segundos, codigo):
+    """Apunta una orden de este mutante (ver _MEDIDA): su fase y lo que tardó, y si murió por una
+    señal que no le mandó el corredor (código negativo)."""
+    fases = getattr(_MEDIDA, "fases", None)
+    if fases is not None and fase:
+        fases.append({"fase": fase, "s": round(segundos, 2)})
+    if codigo is not None and codigo < 0 and fases is not None:
+        _MEDIDA.senal = True
+
+
+def ejecutar(args, cwd, env, plazo, registro=None, fase=None):
     """Corre una suite y espera. Si pasa el plazo, mata el grupo entero de procesos (npx, node y lo
     que hayan lanzado) y devuelve False: un mutante que cuelga una suite es un ERROR, no una muerte ni
     un corredor que se cae. Con `registro`, lo que escribe la suite queda en ese fichero (para saber,
-    si se cuelga o no corre, dónde). Si la pasada se para (`matar_grupos`), lanza Parado; un Ctrl-C
-    (la copia sin mutar, en el hilo principal) en cuanto el grupo existe, también mientras se le da
-    tiempo, acaba en SIGKILL a su grupo. El grupo sigue en _GRUPOS mientras le quede algún proceso
-    (uno que se fue a segundo plano también): así, parar lo alcanza."""
+    si se cuelga o no corre, dónde). Con `fase`, lo que tardó queda en las medidas del mutante. Si la
+    pasada se para (`matar_grupos`), lanza Parado; un Ctrl-C (la copia sin mutar, en el hilo
+    principal) en cuanto el grupo existe, también mientras se le da tiempo, acaba en SIGKILL a su
+    grupo. El grupo sigue en _GRUPOS mientras le quede algún proceso (uno que se fue a segundo plano
+    también): así, parar lo alcanza."""
     salida = open(registro, "w", encoding="utf-8") if registro else subprocess.DEVNULL
     p = None
+    inicio = time.monotonic()
     try:
         with _CERROJO_GRUPOS:
             _podar()
@@ -1179,6 +1617,7 @@ def ejecutar(args, cwd, env, plazo, registro=None):
         except subprocess.TimeoutExpired:
             _senal({p.pid}, signal.SIGKILL)
             p.wait()
+            _medir(fase, time.monotonic() - inicio, None)
             return False
     except BaseException:
         if p is not None:
@@ -1196,6 +1635,7 @@ def ejecutar(args, cwd, env, plazo, registro=None):
                     _GRUPOS.discard(p.pid)
     if _PARANDO.is_set():
         raise Parado()
+    _medir(fase, time.monotonic() - inicio, p.returncode)
     return True
 
 
@@ -1231,69 +1671,54 @@ def caida(suite, fallidas):
     return f"{suite} ({'; '.join(fallidas) or 'sin nombre'})"
 
 
-def correr(d, fichero=None, asesinos=None, *, hilos):
-    """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr).
-
-    Basta con una prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1)
-    y la de navegador, la cara, solo corre si las unitarias no mataron al mutante. `hilos`: los de
-    cada Vitest y cada Playwright (`hilos_por_mutante`), los mismos sin mutar que con cada mutante.
-    """
+def correr_suite(d, suite, *, hilos, fase=None, **filtro):
+    """Una suite de este corredor en la copia `d`, sin demonio: las unitarias (Vitest) o las de
+    navegador (Playwright, contra el servidor de Vite de la copia). -> Veredicto."""
     entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()), **cache_vite(d))
-    caidas, errores = [], []
-    if asesinos:
-        caidas = asesinos_primero(d, asesinos, entorno, hilos)
+    if suite == "unidad":
+        return vitest(d, "unidad", entorno, hilos, fase=fase, **filtro)
+    if suite == "navegador":
+        return playwright(d, entorno, hilos, fase=fase, **filtro)
+    raise ValueError(f"suite desconocida: {suite}")
+
+
+SUITES = ("unidad", "navegador")
+
+
+def correr(d, fichero=None, asesino=None, *, hilos):
+    """Devuelve (suites con pruebas que fallan, suites que no llegaron a correr o no cargan).
+
+    Primero la prueba que lo mató la última vez (`asesino`), después las unitarias que importan
+    `fichero`, después las suites enteras (SUITES), cada una con su línea base. Basta con una
+    prueba que caiga: cada suite para en el primer fallo (--bail=1, --max-failures=1) y la de
+    navegador, la cara, solo corre si las unitarias no mataron al mutante. `hilos`: los de cada
+    Vitest y cada Playwright (`hilos_por_mutante`), los mismos sin mutar que con cada mutante.
+    """
+    def suite(d_, s, **k):
+        return correr_suite(d_, s, hilos=hilos, **k)
+
+    entorno = dict(os.environ, MAE_WEB_PUERTO=str(puerto_libre()), **cache_vite(d))
+    if asesino:
+        caidas = asesino_primero(d, asesino, suite)
         if caidas:
-            return caidas, errores
+            return caidas, []
     if fichero:
         caidas = relacionadas(d, fichero, entorno, hilos)
         if caidas:
-            return caidas, errores
-
-    salida = os.path.join(d, "vitest.json")
-    if not ejecutar(["npx", "vitest", "run", "--bail=1", SIN_CACHE, vitest_hilos(hilos),
-                     "--reporter=json", f"--outputFile={salida}"], d, entorno, 300):
-        errores.append("unidad (colgada)")
-        return caidas, errores
-    v = leer_json(salida)
-    if v is None or v.get("numTotalTests", 0) == 0:
-        errores.append("unidad")
-    elif v.get("numFailedTests", 0) > 0:
-        caidas.append(caida("unidad", fallidas_vitest(v)))
-        return caidas, errores
-    elif not v.get("success", False):
-        errores.append("unidad")  # falló algo que no es una prueba (un fichero que no carga)
-    elif (menos := menos_pruebas("unidad", pasaron_vitest(v, d))):
-        errores.append(menos)
-
-    salida = os.path.join(d, "playwright.json")
-    if not ejecutar(["npx", "playwright", "test", "--max-failures=1", playwright_hilos(hilos),
-                     "--reporter=json"], d, dict(entorno, PLAYWRIGHT_JSON_OUTPUT_NAME=salida), 600):
-        errores.append("navegador (colgada)")
-        return caidas, errores
-    p = leer_json(salida)
-    estad = (p or {}).get("stats", {})
-    # Una prueba que se pasa de tiempo también cuenta como caída ("unexpected"): por eso se dice qué
-    # prueba cayó; si no es la del mecanismo mutado, es una prueba inestable. Va antes que "errors":
-    # al parar en el primer fallo, Playwright puede dejar ahí el aviso de que paró.
-    if estad.get("unexpected", 0) > 0:
-        caidas.append(caida("navegador", fallidas_playwright(p)))
-    elif p is None or p.get("errors"):
-        errores.append("navegador")  # p. ej., el servidor web no arrancó
-    elif estad.get("expected", 0) == 0:
-        errores.append("navegador")
-    elif (menos := menos_pruebas("navegador", pasaron_playwright(p))):
-        errores.append(menos)
-    return caidas, errores
+            return caidas, []
+    return suites_enteras(d, SUITES, suite)
 
 
-# Los informes de un canario que no pasó: la copia se borra al acabar, y el canario sólo dice qué
-# prueba cayó, no por qué (pruebas/test_mutar.py lo fija).
+# Los informes de una copia sin mutar que no pasó: la copia se borra al acabar, y la línea solo dice
+# qué prueba cayó, no por qué (pruebas/test_mutar.py lo fija).
 CANARIOS_FALLIDOS = os.path.join(RAIZ, ".cache", "canarios-fallidos")
 
 
 def guardar_informes(d, nombre):
     """Los informes de las suites (vitest*.json, playwright*.json) y los registros (.log) de la copia
     `d`, en CANARIOS_FALLIDOS; dice dónde. No los .json del proyecto (la copia es el árbol entero)."""
+    if not os.path.isdir(d):
+        return f"(la copia {d} ya no está)"
     destino = os.path.join(CANARIOS_FALLIDOS,
                            f"{nombre.replace('/', '_').replace(' ', '_')}-{time.strftime('%Y%m%d-%H%M%S')}")
     os.makedirs(destino, exist_ok=True)
@@ -1304,10 +1729,16 @@ def guardar_informes(d, nombre):
     return destino
 
 
-REGISTRO = os.path.join(RAIZ, ".cache", "mutantes-matanzas-mae-org.json")
+# Quién mató a cada mutante la última vez, en el repositorio (cada copia de trabajo nueva lo tiene):
+# {mutante: {suite, fichero, prueba[, proyecto]}}. Solo lo escribe una pasada que acaba entera.
+REGISTRO = os.path.join(RAIZ, "pruebas", "mutantes", "asesinos-mae-org.json")
+# Los resultados de cada pasada, una línea JSON por mutante en cuanto se sabe (--continuar los lee).
+RESULTADOS = os.path.join(RAIZ, ".cache", "mutantes", "resultados-mae-org.jsonl")
+LISTA = "mae-org"
 
 
 def main(argv):
+    argv, continuar = quitar_continuar(argv)
     try:
         elegidos = elegir(argv, M, REGISTRO)
         _, _, modo, trabajos = leer_argumentos(argv, M)
@@ -1319,7 +1750,10 @@ def main(argv):
         return 0
     try:
         instantanea()
-        r = mutar(elegidos, trabajos)
+        r = mutar(elegidos, trabajos, continuar)
+    except SinBase as e:
+        print(str(e), flush=True)
+        r = None
     finally:
         quitar_instantanea()
     return cerrar(r, len(elegidos), len(M), modo)
@@ -1327,7 +1761,7 @@ def main(argv):
 
 def cerrar(r, corridos, total, modo):
     """La última línea y el código de salida, con el resultado de `mutar` (None si la copia sin mutar
-    no pasó): 1 si algo quedó vivo o con error, o si la pasada no es fiable."""
+    no pasó): 1 si algo no salió MUERTO, o si la pasada no es fiable."""
     if r is None:
         return 1
     malos, no_fiable = r
@@ -1337,25 +1771,27 @@ def cerrar(r, corridos, total, modo):
     return 1 if malos or no_fiable else 0
 
 
-def mutar(elegidos, trabajos=1):
-    """Corre los mutantes `elegidos`: (los que quedan vivos o con error, por qué la pasada no es
-    fiable), o None si la copia sin mutar no pasa."""
+def mutar(elegidos, trabajos=1, continuar=False):
+    """Corre los mutantes `elegidos`: (los que no salen MUERTO, por qué la pasada no es fiable). La
+    línea base de cada suite, la primera vez que un mutante la necesita (`Bases`); si no pasa,
+    SinBase. Cada MUERTO, confirmado sin mutar (`confirmar`)."""
+    global BASES
     hilos = hilos_por_mutante(trabajos)
-    d = copia()
+    print(f"{trabajos} a la vez, {hilos} hilos cada uno", flush=True)
+    BASES = Bases(copia, lambda d, s: correr_suite(d, s, hilos=hilos, fase=f"base:{s}"),
+                  al_fallar=lambda d, n: f"; informes: {guardar_informes(d, n)}")
+    LINEA_BASE.clear()
+
+    def confirmar_(d, quien):
+        return confirmar(d, quien, lambda d_, s, **k: correr_suite(d_, s, hilos=hilos, **k))
+
     try:
-        caidas, errores = correr(d, hilos=hilos)
+        return ejecutar_mutantes(elegidos, M, REGISTRO, copia,
+                                 lambda d, _n, f, a: correr(d, f, a, hilos=hilos), trabajos,
+                                 resultados=RESULTADOS, lista=LISTA, continuar=continuar,
+                                 confirmar_fn=confirmar_)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
-    if caidas or errores:
-        print(f"la copia sin mutar no pasa (caen: {caidas}; errores: {errores}): no se puede mutar",
-              flush=True)
-        return None
-    k = canarios_para(trabajos, len(elegidos))
-    print(f"sin mutar: todo pasa ({trabajos} a la vez, {hilos} hilos cada uno; canarios: {k})",
-          flush=True)
-    return ejecutar_mutantes(elegidos, M, REGISTRO, copia,
-                             lambda d, _n, f, a: correr(d, f, a, hilos=hilos), trabajos,
-                             canarios=k)
+        BASES = None
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

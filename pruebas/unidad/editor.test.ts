@@ -39,10 +39,10 @@ function escribir(nodo: NodoCompartido, pos: number, texto: string, quien = "t")
   ]);
 }
 
-async function hasta(cond: () => boolean, ms = 2000): Promise<void> {
+async function hasta(cond: () => boolean, ms = 2000, que?: string): Promise<void> {
   const fin = Date.now() + ms;
   while (!cond()) {
-    if (Date.now() > fin) throw new Error("no llegó a tiempo");
+    if (Date.now() > fin) throw new Error(`no llegó a tiempo${que ? `: ${que}` : ""}`);
     await new Promise((r) => setTimeout(r, 5));
   }
 }
@@ -773,8 +773,10 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     d.cortar(HB);
     escribir(nodo, 3, " luego");
     d.ponerMiembro(HB, "editor", "7070");
-    await new Promise((r) => setTimeout(r, 400));
-    expect(traidas() - antes).toBeLessThanOrEqual(10);
+    // Con espera, cuatro intentos llevan al menos tres esperas de 50 ms; en tormenta, casi nada.
+    const desde = Date.now();
+    await hasta(() => traidas() - antes >= 4, 2000, "cuatro intentos de traerlo");
+    expect(Date.now() - desde).toBeGreaterThanOrEqual(3 * 50 - 5);
     expect(p.estado).not.toBe("bloqueado");
     sinEstado = false;
     await hasta(() => d.texto("n2") === "dos luego" && p.estado === "en-linea");

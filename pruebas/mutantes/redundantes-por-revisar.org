@@ -1,0 +1,79 @@
+#+title: Mutantes redundantes, por revisar
+
+Candidatos de la auditoría de los corredores de mutantes (2026-11-16), sin borrar ninguno: la
+decisión viene después. La heurística: el mismo fichero y el mismo fragmento, o uno contenido en el
+otro; «la misma prueba», según el registro de asesinos de entonces. Un mutante que quita una guarda
+al lado de uno de límite en la misma línea suele sobrar (el de límite ya dice que la guarda se
+prueba), pero hay que mirar cada par. Los que ya no están en las listas se marcan.
+
+* =pruebas/mutar_demonio.py= (44 pares)
+- [un fragmento contiene al otro; los mata otra prueba] «puente abre la sesión antes del saludo» ~ «puente: un abrir que lanza tumba el proceso» (ya no está: puente abre la sesión antes del saludo, puente: un abrir que lanza tumba el proceso)
+- [un fragmento contiene al otro; los mata otra prueba] «puente siempre como editor-a» ~ «puente abre la sesión antes del saludo» (ya no está: puente siempre como editor-a, puente abre la sesión antes del saludo)
+- [un fragmento contiene al otro; los mata otra prueba] «puente siempre como editor-a» ~ «puente: un abrir que lanza tumba el proceso» (ya no está: puente siempre como editor-a, puente: un abrir que lanza tumba el proceso)
+- [un fragmento contiene al otro; los mata la misma prueba] «autoridad sin rebasar» ~ «autoridad rebasa sin la base»
+- [un fragmento contiene al otro; los mata la misma prueba] «barra: un cambio de rol no la pinta» ~ «barra: no se pinta al abrir»
+- [un fragmento contiene al otro; los mata la misma prueba] «el cursor no se lleva atrás por encima de lo rechazado» ~ «lo borrado que vuelve, detrás del cursor»
+- [un fragmento contiene al otro; los mata la misma prueba] «el cursor no se lleva atrás por encima de lo rechazado» ~ «recargar sin ajustarse al largo del texto nuevo»
+- [un fragmento contiene al otro; los mata la misma prueba] «el cursor se lleva atrás también por encima de lo aceptado» ~ «recargar no libera el envío»
+- [un fragmento contiene al otro; los mata la misma prueba] «el tope cuenta unidades» ~ «la cuenta se para por debajo del umbral»
+- [un fragmento contiene al otro; los mata la misma prueba] «la época se lee al llegar el estado» ~ «al volver no reautoriza»
+- [un fragmento contiene al otro; los mata la misma prueba] «la época se lee al llegar el estado» ~ «al volver no trae lo de otros»
+- [un fragmento contiene al otro; los mata la misma prueba] «la época se lee al llegar el estado» ~ «el reintento se olvida antes de reautorizar»
+- [un fragmento contiene al otro; los mata la misma prueba] «lo borrado que vuelve, detrás del cursor» ~ «recargar sin ajustarse al largo del texto nuevo»
+- [un fragmento contiene al otro; los mata la misma prueba] «los nodos de la colección se comparan solo por cuántos son» ~ «cualquier cambio de la colección pide la lista»
+- [un fragmento contiene al otro; los mata la misma prueba] «mientras se mira la colección sale otra vez» ~ «un rechazo no para el nodo»
+- [un fragmento contiene al otro; los mata la misma prueba] «una ráfaga pide la lista una vez por cambio» ~ «lo pedido mientras se traen los títulos se pierde»
+- [un fragmento contiene al otro; uno lo anula; los mata otra prueba] «el índice no se pone al día» ~ «el índice cruzado con la colección»
+- [un fragmento contiene al otro; uno lo anula; los mata otra prueba] «lo que cambia con un reintento en vuelo no se apunta» ~ «un cambio de nodos de la colección no pide la lista»
+- [un fragmento contiene al otro; uno lo anula; los mata otra prueba] «un cambio de nodos pide la lista aunque la última fallara» ~ «un cambio de nodos de la colección no pide la lista»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «el ciclo de la lista no se ve» ~ «la lista de la KB sin guarda»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «la vista sin el formato» ~ «la vista sin los atajos del formato»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «lo aceptado antes del tope no se anuncia» ~ «lo aceptado se anuncia antes del rechazo»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «reautorizar mientras se reintenta traerlo» ~ «reautorizar no ocupa el nodo»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «sin límite de cabecera» ~ «cabecera terminada sin límite»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «sin tope del cuerpo» ~ «el tope justo no cabe»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «sin tope del cuerpo» ~ «el tope rechaza aunque no crezca»
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «enviar acepta identificadores reservados» ~ «enviar deja pasar el id de una petición en curso» (ya no está: enviar acepta identificadores reservados, enviar deja pasar el id de una petición en curso)
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «puente escucha en todas las direcciones» ~ «puente escucha en todas las direcciones IPv4» (ya no está: puente escucha en todas las direcciones, puente escucha en todas las direcciones IPv4)
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «puente sin comprobar el Origin» ~ «puente sin Origin vale» (ya no está: puente sin comprobar el Origin, puente sin Origin vale)
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «puente: el límite de espera deja fuera el justo» ~ «puente sin límite de espera» (ya no está: puente: el límite de espera deja fuera el justo, puente sin límite de espera)
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «un bloqueo de un nodo para la sesión» ~ «otro con la misma identidad no para la sesión»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «al volver no trae lo de otros» ~ «al volver no reautoriza»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «barra: el botón de formato no la pinta» ~ «el botón no dice si está pulsado»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «directorio del entorno abierto» ~ «se cierra cualquier directorio del entorno»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el reintento se olvida antes de reautorizar» ~ «al volver no reautoriza»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el reintento se olvida antes de reautorizar» ~ «al volver no trae lo de otros»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el rol no llega a los nodos» ~ «la época no llega a los nodos»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el tope rechaza aunque no crezca» ~ «el tope justo no cabe»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «envía antes de comprobar» ~ «el plazo del saludo sigue corriendo»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «la vista previa compone sin el mapa de enlaces» ~ «la vista previa compone sin el texto»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «lo que cambia con un reintento en vuelo no se apunta» ~ «un cambio de nodos pide la lista aunque la última fallara»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «lo que quedó a medias se queda» ~ «se borra el temporal de otro que sigue escribiendo»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «un reintento que vence en el saludo se pierde» ~ «un nodo que no se trae no se reintenta»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «una recarga sin nada perdido lo dice» ~ «recargar no avisa de lo perdido»
+
+* =pruebas/mutar_mae_org.py= (24 pares)
+- [un fragmento contiene al otro; los mata otra prueba] «4 bytes contados como 3» ~ «un sustituto alto al final como un par»
+- [un fragmento contiene al otro; los mata otra prueba] «4 bytes contados como 3» ~ «un sustituto alto suelto como un par»
+- [un fragmento contiene al otro; los mata otra prueba] «formato: el encabezado oculta solo las estrellas» ~ «formato: el encabezado oculta hasta otra línea»
+- [un fragmento contiene al otro; los mata la misma prueba] «el sandbox del marco deja abrir ventanas» ~ «el sandbox del marco deja ejecutar»
+- [un fragmento contiene al otro; los mata la misma prueba] «el sandbox del marco deja enviar» ~ «el sandbox del marco deja ejecutar»
+- [un fragmento contiene al otro; los mata la misma prueba] «formato: el ancla de la selección no revela» ~ «formato: revela lo que cubre la selección»
+- [un fragmento contiene al otro; los mata la misma prueba] «formato: el modo por omisión es el texto» ~ «formato: sin localStorage, un error»
+- [un fragmento contiene al otro; los mata la misma prueba] «formato: el modo recordado no se lee» ~ «formato: sin localStorage, un error»
+- [un fragmento contiene al otro; los mata la misma prueba] «formato: el modo se recuerda al revés» ~ «formato: guardar sin localStorage, un error»
+- [un fragmento contiene al otro; los mata la misma prueba] «formato: revela lo que cubre la selección» ~ «formato: solo revela el rango principal»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «formato: el encabezado sin su papel» ~ «formato: el nivel de accesibilidad con tope»
+- [un fragmento contiene al otro; uno lo anula; los mata la misma prueba] «formato: lo oculto no es atómico» ~ «formato: lo pintado es atómico»
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «anclas por título» ~ «imágenes en la composición»
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «anclas por título» ~ «sin mapa de enlaces»
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «imágenes en la composición» ~ «sin mapa de enlaces»
+- [el mismo fragmento, otra sustitución; los mata otra prueba] «un sustituto alto suelto como un par» ~ «un sustituto alto al final como un par»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «a igual inicio, el corto primero» ~ «a igual tramo, por clase»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el Worker no reintenta tras un fallo» ~ «el Worker reintenta una huella incorrecta»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el atajo ASCII acepta lo de fuera» ~ «el atajo ASCII acepta no enteros»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «el sandbox del marco deja enviar» ~ «el sandbox del marco deja abrir ventanas»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «formato: el modo por omisión es el texto» ~ «formato: el modo recordado no se lee»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «formato: una casilla rota se dibuja» ~ «formato: la casilla, dibujada también en su línea»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «tablas: un elemento vacío tras un cambio se queda» ~ «formato: un elemento sin un marcador sigue»
+- [el mismo fragmento, otra sustitución; los mata la misma prueba] «órdenes: con el modo quitado, escriben» ~ «órdenes: en solo lectura, escriben»
