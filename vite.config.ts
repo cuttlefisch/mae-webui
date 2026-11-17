@@ -6,6 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { pasarelaC } from "./desarrollo/pasarela-c.ts";
+import { trabajadoresVitest } from "./desarrollo/recursos.ts";
 
 // El puerto se puede cambiar (MAE_WEB_PUERTO) para que dos copias del repositorio, por ejemplo las de
 // los mutantes, no choquen.
@@ -44,6 +45,9 @@ export default defineConfig({
   // los 5 s de omisión darían fallos que no son de la prueba, y un mutante "muerto" por un plazo no
   // prueba nada. Los 60 s son un tope contra cuelgues, no lo que se espera que tarde.
   test: {
+    // Los procesos de Vitest, de los núcleos del trabajo (desarrollo/recursos.ts); --maxWorkers lo
+    // cambia.
+    maxWorkers: trabajadoresVitest(),
     include:
       process.env["MAE_WEB_ENTORNO"] === "1"
         ? ["pruebas/entorno/**/*.test.ts"]
