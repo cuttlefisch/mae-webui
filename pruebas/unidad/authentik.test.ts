@@ -6,16 +6,21 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  AKADMIN,
   anadirUsuarios,
+  buscadosPorBlueprint,
   codigoTotp,
   configuracionDemonio,
+  configurar,
   emisor,
   GRUPO_APLICACION,
   GRUPO_DEMONIO,
+  guionArranque,
   guionUsuarios,
   IMAGEN_AUTHENTIK,
   pasoTotp,
   TOPE_SESION_S,
+  type Trabajador,
   USUARIOS,
 } from "../../desarrollo/authentik.ts";
 
@@ -75,7 +80,9 @@ describe("los secretos de los usuarios de prueba", () => {
     const fuente = readFileSync(new URL("../../desarrollo/authentik.ts", import.meta.url), "utf8");
     expect(
       fuente.match(/"ak",\s*"shell",\s*"-c",\s*"import sys; exec\(sys\.stdin\.read\(\)\)"/g),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    // Y es la única forma de llamar a ak shell (akShell y configurar pasan por ella).
+    expect(fuente.match(/"shell"/g)).toHaveLength(1);
   });
 });
 
@@ -249,5 +256,78 @@ describe("el compose de authentik", () => {
   it("la base, solo en la red interna", () => {
     expect(COMPOSE).toMatch(/ {2}interna:\n {4}internal: true\n/);
     expect(COMPOSE).toMatch(/ {2}base:\n[\s\S]*? {4}networks:\n {6}- interna\n {4}mem_limit/);
+  });
+});
+
+describe("el arranque de authentik, antes de configurarlo", () => {
+  const ALCANCE = "authentik_providers_oauth2.scopemapping";
+  it("lo que el blueprint busca con !Find (y no crea): el certificado de la firma y los tres alcances", () => {
+    expect(buscadosPorBlueprint(BLUEPRINT)).toEqual([
+      ["authentik_crypto.certificatekeypair", "name", "authentik Self-signed Certificate"],
+      [ALCANCE, "managed", "goauthentik.io/providers/oauth2/scope-openid"],
+      [ALCANCE, "managed", "goauthentik.io/providers/oauth2/scope-profile"],
+      [ALCANCE, "managed", "goauthentik.io/providers/oauth2/scope-offline_access"],
+    ]);
+  });
+  it("un !Find que no se sabe leer es un error, no un objeto al que no se espera", () => {
+    expect(buscadosPorBlueprint("a: !Find [x.y, [name, z]]\n")).toEqual([["x.y", "name", "z"]]);
+    expect(() => buscadosPorBlueprint("a: !Find [x.y, [name, !Env [Z, w]]]\n")).toThrow(
+      /1 !Find y solo se leen 0/,
+    );
+  });
+  it("el guion espera, mirando la base hasta el plazo, y dice qué falta; solo con caracteres que no escapan del literal", () => {
+    const g = guionArranque([AKADMIN], 600);
+    expect(g).toContain(`buscados = json.loads('[["authentik_core.user","username","akadmin"]]')`);
+    expect(g).toContain("    if not faltan or time.monotonic() - inicio >= 600:");
+    expect(g).toContain("    time.sleep(2)");
+    expect(g).toContain("print('arranque: ' + json.dumps({'faltan': faltan,");
+    expect(() => guionArranque([["a.b", "name", "x'y"]], 600)).toThrow(/caracteres/);
+    expect(() => guionArranque([["a.b", "name", "x\\y"]], 600)).toThrow(/caracteres/);
+    expect(() => guionArranque([AKADMIN], 0)).toThrow(/plazo/);
+  });
+
+  /** Un trabajador de mentira: contesta a la espera con `arranque` y apunta lo que se le pide. */
+  function trabajador(arranque: string) {
+    const pasos: string[] = [];
+    const t: Trabajador = {
+      aplicarBlueprint: (puerto) => {
+        pasos.push(`blueprint ${puerto}`);
+        return Promise.resolve("aplicado");
+      },
+      shell: (guion) => {
+        if (guion.includes("print('arranque: '")) {
+          pasos.push(`arranque ${guion}`);
+          return Promise.resolve(`{"event": "Loaded app settings"}\narranque: ${arranque}\n`);
+        }
+        pasos.push("usuarios");
+        return Promise.resolve(`usuarios: ${[...USUARIOS].sort().join(", ")}\n`);
+      },
+    };
+    return { t, pasos };
+  }
+
+  it("configurar espera al arranque (lo del blueprint y akadmin), y después aplica el blueprint y pone los usuarios", async () => {
+    const { t, pasos } = trabajador('{"faltan": [], "espera_s": 37}');
+    expect(await configurar(t, () => ({}), 600_000)).toBe(37);
+    expect(pasos.map((p) => p.split(" ")[0])).toEqual(["arranque", "blueprint", "usuarios"]);
+    const espera = pasos[0] ?? "";
+    for (const b of [...buscadosPorBlueprint(BLUEPRINT), AKADMIN]) {
+      expect(espera).toContain(JSON.stringify(b));
+    }
+    expect(espera).toContain(">= 600:");
+  });
+  it("si se acaba el plazo y falta algo, configurar falla diciendo qué, y no aplica el blueprint", async () => {
+    const falta = [ALCANCE, "managed", "goauthentik.io/providers/oauth2/scope-openid"];
+    const { t, pasos } = trabajador(JSON.stringify({ faltan: [falta], espera_s: 600 }));
+    await expect(configurar(t, () => ({}), 600_000)).rejects.toThrow(
+      /no terminó su arranque en 600 s: faltan authentik_providers_oauth2\.scopemapping managed goauthentik\.io\/providers\/oauth2\/scope-openid/,
+    );
+    expect(pasos.map((p) => p.split(" ")[0])).toEqual(["arranque"]);
+  });
+  it("si ak shell no dice cómo acabó la espera, configurar falla y no aplica el blueprint", async () => {
+    const { t, pasos } = trabajador("");
+    t.shell = () => Promise.resolve("Traceback (most recent call last):\n");
+    await expect(configurar(t, () => ({}), 600_000)).rejects.toThrow(/no dijo si authentik/);
+    expect(pasos).toEqual([]);
   });
 });

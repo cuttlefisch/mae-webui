@@ -4,7 +4,8 @@
 // usuarios de prueba, y lo que las pruebas necesitan de ellos (los códigos TOTP).
 //
 //   node desarrollo/authentik.ts preparar      # secretos de authentik y de los usuarios, los que falten
-//   node desarrollo/authentik.ts configurar    # aplica el blueprint y pone contraseñas y TOTP
+//   node desarrollo/authentik.ts configurar    # espera al arranque de authentik, aplica el blueprint
+//                                              # y pone contraseñas y TOTP
 //
 // Los secretos, en .cache/authentik/ (0700), nunca en el repositorio, nunca en la terminal, nunca en
 // argumentos ni en el entorno de un proceso:
@@ -349,6 +350,77 @@ export function guionUsuarios(datos: Record<string, SecretosUsuario>): string {
   ].join("\n");
 }
 
+/** Un objeto que tiene que existir en authentik: [modelo, campo, valor], como un !Find del blueprint. */
+export type Buscado = [modelo: string, campo: string, valor: string];
+
+/**
+ * Lo que el blueprint busca con !Find: objetos que no crea él, sino authentik al arrancar (los
+ * alcances de OAuth2, del blueprint del sistema system/providers-oauth2.yaml; el certificado, de
+ * authentik.crypto). Cada !Find, en la forma [modelo, [campo, valor]]; uno en otra forma es un error, no
+ * un objeto que no se espera.
+ */
+export function buscadosPorBlueprint(texto: string): Buscado[] {
+  const forma =
+    /!Find\s*\[\s*([a-z0-9_]+\.[a-z0-9_]+)\s*,\s*\[\s*([a-z_]+)\s*,\s*(?:"([^"\n]*)"|([^\s,"\]]+))\s*\]\s*,?\s*\]/g;
+  const buscados = [...texto.matchAll(forma)].map((m): Buscado => [
+    m[1] ?? "",
+    m[2] ?? "",
+    m[3] ?? m[4] ?? "",
+  ]);
+  const todos = texto.match(/!Find\b/g)?.length ?? 0;
+  if (buscados.length !== todos) {
+    throw new Error(
+      `el blueprint tiene ${String(todos)} !Find y solo se leen ${String(buscados.length)}`,
+    );
+  }
+  return buscados;
+}
+
+/**
+ * akadmin, que crea el blueprint del sistema system/bootstrap.yaml: el guion de los usuarios le pone
+ * una contraseña al azar (guionUsuarios), y si aún no está, no se la pone.
+ */
+export const AKADMIN: Buscado = ["authentik_core.user", "username", "akadmin"];
+
+/** Cuánto se espera, como mucho, a que authentik termine su arranque (un authentik nuevo: minutos). */
+export const PLAZO_ARRANQUE_MS = 600_000;
+
+/**
+ * El guion de `ak shell` que espera, como mucho `plazoS` segundos, a que existan los `buscados`, y
+ * dice cuáles faltan y cuánto esperó (la línea «arranque: {…}»). Lo crean los blueprints del sistema,
+ * que aplica el trabajador de authentik después de arrancar: con el servidor y el trabajador sanos y
+ * /-/health/ready/ en 200, un authentik nuevo aún no los tiene (el blueprint no se aplicaba: «Invalid
+ * pk "None"»). Mira la base cada 2 s, sin volver a arrancar Django.
+ */
+export function guionArranque(buscados: Buscado[], plazoS: number): string {
+  if (!Number.isInteger(plazoS) || plazoS < 1) throw new Error(`no es un plazo: ${String(plazoS)}`);
+  const json = JSON.stringify(buscados);
+  if (!/^[A-Za-z0-9_\-./ [\]",]*$/.test(json))
+    throw new Error("los buscados tienen otros caracteres");
+  return [
+    "import json, time",
+    "from django.apps import apps",
+    `buscados = json.loads('${json}')`,
+    "modelos = [apps.get_model(m) for m, _, _ in buscados]",
+    "inicio = time.monotonic()",
+    "while True:",
+    "    faltan = [b for b, m in zip(buscados, modelos) if not m.objects.filter(**{b[1]: b[2]}).exists()]",
+    `    if not faltan or time.monotonic() - inicio >= ${String(plazoS)}:`,
+    "        break",
+    "    time.sleep(2)",
+    "print('arranque: ' + json.dumps({'faltan': faltan, 'espera_s': round(time.monotonic() - inicio)}))",
+    "",
+  ].join("\n");
+}
+
+/** Lo que configurar hace en el trabajador de authentik (las pruebas ponen el suyo). */
+export interface Trabajador {
+  /** `ak apply_blueprint mae-web/mae-web.yaml`, con el puerto de Vite: lo que dice. */
+  aplicarBlueprint(puertoVite: string): Promise<string>;
+  /** `ak shell` con `guion` por la entrada estándar: lo que escribe. */
+  shell(guion: string): Promise<string>;
+}
+
 /** El contenedor de un servicio del proyecto de authentik (lo pone scripts/entorno.sh). */
 function contenedor(variable: "MAE_WEB_CONTENEDOR_TRABAJADOR"): string {
   const c = process.env[variable];
@@ -357,35 +429,90 @@ function contenedor(variable: "MAE_WEB_CONTENEDOR_TRABAJADOR"): string {
   return c;
 }
 
-/** Aplica el blueprint y pone las contraseñas y los TOTP de los usuarios de prueba. */
-export async function configurar(): Promise<void> {
-  const trabajador = contenedor("MAE_WEB_CONTENEDOR_TRABAJADOR");
+/** El trabajador de authentik de verdad, por `docker exec`. */
+function trabajadorDocker(): Trabajador {
+  const c = contenedor("MAE_WEB_CONTENEDOR_TRABAJADOR");
+  return {
+    aplicarBlueprint: (puertoVite) =>
+      docker([
+        "exec",
+        "-e",
+        `MAE_WEB_PUERTO=${puertoVite}`,
+        c,
+        "ak",
+        "apply_blueprint",
+        "mae-web/mae-web.yaml",
+      ]),
+    // El guion (con los secretos, si los lleva) por la entrada estándar; en los argumentos, solo cómo
+    // leerlo.
+    shell: (guion) =>
+      docker(["exec", "-i", c, "ak", "shell", "-c", "import sys; exec(sys.stdin.read())"], guion),
+  };
+}
+
+/**
+ * Espera a que authentik tenga lo que el blueprint y el guion de los usuarios necesitan y no crean
+ * (buscadosPorBlueprint y AKADMIN), como mucho `plazoMs`. Devuelve los segundos que esperó; si se
+ * acaba el plazo, un error que dice qué falta.
+ */
+export async function esperarArranqueDelTrabajador(
+  t: Trabajador,
+  blueprint: string,
+  plazoMs = PLAZO_ARRANQUE_MS,
+): Promise<number> {
+  const buscados = [...buscadosPorBlueprint(blueprint), AKADMIN];
+  const plazoS = Math.ceil(plazoMs / 1000);
+  // El plazo lo cumple el guion: mira por última vez al acabarlo y lo dice.
+  const r = await t.shell(guionArranque(buscados, plazoS));
+  const linea = r.split("\n").find((l) => l.startsWith("arranque: "));
+  if (linea === undefined) throw new Error("ak shell no dijo si authentik terminó su arranque");
+  const { faltan, espera_s } = JSON.parse(linea.slice("arranque: ".length)) as {
+    faltan: unknown;
+    espera_s: unknown;
+  };
+  if (!Array.isArray(faltan) || typeof espera_s !== "number") {
+    throw new Error("ak shell no dijo bien si authentik terminó su arranque");
+  }
+  if (faltan.length > 0) {
+    const lista = faltan.map((b) => (Array.isArray(b) ? b.join(" ") : String(b))).join("; ");
+    throw new Error(
+      `authentik no terminó su arranque en ${String(plazoS)} s: faltan ${lista} (los crea su ` +
+        "trabajador al arrancar, con los blueprints del sistema: mira su registro)",
+    );
+  }
+  return espera_s;
+}
+
+const FICHERO_BLUEPRINT = join(RAIZ, "desarrollo", "authentik", "mae-web.yaml");
+
+/**
+ * Espera al arranque de authentik (esperarArranqueDelTrabajador), aplica el blueprint y pone las
+ * contraseñas y los TOTP de los usuarios de prueba. Devuelve los segundos que esperó al arranque.
+ */
+export async function configurar(
+  t: Trabajador = trabajadorDocker(),
+  datos: () => Record<string, SecretosUsuario> = () =>
+    Object.fromEntries(USUARIOS.map((u) => [u, secretosDe(u)])),
+  plazoMs = PLAZO_ARRANQUE_MS,
+): Promise<number> {
   const puertoVite = process.env["MAE_WEB_PUERTO"] ?? "5179";
   if (!/^[1-9][0-9]{0,4}$/.test(puertoVite))
     throw new Error(`MAE_WEB_PUERTO no es un puerto: ${puertoVite}`);
+  const espera = await esperarArranqueDelTrabajador(
+    t,
+    readFileSync(FICHERO_BLUEPRINT, "utf8"),
+    plazoMs,
+  );
   // `ak apply_blueprint` sale con 0 aunque el blueprint no se aplique: se mira lo que dice.
-  const salida = await docker([
-    "exec",
-    "-e",
-    `MAE_WEB_PUERTO=${puertoVite}`,
-    trabajador,
-    "ak",
-    "apply_blueprint",
-    "mae-web/mae-web.yaml",
-  ]);
+  const salida = await t.aplicarBlueprint(puertoVite);
   if (/error|failed|warning/i.test(salida)) {
     throw new Error(`el blueprint no se aplicó:\n${salida.slice(-3000)}`);
   }
-  const datos: Record<string, SecretosUsuario> = {};
-  for (const u of USUARIOS) datos[u] = secretosDe(u);
-  // El guion (con los secretos) por la entrada estándar; en los argumentos, solo cómo leerlo.
-  const r = await docker(
-    ["exec", "-i", trabajador, "ak", "shell", "-c", "import sys; exec(sys.stdin.read())"],
-    guionUsuarios(datos),
-  );
+  const r = await t.shell(guionUsuarios(datos()));
   if (!r.includes(`usuarios: ${[...USUARIOS].sort().join(", ")}`)) {
     throw new Error("ak shell no dijo que pusiera los usuarios");
   }
+  return espera;
 }
 
 /** Espera a que authentik esté listo (su comprobación de salud), antes de configurarlo. */
@@ -430,18 +557,7 @@ export async function esperar(plazoMs = 300_000): Promise<void> {
 
 /** Corre `ak shell` en el trabajador con `guion` por la entrada estándar (las pruebas). */
 export function akShell(guion: string): Promise<string> {
-  return docker(
-    [
-      "exec",
-      "-i",
-      contenedor("MAE_WEB_CONTENEDOR_TRABAJADOR"),
-      "ak",
-      "shell",
-      "-c",
-      "import sys; exec(sys.stdin.read())",
-    ],
-    guion,
-  );
+  return trabajadorDocker().shell(guion);
 }
 
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
@@ -452,9 +568,9 @@ if (process.argv[1] && import.meta.filename === process.argv[1]) {
       if (nuevos.length > 0) console.log(`authentik: secretos nuevos: ${nuevos.join(", ")}`);
     } else if (orden === "configurar") {
       await esperarArranque();
-      await configurar();
+      const espera = await configurar();
       await esperar();
-      console.log("authentik: configurado");
+      console.log(`authentik: configurado (su arranque, listo tras esperarlo ${String(espera)} s)`);
     } else if (orden === "esperar") {
       await esperar();
     } else if (orden === "demonio") {
