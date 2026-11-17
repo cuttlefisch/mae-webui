@@ -1,6 +1,7 @@
 # Python.
 __pycache__/
-# Directorio de trabajo de scripts/construir-mae-org.sh (código y compilación de mae-org).
+# Directorio de trabajo de scripts/construir-mae-org.sh y construir-mae-crypto.sh (código y
+# compilación de mae-org y mae-crypto), y de los demás scripts.
 .cache/
 # Node y Playwright.
 node_modules/

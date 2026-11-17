@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutantes del Worker de mae-org y sus módulos (src/mae-org/), y de lo del editor que se prueba sin
-el demonio (src/editor/vista-previa.ts, formato-cm.ts, ordenes-cm.ts, barra.ts) y la cabecera de org-literal-v1
-(src/lector/org-literal.ts): cada uno quita un mecanismo y
+el demonio (src/editor/vista-previa.ts, formato-cm.ts, ordenes-cm.ts, barra.ts), la cabecera de org-literal-v1
+(src/lector/org-literal.ts) y lo que fija vendor/mae-crypto/fijado.env: cada uno quita un mecanismo y
 alguna prueba (unitaria o de navegador) tiene que caer.
 
 ADR-0013: una prueba que no cae cuando se rompe su mecanismo no prueba nada. Cada mutante se aplica
@@ -265,6 +265,13 @@ M = {
         "if (huella !== WASM_SHA256) {", "if (false) {"),
     "huella fijada distinta": ("src/mae-org/huella.ts",
         'export const WASM_SHA256 = "', 'export const WASM_SHA256 = "0'),
+    # mae-crypto (vendor/mae-crypto/): lo que fija fijado.env es lo que hay en vendor/
+    "mae-crypto: huella fijada distinta": ("vendor/mae-crypto/fijado.env",
+        "WASM_SHA256=4a8d0649", "WASM_SHA256=0a8d0649"),
+    "mae-crypto: tamaño fijado distinto": ("vendor/mae-crypto/fijado.env",
+        "WASM_BYTES=475798", "WASM_BYTES=475799"),
+    "mae-crypto: otra etiqueta fijada": ("vendor/mae-crypto/fijado.env",
+        "ETIQUETA=mae-crypto-v0.1.0", "ETIQUETA=mae-crypto-v0.1.1"),
     "instancia los bytes de quien llama": ("src/mae-org/cargar.ts",
         "return instantiate(copia);", "return instantiate(bytes);"),
     "el Worker instancia sin comprobar": ("src/mae-org/worker.ts",
