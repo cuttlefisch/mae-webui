@@ -1551,6 +1551,16 @@ M = {
         "  workers: trabajadoresPlaywright(),\n", ""),
     "recursos: vite.config.ts sin ellos": ("vite.config.ts",
         "    maxWorkers: trabajadoresVitest(),\n", ""),
+    # lo que desarrollo/medir-lector.ts lee de /proc de un proceso que puede salir a media medida
+    # (desarrollo/proc.ts): unitarias en pruebas/unidad/proc.test.ts
+    "proc: ESRCH no es «salió»": ("desarrollo/proc.ts",
+        '  return codigo === "ENOENT" || codigo === "ESRCH";', '  return codigo === "ENOENT";'),
+    "proc: ENOENT no es «salió»": ("desarrollo/proc.ts",
+        '  return codigo === "ENOENT" || codigo === "ESRCH";', '  return codigo === "ESRCH";'),
+    "proc: cualquier error es «salió»": ("desarrollo/proc.ts",
+        "    if (salio(e)) return undefined;\n    throw e;", "    return undefined;"),
+    "proc: el stat desde el primer «)»": ("desarrollo/proc.ts",
+        'stat.slice(stat.lastIndexOf(")") + 2)', 'stat.slice(stat.indexOf(")") + 2)'),
 }
 
 

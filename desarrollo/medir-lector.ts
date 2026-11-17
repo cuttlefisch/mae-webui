@@ -75,6 +75,7 @@ import { cargarMaeOrgNode } from "../src/lector/mae-org-node.ts";
 import { componer } from "../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../src/mae-org/enlaces.ts";
 import { abrirComo, DIR_PUBLICO, huellaEditor, puertoDemonio, RAIZ } from "./entorno.ts";
+import { cpuProceso, nombreProceso } from "./proc.ts";
 
 const ejecutar = promisify(execFile);
 
@@ -240,7 +241,8 @@ async function cpuContenedor(nombre: string, veces: number, pausa: number): Prom
 async function pidDe(contenedor: string): Promise<number> {
   const { stdout } = await ejecutar("docker", ["inspect", "-f", "{{.State.Pid}}", contenedor]);
   const pid = Number(stdout.trim());
-  const nombre = readFileSync(`/proc/${String(pid)}/comm`, "utf8").trim();
+  const nombre = nombreProceso(pid);
+  if (nombre === undefined) throw new Error(`el pid ${String(pid)} ya no está: el demonio salió`);
   if (nombre !== "mae-daemon") throw new Error(`el pid ${String(pid)} es ${nombre}, no mae-daemon`);
   return pid;
 }
@@ -255,12 +257,12 @@ function vive(pid: number): boolean {
   }
 }
 
-/** Tiempo de CPU (usuario + sistema) de un proceso, en segundos. */
-function cpuProceso(pid: number, tic: number): number {
-  const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
-  // Tras el nombre (entre paréntesis), los campos 14 y 15 (utime, stime) quedan en 11 y 12.
-  const campos = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return (Number(campos[11]) + Number(campos[12])) / tic;
+/** La CPU (desarrollo/proc.ts) de un proceso que tiene que vivir toda la ventana que se mide: si
+ * salió a media medida (el demonio que se cae, el almacén que muere), la medida no vale y se dice. */
+function cpuDeVivo(pid: number, tic: number, quien: string): number {
+  const s = cpuProceso(pid, tic);
+  if (s === undefined) throw new Error(`${quien} (pid ${String(pid)}) salió a media medida`);
+  return s;
 }
 
 /** Espera a que `listo()` dé verdadero, mirando cada `cada` ms; da el instante en que lo vio. */
@@ -394,10 +396,11 @@ async function medir() {
 
   // 3. El demonio sin nadie sondeando (referencia).
   const tic = Number((await ejecutar("getconf", ["CLK_TCK"])).stdout.trim());
-  let c0 = cpuProceso(pidDemonio, tic);
+  let c0 = cpuDeVivo(pidDemonio, tic, "el demonio");
   let w0 = ahora();
   const cpuSinAlmacen = await cpuContenedor(contenedor, 6, 2000);
-  const demonioSinAlmacen = (cpuProceso(pidDemonio, tic) - c0) / ((ahora() - w0) / 1000);
+  const demonioSinAlmacen =
+    (cpuDeVivo(pidDemonio, tic, "el demonio") - c0) / ((ahora() - w0) / 1000);
 
   // 4. El almacén de verdad.
   t = ahora();
@@ -455,13 +458,13 @@ async function medir() {
       await dormir(50);
     }
   })();
-  const cpu0 = cpuProceso(pid, tic);
-  c0 = cpuProceso(pidDemonio, tic);
+  const cpu0 = cpuDeVivo(pid, tic, "el almacén");
+  c0 = cpuDeVivo(pidDemonio, tic, "el demonio");
   w0 = ahora();
   const cpuConAlmacen = await cpuContenedor(contenedor, 10, 2000);
   const segundosReposo = (ahora() - w0) / 1000;
-  const cpuAlmacen = (cpuProceso(pid, tic) - cpu0) / segundosReposo;
-  const demonioConAlmacen = (cpuProceso(pidDemonio, tic) - c0) / segundosReposo;
+  const cpuAlmacen = (cpuDeVivo(pid, tic, "el almacén") - cpu0) / segundosReposo;
+  const demonioConAlmacen = (cpuDeVivo(pidDemonio, tic, "el demonio") - c0) / segundosReposo;
   mirando.si = false;
   await mirarPasadas;
   const ciclos = pasadas
