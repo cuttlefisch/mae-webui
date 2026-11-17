@@ -17,8 +17,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mutar_mae_org as base  # noqa: E402
@@ -180,6 +182,12 @@ class QuienLoMato(unittest.TestCase):
             ({"suite": "entorno", "fichero": "pruebas/entorno/a.test.ts", "prueba": "g > t"},
              "AssertionError: 1 ≠ 2\n  en x")])
         self.assertEqual(base.primeras_lineas("\x1b[31mrojo\x1b[0m\n\n2\n3", 2), "rojo\n2")
+
+
+def sin_slurm(prueba):
+    """Sin SLURM_CPUS_PER_TASK mientras dure `prueba` (corren también dentro de un gestor de trabajos)."""
+    prueba.enterContext(mock.patch.dict(os.environ))
+    os.environ.pop("SLURM_CPUS_PER_TASK", None)
 
 
 def asesino(fichero, prueba="t", **k):
@@ -439,6 +447,7 @@ class EnParalelo(unittest.TestCase):
     pedido y el registro al día."""
 
     def test_trabajos(self):
+        sin_slurm(self)
         M = {"a": ("f", "x", "y")}
         self.assertEqual(base.leer_argumentos(["--trabajos", "1"], M)[3], 1)
         self.assertEqual(base.leer_argumentos(["--trabajos", "100000"], M)[3], base.nucleos())
@@ -451,6 +460,7 @@ class EnParalelo(unittest.TestCase):
             base.leer_argumentos(["--trabajos", "2", "--trabajos", "3"], M)
 
     def test_hasta_los_nucleos_de_este_proceso(self):
+        sin_slurm(self)
         # Con afinidad (taskset, un cgroup), os.process_cpu_count dice menos que os.cpu_count:
         # cuentan los de este proceso.
         M = {"a": ("f", "x", "y")}
@@ -465,6 +475,24 @@ class EnParalelo(unittest.TestCase):
             if antes[0] is not None:
                 os.process_cpu_count = antes[0]
             os.cpu_count = antes[1]
+
+    def test_y_no_mas_de_los_de_slurm(self):
+        # Lo menor de la afinidad y SLURM_CPUS_PER_TASK, como desarrollo/recursos.ts: un trabajo de 4
+        # núcleos se vio con 3 en su afinidad, y fuera de un cpuset la afinidad es la máquina entera.
+        M = {"a": ("f", "x", "y")}
+        sin_slurm(self)
+        antes = (getattr(os, "process_cpu_count", None), os.cpu_count)
+        self.addCleanup(setattr, os, "cpu_count", antes[1])
+        if antes[0] is not None:
+            self.addCleanup(setattr, os, "process_cpu_count", antes[0])
+        os.process_cpu_count = os.cpu_count = (lambda: 16)
+        for slurm, esperado in (("2", 2), ("4", 4), ("32", 16), ("0", 16), ("dos", 16), ("", 16)):
+            os.environ["SLURM_CPUS_PER_TASK"] = slurm
+            self.assertEqual(base.nucleos(), esperado, slurm)
+        os.environ["SLURM_CPUS_PER_TASK"] = "4"
+        os.process_cpu_count = (lambda: 3)
+        self.assertEqual(base.nucleos(), 3)
+        self.assertEqual(base.leer_argumentos(["--trabajos", "8"], M)[3], 3)
 
     def test_nunca_el_mismo_puerto_dos_veces(self):
         # El sistema puede dar el mismo puerto libre dos veces (lo suelta al cerrar): aquí lo da
@@ -847,6 +875,19 @@ class Suites(unittest.TestCase):
         self.assertIn(prefijo + "x", avisos[0])
 
 
+class MismaPrueba(unittest.TestCase):
+    def test_suite_fichero_prueba_y_navegador(self):
+        a = asesino("pruebas/navegador/entorno/editor.spec.ts", "x", proyecto="chromium")
+        self.assertTrue(base.misma_prueba(a, dict(a)))
+        # Sin suite, la de su fichero.
+        self.assertTrue(base.misma_prueba(a, {k: v for k, v in a.items() if k != "suite"}))
+        self.assertFalse(base.misma_prueba(a, dict(a, proyecto="firefox")))
+        self.assertFalse(base.misma_prueba(a, dict(a, prueba="y")))
+        self.assertFalse(base.misma_prueba(a, dict(a, fichero="pruebas/navegador/otra.spec.ts")))
+        self.assertFalse(base.misma_prueba(a, None))
+        self.assertFalse(base.misma_prueba(None, None))
+
+
 class Mutantes(unittest.TestCase):
     """ejecutar_mutantes: el registro llega a correr_fn, los veredictos, los resultados en el acto,
     --continuar y el resumen."""
@@ -1100,6 +1141,128 @@ class Mutantes(unittest.TestCase):
         self.assertEqual(base.leer_registro(self.registro), {})
         # Pero sus resultados sí quedaron, para --continuar.
         self.assertEqual([f["nombre"] for f in self.filas()], ["m0", "m1"])
+
+    # La confirmación de la prueba del registro, a la vez que corre el mutante (SUITES_ADELANTADAS).
+    ENTORNO = "pruebas/entorno/cliente-c.test.ts"  # tiene que existir (asesino_vale)
+
+    def adelantada(self, rel_que_mata, sin_mutar, registro=None, vivo=False):
+        """Un mutante con `registro` (por omisión, la prueba ENTORNO) en el registro, que mata
+        `rel_que_mata` (o nadie, con `vivo`); `sin_mutar(quien)` -> Veredicto de su confirmación.
+        (fila, no_fiable, confirmadas en orden, si la del registro empezó antes de que el mutante
+        acabara)."""
+        base.escribir_registro(self.registro, {"m0": registro or asesino(self.ENTORNO, "g > t")})
+        empezo = threading.Event()
+        confirmadas = []
+
+        def correr(d, nombre, fichero, asesino_):
+            # El mutante no acaba hasta que la confirmación del registro ha empezado (o 5 s).
+            antes = empezo.wait(5)
+            correr.a_la_vez = antes
+            if not os.path.isdir(d):
+                return [], ["la copia del mutante ya no está"]
+            return ([], []) if vivo else matar(d, rel=rel_que_mata)
+
+        def confirmar(d, quien):
+            # Sin mutar: en otra copia, no en la del mutante.
+            with open(os.path.join(d, "f.txt"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "uno\n")
+            confirmadas.append(quien["fichero"])
+            empezo.set()
+            return sin_mutar(quien)
+
+        M = {"m0": self.M["m0"]}
+        (malos, no_fiable), _ = self.pasar(correr, ["m0"], trabajos=1, M=M, confirmar=confirmar)
+        return self.filas()[0], no_fiable, confirmadas, correr.a_la_vez
+
+    def test_la_del_registro_del_entorno_se_confirma_a_la_vez(self):
+        # Por qué: una prueba de navegador o del entorno que cae espera el plazo de su aserción (30
+        # s); su confirmación, sin mutar, no tiene por qué esperar a que acabe.
+        pasa = lambda q: base.Veredicto("pasa", pasaron={"t"})  # noqa: E731
+        fila, no_fiable, confirmadas, a_la_vez = self.adelantada(self.ENTORNO, pasa)
+        self.assertTrue(a_la_vez)
+        self.assertEqual((fila["resultado"], no_fiable), ("MUERTO", []))
+        self.assertEqual(confirmadas, [self.ENTORNO])  # una sola vez: la adelantada vale
+        self.assertIn("copia:confirmar", [f["fase"] for f in fila["fases"]])
+
+    def test_la_adelantada_que_no_pasa_sin_mutar_no_vale(self):
+        cae = lambda q: base.Veredicto("cae", "entorno (carga)")  # noqa: E731
+        fila, no_fiable, confirmadas, a_la_vez = self.adelantada(self.ENTORNO, cae)
+        self.assertTrue(a_la_vez)
+        self.assertEqual(fila["resultado"], "SIN RESULTADO")
+        self.assertEqual(len(no_fiable), 1)
+        self.assertEqual(confirmadas, [self.ENTORNO])
+        self.assertEqual(base.leer_registro(self.registro), {})  # no salió MUERTO: lo pierde
+
+    def test_si_lo_mata_otra_la_adelantada_no_cuenta(self):
+        # La del registro tampoco pasa sin mutar, pero no es la que lo mató: no cuenta (se dice que
+        # se descartó), y se confirma la que lo mató.
+        otra = "pruebas/unidad/x.test.ts"
+        sin_mutar = lambda q: base.Veredicto(  # noqa: E731
+            "pasa", pasaron={"t"}) if q["fichero"] == otra else base.Veredicto("cae", "entorno")
+        fila, no_fiable, confirmadas, _ = self.adelantada(otra, sin_mutar)
+        self.assertEqual((fila["resultado"], no_fiable), ("MUERTO", []))
+        self.assertEqual(confirmadas, [self.ENTORNO, otra])
+        self.assertEqual(fila["asesino"]["fichero"], otra)
+        fases = [f["fase"] for f in fila["fases"]]
+        self.assertIn("copia:confirmar:descartada", fases)
+        self.assertIn("copia:confirmar", fases)
+
+    def test_un_vivo_con_la_adelantada_sigue_vivo(self):
+        cae = lambda q: base.Veredicto("cae", "entorno")  # noqa: E731
+        fila, no_fiable, confirmadas, _ = self.adelantada(self.ENTORNO, cae, vivo=True)
+        self.assertEqual((fila["resultado"], no_fiable), ("VIVO", []))
+        self.assertEqual(confirmadas, [self.ENTORNO])
+        self.assertEqual(base.leer_registro(self.registro), {})
+
+    def test_la_del_registro_unitaria_se_confirma_despues(self):
+        # Una unitaria tarda 1 o 2 s: adelantarla no ganó nada medible (SUITES_ADELANTADAS).
+        unitaria = "pruebas/unidad/almacen.test.ts"  # existe (asesino_vale)
+        pasa = lambda q: base.Veredicto("pasa", pasaron={"t"})  # noqa: E731
+        fila, _, confirmadas, a_la_vez = self.adelantada(
+            unitaria, pasa, registro=asesino(unitaria, "g > t"))
+        self.assertFalse(a_la_vez)
+        self.assertEqual(fila["resultado"], "MUERTO")
+        self.assertEqual(confirmadas, [unitaria])
+
+    def test_la_adelantada_espera_a_la_linea_base_de_su_suite(self):
+        # Como asesino_primero: la línea base corre casi sin carga, y nada de su suite antes.
+        orden = []
+
+        class BasesFalsas:
+            tiempos = {}
+
+            def asegurar(self, suite):
+                time.sleep(0.2)
+                orden.append(("base", suite))
+
+        antes, base.BASES = base.BASES, BasesFalsas()
+        self.addCleanup(setattr, base, "BASES", antes)
+        base.escribir_registro(self.registro, {"m0": asesino(self.ENTORNO, "g > t")})
+
+        def confirmar(d, quien):
+            orden.append(("confirmar", quien["fichero"]))
+            return base.Veredicto("pasa", pasaron={"t"})
+
+        self.pasar(lambda d, *a: matar(d, rel=self.ENTORNO), ["m0"], trabajos=1,
+                   M={"m0": self.M["m0"]}, confirmar=confirmar)
+        self.assertEqual(orden, [("base", "entorno"), ("confirmar", self.ENTORNO)])
+
+    def test_si_el_mutante_se_cae_la_adelantada_acaba_antes(self):
+        # Sin procesos sueltos: la excepción sale cuando la confirmación adelantada ha acabado.
+        base.escribir_registro(self.registro, {"m0": asesino(self.ENTORNO, "g > t")})
+        confirmadas = []
+
+        def confirmar(d, quien):
+            time.sleep(0.3)
+            confirmadas.append(quien["fichero"])
+            return base.Veredicto("pasa", pasaron={"t"})
+
+        def correr(d, *a):
+            raise RuntimeError("roto")
+
+        with self.assertRaises(RuntimeError):
+            self.pasar(correr, ["m0"], trabajos=1, M={"m0": self.M["m0"]}, confirmar=confirmar)
+        self.assertEqual(confirmadas, [self.ENTORNO])
 
     def test_una_muerte_que_tampoco_pasa_sin_mutar_no_vale(self):
         # Por qué: con la máquina cargada, una prueba con plazos cae sin que el mutante tenga que ver,
@@ -1730,6 +1893,7 @@ class Cierre(unittest.TestCase):
 
 class Hilos(unittest.TestCase):
     def test_los_mutantes_a_la_vez_nunca_pasan_de_los_nucleos(self):
+        sin_slurm(self)
         # Por qué: cada suite, sin tope, toma casi todos los núcleos; con `trabajos` a la vez, sus
         # hilos juntos no pueden pasar de los núcleos (salvo con uno solo por mutante).
         antes = (getattr(os, "process_cpu_count", None), os.cpu_count)

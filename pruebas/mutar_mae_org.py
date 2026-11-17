@@ -41,7 +41,10 @@ Para que cueste poco sin probar menos:
   vez, sola y sin mutar, en otra copia y con los demás mutantes aún corriendo (la misma carga). Si
   ahí también cae (o no llega a pasar), la muerte puede ser de la carga y no del mutante: el mutante
   sale SIN RESULTADO (no se repite) y la pasada, NO FIABLE, sin apuntar ningún MUERTO en el
-  registro. La línea base sola no lo ve: corre al empezar, casi sin carga.
+  registro. La línea base sola no lo ve: corre al empezar, casi sin carga. Si la prueba del
+  registro es de navegador o del entorno (SUITES_ADELANTADAS), su confirmación empieza a la vez que
+  el mutante: lo suele matar al acabar el plazo de una aserción, y la confirmación cabe en esa
+  espera. Solo vale si la que lo mató es esa (`misma_prueba`).
 - Sin la caché de módulos de Vitest en disco: cada copia tiene su ruta, así que no se reaprovechaba y
   solo crecía.
 - Varios mutantes a la vez (--trabajos N, o MAE_WEB_MUTANTES_TRABAJOS; por omisión 8:
@@ -638,9 +641,15 @@ def copia():
 
 def nucleos():
     """Los núcleos que puede usar este proceso: con Python 3.13 o más, los de su afinidad
-    (os.process_cpu_count); si no, los de la máquina."""
+    (os.process_cpu_count); si no, los de la máquina. Y no más de SLURM_CPUS_PER_TASK, si está: la
+    misma regla que desarrollo/recursos.ts (lo menor de los dos; un trabajo de 4 núcleos puede tener 3 en
+    su afinidad)."""
     contar = getattr(os, "process_cpu_count", None) or os.cpu_count
-    return contar() or 1
+    n = contar() or 1
+    slurm = os.environ.get("SLURM_CPUS_PER_TASK", "")
+    if slurm.isdecimal() and int(slurm) > 0:
+        n = min(n, int(slurm))
+    return n
 
 
 def hilos_por_mutante(trabajos):
@@ -905,6 +914,24 @@ def asesino_primero(d, asesino, correr_suite):
         avisar(f"aviso: la prueba del registro ({asesino['fichero']} › {asesino.get('prueba')})"
                f" no llegó a decir nada ({v.tipo}: {v.detalle}): se corren las suites")
     return []
+
+
+# Las suites cuya prueba del registro se confirma a la vez que corre el mutante (ver
+# `ejecutar_mutantes`): las de navegador y las del entorno, que esperan. Medido:
+# una prueba de navegador del entorno que cae lo hace al acabar el plazo de su aserción (30 s), con
+# poca carga; la misma sin mutar tarda 12 s, y en la pasada entera de demonio (616) las 61 que mató
+# una de navegador se llevaban 4986 s de 8470. Las unitarias no: tardan 1 o 2 s, y adelantarlas no
+# ganó nada que se vea (40 mutantes de demonio con 4 núcleos: mediana de 2,7 a 2,4 s, media de 4,3 a 4,4).
+SUITES_ADELANTADAS = ("navegador", "entorno")
+
+
+def misma_prueba(a, b):
+    """Si los asesinos `a` y `b` ({suite, fichero, prueba[, proyecto]}) son la misma prueba."""
+    if not a or not b:
+        return False
+    clave = lambda q: (q.get("suite") or suite_de(q.get("fichero", "")), q.get("fichero"),  # noqa: E731
+                       q.get("prueba"), q.get("proyecto"))
+    return clave(a) == clave(b)
 
 
 def confirmar(d, asesino, correr_suite):
@@ -1330,9 +1357,46 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
         finally:
             shutil.rmtree(dc, ignore_errors=True)
 
+    def adelantar(nombre, asesino, copiar):
+        """La confirmación de `asesino` (la prueba del registro), en otro hilo y a la vez que el
+        mutante: casi siempre es la que lo mata, y así su confirmación no espera a que acabe (en las
+        de navegador, la prueba mutada espera el plazo de su aserción, 30 s, sin apenas carga). Antes,
+        la línea base de su suite, como `asesino_primero`. Devuelve con qué esperarla:
+        {"sospecha": …} o {"error": excepción}. Lo que mide (sus fases, si una orden murió por una
+        señal, sus avisos) pasa al mutante al esperarla."""
+        hecho = {}
+
+        def correr_():
+            _MEDIDA.fases, _MEDIDA.senal, _MEDIDA.avisos = [], False, []
+            try:
+                suite, _ = filtro_de(asesino)
+                if BASES is not None and suite is not None:
+                    asegurar_base(suite)
+                hecho["sospecha"] = confirmar_muerte(nombre, asesino, copiar)
+            except BaseException as e:  # noqa: B036 - se relanza en el hilo del mutante
+                hecho["error"] = e
+            finally:
+                hecho["medida"] = (_MEDIDA.fases, _MEDIDA.senal, _MEDIDA.avisos)
+
+        hilo = threading.Thread(target=correr_, daemon=True)
+        hilo.start()
+
+        def esperar(usada=True):
+            hilo.join()
+            fases, senal, avisos = hecho.pop("medida")
+            sufijo = "" if usada else ":descartada"
+            _MEDIDA.fases.extend(dict(f, fase=f["fase"] + sufijo) if f["fase"].endswith("confirmar")
+                                 else f for f in fases)
+            _MEDIDA.senal = _MEDIDA.senal or senal
+            _MEDIDA.avisos.extend(avisos)
+            return hecho
+
+        return esperar
+
     def intento(nombre, fichero, a, b, asesino):
         """(veredicto, detalle, quien, mensaje, avisos, por qué la pasada no es fiable o None)."""
         _MEDIDA.fases, _MEDIDA.senal, _MEDIDA.avisos = [], False, []
+        esperar = None
         oom_antes = oom_kills(cg)
         inicio = time.monotonic()
         d = copia_fn()
@@ -1346,6 +1410,9 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 return FRAGMENTO, "fragmento no único o ausente", None, "", [], None
             with open(ruta, "w", encoding="utf-8") as fh:
                 fh.write(texto.replace(a, b))
+            if (asesino is not None and confirmar_fn is not None
+                    and filtro_de(asesino)[0] in SUITES_ADELANTADAS):
+                esperar = adelantar(nombre, asesino, copia_fn)
             caidas, errores, *avisos = correr_fn(d, nombre, fichero, asesino)
             avisos = list(avisos[0]) if avisos else []
             no_viable = [e for e in errores if e.startswith(PREFIJO_NO_VIABLE)]
@@ -1362,8 +1429,17 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 if caidas_:
                     quien, mensaje = caidas_[0][0], primeras_lineas(caidas_[0][1])
             sospecha = None
+            # La confirmación adelantada vale si la que lo mató es la del registro; si no (o no
+            # murió), se espera igual (sin procesos sueltos) y no cuenta.
+            usada = estado == MUERTO and misma_prueba(quien, asesino)
+            hecho = esperar(usada) if esperar is not None else None
+            esperar = None
+            if hecho is not None and "error" in hecho and (usada or not isinstance(
+                    hecho["error"], Parado)):
+                raise hecho["error"]
             if estado == MUERTO and confirmar_fn is not None:
-                sospecha = confirmar_muerte(nombre, quien, copia_fn)
+                sospecha = (hecho["sospecha"] if hecho is not None and usada
+                            else confirmar_muerte(nombre, quien, copia_fn))
             oom_despues = oom_kills(cg)
             oom = (oom_despues - oom_antes if None not in (oom_antes, oom_despues) else 0)
             if estado != VIVO and (oom or _MEDIDA.senal):
@@ -1377,6 +1453,8 @@ def ejecutar_mutantes(elegidos, mutantes, registro, copia_fn, correr_fn, trabajo
                 estado = SIN_RESULTADO
             return estado, detalle, quien, mensaje, avisos + _MEDIDA.avisos, sospecha
         finally:
+            if esperar is not None:
+                esperar(False)  # salió por una excepción: sin procesos sueltos, y la de aquí manda
             shutil.rmtree(d, ignore_errors=True)
 
     def uno(nombre):
