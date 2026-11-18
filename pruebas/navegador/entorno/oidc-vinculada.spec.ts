@@ -15,7 +15,10 @@
 //   tope (no el del token), una edición por kb/node_update que se lee en el demonio, la renovación
 //   que mueve el plazo, y una sesión que no renueva cerrada con 4401 al tope; al desvincular, la
 //   renovación siguiente cierra con 4403. Un token con la firma cambiada: 401 en /ws/ticket, y error
-//   invalid_token en session/renew, con el plazo de antes. Sin vincular: 403 identity_not_bound.
+//   invalid_token en session/renew, con el plazo de antes. Un token de la misma cuenta sin la audiencia
+//   del demonio en «aud» (sin el alcance mae-daemon): 401 invalid_token en /ws/ticket y en kb/query.*,
+//   e invalid_token en session/renew (MAE 0.14.168 exige «aud», ADR-052 de MAE); con ella, el ticket
+//   sale. Sin vincular: 403 identity_not_bound.
 //   Fuera del grupo del demonio (usuario3): 403 group_required en /ws/ticket, en kb/query.* y en
 //   /identity/challenge. Y la vinculación por prueba de posesión: /identity/challenge da el reto.
 import { randomBytes } from "node:crypto";
@@ -24,6 +27,8 @@ import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import * as Y from "yjs";
 import {
+  AUDIENCIA_DEMONIO,
+  CLIENTE,
   emisor,
   GRUPO_APLICACION,
   GRUPO_DEMONIO,
@@ -47,6 +52,7 @@ import {
   idClienteKb,
 } from "../../../src/demonio/kb.ts";
 import { aBase64 } from "../../../src/comun/base64.ts";
+import { ALCANCES } from "../../../src/editor/oidc.ts";
 import {
   conOtraFirma,
   cuentaDe,
@@ -353,6 +359,61 @@ test("sin navegador, vinculada: hello con la huella vinculada y el plazo del top
   } finally {
     A.s.cerrar();
     B.s.cerrar();
+  }
+});
+
+/** «aud» de unas reclamaciones, siempre como lista (RFC 7519 §4.1.3: una cadena o una lista). */
+const audiencias = (r: Record<string, unknown>): unknown[] => [r["aud"]].flat();
+
+test("sin navegador, vinculada: un token de la misma cuenta sin la audiencia del demonio en «aud» (sin el alcance mae-daemon) no vale: 401 invalid_token en /ws/ticket y en kb/query.*, e invalid_token en session/renew; con ella, el ticket sale", async ({
+  browser,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "sin navegador: una vez basta");
+  const cuenta = await anaEnLaPrueba(browser);
+  await vincular(cuenta, CLAVE);
+  const sinDemonio = await entrarDesdeLaPrueba(
+    browser,
+    "usuario1",
+    ALCANCES.filter((a) => a !== "mae-daemon"),
+  );
+  // La misma cuenta del mismo emisor, firmada por la misma clave (el JWKS de authentik): solo cambia
+  // «aud». authentik pone ahí el client_id, y nada más sin el alcance mae-daemon.
+  expect([sinDemonio.iss, sinDemonio.sub === cuenta.sub]).toEqual([cuenta.iss, true]);
+  expect(audiencias(cuenta.primero)).toEqual([CLIENTE, AUDIENCIA_DEMONIO]);
+  expect(audiencias(sinDemonio.primero)).toEqual([CLIENTE]);
+  // Lo demás que mira el demonio, igual: el grupo del demonio.
+  const grupos = sinDemonio.primero["groups"];
+  expect(Array.isArray(grupos) && grupos.includes(GRUPO_DEMONIO)).toBe(true);
+
+  // Con la audiencia, el ticket sale (la cuenta está vinculada y en el grupo); sin ella, no.
+  expect(negativa(await pedirTicket(await cuenta.acceso()))[0]).toBe(200);
+  expect(negativa(await pedirTicket(await sinDemonio.acceso()))).toEqual([401, "invalid_token"]);
+  expect(
+    negativa(
+      await postJson("/", await sinDemonio.acceso(), {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "kb/query.my_kbs",
+        params: {},
+      }),
+    ),
+  ).toEqual([401, "invalid_token"]);
+
+  // Ni dentro del socket: session/renew con él no se acepta; con uno de la audiencia, sí (la sesión
+  // sigue, y lo que se negó fue el token).
+  const A = await abrirSesion(await cuenta.acceso());
+  try {
+    const mala = await A.s.llamar("session/renew", { token: await sinDemonio.acceso() });
+    expect((mala["error"] as { data?: { kind?: unknown } } | undefined)?.data?.kind).toBe(
+      "invalid_token",
+    );
+    expect(mala["result"]).toBeUndefined();
+    const buena = await A.s.llamar("session/renew", { token: await cuenta.acceso() });
+    expect(buena["error"]).toBeUndefined();
+    plazoDe((buena["result"] as Record<string, unknown> | undefined)?.["auth_deadline"]);
+  } finally {
+    A.s.cerrar();
   }
 });
 

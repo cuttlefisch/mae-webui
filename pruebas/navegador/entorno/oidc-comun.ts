@@ -118,9 +118,14 @@ async function puntoDeToken(campos: Record<string, string>): Promise<Record<stri
 /**
  * Entra como `u` desde la prueba: el código de autorización con PKCE S256 (verificador, state y nonce
  * de aquí), por la entrada de authentik en un contexto nuevo (con contraseña y TOTP), y el código por
- * los tokens. La prueba se queda el código de la URL de la vuelta.
+ * los tokens. La prueba se queda el código de la URL de la vuelta. `alcances`, los del editor si no se
+ * dicen otros (sin «mae-daemon», el token no lleva la audiencia del demonio).
  */
-export async function entrarDesdeLaPrueba(browser: Browser, u: Usuario): Promise<CuentaProveedor> {
+export async function entrarDesdeLaPrueba(
+  browser: Browser,
+  u: Usuario,
+  alcances: readonly string[] = ALCANCES,
+): Promise<CuentaProveedor> {
   const verificador = randomBytes(32).toString("base64url");
   const estado = randomBytes(32).toString("base64url");
   const nonce = randomBytes(32).toString("base64url");
@@ -129,7 +134,7 @@ export async function entrarDesdeLaPrueba(browser: Browser, u: Usuario): Promise
     response_type: "code",
     client_id: CLIENTE,
     redirect_uri: vuelta(),
-    scope: ALCANCES.join(" "),
+    scope: alcances.join(" "),
     state: estado,
     nonce,
     code_challenge: createHash("sha256").update(verificador).digest("base64url"),
