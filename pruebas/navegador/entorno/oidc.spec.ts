@@ -3,7 +3,7 @@
 // Firefox, contra el authentik de desarrollo (scripts/entorno.sh authentik) y un demonio de usar y
 // tirar que admite sus tokens (MAE_WEB_OIDC=1): npm run test:navegador:oidc.
 //
-// Lo que prueba (mae-daemon 0.14.158, con la configuración de desarrollo/authentik.ts,
+// Lo que prueba (mae-daemon 0.14.170, con la configuración de desarrollo/authentik.ts,
 // configuracionDemonio):
 // - Se entra con usuario, contraseña y TOTP (el código sale de la semilla, aquí) por la ventana del
 //   proveedor; la sesión es de quien entró, y los tokens no están en ningún almacenamiento de la

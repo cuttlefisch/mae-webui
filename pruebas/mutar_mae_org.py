@@ -289,6 +289,12 @@ M = {
     "blueprint: la vuelta por expresión regular": ("desarrollo/authentik/mae-web.yaml",
         "        - matching_mode: strict\n          url: !Format\n            - \"http://127.0.0.1:%s/src/editor/vuelta.html\"",
         "        - matching_mode: regex\n          url: !Format\n            - \"http://127.0.0.1:%s/src/editor/vuelta.html\""),
+    # la audiencia del demonio, solo en un token que pide el alcance mae-daemon (authentik.test.ts).
+    # Que un token de la misma cuenta sin ella no vale en el demonio de verdad (MAE 0.14.168) lo prueba
+    # pruebas/navegador/entorno/oidc-vinculada.spec.ts, fuera de esta pasada.
+    "blueprint: la audiencia del demonio en cualquier token": ("desarrollo/authentik/mae-web.yaml",
+        "      scope_name: mae-daemon\n",
+        "      scope_name: openid\n"),
     "blueprint: PKCE sin exigir S256": ("desarrollo/authentik/mae-web.yaml",
         "request.context.get(\"oauth_code_challenge_method\") == \"S256\"",
         "request.context.get(\"oauth_code_challenge_method\") in (\"S256\", \"plain\")"),
