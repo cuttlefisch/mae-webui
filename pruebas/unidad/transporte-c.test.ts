@@ -435,6 +435,17 @@ describe("C con la sesión OIDC", () => {
     }
   });
 
+  it.each(["constructor", "toString", "__proto__"])(
+    "/ws/ticket 403 %s: un nombre del prototipo no es una negativa terminal (se reconecta)",
+    async (kind) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { op } = montar(negativa(403, kind));
+      const e: unknown = await conexionC(op).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(Error);
+      expect(e).not.toBeInstanceOf(SesionRechazada);
+    },
+  );
+
   it("los mensajes, en español y sin decir nada del token", () => {
     expect(Object.keys(NEGATIVAS_TERMINALES).sort()).toEqual([
       "group_required",
@@ -480,6 +491,50 @@ describe("C con la sesión OIDC", () => {
       error: { code: -32001, data: { kind: "token_expired" } },
     });
     expect(ws.cerradoCon).toBeUndefined();
+  });
+
+  it.each(["constructor", "toString", "__proto__"])(
+    "session/renew rechazado con %s (un nombre del prototipo): no cierra",
+    async (kind) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { m, op } = montar();
+      const abriendo = conexionC(op);
+      const ws = await abrirConSaludo(m);
+      await abriendo;
+      ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+      await vi.waitFor(() => {
+        expect(ws.enviados).toHaveLength(1);
+      });
+      ws.llega({ jsonrpc: "2.0", id: "r-1", error: { code: -32001, data: { kind } } });
+      expect(ws.cerradoCon).toBeUndefined();
+    },
+  );
+
+  it("session/renew rechazado: a la consola, el kind solo con su forma (ni saltos de línea ni más de 64)", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const [kind, visto] of [
+      ["linea\nfalsa", false],
+      ["a".repeat(65), false],
+      ["Mayusculas", false],
+      ["a".repeat(64), true],
+    ] as const) {
+      aviso.mockClear();
+      const { m, op } = montar();
+      const abriendo = conexionC(op);
+      const ws = await abrirConSaludo(m);
+      await abriendo;
+      ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+      await vi.waitFor(() => {
+        expect(ws.enviados).toHaveLength(1);
+      });
+      ws.llega({ jsonrpc: "2.0", id: "r-1", error: { code: -32001, data: { kind } } });
+      await vi.waitFor(() => {
+        expect(aviso).toHaveBeenCalled();
+      });
+      const texto = aviso.mock.calls.map((l) => String(l[0])).join("|");
+      expect(texto.includes(kind)).toBe(visto);
+      expect(texto).toContain("-32001");
+    }
   });
 
   it("session/renew_needed con la fuente OIDC: cada renovación lleva un token recién renovado, sin caducar, distinto del de la conexión", async () => {

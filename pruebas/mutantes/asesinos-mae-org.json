@@ -1,5 +1,8 @@
 {
 "4 bytes contados como 3": {"fichero": "pruebas/unidad/formato.test.ts", "prueba": "formato con mae-org real > en unidades UTF-16: con caracteres de varios bytes delante, los tramos son los suyos", "suite": "unidad"},
+"C: el kind del renew a la consola sin su forma": {"fichero": "pruebas/unidad/transporte-c.test.ts", "prueba": "C con la sesión OIDC > session/renew rechazado: a la consola, el kind solo con su forma (ni saltos de línea ni más de 64)", "suite": "unidad"},
+"C: en /ws/ticket, un nombre del prototipo es terminal": {"fichero": "pruebas/unidad/transporte-c.test.ts", "prueba": "C con la sesión OIDC > /ws/ticket 403 constructor: un nombre del prototipo no es una negativa terminal (se reconecta)", "suite": "unidad"},
+"C: en el renew, un nombre del prototipo cierra": {"fichero": "pruebas/unidad/transporte-c.test.ts", "prueba": "C con la sesión OIDC > session/renew rechazado con constructor (un nombre del prototipo): no cierra", "suite": "unidad"},
 "C: group_required reconecta": {"fichero": "pruebas/unidad/transporte-c.test.ts", "prueba": "C con la sesión OIDC > /ws/ticket 403 group_required: SesionRechazada, con el mensaje para quien edita", "suite": "unidad"},
 "C: identity_not_bound reconecta": {"fichero": "pruebas/unidad/transporte-c.test.ts", "prueba": "C con la sesión OIDC > /ws/ticket 403 identity_not_bound: SesionRechazada, con el mensaje para quien edita", "suite": "unidad"},
 "C: identity_not_bound sin su mensaje": {"fichero": "pruebas/unidad/transporte-c.test.ts", "prueba": "C con la sesión OIDC > /ws/ticket 403 identity_not_bound: SesionRechazada, con el mensaje para quien edita", "suite": "unidad"},

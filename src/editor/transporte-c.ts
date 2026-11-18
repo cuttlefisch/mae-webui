@@ -170,7 +170,11 @@ async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promis
     // El cliente decide por kind (el guion de tramas); error, si no lo hay. Nada más del cuerpo.
     const tipo = typeof o["kind"] === "string" ? o["kind"] : o["error"];
     const que = typeof tipo === "string" && /^[a-z_]{1,64}$/.test(tipo) ? ` ${tipo}` : "";
-    const terminal = typeof tipo === "string" ? NEGATIVAS_TERMINALES[tipo] : undefined;
+    // Solo las propias: «constructor» o «toString» pasan la forma, pero no son una negativa.
+    const terminal =
+      typeof tipo === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, tipo)
+        ? NEGATIVAS_TERMINALES[tipo]
+        : undefined;
     if (terminal !== undefined && (r.status === 401 || r.status === 403)) {
       throw new SesionRechazada(
         tipo as string,
@@ -290,12 +294,14 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
         else {
           // El tipo (data.kind) y el código; el token no está en la respuesta, pero tampoco se copia.
           const e = m["error"] as { code?: unknown; data?: { kind?: unknown } } | null | undefined;
-          const tipo = typeof e?.data?.kind === "string" ? ` ${e.data.kind}` : "";
+          const kind = e?.data?.kind;
+          // A la consola, solo con la forma de un kind (sin saltos de línea ni un texto sin fin).
+          const tipo = typeof kind === "string" && /^[a-z_]{1,64}$/.test(kind) ? ` ${kind}` : "";
           const codigo = typeof e?.code === "number" ? String(e.code) : "?";
           console.warn(`C: session/renew rechazado (${codigo}${tipo})`);
           // Una negativa que no se arregla renovando (desvinculada, fuera del grupo): se cierra ya,
           // y al reconectar /ws/ticket la dice (SesionRechazada), y el proveedor termina.
-          if (typeof e?.data?.kind === "string" && e.data.kind in NEGATIVAS_TERMINALES) {
+          if (typeof kind === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, kind)) {
             base.cerrar();
           }
         }
