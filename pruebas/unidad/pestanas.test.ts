@@ -12,7 +12,7 @@ import {
   presencias,
   quitarPresencia,
 } from "../../src/editor/presencia-cm.ts";
-import type { DePestana } from "../../src/editor/mensajes.ts";
+import type { DePestana, NodoDelIndice } from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
   type Lienzo,
@@ -1401,9 +1401,9 @@ describe("el índice (la lista de nodos de la KB)", () => {
     await hasta(() => vistos.at(-1)?.length === 3);
     // En el orden del demonio (el de los bytes del identificador).
     expect(vistos.at(-1)).toEqual([
-      { id: "marca", titulo: "Marca" },
-      { id: "n1", titulo: "Uno nuevo" },
-      { id: "n2", titulo: "Dos" },
+      { id: "marca", titulo: "Marca", alias: [], etiquetas: [] },
+      { id: "n1", titulo: "Uno nuevo", alias: [], etiquetas: [] },
+      { id: "n2", titulo: "Dos", alias: [], etiquetas: [] },
     ]);
     for (const l of vistos)
       for (const n of l) expect(n.titulo, JSON.stringify(vistos)).not.toBe(n.id);
@@ -1502,8 +1502,8 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.quitarNodo("n2");
     await hasta(() => vistos.at(-1)?.some((n) => n.id === "m0") === true);
     expect(vistos.at(-1)).toEqual([
-      { id: "m0", titulo: "Eme" },
-      { id: "n1", titulo: "n1" },
+      { id: "m0", titulo: "Eme", alias: [], etiquetas: [] },
+      { id: "n1", titulo: "n1", alias: [], etiquetas: [] },
     ]);
   });
 
@@ -1522,9 +1522,9 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.añadirNodo("sin-documento");
     await hasta(() => vistos.at(-1)?.some((n) => n.id === "sin-documento") === true);
     expect(vistos.at(-1)).toEqual([
-      { id: "n1", titulo: "Uno" },
-      { id: "n2", titulo: "n2" },
-      { id: "sin-documento", titulo: "sin-documento" },
+      { id: "n1", titulo: "Uno", alias: [], etiquetas: [] },
+      { id: "n2", titulo: "n2", alias: [], etiquetas: [] },
+      { id: "sin-documento", titulo: "sin-documento", alias: [], etiquetas: [] },
     ]);
   });
 
@@ -1577,8 +1577,8 @@ describe("el índice (la lista de nodos de la KB)", () => {
     d.cambiarNodo("n2", "n3", "Tres");
     await hasta(() => vistos.at(-1)?.some((n) => n.id === "n3") === true);
     expect(vistos.at(-1)).toEqual([
-      { id: "n1", titulo: "n1" },
-      { id: "n3", titulo: "Tres" },
+      { id: "n1", titulo: "n1", alias: [], etiquetas: [] },
+      { id: "n3", titulo: "Tres", alias: [], etiquetas: [] },
     ]);
     expect(peticionesDeLista(d)).toBe(antes + 1);
   });
@@ -1724,6 +1724,50 @@ describe("el índice (la lista de nodos de la KB)", () => {
     expect(vistos.at(-1)?.find((n) => n.id === "n1")?.titulo).toBe("Uno");
   });
 
+  it("lleva los alias y las etiquetas de cada nodo (para el buscador del enlace), y se pone al día si cambian", async () => {
+    const d = demonio();
+    d.crearNodo("n3", "Tres", "", { alias: ["Third"], etiquetas: ["num"] });
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
+    const t = pestaña();
+    const vistos: NodoDelIndice[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    expect(vistos[0]?.find((n) => n.id === "n3")).toEqual({
+      id: "n3",
+      titulo: "Tres",
+      alias: ["Third"],
+      etiquetas: ["num"],
+    });
+    expect(vistos[0]?.find((n) => n.id === "n1")).toMatchObject({ alias: [], etiquetas: [] });
+    // Solo cambian los alias: sale otra lista; y solo las etiquetas, otra.
+    d.cambiarConjunto("n3", "aliases", ["Drei"]);
+    await hasta(() => vistos.at(-1)?.find((n) => n.id === "n3")?.alias[0] === "Drei");
+    d.cambiarConjunto("n3", "tags", ["número"]);
+    await hasta(() => vistos.at(-1)?.find((n) => n.id === "n3")?.etiquetas[0] === "número");
+  });
+
+  it("un nodo que el demonio no puede leer ahora se queda con los alias y las etiquetas que tenía (la regla de los títulos)", async () => {
+    const d = demonio();
+    d.crearNodo("n3", "Tres", "", { alias: ["Third"], etiquetas: ["num"] });
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
+    const t = pestaña();
+    const vistos: NodoDelIndice[][] = [];
+    t.alIndice = (nodos) => vistos.push(nodos);
+    t.pedirIndice();
+    await hasta(() => vistos.length === 1);
+    d.noDisponibles.add("n3");
+    // Algo que sí cambia, para que salga otra lista.
+    d.renombrar("n1", "Uno");
+    await hasta(() => vistos.at(-1)?.find((n) => n.id === "n1")?.titulo === "Uno");
+    expect(vistos.at(-1)?.find((n) => n.id === "n3")).toEqual({
+      id: "n3",
+      titulo: "Tres",
+      alias: ["Third"],
+      etiquetas: ["num"],
+    });
+  });
+
   it("llega con los títulos de los nodos (no los de la colección) y se pone al día: un nodo nuevo, otro título, uno quitado", async () => {
     const d = demonio();
     const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 20 });
@@ -1733,8 +1777,8 @@ describe("el índice (la lista de nodos de la KB)", () => {
     t.pedirIndice();
     await hasta(() => vistos.length === 1);
     expect(vistos[0]).toEqual([
-      { id: "n1", titulo: "n1" },
-      { id: "n2", titulo: "n2" },
+      { id: "n1", titulo: "n1", alias: [], etiquetas: [] },
+      { id: "n2", titulo: "n2", alias: [], etiquetas: [] },
     ]);
     // El título de la colección es solo una pista (MAE): cambiarlo no cambia el índice.
     d.tituloEnLaColeccion("n1", "Pista vieja");

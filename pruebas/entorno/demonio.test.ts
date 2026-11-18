@@ -11,6 +11,7 @@ import {
   HuellaDemonioDistinta,
 } from "../../src/demonio/conexion.ts";
 import { crearIdentidad } from "../../src/demonio/identidad.ts";
+import { listarKb } from "../../src/demonio/lista-kb.ts";
 import {
   aplicarBase64,
   cuerpoDe,
@@ -250,6 +251,38 @@ describe("el demonio del entorno (key + mTLS)", () => {
     const update = Buffer.from(Y.encodeStateAsUpdate(doc, antes)).toString("base64");
     await a.pedir("kb/node_update", { kb_id: kbt, node_id: "n1", update });
     expect(await titulo()).toBe("Renombrado");
+  });
+
+  it("kb/query.list da los alias y las etiquetas de cada nodo, listas de textos, y lista-kb los lee (el buscador del enlace)", async () => {
+    const a = await como("editor-a");
+    const kbq = `${kb}-alias`;
+    const id = idClienteKb(huellaEditor("editor-a"), 0n);
+    const nodos = [
+      {
+        id: "n1",
+        titulo: "Camión",
+        cuerpo: "",
+        creado: "0",
+        alias: ["Furgoneta"],
+        etiquetas: ["flota"],
+      },
+      { id: "n2", titulo: "Sin nada", cuerpo: "", creado: "0" },
+    ];
+    await a.pedir("kb/share", {
+      kb_id: kbq,
+      name: kbq,
+      creator: "editor-a",
+      collection_state: estadoBase64(docColeccion(kbq, "editor-a", nodos, id)),
+      nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
+    });
+    const r = (await a.pedir("kb/query.list", { kb_id: kbq })) as { nodes: unknown[] };
+    expect(r.nodes[0]).toMatchObject({ id: "n1", aliases: ["Furgoneta"], tags: ["flota"] });
+    expect(r.nodes[1]).toMatchObject({ id: "n2", aliases: [], tags: [] });
+    const lista = await listarKb((m, p) => a.pedir(m, p), kbq);
+    expect(lista.map((n) => [n.id, n.aliases, n.tags])).toEqual([
+      ["n1", ["Furgoneta"], ["flota"]],
+      ["n2", [], []],
+    ]);
   });
 
   it("kb/query.list da la versión de cada nodo, por páginas; cambia solo la del que cambió, también al borrar, y vuelve si vuelve el texto (MAE #869, para el almacén de lectura)", async () => {

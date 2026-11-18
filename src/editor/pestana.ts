@@ -33,7 +33,7 @@ type Pendiente =
   | { t: "conjunto"; campo: Conjunto; op: "poner" | "quitar"; valor: string }
   | { t: "marca"; campo: Marca; valor: string | null }
   | { t: "propiedad"; clave: string; valor: string | null };
-import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
+import type { CambioSerial, DePestana, DeTrabajador, ModoNodo, NodoDelIndice } from "./mensajes.ts";
 import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
 /** Lo que se usa del puerto de la pestaña (un MessagePort). */
@@ -543,7 +543,7 @@ export class ClientePestana {
   estado: { estado: string; detalle?: string } = { estado: "conectando" };
   alCambiarEstado: (e: { estado: string; detalle?: string }) => void = () => undefined;
   /** Los nodos de la KB, si se pidió el índice (pedirIndice): ahora y cada vez que cambien. */
-  alIndice: (nodos: { id: string; titulo: string }[]) => void = () => undefined;
+  alIndice: (nodos: NodoDelIndice[]) => void = () => undefined;
 
   constructor(
     puerto: PuertoPestana,

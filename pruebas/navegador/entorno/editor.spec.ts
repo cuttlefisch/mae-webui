@@ -31,6 +31,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  type NodoSemilla,
 } from "../../../src/demonio/kb.ts";
 
 const kb = `pagina-${randomBytes(4).toString("hex")}`;
@@ -64,7 +65,7 @@ function cortar(nombre: string): Promise<() => Promise<void>> {
 
 async function crearKb(
   nombre: string,
-  nodos = NODOS,
+  nodos: readonly NodoSemilla[] = NODOS,
   extra: Record<string, (raiz: Y.Map<unknown>) => void> = {},
 ): Promise<void> {
   const a = await abrirComo("editor-a");
@@ -850,6 +851,27 @@ test("el enlace a otro nodo: Ctrl+K busca entre los nodos de la KB y el enlace l
   await expect
     .poll(() => enElDemonio(nombre, "f1"))
     .toBe(CUERPO_FORMATO.replace("fin", "[[id:f2][fin]]"));
+});
+
+test("el enlace a otro nodo: «[[» busca también por los alias que da el demonio, y el enlace llega al demonio en lugar de los «[[»", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-enlace-alias`;
+  await crearKb(nombre, [
+    ...NODOS_FORMATO,
+    { id: "c1", titulo: "Camión de bomberos", cuerpo: "", creado: "0", alias: ["Autobomba"] },
+  ]);
+  await abrir(page, "editor-a", nombre, "f1");
+  await ponerFormato(page);
+  const fin = CUERPO_FORMATO.lastIndexOf("fin") + 3;
+  await seleccionar(page, fin, fin);
+  await page.keyboard.type("[[autob");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  await expect(dialogo.getByRole("option")).toHaveText(["Camión de bomberos alias: Autobomba"]);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => enElDemonio(nombre, "f1"))
+    .toBe(CUERPO_FORMATO.replace("fin", "fin[[id:c1][Camión de bomberos]]"));
 });
 
 test("el título: lo que escribe un editor llega al otro y al demonio, y lo que llega no mueve el cursor de quien escribe", async ({

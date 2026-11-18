@@ -13,6 +13,16 @@ export interface NodoListado {
   version?: string;
   title?: unknown;
   unavailable?: boolean;
+  /** Sus alias y sus etiquetas, si vienen (no en una KB E2E, que da solo id y versión): solo los
+   * textos, para buscar (el buscador del enlace). */
+  aliases?: string[];
+  tags?: string[];
+}
+
+/** Los textos de una lista que viene del demonio; lo que no sea texto se deja fuera. Si no es una
+ * lista, undefined (como si no viniera). */
+function textos(v: unknown): string[] | undefined {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
 }
 
 export type Pedir = (metodo: string, parametros: Record<string, unknown>) => Promise<unknown>;
@@ -55,11 +65,15 @@ export async function listarPagina(
     if (!unavailable && typeof o["version"] !== "string") {
       throw new Error(`kb/query.list: ${o["id"]} sin versión`);
     }
+    const aliases = textos(o["aliases"]);
+    const tags = textos(o["tags"]);
     return {
       id: o["id"],
       ...(typeof o["version"] === "string" ? { version: o["version"] } : {}),
       title: o["title"],
       ...(unavailable ? { unavailable } : {}),
+      ...(aliases ? { aliases } : {}),
+      ...(tags ? { tags } : {}),
     };
   });
   const siguiente = r["next_after"];

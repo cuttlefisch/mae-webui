@@ -8,7 +8,7 @@ import { montarBarra } from "./barra.ts";
 import { montarCabecera } from "./cabecera.ts";
 import { montarFichas, montarMarca } from "./fichas.ts";
 import { montarPropiedades } from "./propiedades.ts";
-import { abrirBuscador } from "./buscador-nodos.ts";
+import { abrirBuscador, fuenteDeNodos } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
@@ -50,11 +50,12 @@ const vistaPrevia = new ControlVistaPrevia({
   leerTexto: () => creada.vista?.state.sliceDoc() ?? "",
   pintor,
 });
-// Los nodos de la KB, para el buscador del enlace.
-let nodosIndice: readonly { id: string; titulo: string }[] = [];
-const elegirNodo = () => abrirBuscador(document.body, () => nodosIndice);
+// Los nodos de la KB, para el buscador del enlace: hasta que llegue el índice, el
+// buscador dice que se está cargando.
+const nodosIndice = fuenteDeNodos();
+const elegirNodo = () => abrirBuscador(document.body, nodosIndice);
 cliente.alIndice = (nodos) => {
-  nodosIndice = nodos;
+  nodosIndice.poner(nodos);
   vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos));
 };
 cliente.pedirIndice();
