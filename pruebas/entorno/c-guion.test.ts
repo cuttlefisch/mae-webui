@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El guion de tramas de C (pruebas/datos/c-guion-v2.json) contra el demonio de verdad (MAE 0.14.158): el
+// El guion de tramas de C (pruebas/datos/c-guion-v2.json) contra el demonio de verdad (MAE 0.14.170): el
 // de usar y tirar de `npm run test:entorno`, por su escucha HTTPS, con el certificado del entorno
 // fijado y tokens de las identidades del entorno. Lo mismo que hace MAE con este guion
 // (daemon/tests/ws_client_script_e2e.rs), desde este lado: cada escenario, con las peticiones como las
@@ -716,7 +716,7 @@ const ESCENARIOS: [string, (sc: Escenario) => Promise<void>][] = [
 /** Va solo y al final: es el que más carga (una inundación de cambios). */
 const SOLO = "dos documentos en un socket; uno lento";
 
-describe("el guion de C contra el demonio (MAE 0.14.158)", () => {
+describe("el guion de C contra el demonio (MAE 0.14.170)", () => {
   it("cada escenario del guion tiene su prueba, y nada corre fuera del guion", () => {
     expect(guion.formato).toBe("c-guion-v2");
     expect(guion.escenarios.map((e) => e.nombre)).toEqual(ESCENARIOS.map(([n]) => n));
