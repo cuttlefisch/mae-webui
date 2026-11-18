@@ -13,14 +13,25 @@ if (entorno && process.env["MAE_WEB_DEMONIO_EFIMERO"] !== "1") {
   );
 }
 const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
+// Con MAE_WEB_OIDC=1 (npm run test:navegador:oidc), solo las pruebas de la entrada OIDC contra el
+// authentik de desarrollo (pruebas/navegador/entorno/oidc.spec.ts y oidc-vinculada.spec.ts), de una
+// en una: los dos navegadores entran con los mismos usuarios, authentik no acepta dos veces el mismo
+// código TOTP, y la tabla de vinculaciones del demonio es una. Sin ella, todo lo demás, sin esas
+// pruebas (las páginas entran con los tokens de desarrollo).
+const oidc = process.env["MAE_WEB_OIDC"] === "1";
+const PRUEBAS_OIDC = /\/oidc(-vinculada)?\.spec\.ts$/;
 
 export default defineConfig({
   testDir: entorno ? "pruebas/navegador/entorno" : "pruebas/navegador",
-  ...(entorno ? {} : { testIgnore: "entorno/**" }),
-  fullyParallel: true,
+  ...(entorno
+    ? oidc
+      ? { testMatch: PRUEBAS_OIDC }
+      : { testIgnore: PRUEBAS_OIDC }
+    : { testIgnore: "entorno/**" }),
+  fullyParallel: !oidc,
   // Los navegadores a la vez, de lo que tiene el trabajo (núcleos y memoria), no de la máquina:
-  // desarrollo/recursos.ts. --workers lo cambia.
-  workers: trabajadoresPlaywright(),
+  // desarrollo/recursos.ts. --workers lo cambia. Con OIDC, de uno en uno (arriba).
+  workers: oidc ? 1 : trabajadoresPlaywright(),
   forbidOnly: true,
   retries: 0,
   reporter: [["list"]],

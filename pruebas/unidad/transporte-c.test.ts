@@ -4,15 +4,23 @@
 // los cierres. Y que los tokens y los tickets no salen de ahí: ni en una URL, ni en un error, ni en la
 // consola, ni al proveedor. Contra el demonio de verdad: pruebas/entorno/cliente-c.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TramaDemasiadoGrande, type WebSocketMinimo } from "../../src/editor/conexion.ts";
+import {
+  SesionRechazada,
+  TramaDemasiadoGrande,
+  type WebSocketMinimo,
+} from "../../src/editor/conexion.ts";
+import { reclamaciones } from "../../src/editor/oidc.ts";
+import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import {
   conexionC,
   type FuenteDeToken,
   fuenteDeTokenDesarrollo,
   leerSaludo,
+  NEGATIVAS_TERMINALES,
   type PedirHttp,
   urlTicket,
 } from "../../src/editor/transporte-c.ts";
+import { Proveedor } from "../comun/proveedor-oidc.ts";
 import { tokenDePrueba } from "../comun/token-de-prueba.ts";
 
 const TOKEN = tokenDePrueba("x", "firma");
@@ -380,5 +388,208 @@ describe("piezas del transporte C", () => {
     const e = (await f.token().catch((x: unknown) => x)) as Error;
     expect(e.message).toMatch(/403/);
     expect(e.message).not.toContain("secreto");
+  });
+});
+
+// Con un token del proveedor de identidad (ADR-099 enmienda 2 de MAE, 0.14.156): lo que no se arregla
+// reconectando termina la sesión con un mensaje claro, y cada session/renew lleva un token recién
+// renovado (una sesión /ws de un token del proveedor dura como mucho 15 min).
+describe("C con la sesión OIDC", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const negativa = (estado: number, kind: string) => ({
+    status: estado,
+    cuerpo: JSON.stringify({ error: "x", error_description: "y", kind }),
+  });
+
+  it.each([
+    [403, "identity_not_bound", /Tu cuenta no está vinculada a una clave de MAE/],
+    [403, "group_required", /no está en el grupo/],
+    [401, "issuer_not_supported", /todavía no admite entrar con la cuenta del proveedor/],
+  ])(
+    "/ws/ticket %i %s: SesionRechazada, con el mensaje para quien edita",
+    async (estado, kind, texto) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { op } = montar(negativa(estado, kind));
+      const e: unknown = await conexionC(op).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(SesionRechazada);
+      expect((e as SesionRechazada).tipo).toBe(kind);
+      expect((e as Error).message).toMatch(texto);
+      expect((e as Error).message).toContain(`(/ws/ticket: ${String(estado)} ${kind})`);
+      expect((e as Error).message).not.toContain(TOKEN);
+    },
+  );
+
+  it("otras negativas (un token caducado, un ticket que ya no vale) no son terminales: se reconecta", async () => {
+    for (const [estado, kind] of [
+      [401, "invalid_token"],
+      [403, "origin_not_allowed"],
+      [500, "identity_not_bound"],
+    ] as const) {
+      const { op } = montar(negativa(estado, kind));
+      const e: unknown = await conexionC(op).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(Error);
+      expect(e).not.toBeInstanceOf(SesionRechazada);
+    }
+  });
+
+  it.each(["constructor", "toString", "__proto__"])(
+    "/ws/ticket 403 %s: un nombre del prototipo no es una negativa terminal (se reconecta)",
+    async (kind) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { op } = montar(negativa(403, kind));
+      const e: unknown = await conexionC(op).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(Error);
+      expect(e).not.toBeInstanceOf(SesionRechazada);
+    },
+  );
+
+  it("los mensajes, en español y sin decir nada del token", () => {
+    expect(Object.keys(NEGATIVAS_TERMINALES).sort()).toEqual([
+      "group_required",
+      "identity_not_bound",
+      "issuer_not_supported",
+    ]);
+  });
+
+  it.each(["identity_not_bound", "group_required"])(
+    "session/renew rechazado con %s: se cierra el socket (al reconectar, /ws/ticket lo dirá y el proveedor termina)",
+    async (kind) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { m, op } = montar();
+      const abriendo = conexionC(op);
+      const ws = await abrirConSaludo(m);
+      await abriendo;
+      ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+      await vi.waitFor(() => {
+        expect(ws.enviados).toHaveLength(1);
+      });
+      ws.llega({
+        jsonrpc: "2.0",
+        id: "r-1",
+        error: { code: -32001, message: "no", data: { kind } },
+      });
+      expect(ws.cerradoCon).toBeDefined();
+    },
+  );
+
+  it("una renovación rechazada por otra cosa (p. ej. un token caducado) no cierra: el demonio decide al vencer el plazo", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    const ws = await abrirConSaludo(m);
+    await abriendo;
+    ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+    await vi.waitFor(() => {
+      expect(ws.enviados).toHaveLength(1);
+    });
+    ws.llega({
+      jsonrpc: "2.0",
+      id: "r-1",
+      error: { code: -32001, data: { kind: "token_expired" } },
+    });
+    expect(ws.cerradoCon).toBeUndefined();
+  });
+
+  it.each(["constructor", "toString", "__proto__"])(
+    "session/renew rechazado con %s (un nombre del prototipo): no cierra",
+    async (kind) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { m, op } = montar();
+      const abriendo = conexionC(op);
+      const ws = await abrirConSaludo(m);
+      await abriendo;
+      ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+      await vi.waitFor(() => {
+        expect(ws.enviados).toHaveLength(1);
+      });
+      ws.llega({ jsonrpc: "2.0", id: "r-1", error: { code: -32001, data: { kind } } });
+      expect(ws.cerradoCon).toBeUndefined();
+    },
+  );
+
+  it("session/renew rechazado: a la consola, el kind solo con su forma (ni saltos de línea ni más de 64)", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const [kind, visto] of [
+      ["linea\nfalsa", false],
+      ["a".repeat(65), false],
+      ["Mayusculas", false],
+      ["a".repeat(64), true],
+    ] as const) {
+      aviso.mockClear();
+      const { m, op } = montar();
+      const abriendo = conexionC(op);
+      const ws = await abrirConSaludo(m);
+      await abriendo;
+      ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+      await vi.waitFor(() => {
+        expect(ws.enviados).toHaveLength(1);
+      });
+      ws.llega({ jsonrpc: "2.0", id: "r-1", error: { code: -32001, data: { kind } } });
+      await vi.waitFor(() => {
+        expect(aviso).toHaveBeenCalled();
+      });
+      const texto = aviso.mock.calls.map((l) => String(l[0])).join("|");
+      expect(texto.includes(kind)).toBe(visto);
+      expect(texto).toContain("-32001");
+    }
+  });
+
+  it("session/renew_needed con la fuente OIDC: cada renovación lleva un token recién renovado, sin caducar, distinto del de la conexión", async () => {
+    const p = new Proveedor();
+    const s = p.sesion();
+    await s.completar(p.autorizar(await s.iniciar()));
+    const { m, op } = montar();
+    const abriendo = conexionC({ ...op, fuente: s });
+    const ws = await abrirConSaludo(m);
+    await abriendo;
+    const conexion = m.peticiones[0]?.init.headers?.["Authorization"];
+    expect(conexion).toBe(`Bearer ${String(p.dados[0])}`);
+    const renovados: string[] = [];
+    for (let i = 1; i <= 2; i++) {
+      p.ahora += 240_000;
+      ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+      await vi.waitFor(() => {
+        expect(ws.enviados).toHaveLength(i);
+      });
+      const r = JSON.parse(ws.enviados[i - 1] ?? "") as { params: { token: string } };
+      renovados.push(r.params.token);
+      // El que se manda es el último que emitió el proveedor, con la renovación, y aún vale.
+      expect(r.params.token).toBe(p.dados[i]);
+      expect(reclamaciones(r.params.token)["exp"]).toBeGreaterThan(p.ahora / 1000);
+    }
+    expect(new Set([p.dados[0], ...renovados]).size).toBe(3);
+    const renovaciones = p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token");
+    expect(renovaciones).toHaveLength(2);
+  });
+
+  it("el proveedor termina (bloqueado, con el mensaje) con una SesionRechazada, y no reconecta", async () => {
+    let intentos = 0;
+    const prov = new ProveedorMae({
+      kb: "kb1",
+      conectar: () => {
+        intentos++;
+        return Promise.reject(
+          new SesionRechazada(
+            "identity_not_bound",
+            `${NEGATIVAS_TERMINALES["identity_not_bound"] ?? ""} (x)`,
+          ),
+        );
+      },
+      espera: () => 1,
+    });
+    const estados: { estado: string; detalle?: string }[] = [];
+    prov.alCambiarEstado((estado, detalle) => {
+      estados.push({ estado, ...(detalle === undefined ? {} : { detalle }) });
+    });
+    await vi.waitFor(() => {
+      expect(prov.estado).toBe("bloqueado");
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(intentos).toBe(1);
+    expect(estados.at(-1)?.detalle).toMatch(/Tu cuenta no está vinculada a una clave de MAE/);
+    prov.cerrar();
   });
 });

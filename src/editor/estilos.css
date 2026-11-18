@@ -27,6 +27,15 @@ header {
 #modo:not(:empty) {
   color: #b00020;
 }
+/* La barra de la sesión (src/editor/sesion.ts), al final de la cabecera, y sus botones, al final de
+   la barra y en su primera línea: «Entrar» no se mueve cuando cambian los textos que tiene delante (el
+   estado de la conexión, el de la sesión, su aviso). Un aviso largo parte sus líneas, no la barra. */
+#sesion {
+  margin-left: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 0.3em;
+}
 /* La cabecera del nodo: el título, una línea, siempre a la vista. */
 #cabecera-nodo {
   padding: 0.4em 1em;

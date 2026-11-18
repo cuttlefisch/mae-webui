@@ -4,9 +4,10 @@
 // transporte C al demonio del entorno por el mismo origen (desarrollo/pasarela-c.ts): /mae/ws,
 // /mae/ws/ticket y los tokens de desarrollo.
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { defineConfig, type ViteUserConfig as UserConfig } from "vitest/config";
 import { pasarelaC } from "./desarrollo/pasarela-c.ts";
 import { trabajadoresVitest } from "./desarrollo/recursos.ts";
+import { desdeEntorno } from "./src/editor/identidad.ts";
 
 // El puerto se puede cambiar (MAE_WEB_PUERTO) para que dos copias del repositorio, por ejemplo las de
 // los mutantes, no choquen.
@@ -27,8 +28,22 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
   );
 }
 
-export default defineConfig({
+// De dónde saca el SharedWorker los tokens (src/editor/identidad.ts): OIDC con MAE_WEB_OIDC_EMISOR,
+// MAE_WEB_OIDC_CLIENTE y MAE_WEB_OIDC_AUDIENCIA (scripts/entorno.sh las pone con MAE_WEB_OIDC=1); sin
+// ellas, los tokens de desarrollo del propio Vite. Una construcción, solo con OIDC: nunca sale una
+// aplicación que entre con los tokens de desarrollo, ni que lo elija por la URL.
+const identidad = desdeEntorno(process.env);
+
+export default defineConfig(({ command }) => {
+  if (command === "build" && identidad.tipo !== "oidc") {
+    throw new Error("construir sin OIDC no se puede: MAE_WEB_OIDC_EMISOR, _CLIENTE y _AUDIENCIA");
+  }
+  return configuracion;
+});
+
+const configuracion = {
   ...(cacheVite ? { cacheDir: cacheVite } : {}),
+  define: { __MAE_WEB_IDENTIDAD__: JSON.stringify(identidad) },
   resolve: { alias: { "mae-org": maeOrg, "mae-crypto": maeCrypto } },
   plugins: [pasarelaC()],
   worker: { format: "es" },
@@ -55,4 +70,4 @@ export default defineConfig({
         : ["pruebas/unidad/**/*.test.ts"],
     ...(process.env["MAE_WEB_ENTORNO"] === "1" ? { testTimeout: 60_000, hookTimeout: 60_000 } : {}),
   },
-});
+} satisfies UserConfig;

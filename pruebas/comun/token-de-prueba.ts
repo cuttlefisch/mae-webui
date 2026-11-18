@@ -11,3 +11,18 @@ export function tokenDePrueba(sub: string, firma: string): string {
     ".",
   );
 }
+
+/**
+ * Un token de mentira con esas reclamaciones (las de un token de identidad o de acceso de OIDC) y esa
+ * «firma» (texto). Como tokenDePrueba: a la vista, y sin nada que un escáner tome por una clave.
+ */
+export function tokenConReclamaciones(
+  reclamaciones: Record<string, unknown>,
+  firma: string,
+): string {
+  return [
+    base64url('{"alg":"RS256","kid":"prueba"}'),
+    base64url(JSON.stringify(reclamaciones)),
+    base64url(firma),
+  ].join(".");
+}

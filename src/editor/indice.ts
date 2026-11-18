@@ -3,7 +3,9 @@
 // la KB (de la colección viva, por el mismo SharedWorker que el editor) y abre cada uno en el editor.
 // Se pone al día solo: un nodo que se añade o se quita aparece o desaparece.
 import { enlaceEditor, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { identidad } from "./identidad.ts";
 import { ClientePestana } from "./pestana.ts";
+import { ClienteSesion, montarSesion } from "./sesion.ts";
 
 const parametros = leerParametros(location.search);
 const { editor, kb, url } = parametros;
@@ -18,6 +20,14 @@ const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import
   name: nombreTrabajador(parametros),
 });
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
+// Con OIDC (la configuración, nunca la URL: identidad.ts), la sesión: entrar, salir y quién es, y las KB de quien entró.
+if (identidad().tipo === "oidc") {
+  montarSesion(
+    document.querySelector("header") as HTMLElement,
+    new ClienteSesion(trabajador.port),
+    { conKbs: true },
+  );
+}
 cliente.alCambiarEstado = (e) => {
   elEstado.dataset["estado"] = e.estado;
   elEstado.textContent = e.detalle ? `${e.estado}: ${e.detalle}` : e.estado;

@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# El authentik de desarrollo (ADR-0005): base de datos, servidor y trabajador, en un proyecto de
+# compose aparte del demonio, así que `scripts/entorno.sh arrancar` y las pruebas de siempre no lo
+# arrancan. Se maneja con `scripts/entorno.sh authentik` (y `authentik-parar`, `authentik-borrar`).
+# Nunca en producción.
+#
+# - Las imágenes, por digest: authentik 2026.8.5, el índice multiplataforma de
+#   ghcr.io/goauthentik/server, que es el sujeto de su atestación de procedencia; PostgreSQL 16, el
+#   índice de postgres:16-alpine.
+# - Los secretos de authentik (su clave y la contraseña de la base) los genera desarrollo/authentik.ts
+#   en .cache/authentik/secretos (0700), de quien corre authentik dentro (uid 1000) y 0400, y se
+#   montan fichero a fichero: authentik los lee con file://, PostgreSQL con POSTGRES_PASSWORD_FILE.
+#   Nunca en el entorno ni en argumentos.
+# - La base, en una red interna (sin salida, sin puertos). El servidor, además, en la red que nombra
+#   MAE_WEB_RED_AUTHENTIK: por ella lee mae-daemon el JWKS (desarrollo/compose.oidc.yml). Publicado
+#   solo en el bucle local.
+# - Nada sale hacia fuera por iniciativa de authentik (ni informes de errores, ni comprobación de
+#   versiones, ni analíticas).
+x-imagen: &imagen ghcr.io/goauthentik/server:2026.8.5@sha256:602227a86455d6772e3d16b7d852713c4f864f40df5df894abd1285bb53979a5
+
+x-clave: &clave
+  type: bind
+  source: ../.cache/authentik/secretos/secret_key
+  target: /run/secrets/authentik/secret_key
+  read_only: true
+  bind:
+    selinux: z
+x-contrasena-base: &contrasena-base
+  type: bind
+  source: ../.cache/authentik/secretos/pg_password
+  target: /run/secrets/authentik/pg_password
+  read_only: true
+  bind:
+    selinux: z
+
+x-authentik: &authentik
+  image: *imagen
+  depends_on:
+    base:
+      condition: service_healthy
+  environment:
+    AUTHENTIK_POSTGRESQL__HOST: base
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: file:///run/secrets/authentik/pg_password
+    AUTHENTIK_SECRET_KEY: file:///run/secrets/authentik/secret_key
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    AUTHENTIK_AVATARS: initials
+    AUTHENTIK_LOG_LEVEL: warning
+    # Para el blueprint (desarrollo/authentik/mae-web.yaml): el puerto de Vite de la URI de vuelta.
+    MAE_WEB_PUERTO: ${MAE_WEB_PUERTO:-5179}
+  volumes:
+    - datos:/data
+    - ./authentik:/blueprints/mae-web:ro,z
+    - *clave
+    - *contrasena-base
+  shm_size: 512mb
+  mem_limit: 1g
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  stop_grace_period: 10s
+
+services:
+  base:
+    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD_FILE: /run/secrets/authentik/pg_password
+    volumes:
+      - base:/var/lib/postgresql/data
+      - *contrasena-base
+    networks:
+      - interna
+    mem_limit: 512m
+    # Lo que necesita su arranque (crear el directorio de datos y pasar al usuario postgres), y nada más.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authentik -d authentik"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  servidor:
+    <<: *authentik
+    command: server
+    networks:
+      - interna
+      - jwks
+    ports:
+      # Solo en el bucle local de la máquina.
+      - "127.0.0.1:${MAE_WEB_PUERTO_AUTHENTIK:-9476}:9000"
+
+  trabajador:
+    <<: *authentik
+    command: worker
+    networks:
+      - interna
+
+networks:
+  interna:
+    internal: true
+  jwks:
+    name: ${MAE_WEB_RED_AUTHENTIK:?usa scripts/entorno.sh authentik}
+
+volumes:
+  datos:
+  base:

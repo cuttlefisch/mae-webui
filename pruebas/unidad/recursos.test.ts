@@ -186,7 +186,9 @@ describe("las configuraciones lo usan", () => {
     expect(config.workers).toBe(trabajadoresPlaywright());
   });
   it("vite.config.ts: los procesos de Vitest, de desarrollo/recursos.ts", async () => {
-    const { default: config } = await import("../../vite.config.ts");
+    // La configuración es una función (vite.config.ts: construir sin OIDC no se puede): la de servir.
+    const { default: configuracion } = await import("../../vite.config.ts");
+    const config = configuracion({ command: "serve", mode: "test" });
     expect(config.test?.maxWorkers).toBe(trabajadoresVitest());
   });
 });

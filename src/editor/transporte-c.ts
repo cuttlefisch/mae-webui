@@ -12,7 +12,12 @@
 //
 // Los tokens y los tickets no salen de aquí: ni en una URL, ni en un registro, ni a las pestañas (el
 // ticket va en el subprotocolo, que es donde lo pide MAE; nunca en la consulta).
-import { comprobarTrama, conexionWebSocket, type WebSocketMinimo } from "./conexion.ts";
+import {
+  comprobarTrama,
+  conexionWebSocket,
+  SesionRechazada,
+  type WebSocketMinimo,
+} from "./conexion.ts";
 import type { Conexion, LimitesSesion } from "./proveedor.ts";
 
 type Mensaje = Record<string, unknown>;
@@ -130,6 +135,20 @@ export interface ConexionC extends Conexion {
   readonly plazo: number;
 }
 
+/**
+ * Las negativas de /ws/ticket (y de session/renew) que no se arreglan reconectando, con lo que se dice
+ * a quien edita. Con un token del proveedor (ADR-099 enmienda 2 de MAE): sin vincular a una clave
+ * (identity_not_bound), fuera del grupo (group_required); y antes de esa enmienda (0.14.153), un
+ * demonio que solo admite sus propios tokens en /ws (issuer_not_supported, B6).
+ */
+export const NEGATIVAS_TERMINALES: Readonly<Record<string, string>> = {
+  identity_not_bound:
+    "Tu cuenta no está vinculada a una clave de MAE: vincúlala para poder editar.",
+  group_required: "Tu cuenta no está en el grupo que da acceso a MAE.",
+  issuer_not_supported:
+    "Este demonio de MAE todavía no admite entrar con la cuenta del proveedor para editar.",
+};
+
 /** El ticket de /ws/ticket, o un error que no lleva ni el token ni el ticket. */
 async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promise<string> {
   const r = await pedir(url, {
@@ -151,6 +170,17 @@ async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promis
     // El cliente decide por kind (el guion de tramas); error, si no lo hay. Nada más del cuerpo.
     const tipo = typeof o["kind"] === "string" ? o["kind"] : o["error"];
     const que = typeof tipo === "string" && /^[a-z_]{1,64}$/.test(tipo) ? ` ${tipo}` : "";
+    // Solo las propias: «constructor» o «toString» pasan la forma, pero no son una negativa.
+    const terminal =
+      typeof tipo === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, tipo)
+        ? NEGATIVAS_TERMINALES[tipo]
+        : undefined;
+    if (terminal !== undefined && (r.status === 401 || r.status === 403)) {
+      throw new SesionRechazada(
+        tipo as string,
+        `${terminal} (/ws/ticket: ${String(r.status)}${que})`,
+      );
+    }
     throw new Error(`/ws/ticket: ${String(r.status)}${que}`);
   }
   const ticket = o["ticket"];
@@ -264,9 +294,16 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
         else {
           // El tipo (data.kind) y el código; el token no está en la respuesta, pero tampoco se copia.
           const e = m["error"] as { code?: unknown; data?: { kind?: unknown } } | null | undefined;
-          const tipo = typeof e?.data?.kind === "string" ? ` ${e.data.kind}` : "";
+          const kind = e?.data?.kind;
+          // A la consola, solo con la forma de un kind (sin saltos de línea ni un texto sin fin).
+          const tipo = typeof kind === "string" && /^[a-z_]{1,64}$/.test(kind) ? ` ${kind}` : "";
           const codigo = typeof e?.code === "number" ? String(e.code) : "?";
           console.warn(`C: session/renew rechazado (${codigo}${tipo})`);
+          // Una negativa que no se arregla renovando (desvinculada, fuera del grupo): se cierra ya,
+          // y al reconectar /ws/ticket la dice (SesionRechazada), y el proveedor termina.
+          if (typeof kind === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, kind)) {
+            base.cerrar();
+          }
         }
         return;
       }

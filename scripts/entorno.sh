@@ -30,6 +30,11 @@
 #   scripts/entorno.sh estado      # contenedores y huellas
 #   scripts/entorno.sh parar       # para el demonio; los datos quedan
 #   scripts/entorno.sh borrar      # para el demonio y borra sus datos (la KB); las identidades quedan
+#   scripts/entorno.sh authentik   # el authentik de desarrollo (OIDC, ADR-0005): secretos en
+#                                  # .cache/authentik, base, servidor y trabajador, y su configuración
+#                                  # (desarrollo/authentik/mae-web.yaml, usuarios usuario1, usuario2 y usuario3). Con
+#                                  # MAE_WEB_OIDC=1, arrancar, demo, servicios y pruebas usan sus tokens
+#   scripts/entorno.sh authentik-parar | authentik-borrar
 #   scripts/entorno.sh pruebas ORDEN [ARGS…]
 #                                  # ORDEN contra un demonio de usar y tirar (datos en memoria, un
 #                                  # puerto libre, KB sembrada), que se quita al terminar, falle o no:
@@ -46,6 +51,10 @@
 #                           fija el arranque del demonio)
 #   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo-<puerto>)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
+#   MAE_WEB_OIDC            1: el demonio admite los tokens del authentik de desarrollo y las páginas
+#                           entran con OIDC (hace falta `scripts/entorno.sh authentik` antes)
+#   MAE_WEB_PUERTO_AUTHENTIK  puerto local del authentik de desarrollo (por omisión 9476)
+#   MAE_WEB_PUERTOS_PRUEBAS "COLABORACION WS": los puertos del demonio de `pruebas` (si no, al azar)
 #
 # Hace falta Docker sin privilegios (rootless: el contenedor corre sin capacidades y escribe en un
 # directorio del usuario) y Node 22.18 o más (las herramientas son TypeScript que Node ejecuta tal cual),
@@ -76,7 +85,62 @@ MAE_WEB_ORIGENES_WS="http://127.0.0.1:$puerto_origen http://localhost:$puerto_or
 export MAE_WEB_ORIGENES_WS
 cache="$raiz/.cache/mae-daemon"
 proyecto="mae-web-$(printf '%s' "$raiz" | huella8)"
-compose() { docker compose -p "$proyecto" -f "$raiz/desarrollo/compose.yml" "$@"; }
+# El authentik de desarrollo (OIDC, ADR-0005): otro proyecto de compose, con su red para el JWKS.
+MAE_WEB_RED_AUTHENTIK="$proyecto-authentik-jwks"
+export MAE_WEB_RED_AUTHENTIK
+compose_authentik() {
+    docker compose -p "$proyecto-authentik" -f "$raiz/desarrollo/compose.authentik.yml" "$@"
+}
+# Con MAE_WEB_OIDC=1, el demonio (el del entorno y el de las pruebas) admite además los tokens del
+# authentik de desarrollo (desarrollo/compose.oidc.yml, que monta .cache/entorno/daemon-oidc-*.toml en
+# vez de la configuración de la imagen y une el demonio a la red del JWKS). Sin ella, como siempre.
+oidc=()
+if [ "${MAE_WEB_OIDC:-}" = 1 ]; then
+    oidc=(-f "$raiz/desarrollo/compose.oidc.yml")
+    puerto_authentik=${MAE_WEB_PUERTO_AUTHENTIK:-9476}
+    case "$puerto_authentik" in
+        '' | *[!0-9]* | 0*) echo "MAE_WEB_PUERTO_AUTHENTIK no es un puerto: $puerto_authentik" >&2; exit 2 ;;
+    esac
+    # La configuración del demonio con OIDC: la de la imagen (desarrollo/demonio/daemon.toml, la misma
+    # que da la etiqueta de la imagen) y, al final (en su sección [oauth], la última), lo que lo une al
+    # authentik de desarrollo (desarrollo/authentik.ts, configuracionDemonio, cada clave con su porqué):
+    # el JWKS y el emisor, la puerta de grupo, la vinculación de identidad y /ws con un token del
+    # proveedor vinculado. Una para el demonio de desarrollo y otra para el de las pruebas, que solo
+    # cambia en el tope de una sesión de /ws con un token del proveedor (75 s en vez de 900).
+    modo_oidc=arrancar
+    [ "$modo" != pruebas ] || modo_oidc=pruebas
+    MAE_WEB_CONFIG_OIDC="$raiz/.cache/entorno/daemon-oidc-$modo_oidc.toml"
+    export MAE_WEB_CONFIG_OIDC
+    mkdir -p -m 700 "$raiz/.cache/entorno"
+    if [ "$(tail -c 1 "$raiz/desarrollo/demonio/daemon.toml" | od -An -c | tr -d ' ')" != '\n' ]; then
+        echo "desarrollo/demonio/daemon.toml no acaba en salto de línea" >&2
+        exit 1
+    fi
+    if [ "$(grep -c '^\[' "$raiz/desarrollo/demonio/daemon.toml")" != 3 ] ||
+        [ "$(grep '^\[' "$raiz/desarrollo/demonio/daemon.toml" | tail -n 1)" != '[oauth]' ]; then
+        echo "desarrollo/demonio/daemon.toml ya no acaba en [oauth]: revisa la configuración con OIDC" >&2
+        exit 1
+    fi
+    {
+        cat "$raiz/desarrollo/demonio/daemon.toml"
+        node "$raiz/desarrollo/authentik.ts" demonio "$puerto_authentik" "$modo_oidc"
+    } > "$MAE_WEB_CONFIG_OIDC.nuevo"
+    mv "$MAE_WEB_CONFIG_OIDC.nuevo" "$MAE_WEB_CONFIG_OIDC"
+    # Y para Vite (vite.config.ts, src/editor/identidad.ts): las páginas entran con OIDC.
+    MAE_WEB_OIDC_EMISOR="http://localhost:$puerto_authentik/application/o/mae-web/"
+    MAE_WEB_OIDC_CLIENTE=mae-web-desarrollo
+    MAE_WEB_OIDC_AUDIENCIA=https://127.0.0.1:9475
+    export MAE_WEB_OIDC_EMISOR MAE_WEB_OIDC_CLIENTE MAE_WEB_OIDC_AUDIENCIA
+fi
+compose() { docker compose -p "$proyecto" -f "$raiz/desarrollo/compose.yml" "${oidc[@]}" "$@"; }
+# Que el authentik de desarrollo esté en marcha (con MAE_WEB_OIDC=1, el demonio lo necesita: su red y
+# su JWKS).
+exigir_authentik() {
+    if [ -z "$(compose_authentik ps -q servidor 2>/dev/null)" ]; then
+        echo "con MAE_WEB_OIDC=1 hace falta el authentik de desarrollo: scripts/entorno.sh authentik" >&2
+        exit 1
+    fi
+}
 
 case "$modo" in
 construir)
@@ -118,6 +182,7 @@ arrancar)
         echo "no está la imagen $imagen: primero scripts/entorno.sh construir" >&2
         exit 1
     fi
+    [ "${MAE_WEB_OIDC:-}" != 1 ] || exigir_authentik
     # El cerrojo, en el directorio del entorno (así lo sigue en las copias de los mutantes, que lo
     # enlazan); el directorio, cerrado (0700) si lo crea esto.
     dir_entorno="${MAE_WEB_DIR_ENTORNO:-$raiz/.cache/entorno}"
@@ -241,6 +306,12 @@ pruebas)
         echo "no está la imagen $imagen: primero scripts/entorno.sh construir" >&2
         exit 1
     fi
+    if [ "${MAE_WEB_OIDC:-}" = 1 ]; then
+        exigir_authentik
+        # Para las pruebas de OIDC: el trabajador de authentik (desarrollo/authentik.ts, ak shell).
+        MAE_WEB_CONTENEDOR_TRABAJADOR=$(compose_authentik ps -q trabajador)
+        export MAE_WEB_CONTENEDOR_TRABAJADOR
+    fi
     # Las que falten se generan (las que hay no se tocan), con un cerrojo: dos ejecuciones a la vez
     # nunca generan la misma a medias. Así una identidad nueva (el lector) llega también a
     # las copias que ya tenían las otras.
@@ -296,7 +367,7 @@ pruebas)
     [ "${MAE_WEB_SIEMBRA_ORG:-}" != 1 ] || siembra=(-f "$raiz/desarrollo/compose.siembra.yml")
     pruebas() {
         docker compose -p "$efimero" -f "$raiz/desarrollo/compose.yml" \
-            -f "$raiz/desarrollo/compose.pruebas.yml" "${siembra[@]}" "$@"
+            -f "$raiz/desarrollo/compose.pruebas.yml" "${siembra[@]}" "${oidc[@]}" "$@"
     }
     # mae-daemon en un contenedor aparte, con los datos del demonio (parado) y el repositorio.
     mae_aparte() {
@@ -329,6 +400,18 @@ pruebas)
         # Dos libres (la colaboración y el escucha de /ws) entre 9500 y 9999, no unos que dé el
         # sistema: Docker sin privilegios no reenvía los puertos del rango efímero (32768 en
         # adelante), que es de donde salen esos. Los dos abiertos a la vez: no puede salir el mismo.
+        # MAE_WEB_PUERTOS_PRUEBAS="COLABORACION WS" los fija (para no tocar los de otros entornos de la
+        # máquina); si no, dos al azar.
+        if [ -n "${MAE_WEB_PUERTOS_PRUEBAS:-}" ]; then
+            uno=${MAE_WEB_PUERTOS_PRUEBAS% *}
+            otro=${MAE_WEB_PUERTOS_PRUEBAS#* }
+            for p in "$uno" "$otro"; do
+                case "$p" in
+                    '' | *[!0-9]* | 0*) echo "MAE_WEB_PUERTOS_PRUEBAS: dos puertos, «COLABORACION WS»" >&2; exit 2 ;;
+                esac
+            done
+            puertos="$uno $otro"
+        else
         puertos=$(node -e '
             const net = require("node:net");
             const abiertos = [];
@@ -345,6 +428,7 @@ pruebas)
               });
             };
             probar(50);')
+        fi
         MAE_WEB_PUERTO_DEMONIO=${puertos% *}
         MAE_WEB_PUERTO_WS=${puertos#* }
         export MAE_WEB_PUERTO_DEMONIO MAE_WEB_PUERTO_WS
@@ -412,6 +496,38 @@ pruebas)
     fi
     exit "$codigo"
     ;;
+authentik)
+    # El authentik de desarrollo: los secretos que falten (desarrollo/authentik.ts), la base, el
+    # servidor y el trabajador, y la configuración (el blueprint, las contraseñas y los TOTP de los
+    # usuarios de prueba). Escucha en 127.0.0.1:MAE_WEB_PUERTO_AUTHENTIK (9476); la URI de vuelta es la
+    # del Vite de MAE_WEB_PUERTO (5179). Para otro puerto de Vite, se vuelve a correr esto.
+    case "${MAE_WEB_PUERTO_AUTHENTIK:-9476}" in
+        '' | *[!0-9]*) echo "MAE_WEB_PUERTO_AUTHENTIK no es un puerto" >&2; exit 2 ;;
+    esac
+    export MAE_WEB_PUERTO="$puerto_origen"
+    mkdir -p "$raiz/.cache"
+    node "$raiz/desarrollo/authentik.ts" preparar
+    if ! compose_authentik up -d --wait; then
+        compose_authentik logs --tail 30 >&2
+        echo "authentik no arrancó (mira su registro, arriba)" >&2
+        exit 1
+    fi
+    MAE_WEB_CONTENEDOR_TRABAJADOR=$(compose_authentik ps -q trabajador)
+    export MAE_WEB_CONTENEDOR_TRABAJADOR
+    node "$raiz/desarrollo/authentik.ts" configurar
+    cat <<FIN
+authentik de desarrollo en http://localhost:${MAE_WEB_PUERTO_AUTHENTIK:-9476}/ (usuarios usuario1, usuario2 y usuario3;
+sus secretos, en .cache/authentik/usuarios.json). El demonio con OIDC: MAE_WEB_OIDC=1 scripts/entorno.sh
+arrancar (o pruebas). Para parar: scripts/entorno.sh authentik-parar.
+FIN
+    ;;
+authentik-parar)
+    compose_authentik down
+    ;;
+authentik-borrar)
+    # Los datos de authentik (su base); los secretos de .cache/authentik quedan.
+    compose_authentik down -v
+    ;;
 parar)
     compose down
     ;;
@@ -419,7 +535,7 @@ borrar)
     compose down -v
     ;;
 *)
-    echo "uso: $0 construir|arrancar|demo|servicios|token|estado|pruebas|parar|borrar" >&2
+    echo "uso: $0 construir|arrancar|demo|servicios|token|estado|pruebas|parar|borrar|authentik|authentik-parar|authentik-borrar" >&2
     exit 2
     ;;
 esac

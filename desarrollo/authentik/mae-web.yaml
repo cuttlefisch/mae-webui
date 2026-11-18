@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# El authentik de desarrollo de mae-web (ADR-0005; scripts/entorno.sh authentik): lo que hace falta
+# para entrar en el editor con OIDC, y nada más. Solo en local, con usuarios de prueba: NUNCA en
+# producción.
+#
+# Lo aplica scripts/entorno.sh con `ak apply_blueprint` en el trabajador, después de que authentik
+# arranque, y no el descubrimiento de authentik («instantiate: false»): así se sabe cuándo está
+# aplicado, y si falla, el arranque lo dice.
+#
+# - El cliente: público, con PKCE (S256), y solo el código de autorización y la renovación
+#   (grant_types: authentik 2026.8 deja elegir los tipos de concesión por proveedor; credenciales del
+#   cliente, contraseña, código de dispositivo, intercambio de tokens, implícito e híbrido quedan
+#   fuera). La renovación hace falta para dar tokens nuevos a session/renew (ADR-0004).
+# - La vuelta: una sola URI, exacta (strict), la del servidor de Vite en MAE_WEB_PUERTO. authentik
+#   saca de ella también el origen que admite por CORS en el punto de token: con una expresión regular
+#   no lo admitiría.
+# - La entrada: usuario, contraseña (solo la base de authentik, sin contraseñas de aplicación) y un
+#   código TOTP obligatorio; quien no tiene uno no entra («deny»). Así el token trae amr
+#   ["pwd", "mfa"].
+# - PKCE: authentik no lo exige a un cliente público; aquí una política de la aplicación exige S256.
+# - Dos puertas: solo el grupo grupo-prueba-editores puede autorizar la aplicación (la de aquí); y
+#   el demonio solo admite un token con el grupo grupo-prueba-demonio en «groups»
+#   (oauth.allowed_groups, la que pone scripts/entorno.sh con MAE_WEB_OIDC=1; desarrollo/authentik.ts).
+#   Otro grupo para que la del demonio se pruebe sola: usuario3 pasa la de aquí y no la del demonio.
+#   Los dos nombres son sintéticos, de prueba.
+# - La audiencia: mae-daemon solo admite un token cuyo «aud» sea su canonical_resource_uri
+#   (https://127.0.0.1:9475 en el entorno, desarrollo/demonio/daemon.toml). authentik pone en «aud» el
+#   client_id; el alcance «mae-daemon» añade el del demonio (authentik da a las reclamaciones de los
+#   alcances la última palabra, también sobre «aud»). El cliente lo pide, y comprueba que no haya otra
+#   audiencia.
+# - Tres usuarios de prueba: usuario1 (en los dos grupos), usuario2 (en ninguno) y usuario3 (solo en
+#   grupo-prueba-editores). Sin contraseña aquí: la contraseña y la semilla TOTP las genera
+#   desarrollo/authentik.ts en .cache (0600) y las pone con `ak shell` por la entrada estándar. Nunca en
+#   este fichero, en el entorno de un contenedor ni en argumentos.
+# - Una entrada sin segundo factor (mae-web-pruebas-sin-segundo-factor), SOLO para la prueba que
+#   comprueba que el editor rechaza una sesión sin «mfa» en amr.
+version: 1
+metadata:
+  name: mae-web (desarrollo)
+  labels:
+    blueprints.goauthentik.io/instantiate: "false"
+entries:
+  # --- grupo y usuarios de prueba ---
+  - model: authentik_core.group
+    id: grupo
+    identifiers:
+      name: grupo-prueba-editores
+  - model: authentik_core.group
+    id: grupo-demonio
+    identifiers:
+      name: grupo-prueba-demonio
+  - model: authentik_core.user
+    identifiers:
+      username: usuario1
+    attrs:
+      name: Usuario 1 (pruebas)
+      path: mae-web-pruebas
+      is_active: true
+      groups:
+        - !KeyOf grupo
+        - !KeyOf grupo-demonio
+  - model: authentik_core.user
+    identifiers:
+      username: usuario2
+    attrs:
+      name: Usuario 2 (pruebas)
+      path: mae-web-pruebas
+      is_active: true
+      groups: []
+  - model: authentik_core.user
+    identifiers:
+      username: usuario3
+    attrs:
+      name: Usuario 3 (pruebas)
+      path: mae-web-pruebas
+      is_active: true
+      groups:
+        - !KeyOf grupo
+
+  # --- la entrada con segundo factor obligatorio ---
+  - model: authentik_stages_identification.identificationstage
+    id: identificar
+    identifiers:
+      name: mae-web-identificar
+    attrs:
+      user_fields:
+        - username
+      case_insensitive_matching: false
+      pretend_user_exists: true
+      show_matched_user: false
+  - model: authentik_stages_password.passwordstage
+    id: contrasena
+    identifiers:
+      name: mae-web-contrasena
+    attrs:
+      # Solo la base de authentik: ni contraseñas de aplicación (TokenBackend) ni directorios.
+      backends:
+        - authentik.core.auth.InbuiltBackend
+      failed_attempts_before_cancel: 5
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: segundo-factor
+    identifiers:
+      name: mae-web-segundo-factor
+    attrs:
+      device_classes:
+        - totp
+      # Sin un TOTP dado de alta, no se entra (ni se ofrece darlo de alta aquí).
+      not_configured_action: deny
+  - model: authentik_stages_user_login.userloginstage
+    id: iniciar-sesion
+    identifiers:
+      name: mae-web-iniciar-sesion
+    attrs:
+      session_duration: hours=8
+  - model: authentik_flows.flow
+    id: entrar
+    identifiers:
+      slug: mae-web-entrar
+    attrs:
+      name: mae-web, entrar
+      title: mae-web (desarrollo)
+      designation: authentication
+      authentication: require_unauthenticated
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf entrar
+      stage: !KeyOf identificar
+      order: 10
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf entrar
+      stage: !KeyOf contrasena
+      order: 20
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf entrar
+      stage: !KeyOf segundo-factor
+      order: 30
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf entrar
+      stage: !KeyOf iniciar-sesion
+      order: 100
+
+  # --- SOLO PARA LA PRUEBA: una entrada sin segundo factor (amr ["pwd"]) ---
+  - model: authentik_flows.flow
+    id: sin-segundo-factor
+    identifiers:
+      slug: mae-web-pruebas-sin-segundo-factor
+    attrs:
+      name: mae-web, pruebas, sin segundo factor
+      title: mae-web (pruebas, sin segundo factor)
+      designation: authentication
+      authentication: require_unauthenticated
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf sin-segundo-factor
+      stage: !KeyOf identificar
+      order: 10
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf sin-segundo-factor
+      stage: !KeyOf contrasena
+      order: 20
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf sin-segundo-factor
+      stage: !KeyOf iniciar-sesion
+      order: 100
+
+  # --- autorizar (consentimiento implícito) y salir ---
+  - model: authentik_flows.flow
+    id: autorizar
+    identifiers:
+      slug: mae-web-autorizar
+    attrs:
+      name: mae-web, autorizar
+      title: mae-web (desarrollo)
+      designation: authorization
+      authentication: require_authenticated
+  - model: authentik_stages_user_logout.userlogoutstage
+    id: cerrar-sesion
+    identifiers:
+      name: mae-web-cerrar-sesion
+  - model: authentik_flows.flow
+    id: salir
+    identifiers:
+      slug: mae-web-salir
+    attrs:
+      name: mae-web, salir
+      title: mae-web (desarrollo)
+      designation: invalidation
+      authentication: none
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf salir
+      stage: !KeyOf cerrar-sesion
+      order: 0
+  # Después de cerrar la sesión, de vuelta a la página (vuelta.html, que cierra la ventana). Así no hace
+  # falta mandar el token de identidad en la URL de salida (id_token_hint) para volver.
+  - model: authentik_stages_redirect.redirectstage
+    id: volver
+    identifiers:
+      name: mae-web-volver
+    attrs:
+      mode: static
+      keep_context: false
+      target_static: !Format
+        - "http://127.0.0.1:%s/src/editor/vuelta.html?salida=1"
+        - !Env [MAE_WEB_PUERTO, "5179"]
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf salir
+      stage: !KeyOf volver
+      order: 10
+
+  # --- el alcance que pone la audiencia del demonio ---
+  - model: authentik_providers_oauth2.scopemapping
+    id: alcance-demonio
+    identifiers:
+      name: "mae-web: audiencia de mae-daemon"
+    attrs:
+      scope_name: mae-daemon
+      description: "mae-daemon (el demonio de MAE)"
+      expression: |
+        return {"aud": [provider.client_id, "https://127.0.0.1:9475"]}
+
+  # --- el proveedor y la aplicación ---
+  - model: authentik_providers_oauth2.oauth2provider
+    id: proveedor
+    identifiers:
+      name: mae-web
+    attrs:
+      client_type: public
+      client_id: mae-web-desarrollo
+      grant_types:
+        - authorization_code
+        - refresh_token
+      redirect_uris:
+        - matching_mode: strict
+          url: !Format
+            - "http://127.0.0.1:%s/src/editor/vuelta.html"
+            - !Env [MAE_WEB_PUERTO, "5179"]
+      authentication_flow: !KeyOf entrar
+      authorization_flow: !KeyOf autorizar
+      invalidation_flow: !KeyOf salir
+      # RSA (RS256): mae-daemon solo lee claves RSA de un JWKS (daemon/src/oauth.rs).
+      signing_key:
+        !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      # Cortos: cada conexión y cada session/renew piden uno nuevo con la renovación.
+      access_code_validity: minutes=1
+      access_token_validity: minutes=5
+      refresh_token_validity: hours=8
+      refresh_token_threshold: seconds=0
+      include_claims_in_id_token: true
+      issuer_mode: per_provider
+      sub_mode: hashed_user_id
+      property_mappings:
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-openid],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-profile],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-offline_access],
+          ]
+        - !KeyOf alcance-demonio
+  - model: authentik_core.application
+    id: aplicacion
+    identifiers:
+      slug: mae-web
+    attrs:
+      name: mae-web (desarrollo)
+      provider: !KeyOf proveedor
+      # Todas las condiciones: el grupo Y el PKCE.
+      policy_engine_mode: all
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf aplicacion
+      group: !KeyOf grupo
+      order: 0
+  # authentik no exige PKCE a un cliente público (acepta una autorización sin code_challenge, o con
+  # «plain»): esto lo exige, con S256, al autorizar. Solo al autorizar (la vista de autorización pone
+  # oauth_grant_type): la salida (end-session) mira también las políticas de la aplicación, y no
+  # lleva PKCE.
+  - model: authentik_policies_expression.expressionpolicy
+    id: pkce-s256
+    identifiers:
+      name: mae-web-pkce-s256
+    attrs:
+      expression: |
+        if "oauth_grant_type" not in request.context:
+            return True
+        return (
+            request.context.get("oauth_code_challenge_method") == "S256"
+            and bool(request.context.get("oauth_code_challenge"))
+        )
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf aplicacion
+      policy: !KeyOf pkce-s256
+      order: 10
