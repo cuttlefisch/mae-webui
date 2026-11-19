@@ -1,0 +1,92 @@
+#+title: ADR-0010 — Presupuestos de rendimiento del analizador
+
+* Estado
+
+Propuesta, 2026-11-07. La implementación es de MAE.
+
+* Contexto
+
+Medido: 54 ms y 115 ms para 205 KiB con cajón de propiedades e =:ID:= en cada encabezado, cuando un
+fotograma son 16 ms. Los cajones son el coste mayor.
+
+* Decisión
+
+- Presupuestos, medidos en WASM en el navegador (p95):
+  - resaltado de una sección tras una edición (=syntaxSection=): ≤ 2 ms;
+  - resaltado del documento entero (=syntax=): ≤ 15 ms;
+  - vista previa (=renderHtml=): ≤ 40 ms;
+  - composición por nodo en el almacén de lectura: ≤ 100 ms.
+- MAE implementa (la operación =syntax= y su trabajo de rendimiento) con *puertas deterministas* en
+  su integración continua (contadores de trabajo, proporciones de escala); el tiempo de reloj se
+  informa como tendencia, no como puerta (en CI sería intermitente).
+- La salida tiene que ser idéntica byte a byte en todo el corpus.
+- Nosotros medimos en el navegador real y aceptamos contra esos presupuestos.
+
+* Consecuencias
+
+- El editor puede empezar con el análisis provisional (=semantics=) hasta tener =syntax=, que llegó
+  con =mae-org-v0.2.0= (2026-11-07): el resaltado ya sale de =syntax=; falta medir los dos
+  presupuestos de resaltado en el navegador con el editor.
+
+* Alternativas descartadas
+
+- *Puerta del 10 % sobre tiempo de reloj*: intermitente en CI.
+
+* Supuestos de los que depende
+
+- Que el resaltado completo quepa en el presupuesto.
+
+* Qué la haría revisar
+
+- Que =syntax= no alcance los presupuestos de resaltado con el reanálisis por sección.
+
+* Enmienda 2026-11-08: lo que se nota manda, y por ahora nada bloquea
+
+Decisión: los presupuestos de rendimiento quedan como objetivos que se
+miden e informan, no como puertas. Si y cuándo se exigen se decide tras probar el editor a mano.
+
+Lo que nota quien usa, medido de punta a punta en el navegador (p95):
+- escribir: de la tecla al fotograma pintado con el carácter, ≤ 50 ms, sin tareas de más de 50 ms
+  en el hilo principal;
+- el resaltado alcanza lo escrito: de la tecla al fotograma con las decoraciones del tramo editado
+  al día, ≤ 100 ms;
+- el cambio de otro editor: de la tecla en un editor al fotograma pintado en el otro, ≤ 500 ms;
+- abrir un nodo: de la navegación al nodo editable y resaltado (en frío, con la carga del WASM),
+  ≤ 1 s;
+- la vista previa: de la última tecla a la vista previa al día, ≤ 1 s.
+
+- *Por qué lo que se nota y no el coste de cada pieza.* Los presupuestos de resaltado se derivaron
+  del fotograma de 16 ms, pero el análisis corre en el Worker, no en el hilo principal: el análisis
+  no retrasa una tecla; aplicar su resultado sí ocupa el hilo principal. Lo que se nota es cuánto
+  tarda el resaltado en alcanzar lo escrito, cuánto abrir un nodo, cuánto la vista previa.
+- *Números de partida, estimados y no medidos en el navegador.* MAE (trabajo de rendimiento,
+  2026-11-08) baja =syntax= de unos 205 KB de 334 a 186 millones de instrucciones de WASM; escalando
+  los 69 ms medidos en Node sobre 225 610 bytes, unos 38 ms. =syntaxSection= cuesta del orden de
+  0,1-0,2 ms. Nuestro =resaltar()= añadía unos 29 ms con =v0.2.0= (5-8 ms desde =v0.3.0=: la
+  conversión a UTF-16 y unas 46 000 decoraciones) que el trabajo de MAE no toca: cuánto tarda el
+  resaltado en alcanzar lo escrito depende de =syntax= *y* de nuestro código.
+- *Por ahora cada edición analiza el documento entero.* Con el reanálisis por sección, el
+  documento entero solo se analizará al abrir y cuando =syntaxSection= pida el completo.
+- *La vista previa y el resaltado comparten un Worker* (=src/mae-org/worker.ts=): una vista previa
+  larga retrasa el resaltado siguiente. Se mide con el editor.
+- *Simular una máquina lenta*: el freno de CPU de Chromium no llega a los Workers (medido; Chromium
+  no acepta frenar un Worker). Queda por decidir cómo, cuando haga falta.
+- *Qué la haría revisar ahora*: lo que se vea al probar el editor a mano, y las medidas de lo que
+  nota quien usa.
+
+* Enmienda 2026-11-11: el reanálisis por sección, hecho
+
+El resaltado del editor ya va por sección (=src/mae-org/resaltado.ts=, =ResaltadoPorSeccion=, en el
+Worker): el documento entero al abrir y cuando hace falta; si lo escrito desde la última petición
+cae en el cuerpo de una sola sección, solo esa, con =syntaxSection=. Lo que cambió lo dice el editor
+(sus cambios de verdad, no una comparación de textos). Va entero lo que toca la línea de un
+encabezado o cruza secciones, y lo que mae-org pide entero; desde mae-org-v0.5.1, también un cambio
+que puede cambiar el final de línea del fichero (=needs_full: "line_ending"=, con el =eol= de cada
+sección; con v0.4.0 lo hacía una guarda nuestra). La prueba:
+edición a edición, al azar sobre los documentos sintéticos (10 000 secuencias), el resultado es el
+del análisis entero del texto nuevo.
+
+Medido en Node (no es una puerta), sobre unos 215 KB sintéticos: el resaltado entero, 63 ms de
+mediana; una tecla por sección, 0,39 ms de mediana y 0,62 ms de p95, con nuestra conversión
+incluida (presupuesto de una sección: 2 ms de p95). Cuánto tarda en el navegador el resaltado en
+alcanzar lo escrito se mide con el editor.

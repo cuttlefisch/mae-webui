@@ -1,0 +1,109 @@
+#+title: ADR-0003 — Editor CodeMirror 6, con el analizador de MAE como única gramática
+
+* Estado
+
+Aceptada, 2026-11-14 (ver la enmienda de ese día).
+Propuesta el 2026-11-07. CodeMirror 6 elegido tras comparar con Monaco; licencia MIT de CodeMirror, compatible con la GPL, comprobada en el registro npm.
+
+* Contexto
+
+Se quería "algo como el editor de VS Code" con sintaxis org propia. Ni VS Code ni MAE usan
+tree-sitter para org: VS Code usa gramáticas TextMate, Monaco usa Monarch, y no hay una gramática
+tree-sitter-org que encaje con el dialecto de MAE. En un complemento de org para Quartz, cada fuga
+que encontraron tres revisiones vino de *dos analizadores en desacuerdo*.
+
+* Decisión
+
+- El editor es *CodeMirror 6*, con =y-codemirror.next= para la coedición.
+- El *único* analizador org es *mae-org* (WASM): la operación =syntax= da el resaltado, =renderHtml= la
+  vista previa, la misma que compone el lector.
+- El análisis corre en un *Worker*, con reanálisis por sección tras cada edición y análisis completo
+  cuando la edición toca algo de alcance global.
+- Las posiciones de mae-org son bytes UTF-8; se convierten a UTF-16 en el borde.
+- Las decoraciones son solo de vista: lo guardado es lo escrito.
+
+* Consecuencias
+
+- Resaltado, vista previa y lector nunca discrepan, porque son el mismo código.
+- Depende de la operación =syntax= de mae-org (desde =mae-org-v0.2.0=) y de su rendimiento
+  (ADR-0010).
+- El WASM de mae-org es GPL-3.0-or-later, y mae-web también (enmienda «licencia de mae-web»).
+
+* Alternativas descartadas
+
+- *Monaco*: válido como editor de fuente, y con mejor visor de diferencias; pero sin decoraciones que
+  oculten texto (vista previa en vivo), sin soporte móvil oficial, con estilos en línea que chocan con
+  una CSP estricta y varios MB dentro de la página.
+- *tree-sitter-org* o una gramática Lezer propia: un segundo analizador.
+- *uniorg en JS*: un tercer analizador; su deriva en enlaces y cajones da un grafo equivocado.
+
+* Supuestos de los que depende
+
+- Que el rendimiento de mae-org quepa en el presupuesto (ADR-0010).
+- El primer prototipo confirma: CSP con nonce, montar y desmontar en navegación SPA, ediciones remotas bajo resaltado, ocultar el marcado de enlaces, vista de diferencias, modo vim.
+
+* Qué la haría revisar
+
+- Que el primer prototipo falle en algún criterio esencial.
+
+* Enmienda 2026-11-07: el WASM va en el repositorio, y se comprueba
+
+- mae-org se lleva en =vendor/mae-org/= (WASM, cargador, tipos y licencia), en la versión que fija
+  =vendor/mae-org/fijado.env=. El editor, el lector y las pruebas no compilan Rust.
+- Que esos bytes salen de la etiqueta fijada se comprueba reconstruyéndolos desde la fuente de MAE
+  con la toolchain oficial de Rust en una imagen fijada por digest
+  (=scripts/construir-mae-org.sh=).
+- La huella que se fija es la de la toolchain oficial. En =mae-org-v0.1.0= no era la del mensaje de
+  la etiqueta, que salía de un build de otra toolchain ya fuera de sus repositorios actualizados.
+- Junto al WASM van el aviso de licencia de MAE y el texto completo de la GPL v3.
+- La huella fijada coincide con la que registró la CI de MAE con la toolchain oficial; desde
+  =mae-org-v0.2.0= las etiquetas la dan como canónica, y se exige que la nuestra coincida.
+- Se revisa si una versión de mae-org deja de ser reproducible con la imagen fijada.
+
+* Enmienda 2026-11-07: licencia de mae-web
+
+- mae-web es GPL-3.0-or-later, la misma licencia que mae-org, que se carga en el mismo proceso. Sustituye lo que decían las Consecuencias
+  ("nuestro código, MIT"), que ahora remiten aquí.
+- El texto está en =LICENSE=. Los scripts y las pruebas llevan
+  =SPDX-License-Identifier: GPL-3.0-or-later=; el código que venga después, también.
+
+* Enmienda 2026-11-08: las pestañas no tienen Y.Doc; @codemirror/collab en vez de y-codemirror.next
+
+- =y-codemirror.next= liga CodeMirror a un =Y.Text= de la propia pestaña: cada pestaña tendría su
+  =Y.Doc= y escribiría con su identificador de cliente. ADR-0004 lo descarta: el identificador lo
+  fija MAE por miembro y época, y dos pestañas serían dos escritores con el mismo.
+- Por eso el =Y.Doc= de cada nodo vive solo en el SharedWorker, y las pestañas hablan con él con
+  =@codemirror/collab= (el mecanismo de CodeMirror para una autoridad central): cada pestaña manda sus
+  cambios con la versión sobre la que los hizo; el SharedWorker los rebasa si llegaron tarde
+  (=rebaseUpdates=), los acepta en orden, los lleva al =Y.Text= con el identificador derivado y los
+  reparte a todas las pestañas, junto con los que llegan de MAE (=src/editor/autoridad.ts=,
+  =src/editor/nodo.ts=).
+- Las pestañas usan =lineSeparator= ="\n"=: un ="\r"= es un carácter más y se guarda tal cual.
+  Al pasar un cambio de =Y.Text= a CodeMirror hay que decirlo también (=ChangeSet.of= con ="\n"=):
+  sin eso, CodeMirror parte por ="\r"= y lo convierte en salto de línea (visto por las pruebas de
+  propiedades).
+- La autoridad rechaza un cambio que parta un carácter de fuera del plano básico (un par sustituto):
+  Yjs cambiaría la mitad suelta por U+FFFD y CodeMirror no, y el texto dejaría de ser el mismo. Los
+  comandos de CodeMirror nunca lo hacen.
+- La presencia (los cursores de otros) no viene con =y-codemirror.next=: va por la presencia de
+  MAE con un adaptador, en un paso aparte.
+
+* Enmienda 2026-11-08: mae-org =v0.3.0=
+
+- Fijado =mae-org-v0.3.0= (tablas hash con semilla al azar, ADR-112 de MAE): sin semilla el módulo no
+  hace nada salvo =version=, y el cargador de MAE la pone en cada instancia, así que solo se instancia con él (una
+  prueba lo fija). La salida es la misma que la de =v0.2.0= con el trabajo de rendimiento de MAE.
+- El paso de bytes a unidades UTF-16 es una tabla indexada por byte (la identidad si el texto es
+  ASCII), y el orden de mae-org se comprueba en una pasada en vez de ordenar siempre (MAE lo fija
+  con una prueba; si no se cumpliera, se ordena): unas 2,5 veces menos tiempo en lo nuestro.
+
+* Enmienda 2026-11-14: aceptada; la vista de diferencias y el modo vim salen del primer prototipo
+
+- Se acepta con lo comprobado en local, contra el demonio de verdad y
+  en Chromium y Firefox: dos editores y varias pestañas convergen, sin conexión y al volver, la
+  presencia, el formato a la vista (ADR-0014), ediciones remotas bajo el resaltado, el marcado de
+  enlaces oculto, y montar y desmontar al navegar.
+- *La vista de diferencias* no se probó en el primer prototipo; pasa al historial (comparar y
+  restaurar versiones, ADR-0007), que es donde hace falta.
+- *El modo vim* tampoco; queda para más adelante.
+- Lo que nota quien usa se mide e informa, sin bloquear (ADR-0010): no es condición de esta.

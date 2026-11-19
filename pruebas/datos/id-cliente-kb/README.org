@@ -1,0 +1,10 @@
+#+title: Vectores del identificador de cliente de MAE
+
+=pruebas/datos/id-cliente-kb.json= son las salidas de =derive_kb_client_id= de MAE para unas
+cuantas huellas y épocas, calculadas con el código de MAE y no con el nuestro: es el oráculo de
+=idClienteKb= (=src/demonio/kb.ts=).
+
+Para regenerarlos, con el código del demonio ya clonado por =scripts/entorno.sh construir= en
+=.cache/mae-daemon/fuente/= (en el commit de =desarrollo/fijado.env=): copiar el =Cargo.lock= de
+=daemon/= de esa fuente a este directorio y ejecutar =cargo run --release= en la imagen de Rust de
+=desarrollo/fijado.env=. La salida es la lista =vectores=.

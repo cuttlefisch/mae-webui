@@ -1,0 +1,121 @@
+#+title: Arquitectura de mae-web
+
+Documento vivo. Las decisiones están en [[file:../adrs/][adrs/]]; aquí está el conjunto y el porqué de
+cada pieza.
+
+* Forma general: CQRS con vistas materializadas
+
+Una sola autoridad de escritura —=mae-daemon=— y varias vistas de lectura derivadas de ella,
+desechables y reconstruibles (patrón /Materialized View/). MAE ya funciona así por dentro: el CRDT es
+la verdad, =DocStore::apply_update= emite un aviso de cambio y un proyector determinista deriva el
+almacén de consultas Cozo (ADR-029 de MAE). Nosotros añadimos dos vistas más del mismo origen: el
+*almacén de lectura* (lo que ve el lector) y la *proyección de estructura* (lo derivado del grafo).
+
+#+begin_example
+ Navegador                                    Plataforma
+ ─────────                                    ──────────
+ Página lector ── HTTPS ──► proxy + control de sesión (Authentik) ──► servicio de lectura
+   ├─ lector: HTML del almacén de lectura                              (almacén de lectura:
+   ├─ SSE "página cambiada" ◄──────────────────────────────────────    HTML, enlaces, metadatos,
+   └─ complemento editor (CodeMirror 6)                                 marca de versión)
+        ├─ SharedWorker: dueño único de los Y.Doc y del socket            ▲ aviso de cambio (SSE)
+        │    └─ proveedor MAE ── WS (sobre de MAE) ──► proxy ──► mae-daemon (autoridad)
+        ├─ Worker mae-org (WASM): resaltado, vista previa                    ├─ sesión: token OIDC + ticket
+        └─ OIDC PKCE ◄──► Authentik ── JWKS ─────────────────────────►       ├─ permiso en cada mensaje
+                                                                             ├─ firmas verificadas
+ Agente de estructura (MAE sin interfaz, identidad propia) ── MCP/WS ──►     ├─ registros de versión y auditoría
+ Servicio de proyección (Leiden, salud, sugerencias) ◄── aviso de cambio ──  └─ KB nativa (CRDT + WAL)
+        └──► escribe solo aristas propuestas por máquina, con procedencia
+#+end_example
+
+* Piezas
+
+** mae-daemon (de MAE; no se cambia aquí)
+La autoridad: ordena, autoriza, persiste, firma y audita.
+
+** Complemento editor (nuestro)
+Un componente de la página del lector: lectura y edición en la misma página.
+- *CodeMirror 6* (ADR-0003). El cuerpo es la única superficie de texto; los campos tipados son
+  controles de formulario ligados a sus propios tipos del CRDT (ADR-100 D2 de MAE).
+- *Un SharedWorker por navegador* es el dueño de los Y.Doc y del único socket. El identificador de
+  cliente de Yjs que exige MAE es fijo por clave y época, así que dos pestañas con documentos
+  propios serían dos escritores con el mismo identificador (ADR-0004).
+- *Resaltado y vista previa* desde mae-org en un Worker (ADR-0003): la operación =syntax= da tipos y
+  posiciones; la vista previa usa =renderHtml=, el mismo compositor del lector.
+- *Presencia*: la de MAE va en fila/columna absolutas; hace falta un adaptador, y deriva con
+  ediciones concurrentes hasta que MAE lleve posiciones relativas.
+
+** Servicio de lectura (nuestro)
+Mantiene el *almacén de lectura*: por nodo, el HTML compuesto, sus enlaces, sus metadatos y la marca
+de la versión de origen y del compositor de la que salió.
+- Sigue el aviso de cambio de MAE (SSE con reanudación por =Last-Event-ID=) y hace un *barrido de
+  conciliación* al arrancar y cada cierto tiempo, porque un aviso perdido deja la vista vieja sin
+  ningún error.
+- Composición *determinista e idempotente*: misma entrada, misma salida; escritura atómica.
+- Un cambio de versión del compositor reconstruye el almacén entero al lado del viejo y cambia de
+  golpe (azul/verde).
+- Tiene un principal *de solo lectura*: una credencial filtrada no escribe.
+
+Cómo llega al lector: la página sirve el HTML que ya compuso el almacén, y pide el cuerpo actual al
+servicio de lectura al abrirse. El lector no compone org: hay un solo compositor, y la vista previa
+del editor es la página. La ruta de una página es su identificador; las carpetas virtuales llegan
+como metadatos a un explorador propio.
+
+** Servicio de proyección de estructura (nuestro)
+Calcula lo derivado: comunidades (Leiden), candidatos a hub, padre propuesto, salud, conflictos.
+- Fuera del camino de peticiones del demonio (no gasta su presupuesto de recursos).
+- Su salida vuelve a MAE solo como *aristas propuestas por máquina, con procedencia*, para que el
+  motor y MCP puedan recorrer también lo derivado. Nunca como autoridad.
+- La asignación de padres es una *tabla persistida y versionada*, entrada explícita de la
+  composición: la histéresis y la semilla de Leiden no rompen el determinismo.
+
+** Agente de estructura (nuestro, sobre MAE)
+Un MAE sin interfaz con *su propia clave*, miembro de la KB con rol de editor. Hace pasadas
+periódicas por MCP: lee los pendientes de clasificar, propone, aplica, y deja cada cambio marcado
+pendiente de revisión humana (ADR-0009). Nunca actúa a través del editor de una persona: así se
+atribuiría a esa persona.
+
+** Authentik
+Primer proveedor de identidad (ADR-0005). Autentica a la persona; sus grupos abren la sesión. En
+desarrollo, una instancia local configurada por código; la de un despliegue llega cambiando
+configuración.
+
+* Patrones y por qué
+
+| Patrón | Dónde | Por qué |
+|---+---+---|
+| Autoridad única | =mae-daemon= | Un sitio donde autorizar, ordenar, persistir y auditar |
+| CQRS + vista materializada | almacén de lectura, proyección | El lector no toca la escritura; la vista se tira y se rehace |
+| Aviso fino + lectura | el aviso lleva identificadores; se lee el estado actual | Un aviso perdido o repetido solo retrasa, nunca da algo mal |
+| Marcas de versión | cada vista guarda de qué versión salió | Saber que va atrasada, recomponer sin miedo, conciliar |
+| Barrido de conciliación | arranque y periódico | El aviso vive en memoria y se pierde al reiniciar |
+| Proyección determinista | composición y estructura | Reconstruir desde cero = resultado incremental (prueba) |
+| Reconstrucción azul/verde | cambio de compositor o algoritmo | Nunca un sitio medio viejo, medio nuevo |
+| Dueño único por navegador | SharedWorker | Un identificador de cliente por clave y época (exigencia de MAE) |
+| WAL antes de confirmar | demonio | Nada confirmado se pierde |
+| Registros de versión explícitos | demonio, fuera de Cozo, en las copias | La historia del CRDT se compacta; Cozo es una proyección |
+| Restaurar hacia delante | editor, en el navegador | Un cambio nuevo, firmado por quien restaura, nunca por el demonio |
+| Estructura como proyección | proyección + aristas propuestas | Un algoritmo mejor es reconstruir, no migrar notas |
+
+* Seguridad
+
+Cada punto tiene su prueba negativa.
+
+- *Sesión del socket*: el navegador no puede poner la cabecera =Authorization= al abrir un
+  WebSocket. Se usa un *ticket de un solo uso*, válido ≤ 30 s, ligado al origen, pedido por HTTPS
+  con el token y consumido al abrir. Nunca un token en la URL ni en =Sec-WebSocket-Protocol=.
+- *Lista de orígenes* en la apertura del socket (secuestro de WebSocket entre sitios).
+- *Permiso en cada mensaje* y para *todos* los métodos.
+- *El lector también va detrás de la sesión*: los ficheros estáticos, el índice de búsqueda y el
+  flujo SSE; quitar a alguien del grupo le corta también la lectura.
+- *Vida del token*: corta, renovación dentro del socket con plazo, cierre al no renovarse.
+- *Límites*: tamaño de trama, documentos por socket, cambios por segundo (sin ahogar al servicio
+  de lectura).
+- *Frontera XSS*: mae-org es el saneador (no emite =#+HTML= ni bloques de exportación HTML);
+  política CSP estricta, sin scripts ni estilos en línea (nunca =unsafe-inline=). La vista previa del editor va además en un marco aislado
+  (sandbox sin =allow-scripts= y CSP =default-src 'none'=): una segunda barrera, porque la página
+  del editor tiene la sesión con el demonio.
+- *Secretos en el navegador*: solo un token corto, en memoria. Cliente público PKCE sin secreto.
+- *Auditoría* de solo añadir, con el principal y la huella de cada cambio aceptado, dentro de las
+  copias.
+- *Copias*: la copia del demonio lleva su clave de identidad: se cifra y se guarda como un secreto.

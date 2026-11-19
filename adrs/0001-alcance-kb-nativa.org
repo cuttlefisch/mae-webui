@@ -1,0 +1,49 @@
+#+title: ADR-0001 — Alcance: una KB nativa de MAE
+
+* Estado
+
+Propuesta, 2026-11-07.
+
+* Contexto
+
+Los documentos org se pueden publicar como sitio estático desde git: un repositorio de ficheros
+=.org= que compila un generador de sitios estáticos. Se quiere además leer y editar en el navegador, a la vez, con historial y
+atribución. MAE admite KB cuya verdad es el CRDT del demonio y no los ficheros (*nativas*, ADR-110
+de MAE), y se prefiere ese modelo al de ficheros como fuente.
+
+* Decisión
+
+- Se construye un entorno con una KB *nativa* gestionada por =mae-daemon=, un lector web y un
+  editor en el navegador.
+- Nada se escribe a ficheros =.org= ni a git desde el editor.
+- Nada del entorno de despliegue en el código (ADR-0011).
+
+* Consecuencias
+
+- Desaparece el problema más difícil (reescribir ficheros en git desde ediciones concurrentes).
+- Quien quiera los documentos en git los obtiene exportando, no editando ficheros.
+
+* Alternativas descartadas
+
+- *Editar los =.org= de git desde el navegador* (Decap/Sveltia CMS o el editor web de una forja):
+  esos CMS no entienden org.
+- *KB adjunta (ficheros como verdad) con coedición*: MAE no escribe las ediciones del CRDT de vuelta
+  a los ficheros y las dos fuentes divergen.
+
+* Supuestos de los que depende
+
+- Que el contenido de una KB nativa conserve lo que importa del org (todavía no al sembrar;
+  ADR-0012).
+
+* Qué la haría revisar
+
+- Que MAE no pueda guardar org fiel en una KB nativa (ADR-0012).
+
+* Enmienda 2026-11-09: el contenido de las KB y los documentos Markdown
+
+- El contenido de las KB nunca entra en este repositorio: aquí, la documentación genérica de la
+  siembra; lo propio de cada KB, en la propia KB. Las pruebas usan KB sintéticas.
+- *Documentos Markdown junto a las páginas org: en espera.* Si hace falta, se exportan a Markdown
+  (pandoc o el exportador de MAE). Más adelante quizá haga falta un procesador de Markdown propio, con
+  lo de org que interesa y la sintaxis de Markdown, para usar la estructura de grafo de la KB sin
+  cambiar de símbolos. Hasta entonces sigue un solo analizador (ADR-0003).

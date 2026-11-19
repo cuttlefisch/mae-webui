@@ -1,0 +1,70 @@
+#+title: ADR-0014 — Edición con el formato a la vista, sobre el mismo texto
+
+* Estado
+
+Propuesta, 2026-11-09.
+
+* Contexto
+
+Quien escribe en una KB suele venir de un editor de documentos que enseña el formato. El editor de
+mae-web enseña el texto org con resaltado y una vista previa al lado (ADR-0003). Se quiere editar en
+la página, con el formato a la vista y una barra.
+
+* Decisión
+
+- *Un modo de CodeMirror con el formato a la vista*, como la "vista previa en vivo" de otros
+  editores de notas:
+  - encabezados, énfasis, listas, enlaces y tablas se ven como quedarán;
+  - el marcado se oculta con decoraciones, salvo en el elemento donde está el cursor (ese enlace,
+    ese énfasis, ese encabezado).
+  - con una selección, se revela el elemento donde cae cada extremo; lo que la selección cubre
+    entero sigue con su formato (y se copia como org, con su marcado). Un elemento cuenta con sus
+    bordes: el cursor justo delante o justo detrás de un énfasis lo revela, así que las flechas
+    nunca se paran junto a un marcador que no se ve. Lo oculto es además atómico para el cursor.
+  - un encabezado con el formato es también un encabezado para la accesibilidad (=role=heading=
+    con su nivel, en su línea).
+- *El texto sigue siendo la verdad*: las decoraciones son solo de vista y lo guardado es lo escrito.
+  La coedición y el historial no cambian.
+- *Las posiciones las da mae-org* (=syntax=), el mismo analizador de siempre. No hay un segundo
+  analizador.
+- *Una barra y atajos* para lo de siempre (encabezado, negrita, cursiva, lista, enlace a otro nodo
+  con un buscador, tabla). Escriben marcado org en el texto, como si se tecleara.
+- *El modo de texto plano sigue a mano*, y cada persona elige: un botón (=aria-pressed=) que el
+  navegador recuerda. Mientras no se haya elegido, el formato a la vista: quien escribe no
+  tiene por qué conocer org.
+
+* Consecuencias
+
+- Ocultar el marcado exige tramos exactos de mae-org, sin el espacio que viene detrás
+  (=post_blank: false=, desde mae-org v0.4.0). Si no, ocultarlo se come espacios a la vista.
+- Hace falta una prueba de usabilidad, con quien no conoce org, de que el modo se entiende: es la
+  medida que importa. Se da por bueno si escribe y da formato a un documento de ejemplo
+  (encabezados, una lista, un enlace a otro nodo, una tabla) sin ayuda.
+
+- *Lo que se sabe y no se ha resuelto todavía:*
+  - Un lector de pantalla oye cada línea de encabezado como encabezado (=role="heading"= y su
+    nivel), pero CodeMirror sólo dibuja lo que se ve: la lista de encabezados del lector de
+    pantalla sólo trae los de la pantalla. No se ha probado con NVDA ni Orca; va en la prueba de
+    usabilidad.
+  - Pulsar en un elemento oculto lo revela y desplaza el texto un carácter (o las estrellas de un
+    encabezado): un doble clic o un arrastre que empieza ahí puede seleccionar algo distinto de lo
+    que se apuntó.
+
+* Alternativas descartadas
+
+- *Un editor WYSIWYG con su propio modelo* (ProseMirror y similares) que serializa a org: sería un
+  segundo modelo del documento, con pérdidas en la ida y vuelta y en la coedición, y otro analizador
+  en la práctica (ADR-0003).
+- *Un editor de Markdown*: en espera, como los documentos Markdown (ADR-0001, enmienda del
+  2026-11-09).
+- *Quedarse como está* (el texto org con resaltado y la vista previa al lado): vale para quien
+  conoce org, no para quien no lo conoce.
+
+* Supuestos de los que depende
+
+- Los tramos exactos de mae-org (arriba).
+- ADR-0003: CodeMirror admite decoraciones que ocultan texto (fue una de las razones para elegirlo).
+
+* Qué la haría revisar
+
+- Que la prueba de usabilidad diga que no basta.

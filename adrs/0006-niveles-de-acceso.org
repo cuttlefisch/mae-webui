@@ -1,0 +1,40 @@
+#+title: ADR-0006 — Niveles de acceso aplicados por el demonio; v1 sin curador
+
+* Estado
+
+Propuesta, 2026-11-07.
+
+* Contexto
+
+Se quieren niveles (lector, editor, curador, propietario) que restrinjan papelera, vuelta atrás y
+auditoría. MAE tiene tres roles (=viewer=, =editor=, =owner=). Un rol nuevo lo descartarían en
+silencio los pares con versiones antiguas, que verían al curador como no miembro.
+
+* Decisión
+
+- Los niveles los aplica *el demonio en cada mensaje*; la interfaz solo oculta.
+- Vale el menor entre el límite del grupo de Authentik (sesión) y el rol firmado en la KB.
+- *v1*: lector, editor y propietario. Las facultades del curador son del propietario.
+- El curador como rol llega cuando MAE lo tenga, detrás de una compuerta de versión del esquema
+  (MAE #649).
+- El agente es un editor con identidad propia (ADR-0009).
+- Cada facultad de cada nivel es una prueba.
+
+* Consecuencias
+
+- En v1 el propietario carga con la papelera, la vuelta atrás y la auditoría. La revisión de lo que
+  aplica el agente la hace cualquier persona con permiso de edición que no sea quien hizo el cambio
+  (ADR-0009).
+
+* Alternativas descartadas
+
+- *Curador como rol ya*: rompe la derivación de pertenencia en pares antiguos.
+
+* Supuestos de los que depende
+
+- Que el demonio verifique las firmas de todo lo que acepta (MAE #727).
+- Que cada método del demonio compruebe el permiso de quien lo llama.
+
+* Qué la haría revisar
+
+- Que MAE tenga el rol curador.

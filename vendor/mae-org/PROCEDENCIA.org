@@ -1,0 +1,72 @@
+#+title: Procedencia de vendor/mae-org
+
+mae-org es el analizador org de MAE compilado a WASM. Es la única gramática org del editor y del
+lector (ADR-0003). Estos ficheros son los de una compilación de la etiqueta fijada, sin tocar:
+
+| Fichero | Origen en MAE |
+|---+---|
+| =mae_org_wasm.wasm= | =target/wasm32-unknown-unknown/wasm/mae_org_wasm.wasm= |
+| =mae-org.mjs= | =shared/org-wasm/js/mae-org.mjs= (el cargador) |
+| =mae-org.d.ts= | =shared/org-wasm/js/mae-org.d.ts= (los tipos) |
+| =LICENSE-mae-org= | =LICENSE= (aviso GPL-3.0-or-later, con el copyright de MAE) |
+| =COPYING-GPL-3.0= | El texto completo de la GPL v3 de la FSF, que el =LICENSE= de MAE solo enlaza |
+
+La versión, el commit, la imagen de compilación y la huella están en =fijado.env=. El código fuente
+correspondiente es público: el repositorio de MAE en GitHub (=github.com/cuttlefisch/mae=), en la
+etiqueta y el commit de =fijado.env=.
+
+* Cómo se comprueba
+
+=scripts/construir-mae-org.sh comprobar= clona la fuente de MAE en la etiqueta fijada, comprueba
+que la etiqueta apunta al commit fijado, compila con la imagen oficial de Rust fijada por digest (la
+std de wasm32 la descarga rustup por versión) y compara cada fichero byte a byte con este
+directorio; falla también si aquí hay algún fichero de más.
+
+=scripts/construir-mae-org.sh actualizar= hace lo mismo y copia el resultado aquí; así se cambia de
+versión, junto con =fijado.env=.
+
+* La huella de la etiqueta y la nuestra
+
+La huella que fija =fijado.env= es la canónica: la de la toolchain oficial de Rust que registra la CI
+de MAE, con el número de ejecución (la de una rustc de distribución va aparte y rotulada).
+=v0.2.0=, =v0.3.0=, =v0.5.0= y =v0.5.1= la traen en el mensaje de la etiqueta; =v0.4.0= no.
+
+Para =v0.5.1= (commit =62ea5d49=, la fusión de #891; etiqueta firmada con SSH): 937544 bytes y
+sha256 =d9eca72d…9180ea34=, rustc 1.98.0, ejecución 43196681818 (trabajo «mae-org WASM», dos
+compilaciones iguales). =v0.5.1= arregla la caída de =syntax= de =v0.5.0= con un encabezado que
+acaba en un carácter de varios bytes y LF (="* ñ\n"=; la encontró nuestra prueba de ediciones al
+azar), y =mae-org.d.ts= declara =eol= y =needs_full: "line_ending"=. =v0.5.0= no se fijó nunca.
+
+=v0.5.0= (commit =2b0b2931=, la fusión de #888): 937210 bytes y sha256 =6ae27076…1e52f8ea=
+(ejecución 43110538401). =v0.5.0= añade =eol= a cada sección de =syntax=, que =syntaxSection=
+pide de vuelta en =section=, y =needs_full: "line_ending"= cuando una edición cambia el final de línea
+del fichero; un «\r» suelto al final ya no es fin de línea, y el ancla de un encabezado sin título es
+=h--untitled= (=h--untitled--2=… si se repite), no =h=.
+
+Para =v0.4.0= (commit =a80bd6ea=, objeto de etiqueta =b412b29d=, firmada) el mensaje de la etiqueta
+no la trae. La registra la CI de MAE (ejecución 42686935935, main en =a80bd6ea=): 933333 bytes y
+sha256 =57f72814…b1e507f9=. El mensaje firmado de la etiqueta =v0.5.0= la recoge después, con los
+mismos bytes y la misma ejecución. =scripts/construir-mae-org.sh= da esos mismos bytes con la imagen
+fijada (comprobado el 2026-11-09).
+=v0.4.0= añade a =syntax= y =syntaxSection= la opción =post_blank: false= (cada tramo acaba en su
+propio final, sin el espacio de después); sin ella, la salida es la de =v0.3.0=. El cargador no
+cambia. Para =v0.3.0= (commit
+=55b88799=, objeto de etiqueta =2b2dae48=, firmada): 932495 bytes y sha256 =cc1b6cb4…bb4ec3e=
+(ejecución 42481120082), y
+=scripts/construir-mae-org.sh= da esos mismos bytes con la imagen fijada (comprobado el 2026-11-08).
+Para =v0.2.0= (commit =d2e7c0e8=) fueron 929776 bytes y =398599b7…c8e58a=.
+
+Desde =v0.3.0= el módulo exporta =mae_org_seed= y, sin semilla, no hace nada salvo =version= (las tablas hash, con
+claves al azar: ADR-112 de MAE). El cargador de MAE (=mae-org.mjs=) la pone, con 128 bits de
+=crypto.getRandomValues=, en cada instancia que crea; por eso el editor y las pruebas solo
+instancian el módulo con ese cargador.
+
+Antes, el mensaje de =mae-org-v0.1.0= daba solo la huella de una rustc de otra toolchain (906436 bytes,
+=82c206b9…8615f3=); la toolchain oficial daba 907772 bytes y =4656bc4f…1b47f5=, que es la que se
+fijó y la que el mensaje de =v0.2.0= da ahora como canónica para =v0.1.0=.
+
+* Licencia
+
+El WASM y su cargador son GPL-3.0-or-later. Se distribuyen tal cual, con su aviso de licencia y el
+texto completo de la GPL v3 al lado. mae-web, que los carga en el mismo proceso, es también
+GPL-3.0-or-later (ADR-0003).

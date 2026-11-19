@@ -1,0 +1,361 @@
+#+title: ADR-0004 — Transporte: proveedor propio sobre el sobre de MAE, con un dueño por navegador
+
+* Estado
+
+Propuesta, 2026-11-07.
+
+* Contexto
+
+MAE no habla y-protocols: su sobre JSON-RPC lleva el documento en cada mensaje y multiplexa muchos
+documentos por conexión (ADR-099 de MAE). El nodo es un =Y.Map "node"= con =body= y =title= como
+=Y.Text= y cambios v1, así que un Yjs de navegador puede ligarse a él. El identificador de cliente
+Yjs no es libre: MAE lo deriva de la huella de la clave y la época, y la valla de época lo exige.
+Hasta que MAE tenga WebSocket no hay forma de que un navegador se conecte.
+
+* Decisión
+
+- Un *proveedor propio* traduce el sobre de MAE a =Y.applyUpdate= y vuelta. Todo el código del sobre
+  vive en un solo módulo.
+- Un *SharedWorker* por navegador es el dueño de los =Y.Doc= y del único socket; las pestañas hablan
+  con él. Prueba de dos pestañas obligatoria.
+- El identificador de cliente se porta a JS con los *vectores de prueba* de MAE.
+- Se exige =protocol_version= en el saludo.
+- *Rotación de época*: el proveedor reconecta, trae el estado y vuelve a aplicar
+  lo no enviado como operaciones *nuevas* con el identificador nuevo; nunca reenvía las de antes. El
+  texto se reaplica como diferencia entre el texto local y el del servidor; los *campos tipados* se
+  reaplican campo a campo (el valor local de cada campo cambiado y no confirmado, y las altas y bajas
+  de aristas como operaciones de conjunto). Si el valor del servidor ya no es aquel sobre el que se
+  hizo el cambio local (otro cambió el mismo tramo o el mismo campo), se avisa a quien edita en vez
+  de sobrescribir en silencio.
+  Prueba: perder la conexión editando no pierde nada (los cambios se encolan y se fusionan al
+  volver), también a través de una rotación de época, con texto y campos.
+- En el primer prototipo, un *puente de desarrollo* —solo loopback, una identidad desechable, nunca
+  desplegado, nunca en una KB cuya atribución importe— lleva el mismo sobre por WebSocket.
+
+* Consecuencias
+
+- Sin y-websocket ni la presencia estándar: mantenemos el adaptador (coste aceptado por MAE en ADR-099).
+- La presencia de MAE (fila/columna absolutas) necesita adaptador y deriva hasta que MAE lleve
+  posiciones relativas.
+
+* Alternativas descartadas
+
+- *y-protocols nativo*: una conexión por documento agota el escucha, y la autorización de MAE vive en
+  campos que y-protocols no tiene.
+- *Un Y.Doc por pestaña*: dos escritores con el mismo identificador de cliente.
+- *Pasarela permanente con su propia identidad*: todas las ediciones serían de un solo miembro.
+
+* Supuestos de los que depende
+
+- El identificador de cliente Yjs lo deriva MAE de la huella de la clave y la época.
+- La presencia de MAE (fila y columna) sirve a CodeMirror con un adaptador.
+- Un cambio del protocolo de MAE se ve en el saludo (=protocol_version=), antes de romper nada.
+
+* Qué la haría revisar
+
+- Que MAE añada un componente de sesión al identificador de cliente (por ejemplo, al ligar la
+  autoría por firma). Entonces bastaría un Y.Doc por pestaña y se revisa el SharedWorker.
+
+* Enmienda 2026-11-07: el entorno de desarrollo, con una identidad por editor y solo mTLS
+
+- *Una identidad desechable por editor*, no una para todos. Hacen falta dos editores a la vez, y en
+  modo =key= el identificador de cliente Yjs sale de la clave y la época: con una sola identidad, dos
+  navegadores serían dos escritores con el mismo identificador. Con una por editor se ejercita desde ya el camino de verdad: propietario y
+  roles por huella, el identificador derivado y la valla de época.
+- *Solo =key= con mTLS*: nunca =none= (no autentica) ni =psk= o KeyAuth sin TLS (no cifran). El
+  certificado del demonio va fijado por su huella y se comprueba antes de enviar ningún mensaje (el
+  saludo TLS, con el certificado del cliente, va antes por fuerza).
+- /Nota del 2026-11-15/: lo que esta enmienda dice del puente es cómo era el entorno entonces; el
+  puente se quitó (ver la enmienda del 2026-11-14). Se deja como estaba.
+- mae-daemon todavía no tiene WebSocket (ADR-099 de MAE está propuesto, no hecho): el puente habla
+  con el demonio su protocolo TCP (JSON-RPC con marcos =Content-Length= sobre TLS 1.3), una sesión
+  del demonio por cada conexión de navegador, y pasa el sobre tal cual.
+- El entorno: =scripts/entorno.sh=, =desarrollo/=, =src/demonio/= (conexión, identidades,
+  documentos de la KB), con pruebas contra el demonio de verdad (=npm run test:entorno=).
+- Yjs cambia el identificador de cliente por su cuenta cuando un cambio remoto trae operaciones del
+  suyo: el identificador derivado se pone después de cargar el estado, y si Yjs lo cambia, el
+  editor deja de escribir y avisa. Eso entra en el proveedor.
+- El lado WebSocket del puente (=desarrollo/puente.ts=, ya quitado).
+  Escucha solo en =127.0.0.1=; la ruta elige el editor (=/editor-a=…) y cada conexión del navegador
+  es una sesión del demonio con la clave de ese editor; un objeto JSON-RPC por mensaje de texto, en
+  los dos sentidos, sin interpretar los métodos (el puente lee cada mensaje como JSON y lo vuelve a
+  escribir, así que un entero de más de 2^53 se redondearía). Un WebSocket no pasa por CORS: sin más, cualquier web abierta en el
+  navegador podría editar como =editor-a=. Por eso el puente exige la cabecera =Origin= del servidor
+  de Vite del entorno (el navegador la pone y la página no la puede cambiar) y la cabecera =Host= del
+  propio puente (contra el cambio de DNS a =127.0.0.1=), y lo rechaza antes de abrir nada con el
+  demonio. Lo que puede falsear esas cabeceras es un proceso de la máquina, y ese ya puede leer las
+  claves (son del mismo usuario); otro usuario de la misma máquina podría usar el puente, y se acepta:
+  las identidades son desechables y la KB, sintética. La frontera es todo lo que sirve ese Vite (también
+  el HTML de =node_modules/=): una página suya con un fallo de inyección podría usar el puente. Se
+  probó en Chromium y Firefox y contra el demonio de verdad.
+- El núcleo (sin interfaz todavía): la autoridad de las pestañas y el =Y.Doc= de cada
+  nodo (=src/editor/autoridad.ts=, =src/editor/nodo.ts=; ADR-0003, enmienda) y el proveedor MAE
+  (=src/editor/proveedor.ts=). El proveedor se une a la KB con =kb/join= (=kb/node_fetch= solo no basta
+  para recibir los cambios de otros), pone el identificador después de cargar cada nodo y, si Yjs lo cambia, deja de escribir y lo dice.
+  Lo que llega de MAE mientras se trae un nodo se guarda y se aplica después (si no, se perdería).
+- *El documento de colección es estado vivo* (=kbc:<kb>=, comprobado contra el demonio: llega con
+  =kb/join= y después con cada =sync_update=). De él salen los nodos que existen y el rol y la época
+  de esta identidad, y lo que cambia ahí se trata cuando llega, como algo esperado: un nodo quitado
+  se para solo él (y deja el proveedor: si vuelve a la KB, se puede abrir otra vez); uno quitado
+  mientras se abre no se abre (MAE acepta escribir en un nodo quitado, ADR-105 D6 de MAE: el
+  documento queda huérfano); pasar a lector deja los nodos de solo lectura (siguen recibiendo); una
+  época nueva (un cambio de rol siempre la trae) pasa a cada nodo, que sigue con el identificador
+  nuevo si no tenía nada sin mandar, y si lo tenía lo reautoriza (lo que sigue); dejar de ser
+  miembro termina la sesión.
+- *No perder nada a través de una rotación de época*, para el cuerpo (el único texto que editaba
+  entonces el editor; los campos tipados llegan con ADR-0016, y su regla sigue como arriba). Con cambios sin
+  mandar de la época anterior, el nodo no manda nada y trae el estado del nodo (=kb/node_fetch=,
+  pedido después de ver la época nueva); entonces (=NodoCompartido.reautorizar=): lo traído llega al
+  =Y.Doc= y a las pestañas como cualquier cambio; lo no enviado se aplica sobre una copia de lo que
+  tiene el demonio, y lo que eso le hace al texto se escribe como operaciones nuevas, con el
+  identificador nuevo, en un =Y.Doc= nuevo cargado con ese estado; es lo nuevo pendiente. Nunca se
+  reenvían las operaciones de antes.
+  - Lo que el demonio ya tenía (una respuesta que se perdió con la conexión) no hace nada al aplicarlo
+    sobre la copia: no se duplica. Y el demonio no puede aceptarlo más tarde, porque la valla rechaza
+    la época anterior: lo que no está en el estado traído no llegará nunca.
+  - Lo que llega del demonio mientras se trae el estado se guarda y cuenta también (el estado puede
+    ser de antes que un cambio que ya llegó).
+  - La copia une lo no enviado con lo que escribieron otros como Yjs une dos ediciones a la vez: nada
+    se sobrescribe, igual que cuando dos personas escriben a la vez en línea. Por eso, para el
+    texto, no hace falta el aviso de arriba (que suponía reaplicar una diferencia de textos, que sí
+    podría pisar lo de otro).
+  - El texto de las pestañas no cambia (se comprueba; si no, el nodo se para, con su texto): no notan
+    nada. Lo que escriban mientras se trae el estado se reautoriza con lo demás.
+  - Un lector no manda lo que tenía sin mandar: lo guarda, y sale al volver a editor (con la época
+    que eso trae).
+  - Lo reautorizado se escribe en partes (cada borrado, y lo insertado en trozos de hasta 2^20
+    unidades UTF-16, sin partir un par sustituto): lo no enviado, junto, podría pasar del tope de
+    MAE para un cambio (4 MiB) aunque cada cambio de antes no pasara.
+  Probado con el demonio de mentira (sin conexión, con otro escribiendo, con la respuesta perdida, con
+  un lote en vuelo, pasando por lector, con el estado que no se puede traer), contra el demonio de
+  verdad (=pruebas/entorno/editor.test.ts=: lector y editora otra vez sin conexión, con la dueña
+  escribiendo; la valla acepta lo reautorizado) y en Chromium y Firefox (el puente cae, la página dice
+  =sin-conexion=, se escribe, cambia el rol, vuelve el puente y llega).
+- *La presencia*: el SharedWorker pide =awareness_update= con
+  =sync_update= en la misma lista (=notifications/subscribe= la sustituye) y manda el cursor de
+  la pestaña con el foco con =sync/awareness= (una sesión, un cursor por navegador), a lo más 20 veces
+  por segundo y otra vez cada 10 s; el de los demás llega a cada pestaña con el nodo y se quita a los
+  30 s sin noticias (y al perder la conexión). Las posiciones viajan como las del editor nativo de MAE
+  (fila de ropey, columna en bytes de UTF-8, =src/editor/presencia.ts=), sobre el cuerpo del nodo.
+  - Un cursor solo sale sobre un texto que el otro lado tiene: la pestaña con algo suyo sin aceptar
+    espera a que el SharedWorker lo acepte, y el SharedWorker, a que MAE tenga todo lo del nodo
+    (llevarlo atrás y adelante por encima de lo propio lo dejaría antes de lo escrito). El
+    SharedWorker lo mueve con cada cambio aceptado, así que un cursor quieto sigue valiendo.
+  - Quien recibe uno lo lleva por encima de lo suyo sin aceptar; al recargar, el SharedWorker se los
+    da otra vez. De cada otro, a lo más uno por cada 50 ms llega a las pestañas.
+  - Una página que no se ve (otra pestaña, minimizada, en la caché de ida y vuelta) deja de
+    anunciarse; vuelve con el foco. Una pestaña que muere sin despedirse (se cuelga) no se puede ver
+    desde el SharedWorker: su último cursor se sigue anunciando hasta que el SharedWorker acaba.
+  - MAE no tiene un aviso de "me voy": cuando el cursor del navegador pasa a otro nodo, en el de
+    antes los demás lo siguen viendo hasta 30 s. Y mientras un nodo tenga cambios que no puede mandar
+    (de lector, o parado), su cursor no se anuncia: sería sobre un texto que MAE no tiene.
+- *El tope del cuerpo de un nodo* (ADR-109 D6 de MAE, desde 0.14.135): el
+  SharedWorker, como MAE, acepta cambio a cambio y en orden los que caben, y para en el primero que
+  dejaría el cuerpo por encima de 1 MiB de UTF-8 *y* más grande que antes (uno que ya pasa puede
+  achicarse o quedarse igual); la pestaña vuelve al texto aceptado (con lo que cupo), dice cuántos
+  cambios se perdieron y por qué, y el cursor queda donde estaba, llevado hacia atrás solo por encima
+  de lo que se perdió. El demonio tiene el suyo, de 10 MB, por si un cliente no lo mira: lo dice con
+  =-32006= y =error.data.kind= = =quota_exceeded= (sin aplicar nada); el proveedor lo lee por el
+  tipo, nunca por el texto, y para solo ese nodo, con su texto, sin reenviarlo. Probado contra el
+  demonio de verdad.
+- En las KB ancladas la valla usa la época del registro firmado, no la de =member_roles=: con el
+  WebSocket de MAE, =kb/join= dará la época que usa la valla.
+- *Cada fallo en su alcance*: la conexión se recupera reconectando (sin conexión se sigue
+  escribiendo; al volver no se manda nada hasta terminar el saludo y traer el estado de cada nodo, y
+  reenviar es inocuo); un nodo que no se puede traer se para si ya no está en la colección y se
+  reintenta él solo si está (MAE da el mismo error en los dos casos), unas cuantas veces al
+  abrirlo y sin límite si ya estaba abierto; un error de MAE en el saludo (=kb/join= da el mismo texto
+  si no encuentra la KB y si no pudo leer la colección) reconecta, y solo "pending" (o no estar en
+  =member_roles=) termina la sesión; un cambio que MAE rechaza se mira primero contra la colección al
+  día (sin mandar nada más de ese nodo mientras) y, si no lo explica, se para ese nodo; un cambio más
+  grande que lo que admite MAE para ese nodo. Solo lo que es de la sesión (dejar de ser miembro, otro
+  escribiendo con la misma identidad, volver con otra) para el proveedor entero. Un nodo parado
+  guarda su texto, con lo no enviado, para quien edita.
+- La página (=src/editor/editor.html=): un SharedWorker por navegador, editor, KB y
+  puente (su nombre lo dice), dueño del proveedor y de los nodos (=src/editor/despacho.ts=); cada
+  pestaña, CodeMirror con collab y el resaltado de mae-org (=src/editor/pestana.ts=,
+  =src/editor/vista.ts=, =src/editor/resaltado-cm.ts=), hablando con el SharedWorker por su puerto
+  (=src/editor/mensajes.ts=). Una pestaña recibe en orden todos los cambios aceptados de su nodo (los
+  suyos también); si le falta alguno lo pide, y si está tan atrás que ya se olvidaron, recarga el
+  texto. El modo del nodo (solo lectura, parado y por qué) llega a cada pestaña. Probado en Chromium
+  y Firefox contra el demonio de verdad: dos pestañas y dos editores escribiendo a la vez convergen.
+- Lo que se escribe se guarda tal cual, también en el navegador: un ="\r"= tecleado lo convierte el propio navegador en salto de línea antes de
+  que CodeMirror lo vea, y ninguna tecla escribe un ="\r"= suelto; lo que importa, y se prueba, es
+  que los ="\r"= que ya había no cambian al editar alrededor, y que lo pegado llega tal cual.
+- La autoridad guarda los cambios aceptados para poner al día a las pestañas atrasadas. El
+  SharedWorker los olvida hasta lo que ya dijo haber visto (="visto"=) la pestaña más atrasada que
+  tiene el nodo abierto, y con un tope (10 000 cambios) por si una pestaña se cerró sin despedirse:
+  una pestaña tan atrás recarga el texto.
+- Recargar (una pestaña tan atrás, o un cambio que no se aceptará nunca) tira lo que esa pestaña
+  tenía sin aceptar, y la pestaña lo dice; lo que se rechaza porque el nodo pasó a solo lectura, en
+  cambio, se queda y sale cuando vuelve a aceptar. Tras recargar, la pestaña escribe con otro
+  =clientID= de collab (collab reconoce lo suyo por el =clientID= y la posición).
+- Una sesión terminada (dejar de ser miembro, otro escribiendo con la misma identidad) sigue así
+  mientras alguna pestaña tenga vivo el SharedWorker: recargar una pestaña no la arregla; cerrarlas
+  todas, sí.
+- MAE no tiene un método que diga a una sesión quién es: en el entorno con puente, el puente
+  contesta él mismo =puente/identidad= con la huella del editor de la ruta, y pasa todo lo demás tal
+  cual. /Nota del 2026-11-15/: histórico; =puente/identidad= se fue con el puente, y el principal
+  sale de =session/hello= (=kb/join= lo repite desde =mae-daemon= 0.14.144; ver la enmienda del
+  2026-11-14).
+
+* Enmienda 2026-11-14: el SharedWorker sobre el WebSocket de MAE, sin puente
+
+MAE tiene ya WebSocket (ADR-099 de MAE, enmienda 1; =mae-daemon= 0.14.151): =POST /ws/ticket= y =/ws=
+en su escucha HTTPS, con el mismo sobre que la sesión mTLS. El entorno lo levanta y el SharedWorker
+pasa a él. El puente siguió un tiempo, elegido con =&transporte=puente= (y =MAE_WEB_TRANSPORTE=puente=
+en las suites); el WebSocket era lo de omisión en la página y en las suites.
+
+2026-11-15: el puente se quitó. El WebSocket es el único transporte: la página no elige otro
+(=&transporte= y =&puente= ya no cuentan), =puente/identidad= no existe (el principal sale solo de
+=session/hello=, y una conexión que no lo dice no sigue). Lo que dicen del puente la enmienda del
+2026-11-07 y las comparaciones de abajo es historia.
+- *La respuesta que no cabe*: si la de =kb/join= (todos los nodos de la KB, en base64) pasa de
+  =limits.max_outbound_bytes=, =mae-daemon= (0.14.153) cierra con =1011= y =response_too_large=.
+  Volver a unirse daría lo mismo: el proveedor de esa KB se para (=bloqueado=) con «Esta KB es
+  demasiado grande para abrirla así; hace falta la carga por páginas», sin reintentar; cada KB tiene
+  su SharedWorker, y las demás siguen. Otro =1011= es un corte más. Lo arregla =kb/join= por páginas
+  (=mae-daemon= 0.14.154).
+
+- *El mismo origen*: el navegador solo habla con el origen de la página. En desarrollo, el servidor
+  de Vite pasa =/mae/ws/ticket= y =/mae/ws= al escucha del demonio (=desarrollo/pasarela-c.ts=), con su
+  certificado fijado como única autoridad (nunca se pasa por alto un error de TLS). Es lo que hará en
+  un despliegue el proxy de delante del demonio, y así el navegador no tiene que fiarse de un certificado
+  autofirmado. El =Origin= de la página llega al demonio sin tocar: es el demonio quien decide qué
+  orígenes valen (=ws_allowed_origins=); la pasarela solo exige que lo haya, y el =Host= propio. De la
+  página no pasa nada más (ni sus cookies), ni la consulta (el demonio no admite ninguna). Lo prueban
+  de punta a punta =pruebas/entorno/cliente-c.test.ts= (desde Node) y =pruebas/navegador/entorno/c.spec.ts=
+  (Chromium y Firefox): un origen ajeno no saca ticket ni usa uno sacado desde Vite.
+- *El token* sale de una fuente (=FuenteDeToken=, =src/editor/transporte-c.ts=), que en un despliegue
+  es la del proveedor de identidad (enmienda del 2026-11-15). En desarrollo, el propio Vite: =POST /__desarrollo/token?editor=E=, solo en el bucle
+  local, a una página suya (=Origin= y =Host=, como el puente), por POST (así el navegador manda
+  =Origin=), con =mae-daemon token mint= (sujeto: la huella de la identidad). Con él, el
+  SharedWorker pide el ticket (=Authorization: Bearer=) y abre el WebSocket con
+  =["mae.v1", "mae.ticket.<ticket>"]=; el elegido tiene que ser =mae.v1=. Los tokens y los tickets no
+  salen del SharedWorker: ni en una URL, ni en un registro, ni a las pestañas. La ruta de C tiene que
+  ser del mismo origen que el SharedWorker (=src/editor/conector.ts=): si no, el token iría a otro
+  sitio, y no se abre.
+- *La sesión*: la primera trama es =session/hello=, con el principal y los límites. El principal es
+  la huella de la identidad (el mismo que por el puente, y el mismo que da =kb/join=, que se comprueba),
+  así que el identificador de cliente Yjs no cambia: =puente/identidad= sobra. A
+  =session/renew_needed= se contesta con =session/renew= y un token nuevo de la fuente; un cierre
+  =4401= (no se renovó a tiempo) reconecta por el camino de siempre (lo no confirmado se reenvía),
+  y uno =4403= (la renovación traía otra identidad) termina la sesión: nunca se sigue como otro.
+- *Los límites*: ningún mensaje pasa de =max_frame_bytes= (=TramaDemasiadoGrande=: falla esa petición,
+  no el socket). Lo que se une en un =kb/node_update= cabe en una trama, en base64 y con el sobre; un
+  cambio de texto que no cabría se escribe en partes que caben (lo que escribe una pestaña y lo
+  reautorizado), y uno que aun así no cabe (un título enorme) para solo su nodo, con su texto. Si el
+  demonio cierra con =1009= (una trama que no debería haber salido), se paran los nodos con un cambio
+  en vuelo, que si no se reenviaría al reconectar. De =max_open_docs=, el proveedor usa uno: la KB a
+  la que se une (=kb/join= cuenta uno por todos sus nodos); =too_many_open_docs= se dice, sin reintentar.
+- =session/doc_closed= (=not_member= tras renovar, =slow_consumer= si no se leía a tiempo): esos nodos
+  dejan de mandar, el proveedor se une otra vez a la KB y trae su estado. Si ya no es miembro,
+  =kb/join= lo dice y la sesión termina, como siempre; si la colección no se pudo leer, se reconecta.
+- *La presencia* va en la forma de y-protocols (=sync/awareness= con un update de awareness; la
+  codificación, =src/editor/awareness-yjs.ts=, sin la dependencia), con un clientID al azar por
+  SharedWorker (otro si MAE dice =awareness_not_owned=). La de los demás llega como =sync/awareness=
+  con =principals=: el nombre que se enseña es el del principal sellado por MAE (su etiqueta de
+  miembro en la colección), nunca el que dice el estado. Se pide =awareness_yjs= con
+  =notifications/subscribe= (si no, solo llegaría a quien manda la suya), y sigue llegando la de los
+  editores nativos (=awareness_update=). Lo mismo por el puente: es la misma sesión de MAE. Sale a lo
+  más una vez cada 75 ms (antes, 50): MAE tira la que llega antes de 50 ms de la anterior, y dos que
+  salen a 50 ms pueden llegar más juntas.
+- *El eco*: MAE no devuelve a quien escribe lo suyo, según su código (=broadcast_except=); lo comprueba
+  =pruebas/entorno/cliente-c.test.ts=. Si lo hiciera, no cambiaría nada: Yjs no aplica dos veces lo
+  que ya tiene, y el identificador no cambia (probado con el demonio de mentira).
+- Para las pruebas del navegador, la pasarela corta las conexiones de una KB mientras exista un
+  fichero (=cortes/<kb>=) y cuenta sus sesiones (=sesiones/<kb>@<editor>=), en el directorio del
+  entorno: no tiene puerto, una página no lo puede tocar.
+
+* Enmienda 2026-11-15: la fuente de tokens de verdad, OIDC
+
+La =FuenteDeToken= de verdad ya existe en desarrollo, contra un authentik 2026.8.5 local
+(=scripts/entorno.sh authentik=, =docs/contribuir.org=). La de desarrollo (el propio Vite) sigue para
+las pruebas.
+
+- *La elige la configuración*, nunca la URL: =MAE_WEB_OIDC_EMISOR=, =_CLIENTE= y =_AUDIENCIA= al servir o
+  al construir (=src/editor/identidad.ts=, =vite.config.ts=). Una construcción sin OIDC no se hace, y el
+  código lo vuelve a mirar (=import.meta.env.PROD=).
+- *Código de autorización con PKCE S256*, cliente público (=src/editor/oidc.ts=). La entrada se abre en
+  una ventana desde un clic; la URL la da el SharedWorker, con un verificador, un state y un nonce
+  nuevos (256 bits cada uno), que se quedan en su memoria. La vuelta (=src/editor/vuelta.html=) quita el
+  código de la URL y lo pasa a la página que abrió la ventana, y esta al SharedWorker, que comprueba
+  el state (de un solo uso; una vuelta con otro no gasta la entrada en curso), cambia el código por los
+  tokens con el verificador y comprueba el token de identidad: emisor, audiencias (el cliente y,
+  como única otra, la del demonio), =azp=, plazos, nonce y el segundo factor. El token de identidad no
+  se verifica con la firma: llega del punto de token por la conexión de este cliente (OIDC Core
+  3.1.3.7, 6); lo que da acceso lo verifica el demonio con el JWKS.
+- *Los tokens, solo en la memoria del SharedWorker* (de acceso, de renovación; del de identidad, solo
+  sus reclamaciones). Nunca en =localStorage=, =sessionStorage=, IndexedDB, cookies, una URL ni un
+  registro, ni a las pestañas: estas reciben el estado de la sesión y quién es. Al cerrar el último
+  SharedWorker se pierden: se entra otra vez (el proveedor, con su sesión viva, no pide nada).
+- *Un token nuevo cada vez*: =token()= da el de la entrada una vez y, después, uno de la renovación
+  (=refresh_token=, con rotación) en cada llamada, de una en una. Así cada conexión y cada
+  =session/renew= llevan uno recién emitido: con un token del proveedor, un =/ws= dura como mucho
+  15 min (ADR-099 enmienda 2 de MAE), y los grupos del token se vuelven a calcular al renovar
+  (según el código de authentik 2026.8.5, sí; las políticas de la aplicación, en cambio, no se
+  miran al renovar).
+  Una renovación que el proveedor ya no acepta termina la sesión; un token renovado de otro =sub= o
+  sin segundo factor, también (nunca se sigue como otro).
+- *Sin segundo factor no hay sesión*: un token sin «mfa» en =amr= (una entrada solo con contraseña,
+  o una de recuperación, que no trae =amr=) deja la sesión fuera con «Esta sesión no se abrió con
+  segundo factor. Vuelve a entrar con tu contraseña y tu código.». Es para quien edita, no una
+  frontera: la frontera es el flujo de entrada del proveedor (que exige el segundo factor) y, cuando lo
+  mire, el demonio.
+- *Salir* revoca el token de renovación en el proveedor (RFC 7009; =no-cors=, porque authentik no da
+  CORS en la revocación) y abre su salida (=end-session=), que cierra su sesión y vuelve a
+  =vuelta.html=. Sin =id_token_hint=: el token de identidad lleva la audiencia del demonio, que lo
+  aceptaría como uno de acceso, y no va en ninguna URL.
+- *kb/query.\** desde el navegador: =POST /mae/kb/query= del mismo origen, con el token de la sesión;
+  en desarrollo lo pasa Vite al escucha HTTPS (=desarrollo/pasarela-c.ts=), como hará el proxy.
+- *Lo que daba =mae-daemon= 0.14.153*: el token valía en el escucha HTTPS, pero sin vinculación el =sub=
+  no era de nadie, =/ws/ticket= lo rechazaba (=issuer_not_supported=, ADR-099 B6), y no había puerta de
+  grupo en el demonio. Lo que sigue lo cambia (enmienda del 2026-11-17).
+- *Las negativas que no se arreglan reconectando* (=NEGATIVAS_TERMINALES=, =src/editor/transporte-c.ts=):
+  una cuenta sin vincular (403 =identity_not_bound=: «Tu cuenta no está vinculada a una clave de MAE»)
+  y una fuera del grupo (=group_required=) terminan la sesión con su mensaje, sin bucle de reconexión;
+  un =session/renew= rechazado por una de ellas cierra el socket, y la reconexión lo dice. Una
+  desvinculación o revinculación cierra con 4403 al renovar, que ya terminaba. Un ticket que deja de
+  valer en sus 30 s (=ticket_invalid=) no se puede leer desde el navegador (la subida falla sin
+  cuerpo): reconecta, y el ticket siguiente dice por qué.
+
+* Enmienda 2026-11-17: el despliegue de ejemplo en desarrollo, con la cuenta vinculada (=mae-daemon= 0.14.158)
+
+Con =MAE_WEB_OIDC=1=, el demonio de desarrollo y el de las pruebas llevan una configuración de
+despliegue de ejemplo (=desarrollo/authentik.ts=, =configuracionDemonio=; =scripts/entorno.sh= la añade a la sección =[oauth]=
+de la de la imagen). Solo en local: no hay otra configuración del demonio en este repositorio.
+
+- *La puerta de grupo del demonio* (ADR-098 D4): =allowed_groups = ["grupo-prueba-demonio"]= en
+  =groups=. Otro grupo que el que deja autorizar la aplicación en authentik
+  (=grupo-prueba-editores=), para probar cada puerta sola (los dos nombres son de prueba): =usuario3= pasa la de authentik y no la del
+  demonio (403 =group_required= en =/ws/ticket=, en =kb/query.*= y en =/identity/challenge=).
+- *La vinculación* (Fase C de ADR-098 de MAE): =identity_binding_enabled= abre =POST /identity/challenge= e
+  =/identity/bind= (la prueba de posesión, para la página de la clave). En desarrollo y en las pruebas
+  se vincula con la CLI del operador (=mae-daemon binding bind=, =bound_by admin=), en el contenedor y
+  con el =--data-dir= del demonio.
+- *=/ws= con un token del proveedor vinculado* (ADR-099 enmienda 2 de MAE, =ws_accept_bound_idp=): el
+  principal de la sesión es la huella vinculada, y todo lo demás (miembros, roles, la valla de época)
+  sigue igual. Sin vincular, 403 =identity_not_bound=.
+- *El tope de la sesión* (=ws_max_idp_session_secs=): el plazo de una sesión así es el menor del =exp=
+  del token y el tope, al abrir y en cada renovación; cada renovación vuelve a leer la vinculación y el
+  grupo. 900 s en el demonio de desarrollo (lo de omisión de MAE); 75 s en el de las
+  pruebas, por encima del aviso para renovar (60 s) y por debajo de la vida del token de acceso
+  (5 min), para que las pruebas vean el tope y su renovación en un minuto y pico. El cliente ya
+  contestaba a =session/renew_needed= con un token recién renovado (=token()=).
+- *La CA del cliente del JWKS*: =jwks_ca_file= (0.14.157), el certificado del propio escucha, en vez de
+  =SSL_CERT_FILE=: la imagen no tiene CA, y sin ninguna MAE deja el escucha apagado aunque el JWKS vaya
+  por http.
+- *Lo que se prueba de punta a punta* (=pruebas/navegador/entorno/oidc-vinculada.spec.ts=, con
+  =npm run test:navegador:oidc=): =usuario1= entra (contraseña y TOTP), se vincula a la clave de =editor-c=,
+  el editor abre =/ws= como =editor-c=, edita, lo escrito se lee en el demonio, y la sesión pasa del
+  tope renovándose, sin reconectar. Sin navegador, con el token en la prueba (código de autorización
+  con PKCE S256): =session/hello= con la huella vinculada y el plazo del tope; una sesión que no
+  renueva, 4401 al tope; una firma cambiada, 401 en =/ws/ticket= y =invalid_token= en =session/renew=
+  (el plazo no se mueve); un token de la misma cuenta sin la audiencia del demonio en =aud= (sin el
+  alcance =mae-daemon=), 401 =invalid_token= en =/ws/ticket= y en =kb/query.*= e =invalid_token= en
+  =session/renew= (=mae-daemon= 0.14.168 exige =aud=, ADR-052 de MAE); desvinculada, 4403 a la
+  renovación siguiente; sin vincular, 403 =identity_not_bound=; fuera del grupo, 403
+  =group_required=.
+- *Lo que falta para desplegarlo*: la página de la clave (vincular con prueba de posesión, con
+  mae-crypto). El proveedor de identidad, el grupo y el emisor de un despliegue van en su
+  configuración, no en este repositorio.

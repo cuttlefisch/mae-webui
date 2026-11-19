@@ -1,0 +1,117 @@
+#+title: ADR-0015 — Imágenes: adjuntos de la KB, nunca dentro del texto
+
+* Estado
+
+Propuesta, 2026-11-10. Se evalúa cómo se guardan y se ven las imágenes antes de construir nada; la
+parte de MAE es un almacén de adjuntos por KB. Cambia la lista blanca de la composición: ver «Consecuencias».
+
+* Contexto
+
+Hoy no hay imágenes: el compositor no las emite y un enlace a un fichero local sale como
+texto. Quien escribe documentos espera poder poner una captura o un esquema, y verlo en la vista
+previa, en el lector y en lo que se exporta.
+
+Se han evaluado tres formas:
+
+| | Dónde están los bytes | Lo que lleva el texto | Acceso | Coedición y búsqueda |
+|---+---+---+---+---|
+| A | una carpeta de ficheros en el servidor de mae-web | una ruta | el del servidor, aparte del de la KB | sin coste |
+| B | dentro del texto del nodo, en base64 | la imagen entera | el del nodo | todo el peso en cada unión y en el índice |
+| C | un almacén de adjuntos de la KB, en MAE, por su SHA-256 | el enlace de org-attach | el de la KB | sin coste |
+
+*B se descarta, a cualquier tamaño*:
+- base64 crece 4/3: una imagen de ~750 KB llena por sí sola el tope de un nodo (1 MiB, que se
+  rechaza, nunca se corta);
+- =kb/query.get= corta el cuerpo en =max_body_bytes=, y el texto de después no se vería al leerlo;
+- el estado de Yjs viaja entero en cada unión, y sustituir una imagen deja lo borrado en la historia
+  del documento;
+- el índice de texto completo y los embeddings se llenan de ruido.
+
+Esconder el bloque en el editor no arregla nada de eso: solo lo tapa.
+
+*A se descarta* porque separa el acceso a las imágenes del de la KB. Una imagen de una KB privada
+tendría que repetir por su cuenta el control de acceso por KB, y la exportación y la siembra no
+sabrían de ella.
+
+* Decisión
+
+*C: las imágenes son adjuntos de la KB.*
+
+- *El texto lleva el enlace de org-attach* (=[[attachment:esquema.png]]=), por nombre y relativo al
+  nodo. El org sigue siendo org válido.
+- *MAE guarda los bytes por su SHA-256*, por KB:
+  - con el mismo acceso que los nodos: lee quien puede leer la KB, sube quien la edita;
+  - con un tope por adjunto, aparte del tope del nodo.
+
+  Es trabajo de MAE, que generaliza el D6 de su ADR-113.
+- *El nombre lleva a unos bytes concretos, y eso queda congelado.* La copia de trabajo relaciona
+  cada (nodo, nombre) con un SHA-256. Cada versión del historial (ADR-0007) guarda esa relación tal
+  como estaba. Sustituir =esquema.png= cambia la copia de trabajo, nunca una versión anterior. La
+  huella de una exportación incluye los SHA-256 de sus adjuntos.
+- *Un adjunto se conserva mientras algo lo cite*: la copia de trabajo, cualquier versión del
+  historial, un nodo en la papelera (hasta que se purga) o lo que se guarde para auditoría. Así,
+  comparar o restaurar una versión, o restaurar un nodo de la papelera, nunca encuentra una imagen
+  recogida.
+- *Se suben y se bajan por HTTPS en flujo*, no en base64 por JSON-RPC. La subida va con la sesión de
+  quien edita. La lectura, en la página, pasa por la ruta del mismo origen que comprueba el acceso a
+  la KB, como el cuerpo: un =<img>= no puede mandar un token.
+- *Se sirven por su contenido*: la URL es la de la KB y el SHA-256 (=/adjuntos/<kb>/<sha256>=), no
+  la del nombre. Una caché no puede quedarse con una imagen vieja, y la marca de frescura del lector
+  (la huella del HTML compuesto) cambia cuando cambia la imagen.
+- *mae-org los resolverá como resuelve los enlaces entre nodos*. Hoy analiza =attachment:= pero no lo
+  compone. Hace falta un resolvedor como =targets=: el anfitrión le da, para cada =attachment:nombre=,
+  su URL, y la composición emite =<img>= solo para un adjunto resuelto que sea una imagen. La vista
+  previa y el lector usan la misma resolución, como el resto de la composición.
+
+* El editor
+
+- *En el modo con el formato a la vista (ADR-0014), una ficha*: el enlace se ve como una ficha con el
+  nombre y una miniatura; con el cursor dentro, como el enlace tal cual. En el modo de
+  texto plano se ve el enlace, como el resto del org. Lo guardado sigue siendo lo escrito.
+- *Un panel de imágenes del nodo*:
+  - añadir, eligiendo un fichero; se sube, y se escribe el enlace donde está el cursor;
+  - elegir una ya subida al nodo, para volver a ponerla;
+  - quitar el enlace del texto. El adjunto se conserva mientras algo lo cite.
+- *Arrastrar o pegar una imagen en el texto* hace lo mismo que añadirla desde el panel: se sube como
+  adjunto y se escribe el enlace. Nunca entra en el texto.
+
+* Seguridad
+
+- *Tipos*: PNG, JPEG, WebP y GIF sin animación, comprobados por su contenido y no por la extensión.
+  El resto se rechaza.
+- *SVG no entra en la v1*: un SVG puede llevar guiones y enlaces. Si hace falta, se rasteriza al
+  subirlo o pasa por la misma limpieza que los diagramas, en otra decisión.
+- *Antes de calcular el SHA-256, en el servidor*:
+  - se comprueba el tipo por el contenido;
+  - se quitan los metadatos (EXIF, con la posición GPS), aplicando antes la orientación;
+  - hay tope de píxeles, contra una bomba de descompresión;
+  - se hace la miniatura.
+- *Se sirven* con su tipo, =X-Content-Type-Options: nosniff= y =Content-Disposition: inline=.
+- *Por KB, también al deduplicar*: subir unos bytes nunca revela si están en otra KB.
+
+* Consecuencias
+
+- *La lista blanca de la composición* admite =<img>= con un =src= de la misma
+  forma que un =href= propio: una ruta del mismo origen (=/adjuntos/<kb>/<sha256>=), nunca =//…=, sin
+  entidades ni tramos =.= o =..=. Ninguna otra URL. El mutante «imágenes en la composición»
+  (=render: { images: true }=, imágenes =http(s)= externas) tiene que seguir muriendo, y la prueba
+  hostil gana casos de =src=.
+- *La vista previa* se compone en un marco con la CSP =default-src 'none'=
+  (=src/editor/vista-previa.ts=). Para ver las imágenes hace falta =img-src= con la ruta de
+  adjuntos, sin abrir nada más.
+- *Dependencias*: la parte de MAE (almacén, extremos HTTPS, recolección, siembra y =kb export= con
+  adjuntos) y el resolvedor de adjuntos de mae-org, antes de construir la parte de mae-web.
+- La siembra y =kb export= llevan los adjuntos citados; hoy solo seleccionan =notes/**/*.org=. Las KB
+  que guardan imágenes como ficheros junto al org las pasan a adjuntos al sembrar.
+- Una exportación toma las imágenes del almacén, con el mismo acceso.
+
+* Preguntas abiertas
+
+- *Cortar y pegar entre nodos*: el enlace es relativo al nodo, así que pegado en otro nodo no se
+  resuelve. Al pegar, ¿se copia la relación (mismo SHA-256) al nodo de destino? Lo mismo vale cuando
+  el agente de estructura (ADR-0009) parte o junta nodos. Cambiar el nombre de un nodo o moverlo no
+  rompe nada: va por su =:ID:=.
+- *Encabezados con su propio =:ID:=* (ADR-0012): en Emacs, un =attachment:= bajo un encabezado con
+  =:ID:= se resuelve contra ese =:ID:=, no el del nodo. Hay que elegir una regla y que =kb export=
+  deje los ficheros donde org-attach los busca, para que el org exportado se lea igual en Emacs.
+- *Elegir una imagen de otro nodo*: ¿se puede, y crea entonces la relación en este nodo?

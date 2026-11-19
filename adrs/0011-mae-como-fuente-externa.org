@@ -1,0 +1,37 @@
+#+title: ADR-0011 — MAE como fuente externa
+
+* Estado
+
+Aceptada, 2026-11-07.
+
+* Contexto
+
+MAE es un proyecto público en GitHub. mae-web lo usa (el demonio, mae-org y mae-crypto) pero no lo
+cambia. Compilar contra MAE necesita una versión fija, siempre la misma para una misma
+configuración.
+
+* Decisión
+
+- *MAE es una fuente externa*: los scripts de construcción toman la URL del repositorio de MAE de
+  =MAE_FUENTE_URL=.
+- *Nos fijamos a etiquetas y commits concretos* (=desarrollo/fijado.env=, =vendor/*/fijado.env=),
+  nunca a una rama que se mueve.
+- *Solo los mantenedores de MAE cambian MAE.*
+- *El código no lleva configuración de despliegue*: credenciales y URL de despliegue van en la del
+  despliegue.
+
+* Consecuencias
+
+- Para una versión nueva de MAE hay que esperar a su etiqueta y cambiar lo fijado.
+
+* Alternativas descartadas
+
+- *Seguir una rama de MAE*: la compilación cambiaría sin que cambie nada nuestro.
+
+* Supuestos de los que depende
+
+- Que MAE siga publicando etiquetas con su huella canónica.
+
+* Qué la haría revisar
+
+- Que MAE deje de publicar las piezas que usamos.

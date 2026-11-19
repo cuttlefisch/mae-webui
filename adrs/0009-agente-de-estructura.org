@@ -1,0 +1,119 @@
+#+title: ADR-0009 — Agente de estructura con identidad propia y revisión humana
+
+* Estado
+
+Propuesta, 2026-11-07.
+
+* Contexto
+
+Se quiere un agente de IA que, por MCP, repase la KB periódicamente, proponga y *aplique* estructura,
+y que MAE lo atribuya a un usuario agente y lo marque para revisión humana. Hoy un agente que usa el
+editor de una persona firma con la clave de esa persona.
+
+* Decisión
+
+- El agente es un *MAE sin interfaz con su propia clave*, miembro de la KB con rol de editor. Nunca
+  actúa a través del editor de una persona.
+- Puede proponer y aplicar =part_of= y facetas; no borra ni purga.
+- Lo aplicado queda en un *tercer estado*, "aplicado por el agente, pendiente de revisión", hasta que
+  una persona lo *confirma* (no es una edición del contenido) o lo *revierte* (una restauración,
+  ADR-0007).
+- Cada pasada deja un resumen revisable (qué, dónde, con qué confianza).
+- El estado de revisión vive *fuera del CRDT*: el hecho del cambio está en la
+  operación firmada y en los registros de versión; el visto bueno humano es un registro de revisión
+  por principal junto a ellos, así que confirmar no es una edición. Navegador y TUI lo leen con un
+  método =kb/query=.
+- *Quién lo despeja*: una *persona* con permiso de edición. El demonio rechaza que lo despeje el
+  principal que hizo el cambio o cualquier principal marcado como agente; si no, el agente, que es
+  editor, podría confirmarse a sí mismo y no habría revisión humana. Pruebas: el agente confirma lo
+  suyo (rechazado), otro agente lo confirma (rechazado), una persona lo confirma (aceptado).
+
+* Consecuencias
+
+- Hace falta que el demonio verifique las firmas (MAE #727) para que la atribución valga, y los
+  registros de versión (ADR-0007) para el "quién".
+
+* Alternativas descartadas
+
+- *Agente dentro del editor humano*: se atribuye a la persona.
+- *Solo proponer, nunca aplicar*: se quiere que aplique, con revisión.
+
+* Supuestos de los que depende
+
+- Que MAE pueda atribuir cambios a un agente distinto de la persona: por MCP, el agente actúa con la
+  identidad del editor humano, y =provenance: ai= (ADR-101 de MAE) es una cadena que cualquier
+  editor escribe.
+- Que el demonio verifique las firmas de todo lo que acepta (MAE #727).
+- Que MAE tenga el estado "aplicado por agente, pendiente de revisión", fuera del CRDT.
+
+* Qué la haría revisar
+
+- Que la implementación de ese estado en MAE no pueda distinguir principales agente ni excluir al
+  autor del cambio.
+
+* Enmienda 2026-11-07: cómo se distingue a un agente
+
+Sustituye las tres pruebas de la Decisión por siete, cada una contra un fallo distinto:
+- (a) el agente confirma su propio cambio → rechazado;
+- (b) otro principal agente lo confirma → rechazado;
+- (c) una persona con edición que no hizo el cambio lo confirma → aceptado;
+- (d) la exclusión del autor vale también para personas, sin agente de por medio: una persona con
+  edición aplica un cambio que la política de la KB marca para revisión (por ejemplo, de
+  estructura); esa misma persona lo confirma → rechazado, y otra persona → aceptado;
+- (e) un principal sin marca de tipo, o con una marca desconocida, lo confirma → rechazado;
+- (f) el agente revierte su propio cambio → la reversión queda pendiente y el cambio original sigue
+  pendiente;
+- (g) un principal intenta cambiar su propia marca de tipo → rechazado; quien no es propietario
+  cambia la de otro → rechazado; el cambio de un propietario queda en la auditoría.
+
+En MAE:
+- La regla la aplica el demonio al escribir el registro de revisión; la interfaz solo oculta el
+  botón. Un registro de revisión solo lo escribe un principal que no es el que aplicó el cambio ni
+  está marcado =agent=.
+- La marca vive en la tabla de vinculación de identidades del demonio (ADR-098 D3 de MAE), fuera del
+  CRDT: =principal_kind= = =human= | =agent=. La pone un operador o un propietario al dar de alta la
+  cuenta de servicio; el principal no se la declara a sí mismo. El rol no basta: un agente puede
+  tener rol de editor legítimamente.
+- Reflejarla además como atributo firmado por el propietario en la entrada de pertenencia permitiría
+  que otros pares también la comprueben (ADR-101/103 de MAE, enmendados).
+
+Además, en la enmienda de ADR-101/103 de MAE:
+- *Lista de permitidos, no de prohibidos*: despeja solo un principal marcado =human=. Un principal
+  sin marca o con una marca desconocida (una cuenta antigua, una cuenta de servicio dada de alta sin
+  ella) se rechaza; "no marcado como agente" dejaría pasar a esos.
+- *La marca no cambia después del alta*, o solo la cambia un propietario y el cambio queda en la
+  auditoría.
+- *Revertir* despeja con la misma regla que confirmar. Una reversión hecha por un agente es otro
+  cambio del agente: queda a su vez pendiente y no despeja nada.
+
+Riesgo que se asume por ahora, con credenciales propias para MCP como mitigación más adelante: una
+persona que usa un asistente de IA por MCP en su propio MAE firma con su clave, y el demonio no puede
+distinguir ese cambio de uno suyo, ni que el asistente despeje una revisión en su nombre. El agente
+de estructura nunca actúa así (Decisión); lo que haga el asistente de una persona es responsabilidad
+de esa persona.
+
+Se revisa si:
+- la marca puede fijarla el propio agente al darse de alta, o cambiarla después sin auditoría;
+- los registros de revisión se replican a otros pares antes de que exista el atributo firmado en la
+  pertenencia (los pares no podrían comprobar la regla).
+
+* Enmienda 2026-11-15: quién cuenta como persona
+
+Según la enmienda 1 de ADR-098 de MAE. Concreta la marca =principal_kind= de la enmienda del
+2026-11-07:
+
+- Una petición cuenta como de *una persona* solo si se cumplen las dos cosas: el administrador del
+  demonio marcó la clave vinculada como «persona» en la tabla de vinculación, y la petición llega con
+  un token emitido por el proveedor de identidad (una sesión interactiva de Authentik).
+- Todo lo demás cuenta como *agente*: los tokens propios (=kb/query.self_token=, la CLI de tokens), el
+  mTLS del editor nativo, y cualquier clave sin marcar (la marca por omisión es agente).
+- La marca solo la pone la CLI de administración local del demonio: no por la red, y nunca a mano de
+  un agente.
+
+Para la revisión humana: solo una persona, así definida, despeja un cambio aplicado por un agente, y
+nunca quien lo aplicó. Es la lista de permitidos de la enmienda del 2026-11-07, ahora con las dos
+condiciones.
+
+Consecuencia para mae-web: hasta que exista la vinculación (Fase C de ADR-098 de MAE), nadie cuenta como
+persona, porque los tokens de hoy son propios. Nada de la revisión humana se puede despejar desde
+mae-web antes de eso, y las pruebas lo tienen que dar por rechazado, no por aceptado.

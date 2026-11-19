@@ -1,0 +1,24 @@
+#+title: Decisiones de arquitectura
+
+Cada ADR dice el contexto, la decisión, sus consecuencias, las alternativas descartadas y qué la haría
+revisar. Se enmiendan con secciones fechadas mientras se construye. Las decisiones que tocan el código
+de MAE son ADR de MAE, no de aquí ([[file:0011-mae-como-fuente-externa.org][ADR-0011]]).
+
+| ADR | Decisión | Estado |
+|---+---+---|
+| [[file:0001-alcance-kb-nativa.org][0001]] | Alcance: una KB nativa de MAE | Propuesta |
+| [[file:0002-cqrs-autoridad-unica-y-vistas.org][0002]] | Autoridad única en mae-daemon y vistas materializadas | Propuesta |
+| [[file:0003-codemirror-6-y-un-solo-analizador.org][0003]] | Editor CodeMirror 6, con el analizador de MAE como única gramática | Aceptada |
+| [[file:0004-transporte-proveedor-mae-y-dueno-unico.org][0004]] | Transporte: proveedor propio sobre el sobre de MAE, con un dueño por navegador | Propuesta |
+| [[file:0005-identidad-authentik-primero.org][0005]] | Identidad: Authentik como primer proveedor | Propuesta |
+| [[file:0006-niveles-de-acceso.org][0006]] | Niveles de acceso aplicados por el demonio; v1 sin curador | Propuesta |
+| [[file:0007-historial-papelera-retencion.org][0007]] | Historial, papelera y retención | Propuesta |
+| [[file:0008-estructura-como-proyeccion.org][0008]] | La estructura es una proyección, nunca un lugar | Propuesta |
+| [[file:0009-agente-de-estructura.org][0009]] | Agente de estructura con identidad propia y revisión humana | Propuesta |
+| [[file:0010-rendimiento-del-analizador.org][0010]] | Presupuestos de rendimiento del analizador | Propuesta |
+| [[file:0011-mae-como-fuente-externa.org][0011]] | MAE como fuente externa | Aceptada |
+| [[file:0012-contenido-del-nodo-en-kb-nativas.org][0012]] | El contenido de un nodo en una KB nativa | Propuesta |
+| [[file:0013-pruebas-que-fallan-sin-su-mecanismo.org][0013]] | Cada criterio, una prueba que falla sin su mecanismo | Propuesta |
+| [[file:0014-edicion-con-el-formato-a-la-vista.org][0014]] | Edición con el formato a la vista, sobre el mismo texto | Propuesta |
+| [[file:0015-imagenes.org][0015]] | Imágenes: adjuntos de la KB, nunca dentro del texto | Propuesta |
+| [[file:0016-campos-tipados.org][0016]] | Los campos tipados en el editor | Aceptada |

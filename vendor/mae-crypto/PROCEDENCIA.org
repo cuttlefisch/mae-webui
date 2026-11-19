@@ -1,0 +1,54 @@
+#+title: Procedencia de vendor/mae-crypto
+
+mae-crypto es la criptografía de MAE compilada a WASM para el navegador: las claves de miembro, la
+firma del reto de la vinculación de identidad (=POST /identity/challenge= y =/identity/bind=), el
+sobre de la copia de seguridad (v1) y el cifrado del contenido, del mismo código Rust que usan el
+demonio y el editor de MAE. Estos ficheros son los de una compilación de la etiqueta fijada, sin
+tocar:
+
+| Fichero | Origen en MAE |
+|---+---|
+| =mae_crypto_wasm.wasm= | =target/wasm32-unknown-unknown/wasm/mae_crypto_wasm.wasm= |
+| =mae-crypto.mjs= | =shared/crypto-wasm/js/mae-crypto.mjs= (el cargador) |
+| =mae-crypto.d.ts= | =shared/crypto-wasm/js/mae-crypto.d.ts= (los tipos) |
+| =LICENSE-mae-crypto= | =LICENSE= (aviso GPL-3.0-or-later, con el copyright de MAE) |
+| =COPYING-GPL-3.0= | El texto completo de la GPL v3 de la FSF, que el =LICENSE= de MAE solo enlaza |
+
+La versión, el commit, la imagen de compilación y la huella están en =fijado.env=. El código fuente
+correspondiente es público: el repositorio de MAE en GitHub (=github.com/cuttlefisch/mae=), en la
+etiqueta y el commit de =fijado.env=. El contrato (operaciones, campos, códigos de error, el formato
+de la copia) está en =docs/E2E_ENCRYPTION.md= de MAE, sección 10, y en =mae-crypto.d.ts=.
+
+Todavía no lo carga ninguna página: solo sus pruebas (=pruebas/unidad/mae-crypto.test.ts=, que
+comprueban la huella, la versión y la huella de una clave). Lo usará la página de claves.
+
+* Cómo se comprueba
+
+Como =vendor/mae-org/=: =scripts/construir-mae-crypto.sh comprobar= clona la fuente de MAE en la
+etiqueta fijada, comprueba que la etiqueta apunta al commit fijado, compila con la imagen oficial de
+Rust fijada por digest (la misma que la de mae-org) lo mismo que =make crypto-wasm= en MAE
+(=scripts/crypto-wasm.sh build=, sin make, que la imagen no trae) y compara cada fichero byte a byte
+con este directorio; falla también si aquí hay algún fichero de más.
+
+=scripts/construir-mae-crypto.sh actualizar= hace lo mismo y copia el resultado aquí; así se cambia
+de versión, junto con =fijado.env=. Si la huella no es la fijada, no copia nada.
+
+* La huella de la etiqueta y la nuestra
+
+La huella que fija =fijado.env= es la canónica: la de la toolchain oficial de Rust que registra la CI
+de MAE, del mensaje de la etiqueta.
+
+=mae-crypto-v0.1.0= (commit =767b171e=, la fusión de #919; objeto de etiqueta =4aa5b26f=, firmada con
+SSH): 475798 bytes y sha256 =4a8d0649…575618e627=, rustc 1.98.0 (=88d9e12ae= 2026-08-18), ejecución
+43835631886 (trabajo «mae-crypto WASM»). =scripts/construir-mae-crypto.sh= da esos mismos bytes con
+la imagen fijada (comprobado el 2026-11-17). El commit de la etiqueta está en la historia del
+=mae-daemon= que fija el entorno (0.14.170, =bdaa32d9=, en =desarrollo/fijado.env=).
+
+La versión del paquete (0.1.0, la que da =version=) es suya, no la del espacio de trabajo de MAE: una
+versión nueva de MAE no cambia ni ese número ni los bytes del WASM.
+
+* Licencia
+
+El WASM y su cargador son GPL-3.0-or-later. Se distribuyen tal cual, con su aviso de licencia y el
+texto completo de la GPL v3 al lado. mae-web, que los carga en el mismo proceso, es también
+GPL-3.0-or-later (ADR-0003).

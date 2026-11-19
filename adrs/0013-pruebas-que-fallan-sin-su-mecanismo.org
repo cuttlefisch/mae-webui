@@ -1,0 +1,35 @@
+#+title: ADR-0013 — Cada criterio, una prueba que falla sin su mecanismo
+
+* Estado
+
+Propuesta, 2026-11-07.
+
+* Contexto
+
+Una batería verde sin pruebas que puedan fallar no prueba nada. En un componente de grafo anterior, mutar el código
+encontró pruebas que pasaban sin comprobar lo que decían, y una distribución aleatoria mal elegida
+dejó propiedades probando casi nada.
+
+* Decisión
+
+- Cada criterio de aceptación tiene su prueba.
+- Cada prueba se comprueba *rompiendo su mecanismo* (mutación) y viendo que cae por la razón correcta.
+- Lo del navegador se prueba en Chromium y Firefox; la seguridad, con pruebas negativas.
+- Las propiedades aleatorias usan distribuciones uniformes de verdad (no la de =fc.double=).
+- La carga y la duración se miden en el entorno que las corre.
+
+* Consecuencias
+
+- Más trabajo por paquete; menos sorpresas.
+
+* Alternativas descartadas
+
+- *Cobertura como meta*: mide líneas ejecutadas, no comportamientos comprobados.
+
+* Supuestos de los que depende
+
+- —
+
+* Qué la haría revisar
+
+- —

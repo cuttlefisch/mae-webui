@@ -1,0 +1,235 @@
+#+title: Contribuir a mae-web
+
+* Idioma
+Todo en español: documentos, ADR, comentarios del código, mensajes de commit y /pull requests/.
+
+* Configuración y datos
+El código no lleva configuración de despliegue; las pruebas usan datos sintéticos.
+
+* Cambios
+Los cambios entran por /pull request/, con las comprobaciones de abajo hechas en local. La
+descripción dice qué se ejecutó y pega la última línea de cada resultado.
+
+* Pruebas
+- Cada criterio de aceptación tiene una prueba que falla sin su mecanismo. Se comprueba rompiendo
+  el mecanismo.
+- Lo que corre en el navegador se prueba en el navegador (Chromium y Firefox).
+- Una propiedad aleatoria que falla es un hallazgo, no un error intermitente, hasta que se demuestre
+  lo contrario.
+
+* Comprobaciones en local antes de cada pull request
+- =python3 -m unittest discover -s pruebas= y =python3 scripts/comprobar-enlaces.py=.
+- =python3 pruebas/mutar_comprobar_enlaces.py= si se tocó el comprobador, sus pruebas, la de las
+  anclas de los mutantes (=pruebas/test_mutantes_anclas.py=) o los corredores de mutantes: ningún
+  mutante que no salga MUERTO. Cada mutante dice la prueba que lo guarda y corre solo esa, tras
+  comprobar que sin mutar pasa; solo cuenta como muerto si falla una aserción.
+- =npm run check= (tipos, linter, formato y pruebas unitarias) y =npm run test:navegador= (Chromium
+  y Firefox) si se tocó TypeScript, =vendor/= o la configuración de npm.
+  - Cuántos procesos de prueba corren a la vez lo decide lo que tiene el proceso, no la máquina
+    (=desarrollo/recursos.ts=): Vitest, uno por núcleo; Playwright, uno por núcleo y no más de los
+    que caben en su memoria (lo que toma cada navegador está allí). Los núcleos, de
+    =SLURM_CPUS_PER_TASK= si un gestor de trabajos la pone, y si no de la afinidad del proceso; la
+    memoria, lo menor de =SLURM_MEM_PER_NODE= y el =memory.max= del cgroup. Así, con 4 núcleos y 4G
+    salen 4 navegadores, y con 2 núcleos y 3G, 2. =--workers= y =--maxWorkers= lo cambian.
+- =python3 pruebas/mutar_mae_org.py= (la pasada entera) si se tocó =src/mae-org/=,
+  =src/editor/vista-previa.ts=, =src/editor/formato-cm.ts= o sus pruebas:
+  ningún mutante vivo.
+- =scripts/construir-mae-org.sh comprobar= si se tocó =vendor/mae-org/= o el script, y
+  =scripts/construir-mae-crypto.sh comprobar= si se tocó =vendor/mae-crypto/= o el suyo.
+- Con la imagen del demonio construida (abajo), =npm run test:entorno=,
+  =npm run test:navegador:entorno= y =python3 pruebas/mutar_demonio.py= (la pasada entera) si se
+  tocó =src/demonio/=, =src/editor/=, =desarrollo/= o sus pruebas: ningún mutante vivo. Cada una
+  arranca su propio demonio de usar y tirar (=scripts/entorno.sh pruebas=), no el de desarrollo.
+- Los mutantes corren en local. Las listas van en cada corredor (=pruebas/mutar_demonio.py=,
+  =pruebas/mutar_mae_org.py=, =pruebas/mutar_comprobar_enlaces.py=): cada mutante, con su nombre,
+  el fichero, el fragmento y su sustitución. Corren 8 a la vez (=--trabajos N= o
+  =MAE_WEB_MUTANTES_TRABAJOS= para otro número). Conviene ponerles un tope de memoria para todo,
+  por ejemplo con =systemd-run --user --scope -p MemoryMax=…= o el cgroup de un gestor de trabajos.
+  - *La carga.* Son 8 mutantes a la vez, no 8 veces lo que cada suite tome. Sin tope,
+    cada Vitest abre casi un proceso por núcleo y cada Playwright varios navegadores: 8 a la vez
+    serían más de cien. Por eso cada mutante (y la copia sin mutar, igual) corre Vitest con
+    =--maxWorkers=N= y Playwright con =--workers=N=, con N = núcleos ÷ trabajos (al menos 1): entre
+    todos, no más procesos de prueba que núcleos; p. ej., 2 cada uno con 8 núcleos y 4 a la vez.
+    =--trabajos= tampoco pasa de los núcleos que puede usar el proceso. Cuántos de cada, lo dice
+    la primera línea (=N a la vez, M hilos cada uno=).
+  - *La prueba que lo mató, primero.* Quién mató a cada mutante la última vez está en el
+    repositorio: =pruebas/mutantes/asesinos-mae-org.json= y =pruebas/mutantes/asesinos-demonio.json=,
+    un mutante por línea con la suite, el fichero, el nombre de la prueba y, en las de navegador, el
+    navegador. Esa prueba corre primero, sola, sea unitaria, del entorno (con su demonio) o de
+    navegador; si cae, el mutante está muerto. Si no cae, o ya no está (se avisa, no es un error),
+    siguen las unitarias que importan el fichero y después las suites enteras, en orden. Un mutante
+    solo sale VIVO si pasa todas. Los MUERTO de una pasada se apuntan al acabar, si acaba entera; un
+    mutante que no sale MUERTO pierde el suyo en seguida. Lo que cambie en el registro va en el commit:
+    así una copia de trabajo nueva no empieza de cero. Cambiarlo no hace que =--desde= los corra
+    todos (decide el orden, no el resultado).
+  - *La línea base.* Cada suite, sin mutar, una vez por pasada y solo si algún mutante la necesita
+    (un =--desde= cuyos mutantes mueren en las unitarias no corre la del entorno ni la del
+    navegador). Tiene que pasar entera; si no, la pasada se para (y deja sus informes en
+    =.cache/canarios-fallidos/=). Corre al empezar, casi sin carga: no ve una prueba que cae por la
+    carga.
+  - *Cada MUERTO, confirmado.* En cuanto un mutante cae, la prueba que lo mató corre otra vez, sola
+    y sin mutar, en otra copia, mientras los demás mutantes siguen corriendo: con la misma carga.
+    Si ahí también cae (o se cuelga, o no llega a correr), la prueba puede estar cayendo por la
+    carga y no por el mutante: ese mutante sale SIN RESULTADO (no se repite), la pasada sale NO
+    FIABLE (con 1) y no apunta ningún MUERTO en el registro. Cuesta una ejecución de esa prueba sola
+    por cada MUERTO. Si la prueba del registro es de navegador o del entorno, su confirmación
+    empieza a la vez que el mutante, no al acabar: casi siempre es la que lo mata, y lo mata al
+    acabar el plazo de su aserción (30 s en el editor), así que la confirmación cabe en esa espera.
+    Solo vale si la que lo mató es esa; si fue otra, esa se confirma después, como siempre. Las
+    unitarias no se adelantan: tardan 1 o 2 s, y adelantarlas no ganó nada que se vea (medido).
+  - *Los veredictos.* MUERTO solo si una prueba falla por una aserción. Aparte: NO VIABLE (el
+    mutante no carga: un fichero de pruebas no compila o no se importa), SIN RESULTADO (el núcleo
+    mató algún proceso mientras corría, y se repite una vez antes de decirlo; o la prueba que lo
+    mató tampoco pasa sin mutar), ERROR (una suite no
+    corrió, se colgó o pasó con pruebas de menos) y FRAGMENTO (el fragmento ya no está una sola vez).
+    La última línea lista los que no salieron MUERTO; sale con 1 si hay alguno.
+  - *Los resultados.* Cada mutante, en cuanto se sabe, añade una línea JSON a
+    =.cache/mutantes/resultados-<lista>.jsonl=: el veredicto, la prueba que lo mató y las primeras
+    líneas de su mensaje, y los segundos de cada fase (la copia, la prueba del registro, las
+    relacionadas, cada suite y la línea base). Al final, los 10 más lentos y el tiempo de cada fase.
+    Con =--continuar=, se salta los que ya tienen un veredicto final (MUERTO, VIVO, NO VIABLE,
+    FRAGMENTO) con el mismo árbol (la huella SHA-256 de lo fotografiado) y la misma entrada.
+  - *La memoria.* Si el núcleo mata un proceso por falta de memoria (el tope del cgroup), alguna
+    prueba puede caer sin que el mutante tenga que ver. El corredor lee =oom_kill= de
+    =memory.events= de su cgroup alrededor de cada mutante: si subió mientras corría (o una orden
+    suya murió por una señal) y no salió VIVO, no tiene resultado y se repite una vez. Al acabar
+    dice cuántos hubo y el pico (=memory.peak=). Fuera de un cgroup propio, cuenta también lo que
+    muera por falta de memoria en el de quien lo lanzó (se equivoca hacia repetir). Sin
+    =memory.events= (cgroup v1) avisa de que no lo puede comprobar.
+  - *Si se para a medias.* Ctrl-C (o un fallo del corredor): no empieza ningún mutante más; las
+    suites en curso reciben SIGTERM y, si siguen al cabo de 15 s, SIGKILL (otro Ctrl-C: SIGKILL
+    ya). Después cada copia quita sus demonios con Docker: cada orden tiene un plazo de 60 s que un
+    Ctrl-C no acorta, y si una no acaba, esa copia no prueba las demás. Así que con Docker colgado
+    tarda un minuto más (más, si una copia ya estaba quitando sus demonios al pararse: esa no
+    corta). De una pasada parada no se apunta ningún MUERTO en el registro (los de antes se
+    quedan), pero sus resultados sí están en =.cache/mutantes/=: =--continuar= sigue desde ahí.
+  - *La caché de Vite.* Cada copia tiene la suya (=MAE_WEB_VITE_CACHE=, que lee =vite.config.ts=):
+    con la de =node_modules/.vite=, compartida, las copias se pisarían.
+  Antes de cada /pull request/, la *pasada entera* (sin =--desde=); su última línea dice
+  cuántos corrieron y se pega en la descripción. Mientras se trabaja,
+  =--desde origin/main= corre solo los mutantes de lo que cambió (el fichero mutado, la prueba que
+  lo mató la última vez, o los que no tienen un registro que sirva; si cambió algo común, todos),
+  pero no basta para abrir el /pull request/: un cambio en un fichero puede hacer que la prueba que
+  mataba un mutante de otro deje de hacerlo, y eso solo lo ve la pasada entera.
+- =MAE_WEB_ENTORNO=1 python3 -m unittest pruebas/test_entorno_pruebas.py= si se tocó
+  =scripts/entorno.sh= o =desarrollo/compose*.yml= (que limpia, que el puerto se reenvía, que quita
+  lo que dejó una ejecución matada).
+- Una prueba que a veces falla se arregla de raíz (la carrera o el supuesto de tiempo), no con
+  reintentos: tiene que encontrar el fallo y probar el arreglo siempre.
+
+Los navegadores del arnés los descarga Playwright (=npx playwright install chromium firefox=): las
+pruebas usan esas compilaciones, sin interfaz (/headless/, lo de omisión de Playwright), y no el
+navegador del sistema.
+
+* El entorno de desarrollo
+
+=mae-daemon= de verdad, compilado desde la fuente de MAE en el commit de =desarrollo/fijado.env=,
+en modo =key= con mTLS y solo en =127.0.0.1=, con una KB nativa sintética. Hace falta Docker
+sin privilegios (/rootless/), Node 22.18 o más y =npm ci=. =MAE_FUENTE_URL= es la URL del
+repositorio de MAE.
+
+#+begin_src sh
+MAE_FUENTE_URL=<url del repositorio de MAE> scripts/entorno.sh construir   # unos minutos la primera vez
+npm run test:entorno           # contra un demonio de usar y tirar (lo arranca y lo quita)
+npm run test:navegador:entorno # el editor (por el WebSocket de MAE) desde Chromium y Firefox, igual
+scripts/entorno.sh arrancar    # el demonio de desarrollo: identidades, demonio y KB demo
+scripts/entorno.sh parar       # o borrar, que tira también los datos del demonio
+#+end_src
+
+Las pruebas no usan el demonio de desarrollo: =scripts/entorno.sh pruebas ORDEN= arranca otro, con
+los datos en memoria, las mismas identidades y la KB demo sembrada, corre =ORDEN= contra él y lo
+quita al terminar, falle o no (y lo que dejó una ejecución que no pudo limpiar, al empezar la
+siguiente, si ya no vive). Así cada ejecución empieza de cero, y en los mutantes, cada suite del
+entorno y del navegador de cada mutante: un demonio que guarda todas las KB de prueba se vuelve
+lento (el mismo =kb/share= de 12 nodos pasó de 129 ms a unos 15 s en unas horas), y las esperas de
+las pruebas dejarían de ser fiables. Las pruebas del entorno no corren fuera de él (lo comprueban
+=vite.config.ts= y =playwright.config.ts=). Su puerto se elige entre 9500 y 9999, fuera del rango
+efímero, que Docker sin privilegios no reenvía. Dos ejecuciones a la vez en la misma copia valen:
+cada una tiene su demonio, y las identidades se generan con un cerrojo.
+
+El navegador habla con el demonio por el WebSocket de MAE (ADR-099 de MAE; ADR-0004, enmienda del
+2026-11-14): el servidor de Vite del entorno (=npx vite=, =http://127.0.0.1:5179=) pasa
+=/mae/ws/ticket= y =/mae/ws= al escucha HTTPS del demonio y da los tokens de desarrollo de cada
+editor (=desarrollo/pasarela-c.ts=), solo a sus páginas; qué orígenes admite =/ws= lo decide el
+demonio. El puerto de Vite se cambia con =MAE_WEB_PUERTO=. El puente de desarrollo que había antes
+se quitó el 2026-11-15 (ADR-0004).
+
+Para probar el editor a mano, una orden: =scripts/entorno.sh demo=. Arranca el demonio (y siembra
+la KB =demo= si no estaba), el servidor de Vite y el almacén de lectura, y cuando los dos están
+listos dice qué abrir: el índice de la KB como =editor-a= y como =editor-b=. El índice
+lista los nodos con su título y abre cada uno en el editor (=editor.html?…&nodo=n01=). Otra pestaña
+con lo mismo comparte el SharedWorker; otro navegador, o =editor=editor-b=, es otro editor. Ctrl-C
+para los dos; el demonio sigue (=scripts/entorno.sh parar=). Si el demonio ya está en marcha,
+=scripts/entorno.sh servicios= lanza solo los dos.
+
+Las identidades desechables (=editor-a=, propietaria de la KB =demo=; =editor-b=, editora;
+=editor-c=, autorizada en el demonio pero sin acceso a la KB) viven en =.cache/entorno/= y nunca
+salen de la máquina. Nada de esto se despliega, ni se usa con una KB cuya atribución importe.
+
+Cada copia de trabajo tiene su proyecto de compose, sus datos y sus identidades, pero solo puede
+haber un demonio en cada puerto (=MAE_WEB_PUERTO_DEMONIO= elige otro). Si el demonio no arranca
+porque una etiqueta ya existe, las identidades se generaron otra vez y los datos del demonio son de
+las de antes: =scripts/entorno.sh borrar= y arrancar de nuevo (se pierde la KB de esa copia).
+
+** Entrar con OIDC: el authentik de desarrollo
+
+La entrada de verdad (ADR-0005; ADR-0004, enmienda del 2026-11-15): un authentik 2026.8.5 en local
+(imágenes por digest), configurado por código con
+=desarrollo/authentik/mae-web.yaml=, y el editor entrando con el código de autorización y PKCE. Es otro
+proyecto de compose (=desarrollo/compose.authentik.yml=): =arrancar=, =demo= y las pruebas de siempre no
+lo arrancan, y sin =MAE_WEB_OIDC=1= nada cambia.
+
+#+begin_src sh
+scripts/entorno.sh authentik          # secretos, base, servidor y trabajador, y su configuración
+MAE_WEB_OIDC=1 scripts/entorno.sh demo   # el demonio admite sus tokens; las páginas entran con OIDC
+npm run test:navegador:oidc           # la entrada de punta a punta, en Chromium y Firefox
+scripts/entorno.sh authentik-parar    # o authentik-borrar, que tira también su base
+#+end_src
+
+- Un authentik nuevo está sano (y =/-/health/ready/= da 200) antes de que su trabajador aplique los
+  blueprints del sistema, que crean lo que el nuestro busca con =!Find= (los alcances de OAuth2; el
+  certificado de la firma) y =akadmin=. =scripts/entorno.sh authentik= espera a que existan, mirando la
+  base, como mucho 10 min (=PLAZO_ARRANQUE_MS= en =desarrollo/authentik.ts=), y si se acaba el plazo dice
+  cuáles faltan.
+- Escucha en =http://localhost:9476= (=MAE_WEB_PUERTO_AUTHENTIK=); la URI de vuelta es la del Vite de
+  =MAE_WEB_PUERTO= (5179): con otro puerto de Vite, se vuelve a correr =scripts/entorno.sh authentik=
+  con ese =MAE_WEB_PUERTO=. Las pruebas de OIDC usan los dos de la misma forma.
+- Los usuarios de prueba: =usuario1= (en =grupo-prueba-editores= y en =grupo-prueba-demonio=), =usuario2=
+  (en ninguno) y =usuario3= (solo en =grupo-prueba-editores=: pasa la puerta de authentik y no la del
+  demonio). Los nombres de grupo son sintéticos. Su contraseña y su semilla TOTP se generan la primera
+  vez en =.cache/authentik/usuarios.json= (0600; un usuario nuevo se añade sin tocar los que había) y
+  llegan a authentik por la entrada estándar de =ak shell=; la clave de authentik y la contraseña de su
+  base, en =.cache/authentik/secretos/= (del usuario del contenedor, 0400). Nunca en el repositorio, en
+  la terminal, en argumentos ni en el entorno de un contenedor.
+- La entrada pide usuario, contraseña y TOTP; la aplicación solo la autoriza a
+  =grupo-prueba-editores= y con PKCE S256; el cliente solo admite el código de autorización y la renovación.
+- Con =MAE_WEB_OIDC=1=, =scripts/entorno.sh= genera la configuración del demonio: la de la imagen más,
+  en su sección =[oauth]=, lo que da =configuracionDemonio= (=desarrollo/authentik.ts=, cada clave con
+  su porqué): =jwks_url=, =jwks_ca_file= e =issuer= de este authentik; la puerta de grupo
+  (=allowed_groups = ["grupo-prueba-demonio"]=, en =groups=); =identity_binding_enabled= (vincular la
+  cuenta a una clave con prueba de posesión); =ws_accept_bound_idp= (=/ws= con un token del proveedor
+  vinculado); y =ws_max_idp_session_secs=, 900 s en el demonio de desarrollo y 75 s en el de las
+  pruebas (=.cache/entorno/daemon-oidc-arrancar.toml= y =-pruebas.toml=). La monta con
+  =desarrollo/compose.oidc.yml= y pone =MAE_WEB_OIDC_EMISOR=, =_CLIENTE= y =_AUDIENCIA= para Vite. La
+  fuente de los tokens la elige esa configuración, nunca la URL; una construcción sin OIDC no se hace.
+  Es solo de desarrollo: no hay otra configuración del demonio en este repositorio.
+- Una cuenta del proveedor no es de nadie hasta que se vincula a una clave de MAE (Fase C de ADR-098):
+  sin vincular, =kb/query.my_kbs= da una lista vacía y =/ws/ticket= dice 403 =identity_not_bound=. Para
+  probar con una, la CLI del operador, en el contenedor del demonio y con su =--data-dir= (sin él, la
+  CLI usa otra tabla y el demonio no ve nada):
+  #+begin_src sh
+  docker exec CONTENEDOR mae-daemon --config /run/mae/daemon.toml --data-dir /datos/kb \
+      binding bind --issuer ISS --subject SUB --fingerprint SHA256:…
+  docker exec CONTENEDOR mae-daemon --config /run/mae/daemon.toml --data-dir /datos/kb binding list
+  #+end_src
+  Las pruebas lo hacen así (=pruebas/navegador/entorno/oidc-comun.ts=, =vincular=):
+  =oidc-vinculada.spec.ts= vincula a =usuario1= con la clave de =editor-c=.
+- =MAE_WEB_PUERTOS_PRUEBAS="COLABORACION WS"= fija los puertos del demonio de =scripts/entorno.sh
+  pruebas= (si no, dos al azar entre 9500 y 9999).
+
+* Documentos vivos
+Un cambio que contradice un ADR lo actualiza en el mismo /pull request/.
+
+* MAE
+No se cambia código de MAE desde aquí: mae-web lo usa como fuente externa, en una versión fijada
+([[file:../adrs/0011-mae-como-fuente-externa.org][ADR-0011]]).

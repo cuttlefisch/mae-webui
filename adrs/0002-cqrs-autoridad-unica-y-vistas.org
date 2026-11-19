@@ -1,0 +1,41 @@
+#+title: ADR-0002 — Autoridad única en mae-daemon y vistas materializadas
+
+* Estado
+
+Propuesta, 2026-11-07.
+
+* Contexto
+
+Lectores, editores, un servicio de estructura y un agente leen y escriben la misma KB. Hace falta un
+sitio que autorice, ordene, persista y audite, y lecturas rápidas que no carguen la escritura.
+
+* Decisión
+
+- =mae-daemon= es la *única autoridad de escritura*. Los navegadores son clientes, no pares.
+- Las lecturas salen de *vistas materializadas* derivadas del CRDT: el almacén de lectura (el lector) y
+  la proyección de estructura. Son desechables y se reconstruyen desde el origen.
+- Las vistas siguen un *aviso fino* (identificadores y versiones, no contenido) y leen el estado
+  actual; un *barrido de conciliación* periódico cura los avisos perdidos.
+- Cada elemento de una vista guarda la *marca de versión* de origen y de su compositor o algoritmo.
+- La composición es *determinista*: reconstruir desde cero da lo mismo que el incremental (prueba).
+- Un cambio de compositor o algoritmo reconstruye *al lado* y cambia de golpe.
+
+* Consecuencias
+
+- Los lectores tienen consistencia eventual con un retraso acotado (el objetivo: una edición se ve en
+  5 s), y una página atrasada lo dice en lugar de enseñar contenido viejo.
+- Necesita de MAE un aviso de cambios con varios consumidores, por SSE, y lecturas con versión.
+
+* Alternativas descartadas
+
+- *Renderizar dentro del demonio*: un fallo o una composición lenta caería en el camino de escritura.
+- *Que el lector consulte al demonio en cada petición*: carga la autoridad con tráfico de lectura.
+
+* Supuestos de los que depende
+
+- Que MAE dé un aviso de cambios que un servicio externo pueda seguir, y lecturas con versión.
+- Que el demonio aguante la escritura colaborativa.
+
+* Qué la haría revisar
+
+- Que el aviso de MAE no pueda repartirse a consumidores externos.

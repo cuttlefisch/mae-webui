@@ -1,0 +1,49 @@
+#+title: ADR-0007 — Historial, papelera y retención
+
+* Estado
+
+Propuesta, 2026-11-07. Retención y ventana de deshacer decididas el mismo día.
+
+* Contexto
+
+Se quiere saber quién cambió qué, comparar versiones, volver atrás, recuperar lo borrado y purgar.
+Hoy MAE no guarda versiones de la edición colaborativa, una restauración calculada por el demonio
+rompería la atribución, y borrar solo quita el nodo del manifiesto, sin registro.
+
+* Decisión
+
+- *Registros de versión explícitos*, por autor, de solo añadir, fuera de Cozo y dentro de las copias,
+  en MAE. Se agrupan en el tiempo (pausa de 2 s, máximo 10 s) *por autor*; la escritura en el WAL no
+  se agrupa (un cambio solo se confirma cuando es duradero).
+- *Restaurar es un cambio nuevo hecho en el navegador*, firmado por quien restaura, sobre *todos* los
+  campos.
+- *Papelera*: borrar quita del manifiesto y deja un *registro firmado en la colección*. Restaurar lo
+  devuelve. Purgar (propietario) borra documento y versiones a los *30 días*, con doble
+  confirmación; la auditoría queda.
+- Quien borra puede *deshacer durante 10 minutos*.
+- Borrar no se ofrece hasta que exista ese registro: sin él sería anónimo.
+
+* Consecuencias
+
+- Crece el almacenamiento con las versiones: hay que medirlo y ponerle precio, y las copias tienen
+  que recogerlas.
+
+* Alternativas descartadas
+
+- *Instantáneas de yrs*: necesitan GC apagado y la compactación las destruye.
+- *Versiones en Cozo*: Cozo es una proyección que puede cambiar de motor (ADR-102 de MAE).
+
+* Supuestos de los que depende
+
+- Que borrar un nodo conserve su documento (=remove_node= solo toca el manifiesto).
+- Que MAE guarde versiones de la edición colaborativa (hoy =node_versions= solo se escribe al
+  importar).
+- Que restaurar se pueda hacer en el navegador: hecha por el demonio, llevaría su identificador de
+  cliente y perdería la atribución.
+- Que MAE pueda restaurar una KB entera a un punto (MAE #632).
+- Que las copias de MAE recojan todo el estado nuevo (versiones, auditoría).
+
+* Qué la haría revisar
+
+- El diseño en MAE de los registros de versión y del ciclo de borrado; ADR-107 de MAE (renacimiento
+  de nodos).

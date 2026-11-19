@@ -1,0 +1,55 @@
+#+title: ADR-0008 — La estructura es una proyección, nunca un lugar
+
+* Estado
+
+Propuesta, 2026-11-07. Se afina tras un estudio de la estructura de las KB.
+
+* Contexto
+
+Las KB de MAE son planas por diseño. Las carpetas derivan: el árbol aparenta un orden que el
+contenido contradice. La literatura da piezas sólidas pero ningún producto que las reúna: notas
+estructura y hubs (Zettelkasten), SKOS (=broader=/=narrower= con varios padres), clasificación por
+facetas, detección de comunidades con Leiden (Traag y otros, 2019: Louvain da comunidades mal
+conectadas), detección de hubs, y GraphRAG/RAPTOR (la jerarquía para navegar es la misma que sirve
+para recuperar).
+
+* Decisión
+
+- Tres capas:
+  1. *Escrita*, en el CRDT, firmada: =part_of= (varios padres; uno marcado primario), =related=,
+     hubs, facetas con vocabulario definido en la propia KB.
+  2. *Derivada*, calculada fuera del demonio: comunidades Leiden, candidatos a hub, padre propuesto.
+     Vuelve a MAE solo como aristas *propuestas por máquina* con procedencia, para que el motor y MCP
+     puedan recorrerla.
+  3. *Sugerida*: donde derivada y escrita discrepan, una propuesta para revisión.
+- La unicidad del padre primario se impone *al proyectar*, con desempate determinista y diagnóstico.
+- *Carpetas virtuales*: precedencia padre primario → cualquier =part_of= → hub escrito → comunidad →
+  "sin clasificar". Las URL siguen el identificador del nodo. La asignación es una *tabla persistida
+  y versionada* (histéresis incluida), entrada explícita de la composición.
+- *Conflictos* definidos: varios primarios, ciclos de =part_of=, escrita contra derivada, facetas fuera
+  del vocabulario.
+- Consultas de estructura escrita en el motor de MAE; las derivadas, desde la proyección.
+- Más adelante, RAG sobre los documentos estables (faceta =estabilidad=), con la misma jerarquía.
+
+* Consecuencias
+
+- Cambiar de algoritmo es reconstruir, no migrar notas: el modelo no se queda rígido.
+- Depende de que los enlaces tipados sobrevivan a una edición (MAE #854) y de enmendar ADR-101/103
+  de MAE.
+
+* Alternativas descartadas
+
+- *Carpetas reales*: derivan.
+- *Un campo =parent=*: un único padre; =part_of= ya existe y admite varios.
+- *Louvain de Cozo*: comunidades mal conectadas, y pesaría en cada compilación de MAE.
+
+* Supuestos de los que depende
+
+- Que la estructura escrita por personas quepa en las aristas de ADR-101 de MAE: hoy las aristas
+  estructuradas solo admiten =provenance = ai=, y aceptar no cambia la procedencia (ADR-103 D6).
+- Que los enlaces tipados sobrevivan a una edición (MAE #854).
+- El estudio de la estructura: ¿hay deriva real?, estabilidad < 5 %.
+
+* Qué la haría revisar
+
+- Que el estudio no encuentre deriva ni hubs naturales.

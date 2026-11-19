@@ -1,0 +1,65 @@
+#+title: ADR-0005 — Identidad: Authentik como primer proveedor
+
+* Estado
+
+Propuesta, 2026-11-07. Clave de miembro por persona *elegida* el 2026-11-07, con la gestión de
+claves en la interfaz de mae-web.
+
+* Contexto
+
+Se quiere un proveedor de identidad OIDC desde el principio; el primero es Authentik. MAE autentica hoy por TLS mutuo
+con claves Ed25519; su ADR-111 lleva la identidad a la capa de aplicación: sesión OIDC más una clave
+ligada a ella. La API WebSocket del navegador no permite poner =Authorization=. El lector
+estático también expone contenido (=contentIndex.json= lleva el texto completo).
+
+* Decisión
+
+- *Authentik* es el primer proveedor OIDC soportado; el diseño no ata a Authentik más allá de la
+  configuración (emisor, cliente, nombres de grupos), que vive fuera del código.
+- Cliente público con *PKCE*; el token, corto y en memoria.
+- El socket se abre con un *ticket de un solo uso* (≤ 30 s, ligado al origen) pedido por HTTPS con el
+  token; renovación dentro del socket con plazo.
+- *Todo el lector* va detrás del control de sesión: páginas, =contentIndex.json=, datos del grafo, SSE.
+- En desarrollo, un Authentik *local* configurado por código; otra instancia se usa cambiando solo
+  la configuración y repitiendo las mismas pruebas.
+- *Clave de firma*: (a) clave de miembro por persona, desbloqueada en cada
+  navegador con una clave de recuperación (ADR-098 de MAE): una alta por persona; o (b) clave por
+  navegador: una entrada de pertenencia firmada por el propietario por navegador y por KB, y
+  contradice ADR-098 D1. *Elegida (a)*, con la enmienda de ADR-111 D3: la clave del
+  dispositivo autentica la sesión y se liga al sujeto OIDC; la de miembro firma. La firma delegada
+  en el demonio queda descartada.
+- *Authentik no da claves de firma*: crear, desbloquear, dar de alta, rotar y recuperar la clave son
+  pantallas de mae-web sobre la API que MAE expone para el sobre de claves.
+
+* Consecuencias
+
+- Cada persona custodia una clave de recuperación, generada (≥ 128 bits), nunca elegida.
+- Quitar a alguien del grupo corta edición, lectura y SSE en la siguiente renovación.
+
+* Alternativas descartadas
+
+- *Token en la URL o en =Sec-WebSocket-Protocol=*: acaban en los registros.
+- *Firma delegada en el demonio*: la firma solo probaría que el demonio aceptó el cambio (contra
+  ADR-111 D3/D4).
+- *TLS mutuo hasta el navegador*: no cruza un proxy que termina TLS y no sirve a navegadores.
+- *Llaves de acceso (WebAuthn) como clave de firma*: una llave de acceso firma un reto junto con
+  datos del autenticador, no los bytes arbitrarios de una operación [creído; comprobar si se
+  reconsidera].
+
+* Supuestos de los que depende
+
+- Que una clave de miembro por persona, desbloqueada en cada navegador, encaje con el modelo de MAE
+  (ADR-098 D1: una clave por persona, los dispositivos invisibles).
+- Que Authentik, que firma RS256 por defecto, pueda firmar ES256 con clave EC (por comprobar).
+- Que Authentik reevalúe grupos y política al renovar el token.
+- Que Ed25519 en WebCrypto esté en los navegadores admitidos (Chrome 137, Firefox 129, Safari 17).
+
+* Qué la haría revisar
+
+- Que la API de MAE para el sobre cifrado y las altas no permita crear, desbloquear, dar de alta,
+  rotar y recuperar la clave desde la interfaz.
+- Que esa API no admita sucesión de clave (rotar sin alta nueva) ni recuperación del propietario.
+- Que el esquema de cifrado del sobre no esté disponible en el navegador.
+- Opción a considerar: la extensión PRF de WebAuthn para *derivar la clave que cifra el sobre* (un
+  modo de desbloqueo en lugar de teclear la clave de recuperación; no es una clave de firma).
+- Que Authentik no reevalúe los grupos al renovar.

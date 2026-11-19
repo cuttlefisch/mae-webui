@@ -1,0 +1,42 @@
+#+title: ADR-0012 — El contenido de un nodo en una KB nativa
+
+* Estado
+
+Propuesta, 2026-11-07. Falta la implementación en MAE: la siembra de KB nativas y la API de declaraciones de mae-org.
+
+* Contexto
+
+Al importar, MAE reescribe los enlaces a una forma interna y convierte los web y de fichero en texto
+plano; descarta las declaraciones de fichero; y el texto de un encabezado con =:ID:= acaba en dos
+nodos. Además, el cuerpo puede llevar copias de campos (=#+title=, =#+filetags=) que no llegan a los
+campos.
+
+* Decisión
+
+- El cuerpo de un nodo nativo es *org fiel*, con la sintaxis de enlace de org; mae-org lo lee tal cual.
+- Las *declaraciones* (=#+TODO=, =#+MACRO=, =#+LINK=…) viven a nivel de KB y se pasan a mae-org.
+- *Un nodo por fichero* al sembrar; los =:ID:= de encabezado son anclas direccionables. Los nodos de
+  encabezado que hoy enseña el grafo pasan a ser *vistas* del documento del fichero: el lector y el
+  grafo enlazan a anclas dentro de la página, no a páginas propias.
+- Los campos tipados son la única fuente de título, etiquetas, alias y propiedades; el cuerpo no los
+  repite (el cajón de propiedades se enseña de solo lectura si aparece).
+
+* Consecuencias
+
+- El editor, el lector y el grafo leen lo mismo.
+- La siembra se prueba con ida y vuelta.
+
+* Alternativas descartadas
+
+- *Convertir en el editor en los dos sentidos*: otra traducción que mantener y probar, y riesgo de pérdidas.
+
+* Supuestos de los que depende
+
+- Que la siembra de MAE deje de hacer lo que dice el Contexto: reescribir los enlaces, descartar las
+  declaraciones y repetir el texto de un encabezado con =:ID:= en dos nodos.
+
+* Qué la haría revisar
+
+- Que la siembra de MAE o la API de declaraciones de mae-org se aparten de esto (por ejemplo, que la
+  siembra no pueda conservar el texto literal).
+- Que convertir los nodos de encabezado en vistas rompa enlaces existentes.

@@ -1,0 +1,47 @@
+#+title: mae-web
+
+Editor y lector web, de código abierto, para bases de conocimiento (KB) de MAE: bases de
+conocimiento personales que se leen y se editan en el navegador. La KB es *nativa* de MAE: la verdad
+es el CRDT de =mae-daemon=, no un directorio de ficheros =.org=. Varias personas o varias pestañas
+pueden editar a la vez; el historial, la papelera y la vuelta atrás son los de MAE.
+
+Estado: prototipo. Hay el Worker de mae-org (vista previa y resaltado con =syntax=), el editor
+(CodeMirror con el resaltado de mae-org, el formato a la vista, varias pestañas y varios editores a
+la vez sobre el demonio, por su WebSocket), un almacén de lectura y un entorno de desarrollo con
+=mae-daemon= de verdad.
+
+* Documentación
+
+| Documento | Para qué |
+|---+---|
+| [[file:docs/arquitectura.org][docs/arquitectura.org]] | Componentes, patrones y seguridad |
+| [[file:docs/contribuir.org][docs/contribuir.org]] | Cómo construir, probar y contribuir |
+| [[file:adrs/README.org][adrs/]] | Decisiones de arquitectura |
+
+* Construir y probar
+
+Hace falta Node (la versión de =package.json=) y, para las pruebas contra el demonio, Docker.
+
+#+begin_src sh
+npm ci --ignore-scripts                    # dependencias, sin ejecutar scripts de instalación
+npx playwright install chromium firefox    # los navegadores de Playwright (una vez)
+npm run check                              # tipos, linter, formato y pruebas unitarias
+npm run test:navegador                     # pruebas en Chromium y Firefox, sin pantalla
+python3 -m unittest discover -s pruebas    # pruebas de los guiones en Python
+python3 scripts/comprobar-enlaces.py       # los enlaces de los documentos .org
+#+end_src
+
+Para probarlo a mano en local hace falta la imagen del demonio, que se compila desde la fuente de
+MAE (=scripts/entorno.sh construir=, con =MAE_FUENTE_URL=; ver [[file:docs/contribuir.org][contribuir]]):
+
+#+begin_src sh
+scripts/entorno.sh demo    # demonio, Vite y almacén de lectura; dice qué abrir; Ctrl-C lo para todo
+#+end_src
+
+El código no lleva configuración de despliegue, y las pruebas usan datos sintéticos.
+
+* Licencia
+
+GPL-3.0-or-later (ver [[file:LICENSE][LICENSE]]), la misma que mae-org, el analizador de MAE que
+mae-web carga ([[file:vendor/mae-org/PROCEDENCIA.org][procedencia]]), y que mae-crypto, su
+criptografía para el navegador ([[file:vendor/mae-crypto/PROCEDENCIA.org][procedencia]]).

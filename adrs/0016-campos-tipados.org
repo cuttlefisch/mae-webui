@@ -1,0 +1,175 @@
+#+title: ADR-0016 — Los campos tipados en el editor
+
+* Estado
+
+Aceptada, 2026-11-12. El paso 1 (el título), hecho
+(ver «Por pasos»).
+
+* Contexto
+
+Los campos tipados (título, etiquetas, alias, propiedades, TODO, prioridad, padre) se editan como
+campos, no como texto del cuerpo, y el cuerpo no lleva copias (ADR-0012). Hasta ahora el editor solo
+edita el cuerpo (el =Y.Text= =body= del documento del nodo).
+
+Lo que ya hay y en lo que se apoya:
+- El esquema del documento de un nodo en MAE: en el mapa =node=, =title= y =body= son =Y.Text=;
+  =tags=, =links= y =aliases=, =Y.Array= de textos; =props=, =Y.Map= de texto a texto; =kind=, =todo=,
+  =prio=, =source=, =src_v=, =schema_v= y =created=, textos. En una KB =org-literal-v1=, además
+  =org_header= (=property_order=, =has_title_line=, =has_filetags_line=) con las reglas de ADR-093,
+  enmienda 1, de MAE.
+- Desde =mae-daemon= 0.14.150 el demonio rechaza una actualización que deja mal tipado un campo
+  conocido (=-32602=, =invalid_field=), por =kb/node_update= y por =sync/update=, y no aplica nada
+  (probado contra el demonio de verdad). El editor no depende de ese rechazo: escribe los tipos
+  correctos; el rechazo es la red.
+- El dueño por navegador (ADR-0004): un SharedWorker tiene el =Y.Doc= del nodo, encola lo no
+  confirmado, y en un cambio de época reautoriza lo pendiente (lo aplica sobre una copia de lo que
+  tiene el demonio y lo escribe como operaciones nuevas, con el identificador nuevo).
+
+* Decisión
+
+1. *Los campos viven donde los pone MAE*, con sus tipos, en el mismo =Y.Doc= del nodo. Nada de
+   ellos va al cuerpo; un cajón de propiedades que aparezca en el cuerpo se enseña de solo lectura
+   (ADR-0012).
+2. *Por el mismo dueño que el cuerpo.* Las pestañas no escriben el =Y.Doc=: piden al SharedWorker un
+   cambio de campo con intención (poner el título, añadir o quitar una etiqueta, poner o quitar una
+   propiedad, poner el TODO o la prioridad), y él lo escribe como operaciones de Yjs. Así los campos
+   tienen lo que ya tiene el cuerpo: la cola de lo no confirmado, la confirmación, el modo de solo
+   lectura y la reautorización en un cambio de época (para los campos: el valor que pedía lo
+   pendiente, sobre la copia, se escribe como operaciones nuevas). Cada pestaña recibe el estado de
+   los campos y lo pinta.
+3. *Lo que pasa con dos cambios a la vez*, campo por campo:
+   - el título se fusiona letra a letra, como el cuerpo (el cambio se escribe como la diferencia
+     mínima sobre el =Y.Text=, no borrando y volviendo a escribir);
+   - etiquetas y alias son conjuntos: se añade y se quita por valor, y al leer se quitan repetidos;
+   - cada propiedad, el TODO y la prioridad: gana la última escritura (el =Y.Map= y los textos de
+     MAE ya se comportan así).
+4. *Las KB =org-literal-v1=* siguen las reglas de ADR-093, enmienda 1, de MAE: no se crea
+   =org_header=; una propiedad nueva añade su clave a =property_order= (con operaciones de elemento);
+   =KIND= va en =props= y en =kind= a la vez; un título o unas etiquetas en un nodo sin esa línea ponen
+   su =has_*_line=; nunca se escribe cabecera en el cuerpo. Así lo que exporta MAE (=kb export=) sigue
+   siendo N(F) del fichero con los cambios.
+5. *Qué se valida en el editor*: lo que el demonio rechazaría (los tipos) y lo que un fichero org no
+   puede llevar (un salto de línea en un valor; una clave de propiedad con espacios o «:»; una
+   etiqueta con espacios o «:»). El demonio sigue siendo la autoridad.
+6. *En la interfaz*, una cabecera del nodo encima del cuerpo: el título (una línea), las etiquetas y
+   los alias (fichas que se añaden y se quitan), el TODO y la prioridad (de los valores declarados en
+   la KB, o los de org por defecto), y las propiedades (una tabla de clave y valor; =ID= y lo que
+   pone MAE, de solo lectura). Plegable, con el título siempre a la vista.
+7. *El padre* (=part_of=) espera a ADR-101 de MAE (los enlaces tipados): hoy =links= son
+   identificadores sin tipo.
+
+* Por pasos
+
+1. El título (y la cabecera, con solo el título). *Hecho* (2026-11-12): la pestaña pide el cambio
+   (lo tenía en un valor y lo quiere en otro), uno en vuelo a la vez; el SharedWorker escribe la
+   diferencia mínima (Myers por caracteres, sin partir pares sustitutos), llevada por encima de lo
+   que escribieron otros entretanto. Contra el demonio de verdad: dos editores a la vez convergen sin
+   ningún =invalid_field=; un cambio sin mandar sobrevive a una rotación de época; y en la KB sembrada,
+   lo que exporta MAE de un nodo con línea =#+title:= y de uno sin ella es N(F) con el cambio, byte a
+   byte. En Chromium y Firefox, lo que llega no mueve el cursor de quien escribe.
+2. Etiquetas y alias. *Hecho* (2026-11-13), con la enmienda 1: fichas que se ponen y se quitan, una
+   cola por pestaña, y lo que el nodo no acepta espera, como el cuerpo. Contra el demonio de verdad:
+   dos editores a la vez convergen como conjuntos, sin ningún =invalid_field=; y en la KB sembrada, lo
+   que exporta MAE es N(F) con cada cambio (una etiqueta quitada, la línea =#+filetags:= puesta, un
+   alias en una =:ROAM_ALIASES:= vacía y otro con la clave nueva al final del cajón).
+3. TODO y prioridad. *Hecho* (2026-11-13).
+4. Propiedades, con la enmienda 2.
+5. El padre, cuando MAE tenga ADR-101.
+
+Cada paso, con sus pruebas contra el demonio de verdad (ningún =invalid_field= desde el editor; dos
+pestañas y dos editores convergen; una rotación de época con un cambio de campo pendiente; en una KB
+sembrada, exportar da N(F) del fichero con el cambio) y en el navegador.
+
+* Enmienda 1 (2026-11-13): los alias en una KB org-literal-v1
+
+En una KB org-literal-v1, según el código de siembra y de exportación de MAE, la siembra copia el
+cajón tal cual en =props=, =ROAM_ALIASES= incluida, y nunca llena el Y.Array =aliases=; la exportación
+escribe =props= (en el orden de =property_order=), el título, las etiquetas y el cuerpo, y nunca lee
+=aliases=. Un alias escrito solo en el Y.Array se perdería al exportar, sin ningún error.
+
+Así que, en una KB org-literal-v1:
+- Los alias se leen y se escriben en =props["ROAM_ALIASES"]=, en el formato de org-roam (separados por
+  espacios; entre comillas dobles, con «\» delante de una comilla o una barra, si llevan un espacio),
+  para que el fichero siga valiendo para org-roam. Una clave nueva va al final de =property_order=,
+  con operaciones de elemento (ADR-093, enmienda 1). Ni el Y.Array ni =#+ALIASES:=.
+- Son una propiedad: con dos cambios a la vez, gana la última escritura (punto 3 de la decisión), no
+  la unión del conjunto. En una KB nativa siguen siendo el Y.Array, un conjunto.
+- Los cambios, los más pequeños en el fichero: poner añade al final, quitar corta ese alias y deja lo
+  demás como estaba, y quitar el último deja la propiedad vacía. Igual con las etiquetas: quitar la
+  última deja la línea =#+filetags:= (vacía), y un repetido que trae el fichero (=:a:a:=) solo se toca si
+  se quita ese valor.
+- Separan los alias los mismos caracteres que en org-roam (espacios, tabuladores y saltos ASCII): un
+  espacio duro (U+00A0) va dentro de un alias. Una =ROAM_ALIASES= que org-roam leería de otra manera
+  (una comilla sin cerrar, un escape que no es =\"= ni =\\=) no se cambia desde el editor: se dice, y
+  se arregla en el fichero. La propiedad entera no pasa del tope del nodo.
+- En una KB nativa, con dos cambios a la vez sobre el mismo valor, poner gana a quitar (lo que hace el
+  Y.Array: quitar borra lo que había cuando se quitó).
+
+* Enmienda 2 (2026-11-13): las propiedades
+
+En MAE (su siembra, su exportación y la comprobación de tipos del demonio), =props= es un =Y.Map= de
+textos (el demonio rechaza otro tipo con =invalid_field=). Lo que se escribe en él:
+- *De MAE, de solo lectura.* En una KB org-literal-v1, =ID= (la exportación rechaza un nodo cuyo =ID=
+  no es su id), =KIND= (tiene que ser igual a =node.kind=) y =ROAM_ALIASES= (se cambia con los alias,
+  enmienda 1); se enseñan, sin poder cambiarlos. En una KB nativa, =ID=, =KIND= y =ALIASES= no están
+  en =props= (MAE los saca a =node.id=, =node.kind= y =aliases=, y al exportar escribe =:ID:= y
+  =:KIND:= desde ahí): una propiedad nueva con esos nombres no se acepta, o el cajón llevaría dos.
+  =CUSTOM_ID= y =CREATED= son propiedades como las demás.
+- *La clave*: no vacía, sin espacios ni «:», que no acabe en «+» (en org, añade a otra; la siembra la
+  rechaza) y que no sea =END= ni =PROPERTIES=. Las claves no distinguen mayúsculas: no se acepta una
+  nueva que solo se diferencie de otra en eso. En una KB org-literal-v1 se guarda como se escribe; en
+  una nativa, en minúsculas (como la guarda MAE, que la exporta en mayúsculas).
+- *El valor*: de una línea, sin los espacios ni los tabuladores de los lados (org los quita al leer, y
+  la exportación comprueba lo que relee); tampoco otro espacio en los bordes (org lo dejaría y MAE lo
+  quitaría). Vacío vale en una KB org-literal-v1 (=:CLAVE:=); en una nativa no, porque MAE no recoge
+  una propiedad vacía al volver a leer el fichero. No pasa del tope del nodo.
+- *El orden, en una KB org-literal-v1*: una clave nueva va al final de =property_order= (operaciones de
+  elemento); cambiar el valor de una que ya está no lo toca; quitar una la quita también de
+  =property_order= (todas las veces que esté). El cajón nunca se queda vacío: =ID= no se puede quitar.
+  En una nativa, las claves se enseñan en orden alfabético.
+- Cada propiedad: gana la última escritura (punto 3 de la decisión).
+
+* Enmienda 3 (2026-11-15): los valores que se eligen, no se inventan
+
+En los campos que se pueden cambiar, se elige de una lista; un
+valor nuevo lo añade el propietario de la KB.
+
+- *Los vocabularios de la KB*, con lo que org ya tiene para eso, en un nodo de configuración de la KB:
+  - =#+TAGS:= :: las etiquetas permitidas;
+  - =#+TODO:= :: los estados (y su orden);
+  - =#+PRIORITIES:= :: las prioridades;
+  - una propiedad =<CLAVE>_ALL= (la convención de org) :: los valores permitidos de la propiedad
+    =<CLAVE>=; una clave sin =_ALL= queda libre.
+  Ese nodo de configuración se nombra por su ID en la configuración de la KB. mae-org ya lee esas
+  declaraciones, así que no hace falta otro analizador (ADR-113 de MAE, enmienda 3, C12).
+- *El editor ofrece listas*, no cajas de texto, para lo que tiene vocabulario. No deja escribir un
+  valor nuevo. Un campo sin vocabulario sigue libre: así siguen las KB que no declaran ninguno.
+- *Lo que no pasa por las listas*: el modo de texto org y un agente por MCP pueden escribir cualquier
+  cosa. El editor marca un valor fuera de vocabulario.
+- *Cambiar un vocabulario no rompe lo que ya hay*. Un valor que deja de estar permitido se queda en
+  los nodos que lo tienen, marcado.
+- *El tipo de nodo sale de una sola fuente por KB*: o los tipos de nodo de MAE (ADR-114 de MAE), o una
+  propiedad con su =<CLAVE>_ALL=. Nunca las dos en una KB.
+
+* Consecuencias
+
+- El editor, el lector y el grafo leen los mismos campos: el lector ya compone la cabecera de una KB
+  =org-literal-v1= desde ellos (=src/lector/org-literal.ts=).
+- La cola, la confirmación y la reautorización dejan de ser solo del cuerpo.
+
+* Alternativas descartadas
+
+- *Editar la cabecera como texto en el cuerpo y repartirla al guardar*: otra traducción en los dos
+  sentidos (ADR-0012 ya la descarta), y dos fuentes de lo mismo.
+- *Que cada pestaña escriba el =Y.Doc= directamente*: rompería el dueño único (ADR-0004) y la
+  reautorización.
+
+* Supuestos de los que depende
+
+- El esquema del nodo de MAE no cambia de tipos (si cambia, cambia también su comprobación al
+  escribir).
+
+* Qué la haría revisar
+
+- Que MAE añada campos o cambie sus tipos.
+- Que una prueba de usabilidad pida otra forma de la cabecera.
