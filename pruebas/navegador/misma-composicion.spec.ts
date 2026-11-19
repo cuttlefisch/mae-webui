@@ -6,9 +6,7 @@ import { componer, type EntradaComposicion } from "../../src/mae-org/componer";
 import { documentoSintetico } from "../comun/sinteticos";
 import { abrir, maeOrgNode, type Pruebas } from "./comun";
 
-test("vista previa y página dan el mismo HTML en 30 documentos sintéticos", async ({
-  page,
-}) => {
+test("vista previa y página dan el mismo HTML en 30 documentos sintéticos", async ({ page }) => {
   await abrir(page);
   for (let semilla = 1; semilla <= 30; semilla++) {
     const entrada = documentoSintetico(semilla);

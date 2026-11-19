@@ -66,8 +66,12 @@ describe("los secretos de los usuarios de prueba", () => {
   it("van dentro del guion de ak shell (por la entrada estándar), y solo con caracteres que no escapan del literal", () => {
     const g = guionUsuarios({ usuario1: { contrasena: "abc_-1", totp: "00ff" } });
     expect(g).toContain(`json.loads('{"usuario1":{"contrasena":"abc_-1","totp":"00ff"}}')`);
-    expect(() => guionUsuarios({ usuario1: { contrasena: "a'b", totp: "00" } })).toThrow(/caracteres/);
-    expect(() => guionUsuarios({ usuario1: { contrasena: "a\\b", totp: "00" } })).toThrow(/caracteres/);
+    expect(() => guionUsuarios({ usuario1: { contrasena: "a'b", totp: "00" } })).toThrow(
+      /caracteres/,
+    );
+    expect(() => guionUsuarios({ usuario1: { contrasena: "a\\b", totp: "00" } })).toThrow(
+      /caracteres/,
+    );
   });
   it("y cierra la configuración inicial de authentik (akadmin sin contraseña la deja abierta)", () => {
     const g = guionUsuarios({});
@@ -127,7 +131,9 @@ describe("la configuración del demonio con el authentik de desarrollo (configur
     expect(BLUEPRINT).toMatch(
       /username: usuario1\n[\s\S]*?groups:\n {8}- !KeyOf grupo\n {8}- !KeyOf grupo-demonio\n/,
     );
-    expect(BLUEPRINT).toMatch(/username: usuario3\n[\s\S]*?groups:\n {8}- !KeyOf grupo\n(?! {8}- )/);
+    expect(BLUEPRINT).toMatch(
+      /username: usuario3\n[\s\S]*?groups:\n {8}- !KeyOf grupo\n(?! {8}- )/,
+    );
     expect(entrada("grupo-demonio")).toContain(`name: ${GRUPO_DEMONIO}\n`);
     expect(entrada("grupo")).toContain(`name: ${GRUPO_APLICACION}\n`);
   });

@@ -46,8 +46,8 @@ function entero(texto: string | undefined): number | undefined {
 }
 
 /** Los núcleos del trabajo: los de la afinidad del proceso (os.availableParallelism; si no, los de
- * la máquina), y no más de SLURM_CPUS_PER_TASK si está. Lo menor de los dos: un trabajo
- * de 4 núcleos puede tener 3 en su afinidad, y fuera de un cpuset la afinidad es la máquina
+ * la máquina), y no más de SLURM_CPUS_PER_TASK si está. Lo menor de los dos: un trabajo de 4 núcleos
+ * puede tener 3 en su afinidad, y fuera de un cpuset la afinidad es la máquina
  * entera. Al menos 1. */
 export function nucleos(s: Sistema = SISTEMA): number {
   const afinidad = s.paralelismo?.() ?? s.cpus();

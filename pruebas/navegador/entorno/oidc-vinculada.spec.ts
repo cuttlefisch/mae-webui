@@ -232,7 +232,9 @@ test("usuario1, vinculada a la clave de editor-c: el editor entra por /ws como e
   });
   const abierta = Date.now();
   await escribirAlFinal(page, "de usuario1. ");
-  await expect.poll(() => enElDemonio(nombre, "n1"), { timeout: 30_000 }).toContain("de usuario1. ");
+  await expect
+    .poll(() => enElDemonio(nombre, "n1"), { timeout: 30_000 })
+    .toContain("de usuario1. ");
   // Más allá del tope (75 s desde que abrió): la sesión siguió porque se renovó; si no, el demonio la
   // habría cerrado (4401) y el proveedor habría abierto otra.
   await page.waitForTimeout(Math.max(0, abierta + (TOPE_S + 15) * 1000 - Date.now()));

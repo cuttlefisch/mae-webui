@@ -1031,8 +1031,8 @@ def copia():
 def nucleos():
     """Los núcleos que puede usar este proceso: con Python 3.13 o más, los de su afinidad
     (os.process_cpu_count); si no, los de la máquina. Y no más de SLURM_CPUS_PER_TASK, si está: la
-    misma regla que desarrollo/recursos.ts (lo menor de los dos; un trabajo de 4 núcleos puede tener 3 en
-    su afinidad)."""
+    misma regla que desarrollo/recursos.ts (lo menor de los dos; un trabajo de 4 núcleos puede tener
+    3 en su afinidad)."""
     contar = getattr(os, "process_cpu_count", None) or os.cpu_count
     n = contar() or 1
     slurm = os.environ.get("SLURM_CPUS_PER_TASK", "")

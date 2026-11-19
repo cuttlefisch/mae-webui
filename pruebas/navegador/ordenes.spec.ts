@@ -47,9 +47,7 @@ const seleccion = (page: Page) =>
     return [r.from, r.to];
   });
 
-test("órdenes: los atajos escriben el marcado org, con las teclas de verdad", async ({
-  page,
-}) => {
+test("órdenes: los atajos escriben el marcado org, con las teclas de verdad", async ({ page }) => {
   await montar(page, "uno dos\nlinea\n");
   await seleccionar(page, 4, 7);
   await page.keyboard.press("Control+b");
@@ -117,9 +115,7 @@ test("órdenes: con el modo quitado, la barra no se ve y Ctrl+B no escribe nada"
   expect(await texto(page)).toBe("uno dos\n");
 });
 
-test("órdenes: en solo lectura, los botones de la barra, desactivados", async ({
-  page,
-}) => {
+test("órdenes: en solo lectura, los botones de la barra, desactivados", async ({ page }) => {
   await montar(page, "uno dos\n");
   await page.evaluate(() => {
     (globalThis as unknown as Global).ed.barra.pintar(true, true);
@@ -397,9 +393,7 @@ test("enlace: mientras no llega la lista, el buscador lo dice; al llegar, busca;
     .toBe("uno [[id:0f000000-0000-4000-8000-000000000118][Vehículo de reparto]]\n");
 });
 
-test("enlace: con el modo quitado, ni Ctrl+K ni «[[» abren el buscador", async ({
-  page,
-}) => {
+test("enlace: con el modo quitado, ni Ctrl+K ni «[[» abren el buscador", async ({ page }) => {
   await montar(page, "uno\n", false);
   await ponerNodos(page, NODOS);
   await seleccionar(page, 0, 3);

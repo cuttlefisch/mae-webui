@@ -112,8 +112,8 @@ describe("la diferencia mínima", () => {
 
   it("solo toca lo que cambia: lo común al principio y al final se conserva", () => {
     const tramos: unknown[] = [];
-    diferencia("Receta de pan", "Receta de masa de pan").iterChanges(
-      (da, ha, _db, _hb, ins) => tramos.push([da, ha, ins.toString()]),
+    diferencia("Receta de pan", "Receta de masa de pan").iterChanges((da, ha, _db, _hb, ins) =>
+      tramos.push([da, ha, ins.toString()]),
     );
     expect(tramos).toEqual([[10, 10, "masa de "]]);
     expect(diferencia("igual", "igual").empty).toBe(true);

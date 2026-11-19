@@ -245,7 +245,12 @@ describe("lo que se comprueba del token de identidad", () => {
     const { s } = await dentro();
     expect(s.estado).toEqual({
       estado: "dentro",
-      quien: { sub: "sujeto-1", nombre: "Usuario 1", usuario: "usuario1", grupos: ["grupo-prueba-editores"] },
+      quien: {
+        sub: "sujeto-1",
+        nombre: "Usuario 1",
+        usuario: "usuario1",
+        grupos: ["grupo-prueba-editores"],
+      },
     });
   });
 
