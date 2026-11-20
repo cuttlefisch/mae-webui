@@ -115,6 +115,37 @@ M = {
     # rato, y nada de fuera del directorio lo puede ver.
     'C: el directorio del certificado abierto': ('desarrollo/identidades.ts',
         '  chmodSync(d.tls, 0o700);\n', ''),
+    # la sonda en claro de pruebas/entorno/seguridad.test.ts (pruebas/comun/sonda-en-claro.ts): cada
+    # veredicto, contra servidores falsos (pruebas/unidad/sonda-en-claro.test.ts). Sin mutante para
+    # el ECONNRESET antes de conectar contado como cortada y no como rechazada: las dos son «no».
+    'sonda: una conexión cortada cuenta como que contesta': ('pruebas/comun/sonda-en-claro.ts',
+        '    case "rechazada":\n    case "cortada":\n      return "no";\n    case "datos":\n      return "sí";',
+        '    case "rechazada":\n      return "no";\n    case "cortada":\n    case "datos":\n      return "sí";'),
+    'sonda: una conexión rechazada cuenta como que contesta': ('pruebas/comun/sonda-en-claro.ts',
+        '    case "rechazada":\n    case "cortada":\n      return "no";\n    case "datos":\n      return "sí";',
+        '    case "cortada":\n      return "no";\n    case "rechazada":\n    case "datos":\n      return "sí";'),
+    'sonda: los datos no cuentan': ('pruebas/comun/sonda-en-claro.ts',
+        '    case "datos":\n      return "sí";', '    case "datos":\n      return "no";'),
+    'sonda: pendiente pasa callando': ('pruebas/comun/sonda-en-claro.ts',
+        '    case "pendiente":\n      return "sin saber";', '    case "pendiente":\n      return "no";'),
+    'sonda: pendiente, sin repetir': ('pruebas/comun/sonda-en-claro.ts',
+        '    if (s.tipo !== "pendiente") break;', '    break;'),
+    'sonda: un corte o un fin de flujo tapa los datos': ('pruebas/comun/sonda-en-claro.ts',
+        '        trozos.length > 0 ? { tipo: "datos"', '        sin.tipo === "pendiente" && trozos.length > 0 ? { tipo: "datos"'),
+    'sonda: sin mandar el ping': ('pruebas/comun/sonda-en-claro.ts',
+        '      s.write(PING);\n', ''),
+    'sonda: el primer plazo, el de antes (1,5 s)': ('pruebas/comun/sonda-en-claro.ts',
+        '[2_000, 5_000, 10_000]', '[1_500, 5_000, 10_000]'),
+    'sonda: el tiempo de una prueba, fijo': ('pruebas/comun/sonda-en-claro.ts',
+        '  return sondas * plazos.reduce((a, b) => a + b, 0) + 10_000;', '  return 60_000;'),
+    'sonda: el fallo sin quién escucha': ('pruebas/comun/sonda-en-claro.ts',
+        '    quienEscucha(puerto),\n  ].join', '  ].join'),
+    # Lo que Docker publica de verdad (docker inspect, en seguridad.test.ts): la colaboración de las
+    # pruebas sin dirección (0.0.0.0 y [::]). También lo ve el texto (compose-puertos.test.ts); el
+    # registro de asesinos nombra la de docker inspect, que corre primero y sola.
+    'C: la colaboración de las pruebas sin dirección': ('desarrollo/compose.pruebas.yml',
+        '      - "127.0.0.1:${MAE_WEB_PUERTO_DEMONIO:?usa scripts/entorno.sh pruebas}:9473"',
+        '      - "${MAE_WEB_PUERTO_DEMONIO:?usa scripts/entorno.sh pruebas}:9473"'),
     # las plantillas del guion de C (pruebas/comun/plantilla.ts): que la prueba no pase sin mirar
     'plantilla: una clave de más vale': ('pruebas/comun/plantilla.ts',
         'if (!claves.includes(k) && !extra.includes(k)) {', 'if (false) {'),
