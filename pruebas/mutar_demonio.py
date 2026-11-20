@@ -9,7 +9,7 @@ hace falta la imagen (scripts/entorno.sh construir), no el demonio de desarrollo
 node_modules y .cache/entorno (las identidades). Lo demás, como en pruebas/mutar_mae_org.py: un
 mutante solo cuenta como muerto si fallan aserciones; los veredictos aparte (NO VIABLE, SIN
 RESULTADO, ERROR, FRAGMENTO). También como allí: la foto de la copia de trabajo, primero la prueba
-del registro de asesinos (pruebas/mutantes/asesinos-demonio.json, de cualquier suite) y las unitarias
+del registro de asesinos (.cache/mutantes/asesinos-demonio.json, de cualquier suite) y las unitarias
 del fichero, la línea base de cada suite una vez por pasada, sin caché de módulos en disco, --desde
 REF, --continuar, los resultados en .cache/mutantes/resultados-demonio.jsonl, varios a la vez con
 los núcleos repartidos y cómo se para.
@@ -1780,8 +1780,8 @@ def guardar_registros(d, nombre):
     return destino
 
 
-# Quién mató a cada mutante la última vez, en el repositorio (ver base.REGISTRO).
-REGISTRO = os.path.join(RAIZ, "pruebas", "mutantes", "asesinos-demonio.json")
+# Quién mató a cada mutante la última vez: estado del corredor, en .cache (ver base.REGISTRO).
+REGISTRO = os.path.join(RAIZ, ".cache", "mutantes", "asesinos-demonio.json")
 RESULTADOS = os.path.join(RAIZ, ".cache", "mutantes", "resultados-demonio.jsonl")
 LISTA = "demonio"
 

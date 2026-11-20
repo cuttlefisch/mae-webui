@@ -52,16 +52,15 @@ descripción dice qué se ejecutó y pega la última línea de cada resultado.
     todos, no más procesos de prueba que núcleos; p. ej., 2 cada uno con 8 núcleos y 4 a la vez.
     =--trabajos= tampoco pasa de los núcleos que puede usar el proceso. Cuántos de cada, lo dice
     la primera línea (=N a la vez, M hilos cada uno=).
-  - *La prueba que lo mató, primero.* Quién mató a cada mutante la última vez está en el
-    repositorio: =pruebas/mutantes/asesinos-mae-org.json= y =pruebas/mutantes/asesinos-demonio.json=,
-    un mutante por línea con la suite, el fichero, el nombre de la prueba y, en las de navegador, el
+  - *La prueba que lo mató, primero.* Quién mató a cada mutante la última vez lo apunta el corredor
+    en =.cache/mutantes/asesinos-mae-org.json= y =.cache/mutantes/asesinos-demonio.json= (estado del
+    corredor, fuera del repositorio), un mutante por línea con la suite, el fichero, el nombre de la prueba y, en las de navegador, el
     navegador. Esa prueba corre primero, sola, sea unitaria, del entorno (con su demonio) o de
     navegador; si cae, el mutante está muerto. Si no cae, o ya no está (se avisa, no es un error),
     siguen las unitarias que importan el fichero y después las suites enteras, en orden. Un mutante
     solo sale VIVO si pasa todas. Los MUERTO de una pasada se apuntan al acabar, si acaba entera; un
-    mutante que no sale MUERTO pierde el suyo en seguida. Lo que cambie en el registro va en el commit:
-    así una copia de trabajo nueva no empieza de cero. Cambiarlo no hace que =--desde= los corra
-    todos (decide el orden, no el resultado).
+    mutante que no sale MUERTO pierde el suyo en seguida. Una copia de trabajo nueva empieza sin
+    registro: su primera pasada corre las suites enteras y lo escribe.
   - *La línea base.* Cada suite, sin mutar, una vez por pasada y solo si algún mutante la necesita
     (un =--desde= cuyos mutantes mueren en las unitarias no corre la del entorno ni la del
     navegador). Tiene que pasar entera; si no, la pasada se para (y deja sus informes en

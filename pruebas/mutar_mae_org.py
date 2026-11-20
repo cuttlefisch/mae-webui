@@ -31,8 +31,9 @@ Para que cueste poco sin probar menos:
 - La copia de trabajo se fotografía una vez al empezar, y cada mutante sale de esa foto: lo que cambie
   en la copia de trabajo mientras corre no entra a medias.
 - Primero la prueba que lo mató la última vez, sola (sea unitaria, del entorno o de navegador): el
-  registro de asesinos, en el repositorio (pruebas/mutantes/asesinos-*.json, un mutante por línea:
-  {suite, fichero, prueba, proyecto}), así que una copia de trabajo nueva también lo tiene. Si no cae
+  registro de asesinos, estado del corredor fuera del repositorio (.cache/mutantes/asesinos-*.json, un
+  mutante por línea: {suite, fichero, prueba, proyecto}); una copia de trabajo nueva empieza sin él y
+  su primera pasada lo escribe. Si no cae
   (o ya no está, y se avisa), las unitarias que importan su fichero (`vitest related`), y después
   las suites enteras, como siempre. Un mutante solo sale VIVO si pasan todas.
 - La línea base: cada suite, sin mutar, una vez por pasada y solo si algún mutante la necesita
@@ -1256,9 +1257,10 @@ HUELLA = None
 # con menos no probó lo mismo.
 LINEA_BASE = {}
 
-# Los resultados de cada mutante, con su veredicto, van a la vez a pruebas/mutantes/ (el registro de
-# asesinos, en el repositorio) y a .cache/mutantes/ (los resultados, uno por línea).
-DIR_REGISTROS = "pruebas/mutantes/"
+# Los resultados de cada mutante, con su veredicto, van a .cache/mutantes/: el registro de asesinos
+# (asesinos-*.json, quién mató a cada uno) y los resultados, uno por línea. Es estado del corredor y
+# no va en el repositorio (la regla de las pruebas, 2026-11-20): una copia de trabajo nueva empieza
+# sin él y la primera pasada lo escribe.
 
 # Los veredictos. Solo MUERTO cuenta como cazado: alguna prueba falló por una aserción. Los demás,
 # salvo VIVO, son un problema del mutante o de la pasada, no de las pruebas, y se dicen aparte.
@@ -1296,13 +1298,11 @@ def puerto_libre():
 
 
 def huella_de(raiz, rutas):
-    """SHA-256 de los ficheros `rutas` de `raiz` (ruta y contenido; un enlace, su destino), sin los
-    registros de pruebas/mutantes/: cambian durante la pasada y solo deciden el orden, no el
-    resultado. --continuar solo se salta lo que se decidió con la misma huella."""
+    """SHA-256 de los ficheros `rutas` de `raiz` (ruta y contenido; un enlace, su destino). Los
+    registros de asesinos no entran: están en .cache/, que `ficheros` no lista. --continuar solo se
+    salta lo que se decidió con la misma huella."""
     h = hashlib.sha256()
     for rel in sorted(rutas):
-        if rel.startswith(DIR_REGISTROS):
-            continue
         ruta = os.path.join(raiz, rel)
         h.update(rel.encode() + b"\0")
         if os.path.islink(ruta):
@@ -1737,8 +1737,7 @@ def primeras_lineas(texto, n=5):
 
 # Lo que, si cambia, puede cambiar el resultado de cualquier mutante: con --desde, todos. Cada
 # entrada existe (lo comprueba pruebas/test_mutar.py). Además, cualquier fichero de pruebas/ que no
-# sea una prueba (=*.test.ts=, =*.spec.ts=): ayudantes y datos, que no se apuntan como asesinos. No
-# los registros de pruebas/mutantes/: deciden el orden, no el resultado.
+# sea una prueba (=*.test.ts=, =*.spec.ts=): ayudantes y datos, que no se apuntan como asesinos.
 GLOBALES = ("package.json", "package-lock.json", "vite.config.ts", "playwright.config.ts",
             "tsconfig.json", "pruebas/mutar_", "scripts/entorno.sh", "desarrollo/", "vendor/")
 
@@ -1746,8 +1745,6 @@ GLOBALES = ("package.json", "package-lock.json", "vite.config.ts", "playwright.c
 def es_global(ruta):
     if ruta.startswith(GLOBALES):
         return True
-    if ruta.startswith(DIR_REGISTROS):
-        return False
     return ruta.startswith("pruebas/") and not ruta.endswith((".test.ts", ".spec.ts"))
 
 
@@ -1843,7 +1840,7 @@ def elegir(argv, mutantes, registro):
 
 
 def leer_registro(registro):
-    """{mutante: asesino} del registro (pruebas/mutantes/asesinos-*.json); lo que no es un asesino
+    """{mutante: asesino} del registro (.cache/mutantes/asesinos-*.json); lo que no es un asesino
     (un diccionario con su fichero) no cuenta."""
     datos = leer_json(registro)
     if not isinstance(datos, dict):
@@ -2520,7 +2517,7 @@ def guardar_informes(d, nombre):
 
 # Quién mató a cada mutante la última vez, en el repositorio (cada copia de trabajo nueva lo tiene):
 # {mutante: {suite, fichero, prueba[, proyecto]}}. Solo lo escribe una pasada que acaba entera.
-REGISTRO = os.path.join(RAIZ, "pruebas", "mutantes", "asesinos-mae-org.json")
+REGISTRO = os.path.join(RAIZ, ".cache", "mutantes", "asesinos-mae-org.json")
 # Los resultados de cada pasada, una línea JSON por mutante en cuanto se sabe (--continuar los lee).
 RESULTADOS = os.path.join(RAIZ, ".cache", "mutantes", "resultados-mae-org.jsonl")
 LISTA = "mae-org"

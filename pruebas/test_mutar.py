@@ -253,10 +253,6 @@ class Elegir(unittest.TestCase):
                       "pruebas/navegador/comun.ts", "pruebas/datos/id-cliente-kb/README.org"):
             self.assertEqual(self.elegir({comun}), list(self.M), comun)
 
-    def test_el_registro_de_asesinos_no_es_comun(self):
-        # Decide el orden, no el resultado: cambiarlo no puede obligar a correrlos todos.
-        self.assertEqual(self.elegir({"pruebas/mutantes/asesinos-demonio.json"}), self.SIEMPRE)
-
     def test_cada_entrada_comun_existe(self):
         for g in base.GLOBALES:
             ruta = os.path.join(base.RAIZ, g)
@@ -1386,21 +1382,28 @@ class CopiaBorrada(unittest.TestCase):
 
 
 class Huella(unittest.TestCase):
-    def test_cambia_con_el_arbol_y_no_con_los_registros(self):
+    def test_cambia_con_el_arbol(self):
         d = tempfile.mkdtemp(prefix="huella-")
         self.addCleanup(subprocess.run, ["rm", "-rf", d], check=True)
-        os.makedirs(os.path.join(d, "pruebas", "mutantes"))
-        rutas = ["a.ts", "pruebas/mutantes/asesinos-x.json"]
-        for r in rutas:
-            with open(os.path.join(d, r), "w", encoding="utf-8") as fh:
-                fh.write("1")
-        h = base.huella_de(d, rutas)
-        with open(os.path.join(d, rutas[1]), "w", encoding="utf-8") as fh:
-            fh.write("2")
-        self.assertEqual(base.huella_de(d, rutas), h)
+        with open(os.path.join(d, "a.ts"), "w", encoding="utf-8") as fh:
+            fh.write("1")
+        h = base.huella_de(d, ["a.ts"])
         with open(os.path.join(d, "a.ts"), "w", encoding="utf-8") as fh:
             fh.write("2")
-        self.assertNotEqual(base.huella_de(d, rutas), h)
+        self.assertNotEqual(base.huella_de(d, ["a.ts"]), h)
+
+
+class Registro(unittest.TestCase):
+    """El registro de asesinos es estado del corredor (la regla de las pruebas, 2026-11-20): fuera del
+    repositorio, así que ni entra en la huella ni en lo que cambió para --desde, ni va en un commit."""
+
+    def test_los_registros_estan_fuera_del_repositorio(self):
+        import mutar_demonio
+        for registro in (base.REGISTRO, mutar_demonio.REGISTRO):
+            rel = os.path.relpath(registro, base.RAIZ)
+            ignorado = subprocess.run(["git", "-C", base.RAIZ, "check-ignore", "-q", rel])
+            self.assertEqual(ignorado.returncode, 0, f"{rel} no lo ignora git")
+            self.assertNotIn(rel, base.ficheros())
 
 
 class Parar(unittest.TestCase):
