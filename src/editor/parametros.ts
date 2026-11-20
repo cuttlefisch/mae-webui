@@ -49,3 +49,8 @@ export function enlaceEditor(p: Parametros, nodo: string): string {
 export function enlaceIndice(p: Parametros): string {
   return `./indice.html?${consulta(p)}`;
 }
+
+/** El enlace a la página de la clave (ADR-0017): con el mismo SharedWorker, la misma sesión. */
+export function enlaceClave(p: Parametros): string {
+  return `./clave.html?${consulta(p)}`;
+}

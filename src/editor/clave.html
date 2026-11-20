@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>mae-web: tu clave de MAE</title>
+    <link rel="stylesheet" href="./estilos.css" />
+  </head>
+  <body>
+    <header>
+      <a id="al-indice" href="./indice.html">← índice</a>
+      <span>Tu clave de MAE</span>
+    </header>
+    <main id="clave" data-fase="cargando">
+      <h1>Tu clave de MAE</h1>
+      <p class="clave-ayuda">
+        La clave se crea en este navegador y solo vive en esta página: no se guarda en ningún sitio
+        del navegador. Al acabar la olvidas, y la vuelves a abrir desde su copia cifrada cuando haga
+        falta.
+      </p>
+      <p id="clave-estado" role="status" aria-live="polite"></p>
+      <p id="clave-error" role="alert"></p>
+
+      <section class="clave-paso" aria-labelledby="h-generar">
+        <h2 id="h-generar" tabindex="-1">1. Generar la clave</h2>
+        <div class="clave-fila">
+          <label for="clave-etiqueta">Etiqueta</label>
+          <input
+            id="clave-etiqueta"
+            type="text"
+            value="mae-web"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="clave-etiqueta-ayuda"
+          />
+          <button id="clave-generar" type="button">Generar la clave</button>
+        </div>
+        <p id="clave-etiqueta-ayuda" class="clave-ayuda">
+          Un nombre para reconocerla: letras sin acentos, cifras, puntos o guiones.
+        </p>
+        <dl id="clave-datos" hidden>
+          <dt>Huella</dt>
+          <dd><code id="clave-huella"></code></dd>
+          <dt>Clave pública</dt>
+          <dd><code id="clave-publica"></code></dd>
+        </dl>
+      </section>
+
+      <section class="clave-paso" aria-labelledby="h-vincular">
+        <h2 id="h-vincular" tabindex="-1">2. Vincularla a tu cuenta</h2>
+        <p class="clave-ayuda">
+          Firma en este navegador el reto del demonio y lo presenta con tu sesión. Vincular no te da
+          acceso a ninguna KB: te da de alta su propietario, con la huella de tu clave.
+        </p>
+        <div class="clave-fila">
+          <button id="clave-vincular" type="button" disabled>Vincular a mi cuenta</button>
+          <span id="clave-vinculacion"></span>
+        </div>
+      </section>
+
+      <section class="clave-paso" aria-labelledby="h-copia">
+        <h2 id="h-copia" tabindex="-1">3. Guardar la copia cifrada</h2>
+        <p id="clave-frase-ayuda" class="clave-ayuda">
+          Al menos 12 caracteres. Sin la frase, la copia no se abre: nadie la puede recuperar.
+        </p>
+        <div class="clave-fila">
+          <label for="clave-frase">Frase de la copia</label>
+          <input
+            id="clave-frase"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="clave-frase-ayuda"
+            disabled
+          />
+        </div>
+        <div class="clave-fila">
+          <label for="clave-frase-otra">Repite la frase</label>
+          <input
+            id="clave-frase-otra"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            disabled
+          />
+          <button id="clave-descargar" type="button" disabled>Descargar la copia</button>
+        </div>
+        <div class="clave-fila">
+          <input id="clave-guardada" type="checkbox" disabled />
+          <label for="clave-guardada">He guardado la copia y sé su frase</label>
+        </div>
+      </section>
+
+      <section class="clave-paso" aria-labelledby="h-olvidar">
+        <h2 id="h-olvidar" tabindex="-1">4. Olvidar la clave</h2>
+        <p class="clave-ayuda">
+          Borra la clave de esta página. Para usarla otra vez, abre su copia.
+        </p>
+        <div class="clave-fila">
+          <button id="clave-olvidar" type="button" disabled>Olvidar la clave</button>
+          <button id="clave-descartar" type="button" hidden>Descartar la clave sin copia</button>
+        </div>
+      </section>
+
+      <section class="clave-paso" aria-labelledby="h-abrir">
+        <h2 id="h-abrir" tabindex="-1">Abrir una copia</h2>
+        <div class="clave-fila">
+          <label for="clave-fichero">Fichero de la copia</label>
+          <input id="clave-fichero" type="file" accept=".json,application/json" />
+        </div>
+        <div class="clave-fila">
+          <label for="clave-frase-abrir">Frase</label>
+          <input id="clave-frase-abrir" type="password" autocomplete="off" spellcheck="false" />
+          <button id="clave-abrir" type="button">Abrir la copia</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./clave-pagina.ts"></script>
+  </body>
+</html>

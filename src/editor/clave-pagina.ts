@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La página de la clave: /src/editor/clave.html?editor=…&kb=… (ADR-0017). Con los mismos parámetros que
+// el índice y el editor, comparte su SharedWorker y, con él, la sesión OIDC: se vincula con la sesión
+// con la que después se edita.
+//
+// La clave vive en la memoria de esta página (ClaveEnMemoria, clave.ts), en una instancia de
+// mae-crypto propia; el SharedWorker solo ve la huella, el reto y la prueba firmada.
+import wasmUrl from "../../vendor/mae-crypto/mae_crypto_wasm.wasm?url";
+import { cargarMaeCrypto } from "../mae-crypto/cargar.ts";
+import { audienciaDe, ClaveEnMemoria } from "./clave.ts";
+import { montarClave } from "./clave-vista.ts";
+import { identidad } from "./identidad.ts";
+import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { ClienteSesion, montarSesion } from "./sesion.ts";
+
+const parametros = leerParametros(location.search);
+(document.getElementById("al-indice") as HTMLAnchorElement).href = enlaceIndice(parametros);
+
+// Los bytes del WASM, una vez (no son secretos); cada clave, en una instancia nueva.
+let bytes: Promise<ArrayBuffer> | undefined;
+const wasm = (): Promise<ArrayBuffer> => {
+  bytes ??= fetch(wasmUrl).then(async (r) => {
+    if (!r.ok) throw new Error(`no se pudo descargar el WASM de mae-crypto (${String(r.status)})`);
+    return r.arrayBuffer();
+  });
+  bytes.catch(() => {
+    bytes = undefined;
+  });
+  return bytes;
+};
+
+const config = identidad();
+// La audiencia que se firma, de la configuración (audienciaDe): nunca la del reto.
+const clave = new ClaveEnMemoria(async () => cargarMaeCrypto(await wasm()), audienciaDe(config));
+
+if (config.tipo === "oidc") {
+  const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
+    type: "module",
+    name: nombreTrabajador(parametros),
+  });
+  const cliente = new ClienteSesion(trabajador.port);
+  // Si el SharedWorker cae, o no se puede leer lo que manda, lo que se le pidió se rechaza en seguida
+  // (sin esperar al plazo de ClienteSesion). «close» del puerto, donde el navegador lo da.
+  const caido = () => {
+    cliente.caido();
+  };
+  trabajador.addEventListener("error", caido);
+  trabajador.port.addEventListener("messageerror", caido);
+  trabajador.port.addEventListener("close", caido);
+  // Con addEventListener, el puerto no entrega nada hasta start() (en el índice y el editor lo hace
+  // ClientePestana; aquí no hay).
+  trabajador.port.start();
+  const vista = montarClave(document, clave, { vinculador: cliente });
+  montarSesion(document.querySelector("header") as HTMLElement, cliente, { conKbs: false });
+  const barra = cliente.alEstado;
+  cliente.alEstado = (e) => {
+    barra(e);
+    vista.sesion(e.estado === "dentro");
+  };
+  if (cliente.estado !== undefined) vista.sesion(cliente.estado.estado === "dentro");
+  addEventListener("pagehide", (e: PageTransitionEvent) => {
+    if (!e.persisted) trabajador.port.postMessage({ t: "adios" });
+  });
+} else {
+  montarClave(document, clave);
+}
+document.body.dataset["listo"] = "1";

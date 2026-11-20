@@ -7,6 +7,12 @@
 // Los tokens no salen del SharedWorker: a las pestañas solo llega el estado de la sesión, quién es, y
 // lo que dice MAE (kb/query.my_kbs). Lo que va de la pestaña al SharedWorker es la vuelta de la
 // autorización (el código, que sin el verificador PKCE no sirve, y el state).
+//
+// La vinculación de la clave (la página de la clave, ADR-0017): el SharedWorker pide el reto
+// (POST /identity/challenge) y presenta la prueba (POST /identity/bind) con el token de su sesión; la
+// pestaña firma el reto con la clave, que nunca llega aquí. Con el reto, el SharedWorker dice el emisor
+// y el sujeto de SU sesión (la configuración y su token de identidad), nunca los que trae el reto: son
+// los que la pestaña firma como suyos.
 import type { Estado, SesionOidc } from "./oidc.ts";
 import type { PedirHttp } from "./transporte-c.ts";
 
@@ -23,14 +29,61 @@ export type ASesion =
   | { t: "sesion/entrar" }
   | { t: "sesion/vuelta"; code?: string; state?: string; error?: string }
   | { t: "sesion/salir" }
-  | { t: "sesion/mis-kbs" };
+  | { t: "sesion/mis-kbs" }
+  | { t: "sesion/reto"; n: number; huella: string }
+  | { t: "sesion/vincular"; n: number; cuerpo: CuerpoVincular };
 
 export type DeSesion =
   | { t: "sesion/estado"; estado: Estado }
   | { t: "sesion/autorizar"; url: string }
   | { t: "sesion/salida"; url?: string }
   | { t: "sesion/mis-kbs"; kbs: KbDeLaLista[] }
-  | { t: "sesion/error"; que: "entrar" | "vuelta" | "salir" | "mis-kbs"; mensaje: string };
+  | ({ t: "sesion/reto"; n: number } & RetoDeLaSesion)
+  | ({ t: "sesion/vinculada"; n: number } & Vinculacion)
+  | {
+      t: "sesion/error";
+      que: "entrar" | "vuelta" | "salir" | "mis-kbs";
+      mensaje: string;
+    }
+  | {
+      t: "sesion/error";
+      que: "reto" | "vincular";
+      n: number;
+      mensaje: string;
+      /** El tipo de la negativa del demonio (kind, o error), si la hubo. */
+      tipo?: string;
+      /** El campo de una negativa binding_conflict (subject o fingerprint). */
+      campo?: string;
+      /** El estado HTTP, si la hubo. */
+      estado?: number;
+      /** El demonio no contestó a tiempo (PLAZO_IDENTIDAD_MS). */
+      sinRespuesta?: true;
+    };
+
+/** El cuerpo de POST /identity/bind: el de mae-crypto signChallenge (base64 con relleno). */
+export interface CuerpoVincular {
+  challenge_id: string;
+  public_key: string;
+  signature: string;
+}
+
+/**
+ * Un reto del demonio para la pestaña: su texto, su identificador, y el emisor y el sujeto de la
+ * sesión del SharedWorker (no los del reto).
+ */
+export interface RetoDeLaSesion {
+  reto: string;
+  id: string;
+  iss: string;
+  sub: string;
+}
+
+/** Lo que dice el demonio de una vinculación hecha. */
+export interface Vinculacion {
+  principal: string;
+  kind: string;
+  bound_by: string;
+}
 
 /** Lo que se usa de un MessagePort (las pruebas ponen el suyo). */
 export interface PuertoSesion {
@@ -40,6 +93,9 @@ export interface PuertoSesion {
 
 /** La ruta de kb/query.* en el mismo origen (desarrollo/pasarela-c.ts; en producción, el proxy). */
 export const RUTA_CONSULTA = "/mae/kb/query";
+/** Las de la vinculación (POST /identity/challenge e /identity/bind del escucha), igual. */
+export const RUTA_RETO = "/mae/identity/challenge";
+export const RUTA_VINCULAR = "/mae/identity/bind";
 
 const texto = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 && v.length <= 4096 ? v : undefined;
@@ -90,6 +146,162 @@ export async function consultarKb(
   return o["result"];
 }
 
+/**
+ * Lo más que el SharedWorker espera al demonio en /identity/* (cada petición, con su cuerpo). El reto
+ * y la vinculación son una consulta y una escritura del demonio, sin nada pesado: lo más lento medido
+ * contra el demonio de desarrollo cargado fue un saludo TLS, 4,7 s (vite.config.ts); 15 s son más de
+ * tres veces eso. Menos que PLAZO_TRABAJADOR_MS, para que la pestaña reciba el «no contestó» del
+ * SharedWorker antes de rendirse ella.
+ */
+export const PLAZO_IDENTIDAD_MS = 15_000;
+
+/**
+ * Lo más que la pestaña espera al SharedWorker por un reto o una vinculación: el token (que puede
+ * renovarse) y PLAZO_IDENTIDAD_MS. Pasado, la petición se rechaza aunque el SharedWorker no conteste
+ * nunca (colgado o muerto): la página de la clave no se queda esperando con la clave dentro.
+ */
+export const PLAZO_TRABAJADOR_MS = 30_000;
+
+/** Nadie contestó a tiempo: el demonio (en el SharedWorker) o el SharedWorker (en la pestaña). */
+export class SinRespuesta extends Error {
+  override readonly name = "SinRespuesta";
+}
+
+/** Por qué se canceló una petición: el motivo de su señal, o un AbortError. */
+function motivoDe(senal: AbortSignal | undefined): Error {
+  const m: unknown = senal?.reason;
+  return m instanceof Error ? m : new DOMException("La petición se canceló.", "AbortError");
+}
+
+/** Un identificador de MAE (kind, error, field): nada de texto libre de una respuesta. */
+const IDENTIFICADOR = /^[a-z_]{1,64}$/;
+
+/**
+ * Una negativa del escucha a /identity/*: el estado HTTP, el tipo (kind de MAE o, si no, error) y,
+ * en binding_conflict, el campo. Nunca error_description ni nada más del cuerpo.
+ */
+export class ErrorDelDemonio extends Error {
+  readonly estado: number;
+  readonly tipo: string | undefined;
+  readonly campo: string | undefined;
+  constructor(que: string, estado: number, tipo?: string, campo?: string) {
+    super(`${que}: ${String(estado)}${tipo === undefined ? "" : ` ${tipo}`}`);
+    this.name = "ErrorDelDemonio";
+    this.estado = estado;
+    this.tipo = tipo;
+    this.campo = campo;
+  }
+}
+
+/**
+ * POST de un cuerpo JSON a /identity/* por el mismo origen, con el token de la sesión. Con plazo
+ * (`plazoMs`, PLAZO_IDENTIDAD_MS si no): pasado, la petición se aborta y se rechaza con SinRespuesta,
+ * conteste o no `pedir` a la señal. `senal` la cancela antes (la página de la clave, al olvidar).
+ */
+export async function pedirIdentidad(
+  url: string,
+  token: string,
+  cuerpo: Record<string, unknown>,
+  pedir: PedirConsulta = (u, i) => fetch(u, i),
+  op: { plazoMs?: number | undefined; senal?: AbortSignal | undefined } = {},
+): Promise<Record<string, unknown>> {
+  const que = new URL(url).pathname.replace(/^\/mae/, "");
+  if (op.senal?.aborted === true) throw motivoDe(op.senal);
+  // La petición se aborta al pasar el plazo o al cancelarla `senal`; y se rechaza en ese momento,
+  // la oiga `pedir` o no.
+  const corte = new AbortController();
+  let reloj: ReturnType<typeof setTimeout> | undefined;
+  let cancelar: () => void = () => undefined;
+  const corta = new Promise<never>((_ok, mal) => {
+    reloj = setTimeout(() => {
+      corte.abort();
+      mal(new SinRespuesta(`${que}: sin respuesta`));
+    }, op.plazoMs ?? PLAZO_IDENTIDAD_MS);
+    cancelar = () => {
+      corte.abort();
+      mal(motivoDe(op.senal));
+    };
+    op.senal?.addEventListener("abort", cancelar, { once: true });
+  });
+  const leer = (async () => {
+    const r = await pedir(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(cuerpo),
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: corte.signal,
+    });
+    return { status: r.status, texto: await r.text() };
+  })();
+  // Si se corta antes, lo que acabe después (la petición abortada) no queda sin atender.
+  leer.catch(() => undefined);
+  let r: { status: number; texto: string };
+  try {
+    r = await Promise.race([leer, corta]);
+  } finally {
+    clearTimeout(reloj);
+    op.senal?.removeEventListener("abort", cancelar);
+  }
+  let v: unknown;
+  try {
+    v = JSON.parse(r.texto);
+  } catch {
+    v = undefined;
+  }
+  const o =
+    typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  if (r.status !== 200) {
+    const k = typeof o["kind"] === "string" ? o["kind"] : o["error"];
+    const tipo = typeof k === "string" && IDENTIFICADOR.test(k) ? k : undefined;
+    const f = o["field"];
+    const campo = typeof f === "string" && IDENTIFICADOR.test(f) ? f : undefined;
+    throw new ErrorDelDemonio(que, r.status, tipo, campo);
+  }
+  return o;
+}
+
+/** Lo más largo que se admite de un reto (MAX_CHALLENGE_BYTES de MAE es menor). */
+const MAX_RETO = 4096;
+
+/**
+ * La respuesta de /identity/challenge: challenge_id, challenge (el texto que se firma) y expires_in.
+ * Con la vinculación apagada, MAE contesta 200 con la sonda del portador, sin challenge_id: eso no es
+ * un reto, y se dice.
+ */
+export function leerReto(o: Record<string, unknown>): { id: string; reto: string } {
+  const id = o["challenge_id"];
+  const reto = o["challenge"];
+  if (
+    typeof id !== "string" ||
+    !/^[A-Za-z0-9_-]{8,128}$/.test(id) ||
+    typeof reto !== "string" ||
+    reto.length === 0 ||
+    reto.length > MAX_RETO ||
+    typeof o["expires_in"] !== "number"
+  ) {
+    throw new ErrorDelDemonio("/identity/challenge", 200, "binding_unavailable");
+  }
+  return { id, reto };
+}
+
+/** Lo que dice /identity/bind al vincular: principal, kind y bound_by, solo identificadores. */
+export function leerVinculacion(o: Record<string, unknown>): Vinculacion {
+  const { principal, kind, bound_by } = o;
+  if (
+    typeof principal !== "string" ||
+    !/^SHA256:[A-Za-z0-9+/]{43}$/.test(principal) ||
+    typeof kind !== "string" ||
+    !IDENTIFICADOR.test(kind) ||
+    typeof bound_by !== "string" ||
+    !IDENTIFICADOR.test(bound_by)
+  ) {
+    throw new ErrorDelDemonio("/identity/bind", 200, "unexpected_answer");
+  }
+  return { principal, kind, bound_by };
+}
+
 export type PedirConsulta = (
   url: string,
   init: {
@@ -99,6 +311,7 @@ export type PedirConsulta = (
     cache: "no-store";
     credentials: "omit";
     redirect: "error";
+    signal?: AbortSignal;
   },
 ) => ReturnType<PedirHttp>;
 
@@ -124,12 +337,16 @@ export function leerMisKbs(r: unknown): KbDeLaLista[] {
 export class ControlSesion {
   private readonly sesion: SesionOidc;
   private readonly urlConsulta: string;
+  private readonly urlReto: string;
+  private readonly urlVincular: string;
   private readonly pedir: PedirConsulta | undefined;
   private readonly puertos = new Set<PuertoSesion>();
 
   constructor(sesion: SesionOidc, origen: string, pedir?: PedirConsulta) {
     this.sesion = sesion;
     this.urlConsulta = new URL(RUTA_CONSULTA, origen).href;
+    this.urlReto = new URL(RUTA_RETO, origen).href;
+    this.urlVincular = new URL(RUTA_VINCULAR, origen).href;
     this.pedir = pedir;
     sesion.alCambiar((estado) => {
       for (const p of this.puertos) this.enviar(p, { t: "sesion/estado", estado });
@@ -158,6 +375,10 @@ export class ControlSesion {
   }
 
   private async atender(p: PuertoSesion, m: ASesion): Promise<void> {
+    if (m.t === "sesion/reto" || m.t === "sesion/vincular") {
+      await this.atenderVinculacion(p, m);
+      return;
+    }
     const que = m.t.slice("sesion/".length) as "hola" | "entrar" | "vuelta" | "salir" | "mis-kbs";
     try {
       switch (m.t) {
@@ -201,6 +422,75 @@ export class ControlSesion {
       });
     }
   }
+
+  /** El reto y la prueba de la vinculación, con el token de la sesión (ADR-0017). */
+  private async atenderVinculacion(
+    p: PuertoSesion,
+    m: Extract<ASesion, { t: "sesion/reto" | "sesion/vincular" }>,
+  ): Promise<void> {
+    const n = typeof m.n === "number" && Number.isSafeInteger(m.n) ? m.n : -1;
+    const que = m.t === "sesion/reto" ? "reto" : "vincular";
+    try {
+      if (m.t === "sesion/reto") {
+        if (typeof m.huella !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(m.huella)) {
+          throw new Error("no es la huella de una clave de miembro");
+        }
+        const token = await this.sesion.token();
+        // El emisor y el sujeto de ESTA sesión, de la configuración y de su token de identidad, con el
+        // token con que se pide el reto: nunca los que diga el reto.
+        const quien = this.sesion.estado.quien;
+        if (this.sesion.estado.estado !== "dentro" || quien === undefined) {
+          throw new Error("no hay sesión");
+        }
+        const r = leerReto(
+          await pedirIdentidad(this.urlReto, token, { fingerprint: m.huella }, this.pedir),
+        );
+        this.enviar(p, {
+          t: "sesion/reto",
+          n,
+          reto: r.reto,
+          id: r.id,
+          iss: this.sesion.emisor,
+          sub: quien.sub,
+        });
+        return;
+      }
+      const c = m.cuerpo as Partial<CuerpoVincular> | null | undefined;
+      const b64 = /^[A-Za-z0-9+/]{1,256}={0,2}$/;
+      if (
+        typeof c?.challenge_id !== "string" ||
+        typeof c.public_key !== "string" ||
+        typeof c.signature !== "string" ||
+        !b64.test(c.public_key) ||
+        !b64.test(c.signature)
+      ) {
+        throw new Error("la prueba no tiene la forma de /identity/bind");
+      }
+      const token = await this.sesion.token();
+      const r = await pedirIdentidad(
+        this.urlVincular,
+        token,
+        { challenge_id: c.challenge_id, public_key: c.public_key, signature: c.signature },
+        this.pedir,
+      );
+      this.enviar(p, { t: "sesion/vinculada", n, ...leerVinculacion(r) });
+    } catch (e) {
+      this.enviar(p, {
+        t: "sesion/error",
+        que,
+        n,
+        mensaje: e instanceof Error ? e.message : String(e),
+        ...(e instanceof SinRespuesta ? { sinRespuesta: true as const } : {}),
+        ...(e instanceof ErrorDelDemonio
+          ? {
+              estado: e.estado,
+              ...(e.tipo === undefined ? {} : { tipo: e.tipo }),
+              ...(e.campo === undefined ? {} : { campo: e.campo }),
+            }
+          : {}),
+      });
+    }
+  }
 }
 
 /** El mensaje de vuelta.html a la página que abrió la ventana. */
@@ -218,9 +508,17 @@ export class ClienteSesion {
   /** El proveedor cerró su sesión (la ventana de salida volvió). */
   alSalida: () => void = () => undefined;
   private esperandoKbs: { ok: (k: KbDeLaLista[]) => void; mal: (e: Error) => void }[] = [];
+  private n = 0;
+  private readonly esperando = new Map<
+    number,
+    { ok: (v: RetoDeLaSesion | Vinculacion) => void; mal: (e: Error) => void }
+  >();
+  private readonly plazoMs: number;
 
-  constructor(puerto: PuertoSesion) {
+  /** `plazoMs`: lo que se espera al SharedWorker por un reto o una vinculación (PLAZO_TRABAJADOR_MS). */
+  constructor(puerto: PuertoSesion, op: { plazoMs?: number } = {}) {
     this.puerto = puerto;
+    this.plazoMs = op.plazoMs ?? PLAZO_TRABAJADOR_MS;
     puerto.addEventListener("message", (e) => {
       this.recibir(e.data as DeSesion);
     });
@@ -274,14 +572,94 @@ export class ClienteSesion {
       case "sesion/mis-kbs":
         for (const w of this.esperandoKbs.splice(0)) w.ok(m.kbs);
         return;
+      case "sesion/reto":
+      case "sesion/vinculada": {
+        const w = this.esperando.get(m.n);
+        this.esperando.delete(m.n);
+        if (m.t === "sesion/reto") {
+          w?.ok({ reto: m.reto, id: m.id, iss: m.iss, sub: m.sub });
+        } else {
+          w?.ok({ principal: m.principal, kind: m.kind, bound_by: m.bound_by });
+        }
+        return;
+      }
       case "sesion/error":
         if (m.que === "mis-kbs") {
           for (const w of this.esperandoKbs.splice(0)) w.mal(new Error(m.mensaje));
+        } else if (m.que === "reto" || m.que === "vincular") {
+          const w = this.esperando.get(m.n);
+          this.esperando.delete(m.n);
+          w?.mal(
+            m.sinRespuesta === true
+              ? new SinRespuesta(m.mensaje)
+              : m.estado === undefined
+                ? new Error(m.mensaje)
+                : new ErrorDelDemonio(`/${m.que}`, m.estado, m.tipo, m.campo),
+          );
         } else {
           this.alError(m.que, m.mensaje);
         }
         return;
     }
+  }
+
+  /**
+   * Una petición al SharedWorker, que acaba siempre: con su respuesta, con la negativa, al pasar el
+   * plazo (SinRespuesta), al cancelarla `senal` (su motivo) o si el SharedWorker cae (`caido`).
+   */
+  private pedirAlTrabajador<T>(m: ASesion & { n: number }, senal?: AbortSignal): Promise<T> {
+    return new Promise<T>((ok, mal) => {
+      if (senal?.aborted === true) {
+        mal(motivoDe(senal));
+        return;
+      }
+      let reloj: ReturnType<typeof setTimeout> | undefined = undefined;
+      const acabar = () => {
+        clearTimeout(reloj);
+        senal?.removeEventListener("abort", alCancelar);
+        this.esperando.delete(m.n);
+      };
+      const alCancelar = () => {
+        acabar();
+        mal(motivoDe(senal));
+      };
+      reloj = setTimeout(() => {
+        acabar();
+        mal(new SinRespuesta(`${m.t}: el SharedWorker no contestó a tiempo`));
+      }, this.plazoMs);
+      senal?.addEventListener("abort", alCancelar, { once: true });
+      this.esperando.set(m.n, {
+        ok: (v) => {
+          acabar();
+          ok(v as T);
+        },
+        mal: (e) => {
+          acabar();
+          mal(e);
+        },
+      });
+      this.puerto.postMessage(m);
+    });
+  }
+
+  /**
+   * El SharedWorker cayó, o no se pudo leer lo que mandó (el error del SharedWorker, messageerror o
+   * close del puerto, donde el navegador lo da): lo que se le pidió y no contestó, rechazado.
+   */
+  caido(): void {
+    for (const w of [...this.esperando.values()]) {
+      w.mal(new SinRespuesta("el SharedWorker no contesta"));
+    }
+  }
+
+  /** Un reto del demonio para la clave de huella `huella`, con el emisor y el sujeto de la sesión. */
+  reto(huella: string, senal?: AbortSignal): Promise<RetoDeLaSesion> {
+    return this.pedirAlTrabajador({ t: "sesion/reto", n: ++this.n, huella }, senal);
+  }
+
+  /** Presenta la prueba firmada (POST /identity/bind) con el token de la sesión. */
+  vincular(cuerpo: CuerpoVincular, senal?: AbortSignal): Promise<Vinculacion> {
+    return this.pedirAlTrabajador({ t: "sesion/vincular", n: ++this.n, cuerpo }, senal);
   }
 
   /** Abre la ventana para entrar (desde un clic: si no, el navegador la bloquea). */

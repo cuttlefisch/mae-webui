@@ -248,6 +248,14 @@ export class SesionOidc implements FuenteDeToken {
     return this.actual;
   }
 
+  /**
+   * El emisor de esta sesión: el de la configuración, que es exactamente el «iss» de su token de
+   * identidad (leerRespuesta lo comprueba). La página de la clave lo firma como el suyo.
+   */
+  get emisor(): string {
+    return this.c.emisor;
+  }
+
   alCambiar(o: (e: Estado) => void): void {
     this.oyentes.push(o);
   }

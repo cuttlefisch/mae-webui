@@ -1,0 +1,252 @@
+#+title: ADR-0017 — La página de la clave: generar, vincular, guardar la copia y olvidar
+
+* Estado
+
+Propuesta, 2026-11-18. Las decisiones de «Decisión» que llevan /(decidido)/ las tomó el equipo
+de desarrollo con la revisión de MAE; lo demás es la propuesta de cómo se construye. Enmienda
+ADR-0005 (la clave de recuperación) en lo que dice «Qué cambia de lo de antes».
+
+* Contexto
+
+Una cuenta del proveedor de identidad no es miembro de nada hasta que se vincula a una clave de
+miembro de MAE (ADR-098 de MAE, enmienda 1). =mae-daemon= 0.14.155 abrió la
+vinculación por prueba de posesión, la misma que hace la CLI (=mae --sign-identity-challenge=):
+
+1. =POST /identity/challenge {fingerprint}= con el token del proveedor: el texto de un reto, que
+   nombra el emisor y el sujeto del token, la audiencia del demonio (su =canonical_resource_uri=), la
+   huella, un nonce (el =challenge_id=) y su caducidad.
+2. La clave firma ese texto, byte a byte.
+3. =POST /identity/bind {challenge_id, public_key, signature}= con un token de la misma cuenta. El
+   demonio comprueba que el reto es de un solo uso y no ha caducado, que el emisor, el sujeto y la
+   audiencia son los del reto, que la huella de la clave es la del reto y la firma Ed25519 sobre el
+   texto exacto.
+
+Vincular no da pertenencia a ninguna KB: la da el propietario con la huella. Una cuenta y una clave
+se vinculan una vez; cambiar la vinculación es del operador (=mae-daemon binding=), y una vinculación
+por prueba nace =agent= hasta que el operador la marca =person=.
+
+Hasta ahora, en desarrollo y en las pruebas, se vinculaba con la CLI del operador (=bound_by admin=):
+faltaba la página. La criptografía del navegador es la de MAE compilada a WASM (mae-crypto
+=v0.1.0=, =vendor/mae-crypto/=): genera la clave, firma el reto con sus reglas y sella y abre la
+copia (el sobre v1).
+
+* Decisión
+
+** El flujo /(decidido)/
+
+Generar → vincular → guardar la copia → olvidar. La semilla *no se guarda* en el navegador: ni en
+IndexedDB, ni en =localStorage=, =sessionStorage=, cookies, la caché ni ningún otro almacén, y nunca
+se llama a =exportSeed= (ni a =importSeed=). Para volver a usar la clave, se abre su copia
+(=backupOpen=). La página no firma operaciones todavía: #727 (=sign_op=) está reservado y no se usa.
+
+** La copia /(decidido)/
+
+El sobre v1 de mae-crypto: una cabecera JSON (={v: 1, kdf: "argon2id", m, t, p, salt, nonce,
+fingerprint}=) y XChaCha20-Poly1305 sobre los 32 bytes de la semilla, con la cabecera (la huella
+incluida) en los datos asociados; Argon2id con los costes de omisión del módulo (64 MiB, 3 pasadas, 4
+carriles). La frase: al menos 12 caracteres tras NFC (=MINIMO_FRASE=, el mismo suelo que
+=passphrase-weak= de mae-crypto, =MIN_PASSPHRASE_CHARS=), escrita dos veces. Se descarga como
+=clave-mae-<etiqueta>.json=; quien la usa confirma, con una casilla aparte, que la guardó, y solo
+entonces puede olvidar la clave. El enlace (=blob:=) de la descarga no se revoca en seguida, que en
+algunos navegadores cancela la descarga y dejaría confirmar una copia que no está: se revoca pasado un
+minuto (=VIDA_ENLACE_COPIA_MS=), o al salir de la página. Al abrirla, mae-crypto comprueba la huella de la cabecera contra la clave
+(=fingerprint-mismatch=); una frase equivocada o una copia alterada dan =open=, sin distinguir.
+
+** Olvidar /(decidido)/
+
+=forget= del asa y, después, =dispose= de la instancia: toda su memoria lineal a cero y la instancia
+retirada. Por eso cada clave tiene su instancia de mae-crypto, que nace con ella y muere con ella; una
+instancia que no llega a quedarse una clave (falla al generar o al abrir, o la clave se olvidó mientras
+se creaba) se retira igual. La página suelta el asa y la información de la clave. Cuando lo pide quien
+la usa, una clave generada aquí se olvida solo con la copia confirmada; se puede *descartar* sin copia
+mientras no esté vinculada (vinculada, perderla obligaría al operador a desvincular).
+
+Olvidar (y descartar) *no espera* a lo que esté en curso: se puede con una vinculación a medias, y la
+cancela. Las peticiones de la vinculación tienen plazo: el SharedWorker espera al demonio 15 s
+(=PLAZO_IDENTIDAD_MS=: el reto y la vinculación son una consulta y una escritura; lo más lento medido
+contra el demonio de desarrollo cargado, un saludo TLS, fue 4,7 s) y la pestaña al SharedWorker 30 s
+(=PLAZO_TRABAJADOR_MS=: el token, que puede renovarse, y lo anterior; más que el del demonio, para que
+llegue antes su «no contestó»). Si el SharedWorker cae (su =error=, o =messageerror= o =close= del
+puerto, donde el navegador lo da), lo pendiente se rechaza en seguida. Descartar con la vinculación a
+medias no sabe si el demonio llegó a vincularla: si llegó, la desvincula el operador, como con
+cualquier clave vinculada que se pierde.
+
+** Las salidas
+
+La clave se olvida sola (=forget= y =dispose=, sin pedir la copia, y cancelando lo que esté en curso)
+en estos casos, y solo en ellos:
+
+1. =pagehide=, también cuando la página va a la caché de ida y vuelta (=persisted=): congelada, la
+   clave seguiría en la memoria del módulo mientras la página esté en esa caché.
+2. =freeze= (Page Lifecycle; Chromium congela así las pestañas de fondo).
+3. Diez minutos sin actividad (=INACTIVIDAD_MS=): sin teclado ni puntero de quien usa la página (un
+   evento que despacha un script, sin =isTrusted=, no cuenta). El flujo entero
+   (generar, vincular, escribir la frase dos veces, descargar y confirmar) son un par de minutos, y
+   diez dejan ir a por dónde guardar la copia o a apuntar la frase; con más, una pestaña olvidada
+   abierta tiene la clave durante horas. Queda por debajo del tope de inactividad de NIST SP 800-63B
+   para el nivel más alto (AAL3, 15 minutos). Un temporizador de fondo puede retrasarse (el navegador
+   los frena en las pestañas ocultas, y no corren con el equipo suspendido): al volver
+   (=visibilitychange=, =pageshow=, =focus=) se comprueba otra vez, antes que nada más. El tiempo se
+   mide con dos relojes y vale el mayor: el monótono (=performance.now=), que no va hacia atrás si
+   se cambia la hora del equipo, y el de la hora (=Date.now=), que sigue contando con el equipo
+   suspendido (el monótono de algunos navegadores se para entonces).
+
+Olvidar no falla: si =forget= o =dispose= fallan, la clave ya no está en el módulo igual, la página
+lo enseña y lo dice, y el fallo va a la consola por su código o su nombre, nunca por su texto.
+
+Se dice en la región viva: por qué, y, si no había copia guardada, que la clave se ha perdido (y que,
+si estaba vinculada, la desvincula un administrador). Ocultar la pestaña (=visibilitychange= a
+=hidden=) no la olvida: el flujo pide salir de ella (al gestor de contraseñas, a mandar la forma
+pública al propietario), y la inactividad ya cuenta mientras está oculta. Pero el navegador puede
+congelar una pestaña de fondo (Chromium lo hace), y eso la olvida, como se quiere: quien cambia de
+pestaña para buscar la frase puede tener que volver a abrir la copia.
+
+** Dónde vive la clave
+
+En la memoria de la *página* de la clave (=src/editor/clave.ts=, =ClaveEnMemoria=), no en la del
+SharedWorker:
+
+- *La vida más corta posible*: la página la tiene mientras está abierta y nadie más la alcanza. El
+  SharedWorker vive mientras haya cualquier pestaña del mismo editor y KB, y lo comparten todas: la
+  clave viviría más y la verían más contextos.
+- *Separación*: el SharedWorker tiene los tokens y nunca la clave; la página tiene la clave y nunca un
+  token. Por el puerto solo pasan la huella, el reto y la prueba firmada (nada secreto).
+- *Cuando se firmen operaciones* (#727), firmará quien tenga el socket, el SharedWorker: entonces se
+  decide si la clave abierta de su copia pasa allí (con su propia vida y su olvido), en otra enmienda.
+  La firma del reto de la vinculación no lo necesita.
+
+Lo mismo frente a un script del mismo origen: puede usar la clave mientras la página la tiene, esté
+donde esté. Eso lo para la política de contenido (CSP) del despliegue, no dónde vive.
+
+** La vinculación
+
+- El SharedWorker pide el reto y presenta la prueba con el token de *su* sesión, por el mismo origen
+  (=/mae/identity/challenge= e =/mae/identity/bind=; en desarrollo los pasa Vite al escucha del
+  demonio, =desarrollo/pasarela-c.ts=, y en producción, el proxy de delante). Con el reto, dice el
+  emisor y el sujeto de su sesión: el emisor de la configuración (el que se exige en el «iss» del token
+  de identidad) y el sujeto de ese token. *Nunca los del reto.*
+- La página firma con =signChallenge= y le da la *audiencia de la configuración* (=MAE_WEB_OIDC_AUDIENCIA=,
+  el =canonical_resource_uri= del demonio, byte a byte) y el emisor y el sujeto de la sesión. mae-crypto
+  se niega a firmar un reto que no los nombra exactamente (=other-audience=, =other-issuer=,
+  =other-subject=, =other-key=, =expired=): un demonio, o un proxy, que mande un reto para otra
+  cuenta u otro demonio no consigue una firma.
+- La prueba firmada tiene que ser la de ese reto (el mismo =challenge_id=) y de esa clave; y el demonio
+  tiene que decir que vinculó esa huella.
+- Desde que se presenta la prueba, la vinculación pudo hacerse hasta que el demonio conteste. Si no
+  contesta a tiempo, o quien usa la página olvida o descarta la clave mientras tanto (lo cancela), se
+  le dice que, si la vinculación llegó a hacerse, un administrador tiene que desvincularla; y se
+  sigue diciendo al descartarla después. Solo una vinculación hecha, o una negativa 4xx del demonio a
+  una prueba que no seguía a otra sin respuesta, lo quitan. Cancelada en el reto, antes de presentar
+  nada, no se dice.
+- Una respuesta de =/identity/challenge= sin =challenge_id= (la sonda de un demonio con la vinculación
+  apagada, que también contesta 200) no es un reto: «Este demonio no tiene la vinculación encendida».
+
+** Lo que se enseña
+
+- La huella (=SHA256:= y la base64 sin relleno de la SHA-256 de la clave pública) y la forma pública
+  (=mae-ed25519 <base64> <etiqueta>=), para dársela al propietario de una KB.
+- Las negativas del demonio, por su tipo, en español y con el estado y el tipo entre paréntesis:
+  =identity_not_bound=, =binding_conflict= (de la cuenta o de la clave), =challenge_invalid= (caducado o
+  usado), =challenge_mismatch= (otra cuenta u otra audiencia), =proof_invalid=, =too_many_challenges=,
+  =group_required=, =invalid_token=. Las de mae-crypto, por su código.
+- *Ningún error lleva su texto*: ni el de mae-crypto, ni el =error_description= del demonio, ni el de
+  una excepción cualquiera (solo su nombre). Así no llega a la pantalla nada que pudiera llevar un
+  secreto.
+- Accesible: cada campo con su etiqueta, lo que pasa en una región viva (~role="status"~), los errores
+  en otra (~role="alert"~), el foco al paso siguiente, y todo se hace con el teclado.
+
+** Las opciones de prueba de mae-crypto /(decidido)/
+
+El cargador admite sustituir la entropía (=randomFill= con =dangerouslyReplaceEntropyForTests=) para
+las pruebas. El código de producción nunca las pasa: =cargarMaeCrypto= instancia con un solo
+argumento. Lo comprueban:
+
+- una prueba de lo que hace: la clave de =cargarMaeCrypto= es la que sale de =crypto.getRandomValues=,
+  se nombre como se nombre la opción (un nombre calculado no escapa);
+- la construcción para producción (=pruebas/unidad/construccion-clave.test.ts=): su grafo de módulos
+  (también el del SharedWorker) solo lleva módulos de =src/=, =vendor/= y =node_modules/=, ninguno de
+  =pruebas/=, y no lleva la marca del módulo de la entropía de prueba
+  (=pruebas/comun/entropia-de-prueba.ts=); de mae-crypto solo importan =cargar.ts= (=instantiate=) y
+  =clave.ts= (=MaeCryptoError=); y no añade ni una mención de =dangerouslyReplaceEntropyForTests=,
+  =randomFill=, =exportSeed=, =importSeed= ni de los almacenes del navegador a lo que ya trae el
+  cargador (su guarda nombra la opción para rechazarla) y el SharedWorker.
+
+Las claves de las pruebas salen de esa entropía fija, solo en las pruebas.
+
+* Qué cambia de lo de antes
+
+- *ADR-0005*: decía una clave de recuperación *generada* de al menos 128 bits, nunca elegida,
+  porque el sobre iba a vivir en el demonio y en sus copias, donde un secreto débil se rompe fuera de
+  línea. Aquí la copia no va a ningún servidor: la guarda la persona, y la frase la elige ella, con el
+  suelo de 12 caracteres y Argon2id con 64 MiB. Si un día la copia se guarda en el demonio (la Fase B
+  de MAE), esta decisión se revisa: allí vuelve a valer lo de ADR-0005.
+- *WebCrypto*: la clave no se crea con WebCrypto ni se guarda «no extraíble» en el navegador: se crea con
+  mae-crypto (la firma tiene que ser la del módulo de MAE) y no se guarda.
+
+* Consecuencias
+
+- Firmar más adelante obliga a abrir la copia (archivo y frase) en cada sesión del navegador. Es lo
+  que se quiere hasta que haya firma de operaciones.
+- Perder la copia, o su frase, es perder la clave: hace falta una clave nueva, que el operador
+  desvincule la vieja y altas nuevas.
+- Las cadenas de JavaScript (la frase, el sobre) no se pueden poner a cero: se vacían los campos en
+  cuanto se usan y no se guardan referencias, pero su memoria la libera el recolector. El cargador sí
+  pone a cero los bytes de cada petición, y =dispose= la memoria del módulo.
+- Una clave generada y sin copia guardada se pierde si la página se cierra, va a la caché de ida y
+  vuelta o pasa diez minutos sin actividad. Es lo que se quiere: lo contrario es una clave viva en una
+  pestaña que nadie mira.
+- La página necesita la sesión OIDC: sin ella se puede generar, guardar y abrir, pero no vincular.
+
+* Alternativas descartadas
+
+- *La semilla en IndexedDB, o una clave WebCrypto no extraíble*: la clave tiene que firmar con
+  mae-crypto, que necesita la semilla; guardarla en el navegador la deja al alcance de cualquier
+  script del origen, para siempre (decidido: nunca).
+- *La clave en el SharedWorker*: vive más y la comparten todas las pestañas del editor y KB (arriba).
+- *Firmar con lo que dice el reto*: convertiría la clave en un oráculo de firma para quien controle la
+  respuesta del demonio.
+- *Una frase sin suelo, o el suelo solo en el módulo*: el suelo está en los dos; el de la página dice
+  por qué antes de llamar al módulo.
+
+* Pruebas
+
+- Unitarias (=pruebas/unidad/clave.test.ts=, con el WASM de verdad): la huella y la forma pública; que
+  se firma con la audiencia de la configuración y el emisor y el sujeto de la sesión, y que un reto con
+  otra audiencia, otro emisor, otro sujeto u otra clave no se firma ni se presenta; el suelo de la
+  frase, el del módulo (11 caracteres no sellan, 12 sí; por puntos de código tras NFC); que olvidar
+  llama a =forget= y a =dispose= y que la semilla, que estaba en la memoria del módulo, ya no está y la
+  memoria queda a cero; que en todo el flujo nadie toca =localStorage=, =sessionStorage=, IndexedDB, la
+  caché ni las cookies; y que ningún mensaje lleva un secreto. Las salidas: =pagehide= (con y sin
+  =persisted=) y =freeze= la olvidan, la memoria a cero; la inactividad, con la actividad que la
+  aplaza y la comprobación al volver; la actividad de un script (sin =isTrusted=) no la aplaza, la
+  hora del equipo hacia atrás no la alarga, y el equipo suspendido con el reloj monótono parado sí
+  cuenta; si =forget= y =dispose= fallan, la clave se olvida y se dice igual; olvidar con la
+  vinculación colgada la cancela y deja generar otra, y, si la prueba ya se presentó (o no tuvo
+  respuesta a tiempo), se dice que pudo hacerse; una instancia que no se queda la clave (la forma
+  pública falla, o se olvidó mientras se creaba), retirada.
+- El SharedWorker (=pruebas/unidad/sesion-vinculacion.test.ts=): el reto y la prueba con el token, el
+  emisor y el sujeto de la sesión aunque el reto diga otros, la sonda que no es un reto, y las negativas
+  solo con identificadores; los plazos (el demonio colgado, el SharedWorker que no contesta), la
+  cancelación y el SharedWorker caído; y que ni el SharedWorker ni la pestaña tocan los almacenes. La
+  pasarela (=pasarela-consulta.test.ts=).
+- La construcción (=pruebas/unidad/construccion-clave.test.ts=), arriba.
+- En el navegador, Chromium y Firefox (=pruebas/navegador/clave.spec.ts=): el flujo entero con el
+  teclado, contra un demonio de mentira que comprueba la firma en Node, y los almacenes vacíos; el
+  enlace de la copia, vivo tras la descarga y revocado al minuto o al salir; olvidar y descartar con
+  la vinculación colgada (y, ya presentada, que pudo hacerse); y la clave olvidada al salir (también
+  si =forget= y =dispose= fallan) y tras diez minutos sin actividad (con el reloj de Playwright; la
+  de un script no cuenta), dicho.
+- De punta a punta (=pruebas/navegador/entorno/oidc-clave.spec.ts=, =npm run test:navegador:oidc=):
+  usuario1 entra, genera, vincula (=bound_by proof=), guarda y olvida; el propietario da de alta la huella y
+  el editor edita por =/ws= como esa clave; otra clave choca (409 =binding_conflict=); la copia no abre
+  con otra frase ni alterada.
+
+* Qué la haría revisar
+
+- Que la inactividad o las salidas se queden cortas o largas en el uso (=INACTIVIDAD_MS=).
+
+- La firma de operaciones (#727): dónde vive la clave abierta, y cuánto.
+- Que MAE guarde la copia en el demonio (Fase B): la frase vuelve a ser una clave de recuperación
+  generada.
+- La extensión PRF de WebAuthn para derivar la clave que cifra la copia (ADR-0005).
+- Que mae-crypto cambie el formato del sobre o su suelo (una versión nueva de =vendor/mae-crypto/=).

@@ -12,6 +12,7 @@ import {
   arrancarPasarela,
   MAX_CUERPO_CONSULTA,
   RUTA_CONSULTA,
+  RUTAS_IDENTIDAD,
 } from "../../desarrollo/pasarela-c.ts";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import { tokenDePrueba } from "../comun/token-de-prueba.ts";
@@ -76,6 +77,7 @@ function pedir(
   metodo: string,
   cabeceras: Record<string, string>,
   cuerpo = "",
+  ruta = RUTA_CONSULTA,
 ): Promise<{ estado: number; cabeceras: IncomingMessage["headers"]; cuerpo: string }> {
   return new Promise((bien, mal) => {
     const r = pedirHttp(
@@ -83,7 +85,7 @@ function pedir(
         host: "127.0.0.1",
         port: puerto,
         method: metodo,
-        path: RUTA_CONSULTA,
+        path: ruta,
         headers: cabeceras,
         agent: false,
       },
@@ -213,6 +215,47 @@ describe("kb/query.* por la pasarela", () => {
       PREGUNTA,
     );
     expect(r.estado).toBe(502);
+    expect(vistos).toEqual([]);
+  });
+});
+
+describe("la vinculación (/mae/identity/*) por la pasarela", () => {
+  it("cada ruta llega al demonio como la suya del escucha (POST /identity/challenge, /identity/bind), con el cuerpo, Authorization y Origin; sin Origin u otro Host, no llega", async () => {
+    const p = await pasarela();
+    const bien = {
+      Host: `127.0.0.1:${String(p.puerto)}`,
+      Origin: "http://127.0.0.1:5179",
+      Authorization: `Bearer ${TOKEN}`,
+      "Content-Type": "application/json",
+    };
+    const cuerpo = JSON.stringify({ fingerprint: "SHA256:x" });
+    for (const [ruta, arriba] of [
+      ["/mae/identity/challenge", "/identity/challenge"],
+      ["/mae/identity/bind", "/identity/bind"],
+    ] as const) {
+      vistos.length = 0;
+      expect(RUTAS_IDENTIDAD.get(ruta)).toBe(arriba);
+      expect((await pedir(p.puerto, "POST", bien, cuerpo, ruta)).estado).toBe(200);
+      expect(vistos.map((v) => [v.metodo, v.ruta, v.cuerpo, v.cabeceras.authorization])).toEqual([
+        ["POST", arriba, cuerpo, `Bearer ${TOKEN}`],
+      ]);
+      vistos.length = 0;
+      const sinOrigen: Record<string, string> = { ...bien };
+      delete sinOrigen["Origin"];
+      expect((await pedir(p.puerto, "POST", sinOrigen, cuerpo, ruta)).estado).toBe(403);
+      expect(
+        (await pedir(p.puerto, "POST", { ...bien, Host: "otro.example" }, cuerpo, ruta)).estado,
+      ).toBe(403);
+      expect(vistos).toEqual([]);
+    }
+    // Otra ruta de /mae/identity (o con el nombre de algo del prototipo) no es de la pasarela.
+    for (const ruta of [
+      "/mae/identity/unbind",
+      "/mae/identity/__proto__",
+      "/mae/identity/toString",
+    ]) {
+      expect((await pedir(p.puerto, "POST", bien, cuerpo, ruta)).estado).toBe(404);
+    }
     expect(vistos).toEqual([]);
   });
 });

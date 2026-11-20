@@ -6,6 +6,8 @@
 //   POST /mae/ws/ticket   → POST /ws/ticket (Authorization y Origin tal cual)
 //   POST /mae/kb/query    → POST / (kb/query.*: Authorization, Origin y el cuerpo JSON tal cual,
 //                           hasta 1 MiB)
+//   POST /mae/identity/challenge → POST /identity/challenge, y /mae/identity/bind → /identity/bind
+//                           (la vinculación de la página de la clave, ADR-0017), como kb/query.*
 //   GET  /mae/ws          → GET /ws, la subida a WebSocket (Origin y Sec-WebSocket-Protocol tal cual)
 //   POST /__desarrollo/token?editor=E → un token del demonio para la identidad E del entorno
 //
@@ -42,6 +44,14 @@ export function origenesDeVite(puertoVite: number): string[] {
 export const RUTA_WS = "/mae/ws";
 export const RUTA_TICKET = "/mae/ws/ticket";
 export const RUTA_CONSULTA = "/mae/kb/query";
+/**
+ * Las de la vinculación (ADR-0017), y adónde van en el escucha del demonio. Un Map: una ruta solo es
+ * de la vinculación si está aquí, sin nada heredado.
+ */
+export const RUTAS_IDENTIDAD: ReadonlyMap<string, string> = new Map([
+  ["/mae/identity/challenge", "/identity/challenge"],
+  ["/mae/identity/bind", "/identity/bind"],
+]);
 /** Lo más que pasa de un cuerpo de kb/query.* (el max_request_body_bytes de omisión de MAE). */
 export const MAX_CUERPO_CONSULTA = 1_048_576;
 export const RUTA_TOKEN = "/__desarrollo/token";
@@ -283,12 +293,12 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
   }
 
   /**
-   * kb/query.* (el escucha HTTPS del demonio, POST /), con el token de quien pregunta: lo que hará el
-   * proxy de delante del demonio. Como el ticket: del bucle local, con el Host propio y con Origin
-   * (el demonio no mira el Origin aquí, pero sin él no es una página). Solo JSON, y hasta
-   * MAX_CUERPO_CONSULTA (uno más largo se corta aquí, sin llegar al demonio).
+   * kb/query.* (el escucha HTTPS del demonio, POST /) o /identity/* (`arriba`), con el token de quien
+   * pregunta: lo que hará el proxy de delante del demonio. Como el ticket: del bucle local, con el
+   * Host propio y con Origin (el demonio no mira el Origin aquí, pero sin él no es una página). Solo
+   * JSON, y hasta MAX_CUERPO_CONSULTA (uno más largo se corta aquí, sin llegar al demonio).
    */
-  function atenderConsulta(req: IncomingMessage, res: ServerResponse): void {
+  function atenderConsulta(req: IncomingMessage, res: ServerResponse, arriba = "/"): void {
     if (req.method !== "POST") {
       responder(res, 405, "solo POST");
       return;
@@ -325,11 +335,11 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
       const cuerpo = Buffer.concat(trozos);
       const d = destino();
       const autorizacion = una(req.headers.authorization);
-      const arriba = request({
+      const peticion = request({
         host: "127.0.0.1",
         port: d.puerto,
         method: "POST",
-        path: "/",
+        path: arriba,
         ca: d.ca,
         // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.
         rejectUnauthorized: true,
@@ -343,12 +353,12 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
           ...(autorizacion === undefined ? {} : { Authorization: autorizacion }),
         },
       });
-      arriba.on("timeout", () => arriba.destroy(new Error("el demonio no contestó a tiempo")));
-      arriba.on("error", (e) => {
+      peticion.on("timeout", () => peticion.destroy(new Error("el demonio no contestó a tiempo")));
+      peticion.on("error", (e) => {
         if (!res.headersSent) responder(res, 502, `el demonio no contestó (${codigoDe(e)})`);
         else res.destroy();
       });
-      arriba.on("response", (r) => {
+      peticion.on("response", (r) => {
         const cabeceras: Record<string, string> = {};
         for (const [k, v] of Object.entries(r.headers)) {
           if (DE_VUELTA.has(k) && typeof v === "string") cabeceras[k] = v;
@@ -357,7 +367,7 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
         res.writeHead(r.statusCode ?? 502, cabeceras);
         r.pipe(res);
       });
-      arriba.end(cuerpo);
+      peticion.end(cuerpo);
     });
   }
 
@@ -366,6 +376,11 @@ export function crearPasarela(op: OpcionesPasarela): Pasarela {
       const url = new URL(req.url ?? "/", "http://pasarela");
       if (url.pathname === RUTA_CONSULTA) {
         atenderConsulta(req, res);
+        return;
+      }
+      const identidad = RUTAS_IDENTIDAD.get(url.pathname);
+      if (identidad !== undefined) {
+        atenderConsulta(req, res, identidad);
         return;
       }
       if (url.pathname === RUTA_TOKEN) {

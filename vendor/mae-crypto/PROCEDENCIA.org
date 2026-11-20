@@ -19,8 +19,11 @@ correspondiente es público: el repositorio de MAE en GitHub (=github.com/cuttle
 etiqueta y el commit de =fijado.env=. El contrato (operaciones, campos, códigos de error, el formato
 de la copia) está en =docs/E2E_ENCRYPTION.md= de MAE, sección 10, y en =mae-crypto.d.ts=.
 
-Todavía no lo carga ninguna página: solo sus pruebas (=pruebas/unidad/mae-crypto.test.ts=, que
-comprueban la huella, la versión y la huella de una clave). Lo usará la página de claves.
+Lo carga la página de la clave (=src/editor/clave.html=, ADR-0017) con =src/mae-crypto/cargar.ts=, que
+comprueba su huella (=src/mae-crypto/huella.ts=, la de =fijado.env=) antes de instanciarlo y nunca le
+pasa las opciones de prueba del cargador. Sus pruebas: =pruebas/unidad/mae-crypto.test.ts= (la huella,
+la versión y la huella de una clave) y las de la página (=pruebas/unidad/clave.test.ts= y las que
+nombra el ADR).
 
 * Cómo se comprueba
 

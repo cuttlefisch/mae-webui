@@ -2,7 +2,7 @@
 // El índice: /src/editor/indice.html?editor=editor-a&kb=demo (por C). Lista los nodos de
 // la KB (de la colección viva, por el mismo SharedWorker que el editor) y abre cada uno en el editor.
 // Se pone al día solo: un nodo que se añade o se quita aparece o desaparece.
-import { enlaceEditor, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { enlaceClave, enlaceEditor, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { identidad } from "./identidad.ts";
 import { ClientePestana } from "./pestana.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
@@ -22,6 +22,12 @@ const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
 // Con OIDC (la configuración, nunca la URL: identidad.ts), la sesión: entrar, salir y quién es, y las KB de quien entró.
 if (identidad().tipo === "oidc") {
+  // La página de la clave (ADR-0017), con los mismos parámetros: la misma sesión.
+  const aClave = document.createElement("a");
+  aClave.id = "a-clave";
+  aClave.href = enlaceClave(parametros);
+  aClave.textContent = "Tu clave de MAE";
+  (document.getElementById("kb") as HTMLElement).after(aClave);
   montarSesion(
     document.querySelector("header") as HTMLElement,
     new ClienteSesion(trabajador.port),

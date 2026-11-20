@@ -5,6 +5,11 @@
 Propuesta, 2026-11-07. Clave de miembro por persona *elegida* el 2026-11-07, con la gestión de
 claves en la interfaz de mae-web.
 
+Enmienda del 2026-11-18: la página de la clave ([[file:0017-pagina-de-la-clave.org][ADR-0017]]). La
+copia cifrada de la clave la guarda la persona (no un servidor) y se abre con una frase que elige,
+de al menos 12 caracteres: lo de «Consecuencias» sobre la clave de recuperación generada vale si la
+copia pasa a guardarse en el demonio.
+
 * Contexto
 
 Se quiere un proveedor de identidad OIDC desde el principio; el primero es Authentik. MAE autentica hoy por TLS mutuo

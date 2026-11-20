@@ -223,7 +223,9 @@ scripts/entorno.sh authentik-parar    # o authentik-borrar, que tira también su
   docker exec CONTENEDOR mae-daemon --config /run/mae/daemon.toml --data-dir /datos/kb binding list
   #+end_src
   Las pruebas lo hacen así (=pruebas/navegador/entorno/oidc-comun.ts=, =vincular=):
-  =oidc-vinculada.spec.ts= vincula a =usuario1= con la clave de =editor-c=.
+  =oidc-vinculada.spec.ts= vincula a =usuario1= con la clave de =editor-c=. La vinculación por prueba de
+  posesión, la de la página de la clave (=/src/editor/clave.html?editor=…&kb=…=, ADR-0017), la prueba
+  =oidc-clave.spec.ts=.
 - =MAE_WEB_PUERTOS_PRUEBAS="COLABORACION WS"= fija los puertos del demonio de =scripts/entorno.sh
   pruebas= (si no, dos al azar entre 9500 y 9999).
 
