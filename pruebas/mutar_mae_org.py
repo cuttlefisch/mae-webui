@@ -83,6 +83,40 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # nombre: (fichero, fragmento original, sustituto)
 M = {
+    # La lista cerrada en componer(): una salida fuera de la lista es un error
+    # de composición; mata pruebas/unidad/componer.test.ts («componer() y la lista cerrada»).
+    "lista cerrada: componer() sin comprobar": ("src/mae-org/componer.ts",
+        "  comprobarHtml(r.body);\n", ""),
+    # El servicio de lectura, la capa de acceso: cada mecanismo, contra pruebas/unidad/servicio.test.ts
+    # (el acceso por KB con dos KB, las cabeceras, el escapado, la lista cerrada).
+    "servicio: autorizar deja leer cualquier KB": ("src/servicio/acceso.ts",
+        'sesion.principal !== "" && this.permitidas.has(kb) ? this.almacenes.get(kb) : undefined;',
+        'sesion.principal !== "" && true ? this.almacenes.get(kb) : undefined;'),
+    "servicio: la portada nombra todas las KB": ("src/servicio/acceso.ts",
+        "[...this.almacenes.keys()].filter((k) => this.permitidas.has(k)).sort()",
+        "[...this.almacenes.keys()].sort()"),
+    "servicio: la 404 repite la ruta": ("src/servicio/servidor.ts",
+        "  responder(req, res, 404, NO_EXISTE);\n",
+        "  responder(req, res, 404, carcasa(req.url ?? \"\", NO_EXISTE));\n"),
+    "servicio: sin CSP": ("src/servicio/servidor.ts",
+        '  "Content-Security-Policy":\n',
+        '  "X-Sin-CSP":\n'),
+    "servicio: el cuerpo sin la lista cerrada": ("src/servicio/html.ts",
+        "  comprobarHtml(cuerpo);\n", ""),
+    "servicio: sin escapar <": ("src/servicio/html.ts",
+        '    .replace(/</g, "&lt;")\n', ""),
+    "lista cerrada: el mensaje lleva el contenido": ("src/mae-org/lista-cerrada.ts",
+        'throw new FueraDeLista("una etiqueta que no está en la lista");',
+        "throw new FueraDeLista(`una etiqueta que no está en la lista: ${html.slice(i, i + 80)}`);"),
+    "lista cerrada: el mensaje nombra la etiqueta desconocida": ("src/mae-org/lista-cerrada.ts",
+        'throw new FueraDeLista("una etiqueta que no está en la lista");',
+        "throw new FueraDeLista(`la etiqueta ${nombre}`);"),
+    "lista cerrada: una entidad fuera de Unicode sin atrapar": ("src/mae-org/lista-cerrada.ts",
+        "  try {\n    v = desescapar(crudo);\n  } catch {\n",
+        "  v = desescapar(crudo);\n  if (v === \"\\u0000never\") {\n"),
+    "servicio: un índice roto tumba la petición": ("src/servicio/acceso.ts",
+        "    if (!Array.isArray(v)) return [];\n    return v.filter(esEntrada);\n",
+        "    return v as EntradaIndice[];\n"),
     # La entrada OIDC (ADR-0004, enmienda del 2026-11-15): la sesión del SharedWorker
     # (src/editor/oidc.ts; mata pruebas/unidad/oidc.test.ts y, la renovación con C, transporte-c.test.ts),
     # lo que se dice a las pestañas (sesion.ts: sesion.test.ts), la configuración (identidad.ts:

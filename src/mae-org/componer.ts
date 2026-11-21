@@ -7,6 +7,7 @@
 // el reloj y las compone como la época (1970) con un diagnóstico macro_environment. Una prueba lo
 // fija; si mae-org llega a aceptar una hora, entrará aquí como entrada explícita.
 import type { MaeOrg, Request } from "mae-org";
+import { comprobarHtml } from "./lista-cerrada";
 
 export interface Destino {
   href: string;
@@ -32,7 +33,12 @@ export function peticionComposicion(entrada: EntradaComposicion): Request {
   };
 }
 
+/**
+ * La página compuesta, si cabe en la lista cerrada (src/mae-org/lista-cerrada.ts); si no, lanza
+ * FueraDeLista: una salida que no pasa es un error de composición, nunca una página.
+ */
 export function componer(maeOrg: MaeOrg, entrada: EntradaComposicion): Composicion {
   const r = maeOrg.renderHtml(peticionComposicion(entrada));
+  comprobarHtml(r.body);
   return { html: r.body, diagnosticos: r.diagnostics };
 }
