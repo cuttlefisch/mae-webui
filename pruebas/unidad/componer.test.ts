@@ -57,3 +57,75 @@ describe("composición (la vista previa y la página salen de aquí)", () => {
     ]);
   });
 });
+
+describe("componer() y la lista cerrada", () => {
+  // Un mae-org de mentira que devuelve lo que se le diga: mae-org de verdad no saca nada fuera de la
+  // lista (la prueba hostil), así que solo así se ve que componer() comprueba lo que devuelve.
+  const devuelve = (body: string) =>
+    ({ renderHtml: () => ({ body, diagnostics: [] }) }) as unknown as Parameters<
+      typeof componer
+    >[0];
+
+  it("una salida fuera de la lista es un error de composición, no una página", () => {
+    for (const fuera of [
+      "<p>x</p><script>alert(1)</script>",
+      '<p onclick="alert(1)">x</p>',
+      '<a href="javascript:alert(1)">x</a>',
+      '<p id="mw-carcasa">x</p>',
+    ]) {
+      expect(() => componer(devuelve(fuera), { texto: "x", enlaces: {} }), fuera).toThrow(
+        /^fuera de la lista cerrada: /,
+      );
+    }
+  });
+
+  it("lo que cabe en la lista sale tal cual", () => {
+    const html = '<p class="org-p"><a href="/n01">x</a></p>';
+    expect(componer(devuelve(html), { texto: "x", enlaces: {} }).html).toBe(html);
+  });
+
+  it("el error dice la razón, no el contenido (el almacén lo apunta en su índice)", () => {
+    const secreto = "texto-del-nodo-que-no-debe-salir";
+    // El contenido va detrás de lo que falla y delante: un mensaje que citara lo que hay alrededor
+    // del fallo, en cualquier dirección, lo llevaría.
+    for (const fuera of [
+      `<p>${secreto}</p><b>${secreto}</b>`,
+      `<a href="javascript:${secreto}">${secreto}</a>`,
+      `<p id="${secreto}">${secreto}</p>`,
+      `<p class="${secreto}">${secreto}</p>`,
+      `<p>${secreto} < ${secreto}</p>`,
+      `<p onclick="${secreto}">${secreto}</p>`,
+    ]) {
+      let mensaje = "";
+      try {
+        componer(devuelve(fuera), { texto: "x", enlaces: {} });
+      } catch (e) {
+        mensaje = (e as Error).message;
+      }
+      expect(mensaje, fuera).toMatch(/^fuera de la lista cerrada: /);
+      expect(mensaje, fuera).not.toContain(secreto);
+    }
+  });
+
+  it("ni el nombre de una etiqueta o un atributo fuera de la lista (sale del cuerpo)", () => {
+    const secreto = "palabrasecretadelnodo";
+    for (const fuera of [`<${secreto}>x</${secreto}>`, `<p ${secreto}="1">x</p>`]) {
+      let mensaje = "";
+      try {
+        componer(devuelve(fuera), { texto: "x", enlaces: {} });
+      } catch (e) {
+        mensaje = (e as Error).message;
+      }
+      expect(mensaje, fuera).toMatch(/^fuera de la lista cerrada: /);
+      expect(mensaje, fuera).not.toContain(secreto);
+    }
+  });
+
+  it("una entidad numérica fuera de Unicode en un href no pasa, y es un error de la lista", () => {
+    for (const fuera of ['<a href="&#x110000;">x</a>', '<a href="&#99999999;">x</a>']) {
+      expect(() => componer(devuelve(fuera), { texto: "x", enlaces: {} }), fuera).toThrow(
+        /^fuera de la lista cerrada: un href no seguro/,
+      );
+    }
+  });
+});
