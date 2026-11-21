@@ -7,7 +7,7 @@
 // el reloj y las compone como la época (1970) con un diagnóstico macro_environment. Una prueba lo
 // fija; si mae-org llega a aceptar una hora, entrará aquí como entrada explícita.
 import type { MaeOrg, Request } from "mae-org";
-import { comprobarHtml } from "./lista-cerrada";
+import { comprobarHtml } from "./lista-cerrada.ts";
 
 export interface Destino {
   href: string;
