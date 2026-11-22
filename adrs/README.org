@@ -23,3 +23,4 @@ de MAE son ADR de MAE, no de aquí ([[file:0011-mae-como-fuente-externa.org][ADR
 | [[file:0015-imagenes.org][0015]] | Imágenes: adjuntos de la KB, nunca dentro del texto | Propuesta |
 | [[file:0016-campos-tipados.org][0016]] | Los campos tipados en el editor | Aceptada |
 | [[file:0017-pagina-de-la-clave.org][0017]] | La página de la clave: generar, vincular por prueba de posesión, guardar la copia cifrada y olvidar; la semilla nunca en el navegador | Propuesta |
+| [[file:0018-sandbox-publico.org][0018]] | Un sandbox público: aprender MAE y las notas moleculares, leyendo y editando una copia propia que no dura | Propuesta |

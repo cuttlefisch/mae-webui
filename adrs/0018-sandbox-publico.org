@@ -1,0 +1,84 @@
+#+title: ADR-0018 — Un sandbox público: aprender MAE y las notas moleculares, leyendo y editando, sin que nada dure
+
+* Estado
+
+Propuesta, 2026-11-21. Lo marcado /(decidido)/ está decidido desde ese día; lo demás es la
+propuesta, con sus *PREGUNTA* abiertas y lo que se pregunta a MAE.
+
+* Contexto
+
+Se quiere que cualquiera pueda probar mae-web pronto: leer y editar una KB que enseña a usar MAE y el
+sistema de notas moleculares (fuentes, átomos, moléculas y nodos de reparto), en un sitio público
+servido por mae-web. Es un proyecto de código abierto, con su propia infraestructura y sin datos de
+nadie.
+
+Hasta ahora todo corre en local, con identidades de usar y tirar (ADR-0004) o con OIDC de
+desarrollo y la página de la clave ([[file:0017-pagina-de-la-clave.org][ADR-0017]]). Un sitio público es el primero que abren desconocidos:
+cambia el modelo de amenazas.
+
+* Decisión
+
+** Lo decidido /(decidido)/
+
+- *Una copia privada por visitante*: cada visita edita su propia copia de la KB, que nadie más ve y
+  que se tira al acabar. Sin moderación, y sin que un visitante pueda alcanzar a otro.
+- *Entrar*: con GitHub, si se quiere, o sin cuenta (una identidad de usar y tirar por visita).
+- *Dónde*: un servidor en la nube propio, aparte de cualquier otra infraestructura, descrito como
+  código.
+- *Cómo se ve*: con el motor de sitio de MAE (su ADR-119), no con la capa de
+  acceso sola; se abre cuando el motor esté.
+
+** Las piezas (propuesta)
+
+- *La KB base*, en org, sembrada con =kb seed= desde un repositorio público de contenido. Se
+  vuelve a sembrar en cada reinicio: lo que hay en el repositorio es lo que ve quien llega.
+- *El intermediario de la visita* (=src/sandbox/=, en mae-web): al llegar, crea la copia del
+  visitante y su principal, de editor solo en esa copia, con un token corto. Las tira cuando la
+  visita lleva un rato sin actividad, y nunca guarda nada de una visita.
+- *El servicio de lectura* y *el editor*, sin cambios: el intermediario les
+  da la sesión. La capa de acceso ya garantiza que una sesión solo alcanza sus KB, y su prueba
+  pasa a ser la de que un visitante nunca ve la copia de otro.
+- *Entrar con GitHub*: GitHub da OAuth 2, no OIDC. *PREGUNTA 1* (con MAE): un frente OIDC
+  (authentik con GitHub como fuente) o que el intermediario responda por el visitante.
+- *El reinicio*: un trabajo programado vuelve a sembrar la base y tira todas las copias. *PREGUNTA
+  2*: cada cuánto. Se propone cada noche, y una copia sin actividad, a las 2 horas.
+- *El despliegue*: compose en el servidor, con un proxy TLS delante (solo él da a Internet) y el
+  demonio, el intermediario y el servicio de lectura en una red interna. Topes de recursos por
+  contenedor; topes de MAE por principal y por KB (tamaño, operaciones por segundo, documentos
+  abiertos); límite de visitas a la vez y de visitas por dirección.
+
+** Lo que se pregunta a MAE
+
+- La forma más barata de dar a cada visitante su copia (clonar, sembrar desde una instantánea,
+  restaurar a un punto), lo que cuesta y cuántas KB caben en un demonio.
+- Una API (no la CLI) para que el intermediario cree un principal de usar y tirar y le dé un token
+  corto, de una sola KB.
+- Los topes por principal y por KB, y si una sesión puede perjudicar a otras.
+- El motor de sitio: estado, contrato de salida y fecha.
+- Lo que importa al exponer un demonio a Internet con usuarios autenticados que no son de fiar
+  y qué escuchas dan afuera.
+- Firmar en el sandbox: con la firma apagada (contenido de usar y tirar) o con una clave por visita,
+  para enseñarla.
+
+* Lo que queda por decidir
+
+- *PREGUNTA 3* /(decidido, 2026-11-21)/: la KB que enseña, en inglés; el repositorio sigue en
+  español.
+- *PREGUNTA 4*: el servidor y el nombre de dominio (por decidir).
+- *PREGUNTA 5* /(decidido, 2026-11-21)/: un primer borrador del contenido, de MAE (cómo se usa MAE) y
+  de mae-web (el sistema de notas moleculares), con su revisión antes de abrir.
+
+* Consecuencias
+
+- La primera superficie pública: cada pieza nueva (el intermediario, el proxy, la configuración del
+  demonio) lleva su revisión independiente, y el despliegue, sus pruebas contra el sitio de verdad.
+- Nada que se escriba en el sandbox dura, ni se puede recuperar: se dice en la portada.
+- Depende del motor de MAE para abrirse.
+
+* Alternativas descartadas
+
+- *Una KB compartida por todos* (se ve la colaboración en directo): pide moderar, y cualquiera ve lo
+  que escribe otro hasta el reinicio.
+- *Una infraestructura que ya existe para otra cosa*: la expondría a Internet.
+- *Abrir ya con la capa de acceso sin el motor*: se prefiere esperar a que
+  se vea acabado.
