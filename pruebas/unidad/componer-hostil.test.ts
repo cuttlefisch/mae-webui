@@ -48,6 +48,10 @@ const HOSTILES = [
   "~<script>~ =<b>= src_html{<script>}\n",
   "[fn:1] nota con <script>\n\nRef[fn:1] y [fn::<b>en línea</b>]\n",
   "#+BEGIN_QUOTE\n<script>\n#+END_QUOTE\n#+BEGIN_<b>\nx\n#+END_<b>\n",
+  // Los parámetros de un bloque especial salen en data-org-params (mae-org v0.6.0).
+  "#+begin_details \"><script>alert(1)</script> onclick=alert(1) 'x\n<b>x</b>\n#+end_details\n",
+  // [[id:X::#C]] va al ancla de C en la página de X (mae-org v0.10.0).
+  '[[id:hostil::#"><script>]] [[id:hostil::#a b][d]] [[id:javascript:alert(1)::#c]]\n',
   "{{{x(<script>)}}} {{{time(<b>)}}}\n",
   "[[id:hostil][d]] [[id:hostil]] [[id:javascript:alert(1)]] [[id:/\\x.example]]\n",
   ENLACES_HOSTILES,
@@ -141,6 +145,16 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
     expect(() => comprobarHtml(html)).not.toThrow();
   });
 
+  it("una nota llamada dos veces (fnr-1-2) y un bloque con parámetros (data-org-params) caben en la lista", () => {
+    const { html } = componer(maeOrg, {
+      texto:
+        "Uno[fn:1] y dos[fn:1].\n\n#+begin_details En Windows\nx\n#+end_details\n\n[fn:1] La nota.\n",
+      enlaces: ENLACES,
+    });
+    expect(html).toContain('id="fnr-1-2"');
+    expect(html).toContain('data-org-params="En Windows"');
+    expect(() => comprobarHtml(html)).not.toThrow();
+  });
   it("sin imágenes: un enlace a una imagen sale como enlace, nunca con src", () => {
     const { html } = componer(maeOrg, { texto: "[[https://x.example/a.png]]\n", enlaces: {} });
     expect(html).toContain('href="https://x.example/a.png"');

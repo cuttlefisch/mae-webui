@@ -12,9 +12,11 @@
 // Los mensajes dicen la razón y, como mucho, el nombre de una etiqueta de la lista, nunca nada del
 // cuerpo: el almacén los apunta en su índice, que ven quienes leen la KB.
 
-// mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES; hasta v0.5.1 (la fijada)
-// solo cambia el ancla de un encabezado sin título, h--untitled (vendor/mae-org/PROCEDENCIA.org). Si
-// mae-org añade algo, la prueba hostil cae y se revisa antes de que llegue a la página.
+// mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES; hasta v0.5.1 solo cambia
+// el ancla de un encabezado sin título, h--untitled, y v0.6.0 añade data-org-params a div (los
+// parámetros de un bloque especial, solo junto a data-org-block); hasta v0.10.0 (la fijada), nada más
+// (vendor/mae-org/PROCEDENCIA.org). Si mae-org añade algo, la prueba hostil cae y se revisa antes de
+// que llegue a la página.
 const ETIQUETAS = new Set(
   (
     "a blockquote br caption code dd del div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr img li " +
@@ -28,7 +30,8 @@ const ATRIBUTOS: Record<string, readonly string[]> = {
   img: ["alt"],
   li: ["value"],
   th: ["scope"],
-  div: ["data-org-block"],
+  // data-org-params: texto del autor en un atributo data-, que la página no lee (mae-org v0.6.0).
+  div: ["data-org-block", "data-org-params"],
 };
 const CLASE = /^(org-[a-z0-9-]+|language-[A-Za-z0-9_+#.-]+)$/;
 // Los id que da mae-org (mae-org.d.ts, Rendered.nodes[].anchor): id-…, cid-… y h-… (de un nodo o
@@ -36,7 +39,8 @@ const CLASE = /^(org-[a-z0-9-]+|language-[A-Za-z0-9_+#.-]+)$/;
 // de un elemento de la página ni tapa una variable global (window.fetchData, por ejemplo). Un
 // encabezado sin título es h--untitled, y los que se repiten h--untitled--2… (mae-org 0.5.0; antes,
 // "h" a secas).
-const ID = /^(?:(?:id|cid|h)-.+|(?:t|r|fn|fnr)-[0-9]+)$/;
+// La segunda llamada y siguientes a la misma nota son fnr-N-C (desde mae-org v0.3.0, render/notes.rs).
+const ID = /^(?:(?:id|cid|h)-.+|(?:t|r|fn)-[0-9]+|fnr-[0-9]+(?:-[0-9]+)?)$/;
 // Una ruta propia o un ancla, en CRUDO: solo lo que deja encodeURIComponent más "/" y "#", sin
 // entidades. Una entidad que el navegador entiende y esta comprobación no ("/&sol;x", "/&Tab;/x",
 // "/&#47x" sin punto y coma) haría de "/…" un "//…" de otro sitio.
