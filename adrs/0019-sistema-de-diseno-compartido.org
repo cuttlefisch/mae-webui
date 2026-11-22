@@ -1,0 +1,188 @@
+#+title: ADR-0019 — Un sistema de diseño compartido por el lector y el editor
+
+* Estado
+
+Propuesta, 2026-11-21. Lo marcado /(decidido)/ está decidido desde ese día; lo demás es la
+propuesta, que va a MAE como entrada de la enmienda de su ADR-119 (el motor de
+sitio), y vuelve aquí con lo que se acuerde.
+
+* Contexto
+
+El lector (el motor de sitio de MAE, ADR-119) y el editor de mae-web son dos caras del mismo
+producto, y hoy no comparten nada: un sitio existente compilado desde ficheros tiene su barra
+lateral, su búsqueda, su grafo, sus paletas y su explorador en sus propios complementos, y el editor
+tiene su propia cabecera, su barra de formato y sus campos, con estilos sueltos. El sandbox local de
+desarrollo lo enseña: la página del lector, sin nada de eso, y el editor, con otro aspecto.
+
+Hay ya dos piezas de MAE que sirven: el grafo (=shared/site/web/graph=, con =init(container, data,
+options)=) y las paletas (=shared/site/web/palette=, unas 30, con contraste AA comprobado y
+=palette.css=). Los dos son GPL-3.0-or-later, como mae-web.
+
+El motor compone las páginas en Rust (plantillas minijinja, D18 de ADR-119) y el editor es
+TypeScript en el navegador. Una biblioteca compartida no puede ser un solo código que corra en los
+dos sitios. La lista de paridad de MAE (166 puntos P-) pide además que las páginas del lector estén
+completas sin JavaScript.
+
+* Decisión
+
+** Lo decidido /(decidido)/
+
+- *Una sola biblioteca de componentes* para el lector y el editor (confirmado también a MAE el 2026-11-21;
+  la especifica la enmienda de ADR-119 en su orden, con esta ADR como entrada).
+- *GPL-3.0-or-later*, la de los paquetes de MAE y la de mae-web.
+
+** Cómo (propuesta): un sistema de diseño que empieza por el HTML
+
+Cada componente es, a la vez:
+1. *Un contrato de marcado*: el HTML que lo forma, con sus papeles, nombres y estados ARIA y sus
+   atributos =data-=, documentado y con ejemplos. Lo emiten igual las plantillas del motor (Rust) y
+   el editor (TypeScript).
+2. *Su CSS*, solo sobre los tokens (abajo), nunca con colores ni medidas sueltas.
+3. *Un módulo de comportamiento* (TypeScript, sin marco), que mejora ese marcado cuando hay
+   JavaScript, con =montar(raiz, opciones)= y =desmontar()= (lo que pide P-156 al navegar sin
+   recargar). Sin él, el componente sigue sirviendo: un enlace sigue llevando, una lista sigue
+   leyéndose.
+
+Una prueba de contrato por componente comprueba que el marcado que emiten el motor y el editor es el
+mismo: papeles, nombres, estados y estructura. Es la forma de que no se separen. Las fijaciones de
+oro (la entrada y el árbol de accesibilidad y la estructura que se esperan, normalizados) viven en
+MAE, versionadas con el paquete, y las dos canalizaciones se prueban contra ellas.
+
+** Lo que pide el motor (MAE)
+
+- *Dos clases de componente*. El limpiador de una sola lista de ADR-119 (D19, P-151) quita =id=,
+  =aria-*= y =data-*= de lo que viene del contenido o de un componente. Por eso:
+  - *la carcasa del núcleo* (cabecera, explorador, índice de la página, enlaces entrantes, búsqueda,
+    paneles, menús, pie, grafo) la pone el núcleo después de limpiar, y no pasa por el limpiador. Sus
+    =id= llevan un prefijo reservado que el contenido no puede tomar, contra choques y contra el
+    secuestro del DOM;
+  - *los componentes de las ranuras del operador* sí pasan por el limpiador, con la lista ampliada a
+    exactamente los estados ARIA y las claves =data-= que pida su contrato. Su prueba de contrato
+    mira la salida ya limpia.
+- *Sin JavaScript*: el marcado tiene sentido sin él, y la exportación estática no lo necesita. El
+  lector en directo sí, para entrar: su enrutador pide cada página con el token en la cabecera
+  =Authorization= (D16).
+- *CSP y Trusted Types*: los módulos de comportamiento arman el DOM con =createElement= o clonando un
+  =<template>=, nunca con =innerHTML= desde texto. Sin atributos =style=, los anchos del asa y las
+  posiciones de una vista previa van por CSSOM (=style.setProperty=) o por propiedades propias.
+- *Registro*: =mae.site.register({id, init(ctx) { montar(ctx.root, opciones); return desmontar }})=,
+  con =ctx.signal=. El enrutador corre cada comportamiento una vez por navegación y cambia el
+  contenido: un módulo no guarda referencias al DOM de una navegación a otra.
+- *Los tokens*: D17 comprueba cada par que usa el tema al derivarlo, así que los pares de contraste
+  de abajo son su lista. Algunas de las ~30 paletas importadas no llegarán en los colores de estado:
+  la derivación necesita respaldos.
+
+Es el método de los sistemas de diseño de servicio público (GOV.UK Frontend, por ejemplo): HTML y CSS
+primero, y JavaScript como mejora.
+
+** Los tokens
+
+Salen de la paleta (=palette=, D17 de ADR-119: MAE los pone allí). Hoy hay siete papeles (fondo,
+panel, texto, atenuado, enlace, acento, marca). Se proponen estos, cada uno en claro y oscuro y en
+cada paleta, con los contrastes que pide la lista de paridad:
+
+| Grupo | Papeles | Lo que se exige |
+|---+---+---|
+| Superficies | página, panel, elevada (menús y diálogos), selección | el borde de un panel, 3:1 contra la página (P-88) |
+| Texto | principal, atenuado, encabezado, sobre acento | 4,5:1 (P-100); el atenuado también |
+| Enlaces | enlace, enlace visitado | 4,5:1 contra la página, subrayado, sin fondo (P-102, P-103) |
+| Acento | acento y su énfasis por paleta | solo cambia el acento (P-95); cada énfasis, 4,5:1 (P-102) |
+| Bordes y foco | borde de control, anillo de foco | 3:1 (P-101) |
+| Estados | aviso, error, éxito, información (texto y fondo) | 4,5:1 |
+| Código | fondo y los papeles del resaltado | 4,5:1 cada uno |
+| Diagramas y grafo | los de hoy (diagrama: 17; grafo) | ya comprobados en =palette= |
+| Tipografía | familias, escala, medida del texto (104ch, P-83) | — |
+| Espacio | escala de espaciado, radios, el tamaño mínimo de un objetivo (24 px, WCAG 2.5.8) | — |
+| Movimiento | duraciones; ninguna con =prefers-reduced-motion= | — |
+
+** El inventario
+
+Lo que tienen en común el lector y el editor, y lo propio de cada uno:
+
+| Componente | Lector (P-) | Editor | Patrón (WAI-ARIA APG) |
+|---+---+---+---|
+| Botón, botón de alternar | todos | todos | button |
+| Menú (tema y énfasis) | P-93, P-94, P-99 | ajustes | menu button |
+| Lista con búsqueda | búsqueda (3.3) | buscador del enlace, campos | combobox + listbox |
+| Diálogo | grafo ampliado, vista previa | confirmaciones, la clave | dialog (modal) |
+| Panel lateral y su asa | P-85 a P-90 | índice del editor | disclosure + window splitter |
+| Región viva y avisos | estado de la página | conexión, guardado, errores | status / alert |
+| Insignia | estado del documento (P-161) | estado del nodo | — |
+| Etiquetas | 3.8 | campo de etiquetas | list |
+| Carcasa | cabecera, paneles, columna (3.11) | cabecera, barra, vista previa | landmarks |
+| Explorador | 3.5 | índice de la KB | tree |
+| Índice de la página | 3.10 | — | navigation |
+| Enlaces entrantes | 3.4 | — | navigation |
+| Grafo | 3.7 | — (después, en el editor) | el paquete de MAE |
+| Vista previa de un enlace | 3.6 | — | tooltip no; disclosure |
+| Atrás y adelante, historial | 3.2 | — | navigation |
+| Copiar enlace, pie de versión, última fecha | P-162, P-163 | copiar el enlace del nodo | button + status |
+| Bloque de código, diagrama | 3.13, 3.14 | vista previa | figure |
+| Barra de formato | — | la del editor | toolbar |
+| Presencia | — | cursores y nombres | — |
+
+** Lo que pide cada componente
+
+- *Estados*, todos documentados y con ejemplo: en reposo, con el puntero encima, con el foco a la
+  vista, activo, deshabilitado, cargando, vacío y con error.
+- *Teclado*: el modelo del patrón de WAI-ARIA APG que le toca; todo se hace sin ratón.
+- *Contraste*: el de su token, comprobado en claro y oscuro y en cada paleta (P-100 a P-102).
+- *Tamaño*: objetivos de 24 px como mínimo; nada desborda a 320 px (P-82).
+- *Movimiento reducido y colores forzados* (=forced-colors=): se respetan.
+- *Textos*: del idioma configurado, nunca escritos en el componente.
+- *Sin =title= nativo* como etiqueta (la decisión del grafo, del 2026-11-17), y sin atributos
+  =style=: la CSP no los deja.
+
+** Quién hace qué (acordado con MAE el 2026-11-21)
+
+- *MAE*: el motor y la biblioteca (marcado, CSS y comportamiento), y los tokens en =palette=.
+- *mae-web*: esta especificación (inventario, estados, criterios y papeles de los tokens), la batería
+  de aceptación de la paridad (los puntos P- comprobados en el navegador por papel y nombre, no
+  por las clases de un motor, y que pasa primero contra un sitio existente), y adoptar la biblioteca en el
+  editor.
+
+* Consecuencias
+
+- El editor cambia de aspecto cuando adopte la biblioteca: sus estilos sueltos se van.
+- Cada componente nuevo pide su contrato de marcado, su CSS sobre tokens, su prueba de contrato y su
+  documentación: más trabajo al principio, menos deriva después.
+- La batería de aceptación prueba también la accesibilidad: si un control no tiene papel ni nombre,
+  no se encuentra.
+
+* Alternativas descartadas
+
+- *Componentes web (custom elements) para todo*: sin JavaScript no hay nada, y la lista pide páginas
+  completas sin él; además, el motor compone en Rust.
+- *Un marco de componentes (React, Svelte…) para los dos*: obligaría al motor a ejecutar JavaScript
+  para componer, o a duplicar cada componente en Rust sin contrato que los una.
+- *Que cada uno haga lo suyo con los mismos tokens*: es lo de hoy, y es lo que hace que el lector y el
+  editor no se parezcan.
+
+** Cómo la adopta el editor /(decidido, 2026-11-21)/
+
+- *Por partes, con hitos*, no de una vez: primero los tokens (el editor toma al momento los colores
+  del lector), luego cada componente según lo publique MAE, empezando por los botones, los avisos y la
+  cabecera. Cada uno entra cuando pasa las fijaciones de oro de su contrato. Se mide la cobertura (qué
+  queda con estilos propios), con el objetivo de no dejar ninguno cuando el lector salga. Es lo que
+  aconsejan quienes han migrado productos que ya existían; el riesgo de ir por partes, que la
+  convivencia no acabe nunca, lo evitan los hitos.
+
+** Cómo llega al editor /(decidido, 2026-11-21)/
+
+- *Los recursos que construye la canalización de MAE* (CSS y JS, ADR-119, D2, con sus =.d.ts= para
+  el editor), copiados en =vendor/= con su procedencia y su huella, y un guion que los trae y los
+  comprueba: como mae-org y mae-crypto. Copiarlos lleva la confianza al momento de revisar el cambio,
+  y la compilación no depende de que la fuente siga ahí; una dependencia por etiqueta de git no trae
+  procedencia propia (SLSA). npm, lo que aconseja GOV.UK Frontend, sirve sobre todo para personalizar
+  sus plantillas y su Sass, y aquí los tokens salen de la paleta.
+
+* Lo que se pregunta
+- *A MAE* (contestado el 2026-11-21): el contrato de marcado y su prueba encajan con D18 y
+  =mae.site.register=; lo que pide el motor está arriba, en «Lo que pide el motor».
+
+* Fuentes (2026-11-21)
+
+- Adopción por partes: «Strangler Pattern Design Systems» e «Incremental Adoption Strategy»
+  (designsystemproblems), EightShapes («Adopting Design Systems») y la experiencia de Smartly.
+- Distribución: GOV.UK Frontend (instalar en producción, ficheros precompilados); Deno, «Supply
+  chain»; CNCF, «Securing CI/CD for an open source project»; SLSA, procedencia de las dependencias.
