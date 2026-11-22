@@ -55,6 +55,9 @@
 #                           entran con OIDC (hace falta `scripts/entorno.sh authentik` antes)
 #   MAE_WEB_PUERTO_AUTHENTIK  puerto local del authentik de desarrollo (por omisión 9476)
 #   MAE_WEB_PUERTOS_PRUEBAS "COLABORACION WS": los puertos del demonio de `pruebas` (si no, al azar)
+#   MAE_WEB_SIEMBRA_REPO    con MAE_WEB_SIEMBRA_ORG=1, el repositorio git de org que se siembra (su
+#                           HEAD) en vez de los vectores de org-literal-v1; sin la vuelta del final
+#   MAE_WEB_SIEMBRA_KB      el identificador de la KB sembrada (por omisión org-literal)
 #
 # Hace falta Docker sin privilegios (rootless: el contenedor corre sin capacidades y escribe en un
 # directorio del usuario) y Node 22.18 o más (las herramientas son TypeScript que Node ejecuta tal cual),
@@ -456,7 +459,12 @@ pruebas)
         # La siembra de MAE (DAEMON_ADMIN §7b) de los vectores de org-literal-v1: el plan en seco
         # (JSON), aplicarlo con su plan_hash (la KB es de la identidad del demonio), y otra vez (no
         # escribe nada); y el lector, miembro. Lo que dice cada paso queda en $dir para la prueba.
-        node "$raiz/desarrollo/repo-org-literal.ts" "$dir/repo"
+        kb_siembra="${MAE_WEB_SIEMBRA_KB:-org-literal}"
+        if [ -n "${MAE_WEB_SIEMBRA_REPO:-}" ]; then
+            git clone -q --no-hardlinks "$MAE_WEB_SIEMBRA_REPO" "$dir/repo"
+        else
+            node "$raiz/desarrollo/repo-org-literal.ts" "$dir/repo"
+        fi
         mkdir -m 777 "$dir/exportado"
         pruebas stop demonio
         mae_aparte kb seed --dry-run --json --git /semilla --rev HEAD > "$dir/plan.json"
@@ -464,16 +472,16 @@ pruebas)
             const p = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf-8"));
             if (!p.ok || p.refusals.length) { console.error("el plan rechaza:", JSON.stringify(p.refusals)); process.exit(1); }
             console.log(p.plan_hash);' "$dir/plan.json")
-        mae_aparte kb seed --git /semilla --rev HEAD --kb-id org-literal --plan-hash "$plan_hash" \
+        mae_aparte kb seed --git /semilla --rev HEAD --kb-id "$kb_siembra" --plan-hash "$plan_hash" \
             > "$dir/aplicar.txt" 2>&1 || { cat "$dir/aplicar.txt" >&2; exit 1; }
-        mae_aparte kb seed --git /semilla --rev HEAD --kb-id org-literal --plan-hash "$plan_hash" \
+        mae_aparte kb seed --git /semilla --rev HEAD --kb-id "$kb_siembra" --plan-hash "$plan_hash" \
             > "$dir/aplicar-otra-vez.txt" 2>&1 || { cat "$dir/aplicar-otra-vez.txt" >&2; exit 1; }
         # El lector, viewer de la KB sembrada, como de la nativa (kb member, MAE #887, 0.14.150; con
         # el demonio parado, como la siembra): la prueba la lee como él, con kb/query.list y get.
-        mae_aparte kb member add --kb-id org-literal --member "$(cat "$dir_entorno/identidades/lector.huella")" \
+        mae_aparte kb member add --kb-id "$kb_siembra" --member "$(cat "$dir_entorno/identidades/lector.huella")" \
             --role viewer --label lector > "$dir/miembro.txt" 2>&1 || { cat "$dir/miembro.txt" >&2; exit 1; }
         # Y editor-a, editora: la prueba cambia títulos con el editor y la vuelta lo comprueba.
-        mae_aparte kb member add --kb-id org-literal --member "$(cat "$dir_entorno/identidades/editor-a.huella")" \
+        mae_aparte kb member add --kb-id "$kb_siembra" --member "$(cat "$dir_entorno/identidades/editor-a.huella")" \
             --role editor --label editor-a > "$dir/miembro-editor.txt" 2>&1 || { cat "$dir/miembro-editor.txt" >&2; exit 1; }
         pruebas up -d --wait
         node "$raiz/desarrollo/ws.ts" esperar
@@ -485,7 +493,7 @@ pruebas)
     "$@"
     codigo=$?
     set -e
-    if [ "${MAE_WEB_SIEMBRA_ORG:-}" = 1 ]; then
+    if [ "${MAE_WEB_SIEMBRA_ORG:-}" = 1 ] && [ -z "${MAE_WEB_SIEMBRA_REPO:-}" ]; then
         # La vuelta: exportar con el demonio parado y comparar byte a byte con N(F) de cada vector.
         pruebas stop demonio
         mae_aparte kb export --kb-id org-literal --out /exportado --force

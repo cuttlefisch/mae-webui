@@ -2,7 +2,14 @@
 // El índice: /src/editor/indice.html?editor=editor-a&kb=demo (por C). Lista los nodos de
 // la KB (de la colección viva, por el mismo SharedWorker que el editor) y abre cada uno en el editor.
 // Se pone al día solo: un nodo que se añade o se quita aparece o desaparece.
-import { enlaceClave, enlaceEditor, leerParametros, nombreTrabajador } from "./parametros.ts";
+import {
+  baseLector,
+  enlaceClave,
+  enlaceEditor,
+  enlaceLector,
+  leerParametros,
+  nombreTrabajador,
+} from "./parametros.ts";
 import { identidad } from "./identidad.ts";
 import { ClientePestana } from "./pestana.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
@@ -14,6 +21,15 @@ const elEstado = document.getElementById("estado") as HTMLElement;
 const elLista = document.getElementById("nodos") as HTMLUListElement;
 const elAviso = document.getElementById("aviso") as HTMLElement;
 (document.getElementById("kb") as HTMLElement).textContent = `${kb} (${editor})`;
+// «Ver»: el índice de la KB en el lector, si hay uno configurado.
+const aVer = enlaceLector(baseLector(), kb);
+if (aVer !== null) {
+  const a = document.createElement("a");
+  a.id = "a-ver";
+  a.href = aVer;
+  a.textContent = "Ver";
+  (document.getElementById("kb") as HTMLElement).after(a);
+}
 
 const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
   type: "module",

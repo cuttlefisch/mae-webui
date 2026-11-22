@@ -43,7 +43,11 @@ export default defineConfig(({ command }) => {
 
 const configuracion = {
   ...(cacheVite ? { cacheDir: cacheVite } : {}),
-  define: { __MAE_WEB_IDENTIDAD__: JSON.stringify(identidad) },
+  define: {
+    __MAE_WEB_IDENTIDAD__: JSON.stringify(identidad),
+    // El origen del servicio de lectura, para «Ver» en el editor (vacío: sin enlace).
+    __MAE_WEB_LECTOR__: JSON.stringify(process.env["MAE_WEB_LECTOR_URL"] ?? ""),
+  },
   resolve: { alias: { "mae-org": maeOrg, "mae-crypto": maeCrypto } },
   plugins: [pasarelaC()],
   worker: { format: "es" },
