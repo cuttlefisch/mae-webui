@@ -4,7 +4,7 @@
 // del blueprint, cada una fijada aquí con su porqué. Lo que hace cada una contra authentik de verdad
 // lo prueba pruebas/navegador/entorno/oidc.spec.ts (npm run test:navegador:oidc).
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AKADMIN,
   anadirUsuarios,
@@ -16,14 +16,18 @@ import {
   GRUPO_APLICACION,
   GRUPO_DEMONIO,
   guionArranque,
+  guionClienteLector,
   guionUsuarios,
+  CLIENTE_LECTOR,
   IMAGEN_AUTHENTIK,
   pasoTotp,
+  puertosBlueprint,
   TOPE_SESION_S,
   type Trabajador,
   USUARIOS,
 } from "../../desarrollo/authentik.ts";
 
+const SECRETO = "A".repeat(43);
 const BLUEPRINT = readFileSync(
   new URL("../../desarrollo/authentik/mae-web.yaml", import.meta.url),
   "utf8",
@@ -238,6 +242,60 @@ describe("el blueprint de desarrollo", () => {
     expect(a).toContain("scope_name: mae-daemon\n");
     expect(a).toContain('return {"aud": [provider.client_id, "https://127.0.0.1:9475"]}');
   });
+  describe("el lector: un cliente confidencial (ADR-0005, enmienda del 2026-11-21)", () => {
+    it("confidencial, y solo el código de autorización y la renovación", () => {
+      const p = entrada("proveedor-lector");
+      expect(p).toMatch(/\n {6}client_type: confidential\n/);
+      expect(p).toContain("client_id: mae-web-lector-desarrollo\n");
+      expect(p).toMatch(
+        /\n {6}grant_types:\n {8}- authorization_code\n {8}- refresh_token\n {6}[a-z]/,
+      );
+    });
+    it("su secreto no está en el blueprint (llega por ak shell, guionClienteLector)", () => {
+      expect(BLUEPRINT).not.toMatch(/^\s*client_secret:/m);
+      const g = guionClienteLector(SECRETO);
+      expect(g).toContain(
+        "p = OAuth2Provider.objects.get(client_id='mae-web-lector-desarrollo', client_type='confidential')",
+      );
+      expect(g).toContain(`p.client_secret = '${SECRETO}'`);
+      for (const malo of ["a'b".padEnd(43, "x"), "A".repeat(42), "A".repeat(42) + "\\"])
+        expect(() => guionClienteLector(malo)).toThrow(/forma/);
+    });
+    it("la vuelta: una sola URI exacta, la del servidor del lector, en https://127.0.0.1", () => {
+      expect(entrada("proveedor-lector")).toMatch(
+        /redirect_uris:\n {8}- matching_mode: strict\n {10}url: !Format\n {12}- "https:\/\/127\.0\.0\.1:%s\/_\/vuelta"\n {12}- !Env \[MAE_WEB_PUERTO_LECTOR, "9477"\]\n {6}[a-z]/,
+      );
+    });
+    it("la misma entrada (con TOTP), la misma firma RSA y tokens cortos", () => {
+      const p = entrada("proveedor-lector");
+      expect(p).toContain("authentication_flow: !KeyOf entrar\n");
+      expect(p).toMatch(
+        /\n {6}signing_key:\s+!Find \[authentik_crypto\.certificatekeypair, \[name, "authentik Self-signed Certificate"\]\]\n/,
+      );
+      expect(p).toContain("access_token_validity: minutes=5\n");
+      expect(p).toContain("sub_mode: hashed_user_id\n");
+    });
+    it("la aplicación: el grupo Y el PKCE S256", () => {
+      expect(entrada("aplicacion-lector")).toContain("policy_engine_mode: all\n");
+      expect(BLUEPRINT).toMatch(/target: !KeyOf aplicacion-lector\n {6}group: !KeyOf grupo\n/);
+      expect(BLUEPRINT).toMatch(/target: !KeyOf aplicacion-lector\n {6}policy: !KeyOf pkce-s256\n/);
+    });
+    it("la audiencia, la de su propio demonio (no la del demonio del entorno)", () => {
+      expect(entrada("proveedor-lector")).toContain("- !KeyOf alcance-demonio-lector\n");
+      expect(entrada("proveedor-lector")).not.toContain("- !KeyOf alcance-demonio\n");
+      const a = entrada("alcance-demonio-lector");
+      expect(a).toContain("scope_name: mae-daemon\n");
+      expect(a).toContain(
+        `- 'return {"aud": [provider.client_id, "https://127.0.0.1:%s"]}'\n        - !Env [MAE_WEB_PUERTO_DEMONIO_LECTOR, "9478"]`,
+      );
+    });
+    it("salir vuelve al lector", () => {
+      expect(entrada("proveedor-lector")).toContain("invalidation_flow: !KeyOf salir-lector\n");
+      expect(entrada("volver-lector")).toMatch(
+        /target_static: !Format\n {8}- "https:\/\/127\.0\.0\.1:%s\/_\/"\n {8}- !Env \[MAE_WEB_PUERTO_LECTOR, "9477"\]/,
+      );
+    });
+  });
   it("lo aplica scripts/entorno.sh, no el descubrimiento de authentik", () => {
     expect(BLUEPRINT).toContain('blueprints.goauthentik.io/instantiate: "false"');
   });
@@ -296,14 +354,18 @@ describe("el arranque de authentik, antes de configurarlo", () => {
   function trabajador(arranque: string) {
     const pasos: string[] = [];
     const t: Trabajador = {
-      aplicarBlueprint: (puerto) => {
-        pasos.push(`blueprint ${puerto}`);
+      aplicarBlueprint: (puertos) => {
+        pasos.push(`blueprint ${JSON.stringify(puertos)}`);
         return Promise.resolve("aplicado");
       },
       shell: (guion) => {
         if (guion.includes("print('arranque: '")) {
           pasos.push(`arranque ${guion}`);
           return Promise.resolve(`{"event": "Loaded app settings"}\narranque: ${arranque}\n`);
+        }
+        if (guion.includes("OAuth2Provider")) {
+          pasos.push("cliente");
+          return Promise.resolve(`cliente: ${CLIENTE_LECTOR}\n`);
         }
         pasos.push("usuarios");
         return Promise.resolve(`usuarios: ${[...USUARIOS].sort().join(", ")}\n`);
@@ -313,19 +375,64 @@ describe("el arranque de authentik, antes de configurarlo", () => {
   }
 
   it("configurar espera al arranque (lo del blueprint y akadmin), y después aplica el blueprint y pone los usuarios", async () => {
+    // Los puertos, de sus variables (el arnés de mutantes pone MAE_WEB_PUERTO, por ejemplo).
+    vi.stubEnv("MAE_WEB_PUERTO", "5101");
+    vi.stubEnv("MAE_WEB_PUERTO_LECTOR", "5102");
+    vi.stubEnv("MAE_WEB_PUERTO_DEMONIO_LECTOR", "5103");
     const { t, pasos } = trabajador('{"faltan": [], "espera_s": 37}');
-    expect(await configurar(t, () => ({}), 600_000)).toBe(37);
-    expect(pasos.map((p) => p.split(" ")[0])).toEqual(["arranque", "blueprint", "usuarios"]);
+    try {
+      expect(
+        await configurar(
+          t,
+          () => ({}),
+          600_000,
+          () => SECRETO,
+        ),
+      ).toBe(37);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(pasos.map((p) => p.split(" ")[0])).toEqual([
+      "arranque",
+      "blueprint",
+      "usuarios",
+      "cliente",
+    ]);
+    // El blueprint, con los tres puertos que lee (!Env).
+    expect(pasos[1]).toBe(
+      'blueprint {"MAE_WEB_PUERTO":"5101","MAE_WEB_PUERTO_LECTOR":"5102","MAE_WEB_PUERTO_DEMONIO_LECTOR":"5103"}',
+    );
     const espera = pasos[0] ?? "";
     for (const b of [...buscadosPorBlueprint(BLUEPRINT), AKADMIN]) {
       expect(espera).toContain(JSON.stringify(b));
     }
     expect(espera).toContain(">= 600:");
   });
+  it("un puerto que no lo es, ni en el blueprint ni en el lector", () => {
+    for (const [k, v] of [
+      ["MAE_WEB_PUERTO", "0"],
+      ["MAE_WEB_PUERTO_LECTOR", "70000"],
+      ["MAE_WEB_PUERTO_DEMONIO_LECTOR", "9x"],
+    ] as const) {
+      vi.stubEnv(k, v);
+      try {
+        expect(() => puertosBlueprint()).toThrow(new RegExp(`${k} no es un puerto`));
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  });
   it("si se acaba el plazo y falta algo, configurar falla diciendo qué, y no aplica el blueprint", async () => {
     const falta = [ALCANCE, "managed", "goauthentik.io/providers/oauth2/scope-openid"];
     const { t, pasos } = trabajador(JSON.stringify({ faltan: [falta], espera_s: 600 }));
-    await expect(configurar(t, () => ({}), 600_000)).rejects.toThrow(
+    await expect(
+      configurar(
+        t,
+        () => ({}),
+        600_000,
+        () => SECRETO,
+      ),
+    ).rejects.toThrow(
       /no terminó su arranque en 600 s: faltan authentik_providers_oauth2\.scopemapping managed goauthentik\.io\/providers\/oauth2\/scope-openid/,
     );
     expect(pasos.map((p) => p.split(" ")[0])).toEqual(["arranque"]);
@@ -333,7 +440,14 @@ describe("el arranque de authentik, antes de configurarlo", () => {
   it("si ak shell no dice cómo acabó la espera, configurar falla y no aplica el blueprint", async () => {
     const { t, pasos } = trabajador("");
     t.shell = () => Promise.resolve("Traceback (most recent call last):\n");
-    await expect(configurar(t, () => ({}), 600_000)).rejects.toThrow(/no dijo si authentik/);
+    await expect(
+      configurar(
+        t,
+        () => ({}),
+        600_000,
+        () => SECRETO,
+      ),
+    ).rejects.toThrow(/no dijo si authentik/);
     expect(pasos).toEqual([]);
   });
 });

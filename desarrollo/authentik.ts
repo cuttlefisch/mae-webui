@@ -16,6 +16,8 @@
 //   grupo-prueba-editores y en grupo-prueba-demonio; usuario2, en ninguno; usuario3, solo en
 //   grupo-prueba-editores). Llegan a authentik por la entrada estándar de `ak shell` en el
 //   trabajador; las pruebas los leen de aquí para entrar. Un usuario nuevo en la lista se añade al fichero sin tocar los que ya estaban.
+// - secretos/cliente-lector (0600, de este usuario): el secreto del cliente confidencial del lector
+//   (CLIENTE_LECTOR; desarrollo/bff.ts). Llega a authentik igual, por la entrada estándar de `ak shell`.
 //
 // Y la parte de la configuración del demonio que lo une a este authentik (`configuracionDemonio`, que
 // scripts/entorno.sh pone al final de la de la imagen con MAE_WEB_OIDC=1).
@@ -58,6 +60,26 @@ export const APLICACION = "mae-web";
 export const CLIENTE = "mae-web-desarrollo";
 /** La audiencia que el blueprint añade a «aud»: el canonical_resource_uri del demonio del entorno. */
 export const AUDIENCIA_DEMONIO = "https://127.0.0.1:9475";
+/**
+ * El lector (ADR-0005, enmienda del 2026-11-21): otra aplicación, con un cliente confidencial, su
+ * emisor y su vuelta (desarrollo/authentik/mae-web.yaml). Habla con un demonio propio (desarrollo/bff.ts).
+ */
+export const APLICACION_LECTOR = "mae-web-lector";
+export const CLIENTE_LECTOR = "mae-web-lector-desarrollo";
+
+/** Un puerto de una variable, o el de omisión; si la variable no es un puerto, un error. */
+function puertoDe(variable: string, omision: number): number {
+  const v = process.env[variable];
+  if (v === undefined) return omision;
+  if (!/^[1-9][0-9]{0,4}$/.test(v) || Number(v) > 65535)
+    throw new Error(`${variable} no es un puerto: ${v}`);
+  return Number(v);
+}
+/** El puerto del servidor del lector: su origen es https://127.0.0.1:<este>. */
+export const puertoLector = () => puertoDe("MAE_WEB_PUERTO_LECTOR", 9477);
+/** El del demonio del lector: su canonical_resource_uri es https://127.0.0.1:<este>. */
+export const puertoDemonioLector = () => puertoDe("MAE_WEB_PUERTO_DEMONIO_LECTOR", 9478);
+
 /**
  * El grupo que deja autorizar la aplicación en authentik (su política): la puerta de authentik.
  */
@@ -132,8 +154,18 @@ export function puertoAuthentik(): number {
  * dirección por la que el navegador habla con él. Siempre localhost: así su cookie de sesión no es la
  * del origen de Vite (127.0.0.1), que es otro sitio para el navegador.
  */
-export function emisor(puerto = puertoAuthentik()): string {
-  return `http://localhost:${String(puerto)}/application/o/${APLICACION}/`;
+export function emisor(puerto = puertoAuthentik(), aplicacion = APLICACION): string {
+  return `http://localhost:${String(puerto)}/application/o/${aplicacion}/`;
+}
+
+const FICHERO_CLIENTE_LECTOR = join(DIR_SECRETOS, "cliente-lector");
+
+/** El secreto del cliente del lector (de .cache/authentik/secretos/cliente-lector). */
+export function secretoLector(): string {
+  const s = readFileSync(FICHERO_CLIENTE_LECTOR, "utf8").trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(s))
+    throw new Error("secretos/cliente-lector no tiene bien el secreto");
+  return s;
 }
 
 interface SecretosUsuario {
@@ -218,6 +250,14 @@ export async function preparar(): Promise<string[]> {
       ...deAuthentik,
     ]);
   }
+  if (!existsSync(FICHERO_CLIENTE_LECTOR)) {
+    // De este usuario (lo lee desarrollo/bff.ts), no del de authentik: a authentik llega por ak shell.
+    // Sin el .nuevo de un arranque que murió a medias (escribirSecreto no pisa uno).
+    rmSync(`${FICHERO_CLIENTE_LECTOR}.nuevo`, { force: true });
+    escribirSecreto(FICHERO_CLIENTE_LECTOR, randomBytes(32).toString("base64url"), 0o600);
+    nuevos.push("cliente-lector");
+  }
+  chmodSync(FICHERO_CLIENTE_LECTOR, 0o600);
   const antes = existsSync(FICHERO_USUARIOS)
     ? (JSON.parse(readFileSync(FICHERO_USUARIOS, "utf8")) as Record<string, SecretosUsuario>)
     : undefined;
@@ -350,6 +390,22 @@ export function guionUsuarios(datos: Record<string, SecretosUsuario>): string {
   ].join("\n");
 }
 
+/**
+ * El guion de `ak shell` que pone el secreto del cliente del lector: llega por la entrada estándar.
+ * Solo base64url (se comprueba), dentro de un literal de Python.
+ */
+export function guionClienteLector(secreto: string): string {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(secreto)) throw new Error("el secreto tiene otra forma");
+  return [
+    "from authentik.providers.oauth2.models import OAuth2Provider",
+    `p = OAuth2Provider.objects.get(client_id='${CLIENTE_LECTOR}', client_type='confidential')`,
+    `p.client_secret = '${secreto}'`,
+    "p.save()",
+    "print('cliente: ' + p.client_id)",
+    "",
+  ].join("\n");
+}
+
 /** Un objeto que tiene que existir en authentik: [modelo, campo, valor], como un !Find del blueprint. */
 export type Buscado = [modelo: string, campo: string, valor: string];
 
@@ -373,7 +429,14 @@ export function buscadosPorBlueprint(texto: string): Buscado[] {
       `el blueprint tiene ${String(todos)} !Find y solo se leen ${String(buscados.length)}`,
     );
   }
-  return buscados;
+  // Cada uno una vez (los dos proveedores buscan los mismos).
+  const vistos = new Set<string>();
+  return buscados.filter((b) => {
+    const k = JSON.stringify(b);
+    if (vistos.has(k)) return false;
+    vistos.add(k);
+    return true;
+  });
 }
 
 /**
@@ -415,8 +478,8 @@ export function guionArranque(buscados: Buscado[], plazoS: number): string {
 
 /** Lo que configurar hace en el trabajador de authentik (las pruebas ponen el suyo). */
 export interface Trabajador {
-  /** `ak apply_blueprint mae-web/mae-web.yaml`, con el puerto de Vite: lo que dice. */
-  aplicarBlueprint(puertoVite: string): Promise<string>;
+  /** `ak apply_blueprint mae-web/mae-web.yaml`, con los puertos (PUERTOS_BLUEPRINT): lo que dice. */
+  aplicarBlueprint(puertos: Record<string, string>): Promise<string>;
   /** `ak shell` con `guion` por la entrada estándar: lo que escribe. */
   shell(guion: string): Promise<string>;
 }
@@ -433,11 +496,10 @@ function contenedor(variable: "MAE_WEB_CONTENEDOR_TRABAJADOR"): string {
 function trabajadorDocker(): Trabajador {
   const c = contenedor("MAE_WEB_CONTENEDOR_TRABAJADOR");
   return {
-    aplicarBlueprint: (puertoVite) =>
+    aplicarBlueprint: (puertos) =>
       docker([
         "exec",
-        "-e",
-        `MAE_WEB_PUERTO=${puertoVite}`,
+        ...Object.entries(puertos).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
         c,
         "ak",
         "apply_blueprint",
@@ -489,28 +551,40 @@ const FICHERO_BLUEPRINT = join(RAIZ, "desarrollo", "authentik", "mae-web.yaml");
  * Espera al arranque de authentik (esperarArranqueDelTrabajador), aplica el blueprint y pone las
  * contraseñas y los TOTP de los usuarios de prueba. Devuelve los segundos que esperó al arranque.
  */
+/** Los puertos que lee el blueprint (!Env), de las variables del mismo nombre o los de omisión. */
+export function puertosBlueprint(): Record<string, string> {
+  return {
+    MAE_WEB_PUERTO: String(puertoDe("MAE_WEB_PUERTO", 5179)),
+    MAE_WEB_PUERTO_LECTOR: String(puertoLector()),
+    MAE_WEB_PUERTO_DEMONIO_LECTOR: String(puertoDemonioLector()),
+  };
+}
+
 export async function configurar(
   t: Trabajador = trabajadorDocker(),
   datos: () => Record<string, SecretosUsuario> = () =>
     Object.fromEntries(USUARIOS.map((u) => [u, secretosDe(u)])),
   plazoMs = PLAZO_ARRANQUE_MS,
+  secreto: () => string = secretoLector,
 ): Promise<number> {
-  const puertoVite = process.env["MAE_WEB_PUERTO"] ?? "5179";
-  if (!/^[1-9][0-9]{0,4}$/.test(puertoVite))
-    throw new Error(`MAE_WEB_PUERTO no es un puerto: ${puertoVite}`);
+  const puertos = puertosBlueprint();
   const espera = await esperarArranqueDelTrabajador(
     t,
     readFileSync(FICHERO_BLUEPRINT, "utf8"),
     plazoMs,
   );
   // `ak apply_blueprint` sale con 0 aunque el blueprint no se aplique: se mira lo que dice.
-  const salida = await t.aplicarBlueprint(puertoVite);
+  const salida = await t.aplicarBlueprint(puertos);
   if (/error|failed|warning/i.test(salida)) {
     throw new Error(`el blueprint no se aplicó:\n${salida.slice(-3000)}`);
   }
   const r = await t.shell(guionUsuarios(datos()));
   if (!r.includes(`usuarios: ${[...USUARIOS].sort().join(", ")}`)) {
     throw new Error("ak shell no dijo que pusiera los usuarios");
+  }
+  const c = await t.shell(guionClienteLector(secreto()));
+  if (!c.includes(`cliente: ${CLIENTE_LECTOR}`)) {
+    throw new Error("ak shell no dijo que pusiera el secreto del cliente del lector");
   }
   return espera;
 }

@@ -69,7 +69,10 @@ async function pedir(ruta: string, metodo = "GET"): Promise<Vista> {
 }
 
 beforeAll(async () => {
-  raiz = mkdtempSync(join(process.env["TMPDIR"] ?? ".cache", "servicio-"));
+  // Su base puede no existir aún (un árbol recién sacado, sin .cache): mkdtemp no la crea.
+  const temporales = process.env["TMPDIR"] ?? ".cache";
+  mkdirSync(temporales, { recursive: true });
+  raiz = mkdtempSync(join(temporales, "servicio-"));
   const a = join(raiz, "a");
   const b = join(raiz, "b");
   mkdirSync(a);

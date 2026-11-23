@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El guion de tramas de C (pruebas/datos/c-guion-v2.json) contra el demonio de verdad (MAE 0.14.170): el
+// El guion de tramas de C (pruebas/datos/c-script-v3.json) contra el demonio de verdad (MAE 0.14.182): el
 // de usar y tirar de `npm run test:entorno`, por su escucha HTTPS, con el certificado del entorno
 // fijado y tokens de las identidades del entorno. Lo mismo que hace MAE con este guion
 // (daemon/tests/ws_client_script_e2e.rs), desde este lado: cada escenario, con las peticiones como las
 // escribe el guion, y cada respuesta comparada con su plantilla (pruebas/comun/plantilla.ts). Lo que el
-// guion pide al cliente («comprueba_cliente») es del cliente del navegador, que no es de este paso: aquí
+// guion pide al cliente («client_checks») es del cliente del navegador, que no es de este paso: aquí
 // se comprueba lo que manda el demonio.
 //
 // Los escenarios comparten el demonio; cada uno usa sus propias KB (el «kb-a» del guion pasa a ser una
@@ -49,27 +49,27 @@ function txt(v: unknown, que = "valor"): string {
 }
 
 interface Escenario {
-  nombre: string;
-  pasos: Obj[];
+  name: string;
+  steps: Obj[];
 }
 const guion = JSON.parse(
-  readFileSync(new URL("../datos/c-guion-v2.json", import.meta.url), "utf-8"),
-) as { formato: string; escenarios: Escenario[] };
+  readFileSync(new URL("../datos/c-script-v3.json", import.meta.url), "utf-8"),
+) as { format: string; scenarios: Escenario[] };
 
 function escenario(nombre: string): Escenario {
-  const e = guion.escenarios.find((x) => x.nombre === nombre);
+  const e = guion.scenarios.find((x) => x.name === nombre);
   if (!e) throw new Error(`el guion no tiene el escenario «${nombre}»`);
   return e;
 }
 
-/** El paso `i` de un escenario, que tiene que ser de `lado` ("cliente" o "demonio"). */
-function paso(e: Escenario, i: number, lado: "cliente" | "demonio"): Obj {
-  return obj(e.pasos[i]?.[lado], `el paso ${String(i)} de «${e.nombre}», de ${lado}`);
+/** El paso `i` de un escenario, que tiene que ser de `lado` ("client" o "daemon"). */
+function paso(e: Escenario, i: number, lado: "client" | "daemon"): Obj {
+  return obj(e.steps[i]?.[lado], `el paso ${String(i)} de «${e.name}», de ${lado}`);
 }
 
 // Los valores de ejemplo del guion.
-const EJEMPLO_TICKET = "TICKET-43-caracteres-base64url-de-256-bits-x";
-const EJEMPLO_PRINCIPAL = "principal-de-prueba";
+const EJEMPLO_TICKET = "TICKET-43-base64url-characters-of-256-bits";
+const EJEMPLO_PRINCIPAL = "test-principal";
 const KB_GUION = "kb-a";
 
 /** El origen de las páginas de Vite (el que manda el navegador) y otro del mismo servidor. */
@@ -85,19 +85,19 @@ function cumple(
   expect(diferencias(quiere, tiene, subs, extra).map(tapar)).toEqual([]);
 }
 
-/** Una respuesta HTTP contra un paso «demonio»: estado, json y, si lo pide, WWW-Authenticate. */
+/** Una respuesta HTTP contra un paso «daemon»: estado, json y, si lo pide, WWW-Authenticate. */
 function cumpleHttp(quiere: Obj, r: RespuestaHttp, subs: Sustituciones = new Map()) {
-  expect(r.estado, tapar(r.cuerpo)).toBe(quiere["estado"]);
+  expect(r.estado, tapar(r.cuerpo)).toBe(quiere["status"]);
   cumple(quiere["json"], JSON.parse(r.cuerpo), subs);
   if (quiere["www_authenticate"] === true) {
     expect(r.cabeceras["www-authenticate"], "el paso pide WWW-Authenticate").toBeTruthy();
   }
 }
 
-/** Las cabeceras de un paso «cliente», con lo que hay que cambiar cambiado. */
+/** Las cabeceras de un paso «client», con lo que hay que cambiar cambiado. */
 function cabecerasDe(p: Obj, cambios: Record<string, string> = {}): Record<string, string> {
   const fuera: Record<string, string> = {};
-  for (const [k, v] of Object.entries(obj(p["cabeceras"] ?? {}, "cabeceras"))) {
+  for (const [k, v] of Object.entries(obj(p["headers"] ?? {}, "cabeceras"))) {
     let s = txt(v, k);
     for (const [de, a] of Object.entries(cambios)) s = s.replaceAll(de, a);
     fuera[k] = s;
@@ -105,9 +105,9 @@ function cabecerasDe(p: Obj, cambios: Record<string, string> = {}): Record<strin
   return fuera;
 }
 
-/** Los subprotocolos de un paso «cliente», con el ticket de ejemplo cambiado por `ticket`. */
+/** Los subprotocolos de un paso «client», con el ticket de ejemplo cambiado por `ticket`. */
 function protocolos(p: Obj, ticket: string, ejemplo = EJEMPLO_TICKET): string[] {
-  const l = p["subprotocolos"];
+  const l = p["subprotocols"];
   if (!Array.isArray(l)) throw new Error("el paso no tiene subprotocolos");
   return l.map((x) => txt(x).replace(ejemplo, ticket));
 }
@@ -256,15 +256,15 @@ function awareness(cliente: number, estado: string): string {
 /** «ticket y conexión»: el ticket, la conexión, mae.v1 sin el ticket y session/hello lo primero. */
 async function ticketYConexion(sc: Escenario): Promise<void> {
   const tok = await token("editor-a", "1h");
-  const pide = paso(sc, 0, "cliente");
-  expect([pide["http"], pide["ruta"]]).toEqual(["POST", "/ws/ticket"]);
+  const pide = paso(sc, 0, "client");
+  expect([pide["http"], pide["path"]]).toEqual(["POST", "/ws/ticket"]);
   const cambios = {
     "Bearer <token>": `Bearer ${tok}`,
-    "<origen de la página>": ORIGEN_A,
-    "<el mismo origen>": ORIGEN_A,
+    "<page origin>": ORIGEN_A,
+    "<the same origin>": ORIGEN_A,
   };
   const r = await pedirHttps("POST", "/ws/ticket", cabecerasDe(pide, cambios));
-  cumpleHttp(paso(sc, 1, "demonio"), r, new Map([[EJEMPLO_TICKET, "ticket"]]));
+  cumpleHttp(paso(sc, 1, "daemon"), r, new Map([[EJEMPLO_TICKET, "ticket"]]));
   // Sin CORS, el navegador no le da el ticket a la página.
   expect(r.cabeceras["access-control-allow-origin"]).toBe(ORIGEN_A);
   const previa = await pedirHttps("OPTIONS", "/ws/ticket", {
@@ -276,7 +276,7 @@ async function ticketYConexion(sc: Escenario): Promise<void> {
   expect(previa.cabeceras["access-control-allow-origin"]).toBe(ORIGEN_A);
 
   const ticket = txt(obj(JSON.parse(r.cuerpo))["ticket"]);
-  const abre = paso(sc, 2, "cliente");
+  const abre = paso(sc, 2, "client");
   const a = await abrirWs(
     txt(abre["websocket"]),
     protocolos(abre, ticket),
@@ -286,20 +286,20 @@ async function ticketYConexion(sc: Escenario): Promise<void> {
     throw new Error(`no abrió: ${String(a.respuesta.estado)} ${mostrar(a.respuesta.cuerpo)}`);
   abiertas.push(a.sesion);
   expect(mostrar(a.cabeceras["sec-websocket-protocol"])).toBe(
-    paso(sc, 3, "demonio")["subprotocolo_elegido"],
+    paso(sc, 3, "daemon")["chosen_subprotocol"],
   );
   expect(JSON.stringify(a.cabeceras).includes(ticket), "el ticket nunca vuelve").toBe(false);
   const primero = await a.sesion.siguiente();
   if (primero.t !== "trama")
     throw new Error(`lo primero no fue session/hello: ${mostrar(primero)}`);
   const subs = deadlines(new Map()).set(EJEMPLO_PRINCIPAL, { igual: huellaEditor("editor-a") });
-  cumple(paso(sc, 4, "demonio")["trama"], primero.v, subs);
+  cumple(paso(sc, 4, "daemon")["frame"], primero.v, subs);
 }
 
 /** «ticket usado, caducado o desconocido»: las tres negativas, como el guion e iguales byte a byte. */
 async function ticketsQueNoValen(sc: Escenario): Promise<void> {
   const tok = await token("editor-a", "1h");
-  const pide = paso(sc, 0, "cliente");
+  const pide = paso(sc, 0, "client");
   const usado = await ticketDe(tok, ORIGEN_A);
   const primera = await abrirWs("/ws", ["mae.v1", `mae.ticket.${usado}`], { Origin: ORIGEN_A });
   expect(primera.abierto).toBe(true);
@@ -309,14 +309,14 @@ async function ticketsQueNoValen(sc: Escenario): Promise<void> {
   await new Promise((r) => setTimeout(r, 31_000));
   const vistas: RespuestaHttp[] = [];
   for (const t of [usado, caducado, randomBytes(32).toString("base64url")]) {
-    const a = await abrirWs("/ws", protocolos(pide, t, "<usado|caducado|inventado>"), {
+    const a = await abrirWs("/ws", protocolos(pide, t, "<used|expired|made-up>"), {
       Origin: ORIGEN_A,
     });
     if (a.abierto) {
       a.sesion.cerrar();
       throw new Error("un ticket que no vale abrió una sesión");
     }
-    cumpleHttp(paso(sc, 1, "demonio"), a.respuesta);
+    cumpleHttp(paso(sc, 1, "daemon"), a.respuesta);
     vistas.push(a.respuesta);
   }
   const [u, c, i] = vistas.map((r) => `${r.huella}\n\n${r.cuerpo}`);
@@ -328,28 +328,28 @@ async function ticketsQueNoValen(sc: Escenario): Promise<void> {
 /** «credencial en la URL»: un ticket de verdad en la consulta, rechazado. */
 async function credencialEnLaUrl(sc: Escenario): Promise<void> {
   const t = await ticketDe(await token("editor-a", "1h"));
-  const pide = paso(sc, 0, "cliente");
+  const pide = paso(sc, 0, "client");
   const ruta = txt(pide["websocket"]).replace(EJEMPLO_TICKET, t);
   expect(ruta.startsWith("/ws?")).toBe(true);
   const a = await abrirWs(ruta, protocolos(pide, t));
   if (a.abierto) throw new Error("abrió con la credencial en la URL");
-  cumpleHttp(paso(sc, 1, "demonio"), a.respuesta);
+  cumpleHttp(paso(sc, 1, "daemon"), a.respuesta);
 }
 
 /** «sin versión en común»: un ticket que vale, sin versión en común. */
 async function sinVersionEnComun(sc: Escenario): Promise<void> {
   const t = await ticketDe(await token("editor-a", "1h"));
-  const a = await abrirWs("/ws", protocolos(paso(sc, 0, "cliente"), t));
+  const a = await abrirWs("/ws", protocolos(paso(sc, 0, "client"), t));
   if (a.abierto) throw new Error("abrió sin versión en común");
-  cumpleHttp(paso(sc, 1, "demonio"), a.respuesta);
+  cumpleHttp(paso(sc, 1, "daemon"), a.respuesta);
 }
 
 /** «origen fuera de la lista»: pedir un ticket desde un origen que no está. */
 async function origenFuera(sc: Escenario): Promise<void> {
-  const pide = paso(sc, 0, "cliente");
-  expect(pide["ruta"]).toBe("/ws/ticket");
+  const pide = paso(sc, 0, "client");
+  expect(pide["path"]).toBe("/ws/ticket");
   const r = await pedirHttps("POST", "/ws/ticket", cabecerasDe(pide));
-  cumpleHttp(paso(sc, 1, "demonio"), r);
+  cumpleHttp(paso(sc, 1, "daemon"), r);
   expect(r.cabeceras["access-control-allow-origin"], "sin CORS para otro origen").toBeUndefined();
 }
 
@@ -360,15 +360,15 @@ async function renovarATiempo(sc: Escenario): Promise<void> {
   const plazo = segundos(obj(hola["params"])["auth_deadline"]);
   const aviso = await s.hasta((v) => v["method"] === "session/renew_needed");
   const subs = deadlines(new Map());
-  cumple(paso(sc, 0, "demonio")["trama"], aviso, subs);
+  cumple(paso(sc, 0, "daemon")["frame"], aviso, subs);
   expect(ahora() < plazo, "el aviso llega antes del plazo").toBe(true);
-  const pide = trama(paso(sc, 1, "cliente")["trama"], {
-    "<token nuevo>": await token("editor-a", "1h"),
+  const pide = trama(paso(sc, 1, "client")["frame"], {
+    "<new token>": await token("editor-a", "1h"),
   });
   const id = obj(pide)["id"];
   s.enviar(pide);
   const r = await s.hasta((v) => v["id"] === id && !("method" in v));
-  cumple(paso(sc, 2, "demonio")["trama"], r, subs);
+  cumple(paso(sc, 2, "daemon")["frame"], r, subs);
   expect(segundos(obj(r["result"])["auth_deadline"])).toBeGreaterThan(plazo + 60);
 }
 
@@ -376,14 +376,14 @@ async function renovarATiempo(sc: Escenario): Promise<void> {
 async function renovarConOtra(sc: Escenario): Promise<void> {
   const { s } = await conectarComo("editor-a");
   s.enviar(
-    trama(paso(sc, 0, "cliente")["trama"], {
-      "<token de otro sujeto>": await token("editor-b", "1h"),
+    trama(paso(sc, 0, "client")["frame"], {
+      "<token for another subject>": await token("editor-b", "1h"),
     }),
   );
   const c = await s.cierre();
   expect(c).toEqual({
-    codigo: obj(paso(sc, 1, "demonio")["cierre"])["codigo"],
-    motivo: obj(paso(sc, 1, "demonio")["cierre"])["motivo"],
+    codigo: obj(paso(sc, 1, "daemon")["close"])["code"],
+    motivo: obj(paso(sc, 1, "daemon")["close"])["reason"],
   });
 }
 
@@ -395,8 +395,8 @@ async function plazoVencido(sc: Escenario): Promise<void> {
   expect(plazo - ahora(), "el plazo es el del token").toBeLessThanOrEqual(4);
   const c = await s.cierre();
   expect(Math.floor(ahora()), "no antes del plazo").toBeGreaterThanOrEqual(plazo);
-  const quiere = obj(paso(sc, 0, "demonio")["cierre"]);
-  expect(c).toEqual({ codigo: quiere["codigo"], motivo: quiere["motivo"] });
+  const quiere = obj(paso(sc, 0, "daemon")["close"]);
+  expect(c).toEqual({ codigo: quiere["code"], motivo: quiere["reason"] });
 }
 
 // El documento que no da abasto (B4), como en la prueba de MAE: quien escribe aplica TOTAL cambios a
@@ -516,7 +516,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
     ["n1", "uno", "a"],
     ["n2", "dos", "b"],
   ]);
-  const unir = obj(trama(paso(sc, 0, "cliente")["trama"], { [KB_GUION]: kb }));
+  const unir = obj(trama(paso(sc, 0, "client")["frame"], { [KB_GUION]: kb }));
   r.enviar(unir);
   const unido = await r.hasta((v) => v["id"] === unir["id"] && !("method" in v));
   expect(bien(unido), mostrar(unido)).toBe(true);
@@ -531,7 +531,7 @@ async function documentoLento(sc: Escenario): Promise<void> {
     ] as const
   ).entries()) {
     const pide = obj(
-      trama(paso(sc, 1 + i, "cliente")["trama"], {
+      trama(paso(sc, 1 + i, "client")["frame"], {
         [KB_GUION]: kb,
         "<base64>": ponerTitulo(doc, `${nodo} editado`),
       }),
@@ -550,10 +550,10 @@ async function documentoLento(sc: Escenario): Promise<void> {
   const fin: Fin = { hecho: false, enviados: 0, avisado: false };
   const [aviso] = await Promise.all([leerDespacio(r, fin), inundar(w, kb, wn1, fin)]);
   const subs: Sustituciones = new Map([
-    ["<nombre del documento en el sobre>", { igual: `kbn:${kb}:n1` }],
+    ["<document name in the envelope>", { igual: `kbn:${kb}:n1` }],
     [KB_GUION, { igual: kb }],
   ]);
-  cumple(paso(sc, 3, "demonio")["trama"], aviso, subs);
+  cumple(paso(sc, 3, "daemon")["frame"], aviso, subs);
 
   // «n2 sigue»: la misma sesión sigue recibiendo n2.
   const u = ponerTitulo(wn2, "dos sigue");
@@ -601,7 +601,7 @@ async function miembroQuitado(sc: Escenario): Promise<void> {
   const renovado = await b.llamar("session/renew", { token: await token("editor-b", "1h") });
   expect(bien(renovado), mostrar(renovado)).toBe(true);
 
-  const quiere = obj(paso(sc, 0, "demonio")["trama"]);
+  const quiere = obj(paso(sc, 0, "daemon")["frame"]);
   // El aviso del documento de la colección es el del nodo sin node_id.
   const params = { ...obj(quiere["params"]) };
   delete params["node_id"];
@@ -611,7 +611,7 @@ async function miembroQuitado(sc: Escenario): Promise<void> {
     const v = await b.hasta((x) => x["method"] === "session/doc_closed");
     const doc = txt(obj(v["params"])["doc"], "doc");
     const subs: Sustituciones = new Map([
-      ["<nombre del documento en el sobre>", { igual: doc }],
+      ["<document name in the envelope>", { igual: doc }],
       [KB_GUION, { igual: kb }],
     ]);
     cumple(doc.startsWith("kbn:") ? quiere : quiereColeccion, v, subs);
@@ -638,7 +638,7 @@ async function tramaDemasiadoGrande(sc: Escenario): Promise<void> {
   expect(bien(r), `una trama del tamaño del tope se atiende: ${mostrar(r)}`).toBe(true);
   s.enviarTexto(deTamano(tope + 1, 2));
   const c = await s.cierre();
-  expect(c.codigo).toBe(obj(paso(sc, 1, "demonio")["cierre"])["codigo"]);
+  expect(c.codigo).toBe(obj(paso(sc, 1, "daemon")["close"])["code"]);
 }
 
 /** «presencia»: sync/awareness llega a los demás con el principal sellado de quien lo manda. */
@@ -656,7 +656,7 @@ async function presencia(sc: Escenario): Promise<void> {
   const { s: b } = await conectarComo("editor-b");
   expect(bien(await b.llamar("kb/join", { kb_id: kb }))).toBe(true);
 
-  const manda = obj(paso(sc, 0, "cliente")["trama"]);
+  const manda = obj(paso(sc, 0, "client")["frame"]);
   expect("id" in manda, "el guion manda la presencia como notificación").toBe(false);
   const ejemplo = txt(obj(manda["params"])["update"]);
   b.enviar(trama(manda, { [ejemplo]: awareness(2002, '{"user":{"name":"bob"}}'), [KB_GUION]: kb }));
@@ -670,10 +670,10 @@ async function presencia(sc: Escenario): Promise<void> {
   const subs: Sustituciones = new Map([
     ["<base64>", { igual: mentira }],
     ["<clientID>", { igual: "1001" }],
-    ["<principal sellado>", { igual: huellaEditor("editor-a") }],
+    ["<sealed principal>", { igual: huellaEditor("editor-a") }],
     [KB_GUION, { igual: kb }],
   ]);
-  cumple(paso(sc, 1, "demonio")["trama"], llega, subs, ["doc"]);
+  cumple(paso(sc, 1, "daemon")["frame"], llega, subs, ["doc"]);
 }
 
 /** «emisor externo en el primer corte»: un token de otro emisor no saca ticket. */
@@ -687,39 +687,39 @@ async function emisorExterno(sc: Escenario): Promise<void> {
   const cabeza = b64({ alg: "HS256", typ: "JWT", kid: "idp-signing-key" });
   const cuerpo = b64({ sub: "alice@example.com", aud, iss: "https://idp.example.com", exp: 4e9 });
   const firma = createHmac("sha256", "k").update(`${cabeza}.${cuerpo}`).digest("base64url");
-  const pide = paso(sc, 0, "cliente");
+  const pide = paso(sc, 0, "client");
   const r = await pedirHttps(
     "POST",
     "/ws/ticket",
     cabecerasDe(pide, {
-      "Bearer <token de un emisor externo>": `Bearer ${cabeza}.${cuerpo}.${firma}`,
+      "Bearer <token from an external issuer>": `Bearer ${cabeza}.${cuerpo}.${firma}`,
     }),
   );
-  cumpleHttp(paso(sc, 1, "demonio"), r);
+  cumpleHttp(paso(sc, 1, "daemon"), r);
 }
 
 const ESCENARIOS: [string, (sc: Escenario) => Promise<void>][] = [
-  ["ticket y conexión", ticketYConexion],
-  ["ticket usado, caducado o desconocido", ticketsQueNoValen],
-  ["credencial en la URL", credencialEnLaUrl],
-  ["sin versión en común", sinVersionEnComun],
-  ["origen fuera de la lista", origenFuera],
-  ["renovar antes del plazo", renovarATiempo],
-  ["renovar con otra identidad", renovarConOtra],
-  ["plazo vencido", plazoVencido],
-  ["dos documentos en un socket; uno lento", documentoLento],
-  ["miembro quitado entre renovaciones", miembroQuitado],
-  ["trama demasiado grande", tramaDemasiadoGrande],
-  ["presencia", presencia],
-  ["emisor externo en el primer corte", emisorExterno],
+  ["ticket and connection", ticketYConexion],
+  ["used, expired or unknown ticket", ticketsQueNoValen],
+  ["credential in the URL", credencialEnLaUrl],
+  ["no version in common", sinVersionEnComun],
+  ["origin not on the list", origenFuera],
+  ["renew before the deadline", renovarATiempo],
+  ["renew as another identity", renovarConOtra],
+  ["deadline passed", plazoVencido],
+  ["two documents on one socket; one slow", documentoLento],
+  ["member removed between renewals", miembroQuitado],
+  ["frame too large", tramaDemasiadoGrande],
+  ["presence", presencia],
+  ["external issuer in the first slice", emisorExterno],
 ];
 /** Va solo y al final: es el que más carga (una inundación de cambios). */
-const SOLO = "dos documentos en un socket; uno lento";
+const SOLO = "two documents on one socket; one slow";
 
-describe("el guion de C contra el demonio (MAE 0.14.170)", () => {
+describe("el guion de C contra el demonio (MAE 0.14.182)", () => {
   it("cada escenario del guion tiene su prueba, y nada corre fuera del guion", () => {
-    expect(guion.formato).toBe("c-guion-v2");
-    expect(guion.escenarios.map((e) => e.nombre)).toEqual(ESCENARIOS.map(([n]) => n));
+    expect(guion.format).toBe("c-script-v3");
+    expect(guion.scenarios.map((e) => e.name)).toEqual(ESCENARIOS.map(([n]) => n));
   });
 
   describe.concurrent("a la vez", () => {

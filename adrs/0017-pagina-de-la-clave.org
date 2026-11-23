@@ -2,8 +2,8 @@
 
 * Estado
 
-Propuesta, 2026-11-18. Las decisiones de «Decisión» que llevan /(decidido)/ las tomó el equipo
-de desarrollo con la revisión de MAE; lo demás es la propuesta de cómo se construye. Enmienda
+Propuesta, 2026-11-18; enmienda del 2026-11-21 (firmar las operaciones), decidida el mismo día. Las decisiones de «Decisión» que llevan /(decidido)/ se tomaron
+con la revisión de MAE; lo demás es la propuesta de cómo se construye. Enmienda
 ADR-0005 (la clave de recuperación) en lo que dice «Qué cambia de lo de antes».
 
 * Contexto
@@ -250,3 +250,129 @@ Las claves de las pruebas salen de esa entropía fija, solo en las pruebas.
   generada.
 - La extensión PRF de WebAuthn para derivar la clave que cifra la copia (ADR-0005).
 - Que mae-crypto cambie el formato del sobre o su suelo (una versión nueva de =vendor/mae-crypto/=).
+
+* Enmienda 2026-11-21: firmar las operaciones de contenido
+
+/Decidida/ el 2026-11-21, tras investigarlo (las fuentes, al final de
+la enmienda). Usa =sign_op= de mae-crypto (ADR-036 F5 de MAE), con el contrato de abajo.
+
+** El contrato de =sign_op= (MAE; mae-crypto 0.2.0, en revisión)
+
+- *La llamada*: =signOp({key, kb_id, node_id, base_sv, epoch, update, issued_at?})=, la operación 18.
+  =key= es el asa de la clave, generada o abierta de la copia (las dos son la misma). =base_sv= es el
+  vector de estado de yrs al escribir y =update=, los bytes de la actualización, los dos en base64.
+  =epoch= va como *texto decimal canónico* (solo dígitos, sin signo ni ceros delante; un número de
+  JSON se rechaza). =issued_at= son segundos Unix (por omisión, el reloj). El autor no se pasa: es la
+  huella de la clave, y una petición que lo nombra es =bad-request=.
+- *Lo que da*: la cabecera de ADR-036, ={author, epoch, issued_at, base_sv, sig, author_pubkey}=
+  (lo binario en base64). En =kb/node_update= sus campos van al primer nivel de los parámetros, junto
+  a =kb_id=, =node_id= y =update=. En =sync/update= del documento =kbn:<kb_id>:<node_id>= va entera
+  como =content_header=. El demonio vuelve a ligarla a la KB y al nodo que escribe: una cabecera no
+  vale para otro nodo.
+- *Lo firmado* (ADR-036 D1, el mismo código que verifica el demonio):
+  =maecontent/v1\0 kb_id\0 node_id\0 hex(base_sv)\0 author\0 epoch\0 issued_at\0= y los bytes de
+  la actualización.
+- *La época es texto de punta a punta*. Tras un cambio de rol es un u64 al azar (#72 de MAE), y
+  =JSON.parse= redondea por encima de 2^53: una época redondeada hace «vieja» cada operación. Aquí ya
+  se lee como texto y se guarda como =bigint= (=leerColeccion=, en =src/editor/proveedor.ts=, el único
+  sitio que la lee); para firmar se vuelve a texto.
+- *Repetir una operación firmada no hace nada*: una actualización de yrs ya aplicada no cambia el
+  documento si se aplica otra vez, tampoco después de borrar lo que traía (lo borrado sigue
+  borrado). El demonio no usa =issued_at= como ventana (MAE); lo que ata la firma al
+  presente es la época, que cambia con cada cambio de rol.
+- *El vector de prueba*: semilla de 32 bytes =0x5a=, =kb-alpha=, =concept:buffer=, =base_sv= =01 02 00
+  ff=, época "7", =issued_at= 1790000000, actualización =00 01 02 03 00 09=; la firma, la que fija MAE
+  (en Rust, en la comparación nativo contra WASM y en JS).
+- *Antes de mandar operaciones firmadas*, fijar la versión de =mae-daemon= que acepta la época como
+  texto (sale con la misma versión de MAE), y mae-crypto 0.2.0 con su huella canónica.
+
+** Por qué la clave tiene que ir al SharedWorker
+
+El SharedWorker es el dueño de los =Y.Doc= y del único socket (ADR-0004): las actualizaciones que
+recibe el demonio las hace él, al juntar lo de todas las pestañas. Firmar es firmar esos bytes, así
+que firma quien los manda. Las otras dos formas no lo mejoran:
+- *Que firme una pestaña, a petición del SharedWorker*: la pestaña firmaría lo que le pidiera, sin
+  poder saber qué es (un oráculo de firma). Firmar pararía al cerrarla, y cada operación pediría
+  un viaje por el puerto. Un script del mismo origen la alcanza igual.
+- *Un =Y.Doc= por pestaña, que firme cada una lo suyo*: es lo que ADR-0004 deja para cuando MAE
+  añada una componente de sesión al identificador de cliente. Antes, dos escritores con el mismo
+  identificador.
+
+** Cómo (propuesta)
+
+- *Entra solo cuando se pide*: en una pestaña del editor, «Abrir mi clave para editar» lee la copia y
+  la frase y las manda por el puerto al SharedWorker. Este las abre con su propia instancia de
+  mae-crypto (=backupOpen=), y vacía las variables y los campos en cuanto las usa. La frase cruza el
+  puerto (en memoria, del mismo origen) y no se guarda en ninguna parte.
+- *Es la de la sesión*: la huella de la clave abierta tiene que ser la del principal de
+  =session/hello=, la cuenta vinculada. Si no lo es, no se queda: «esta clave no es la de tu cuenta».
+- *Nunca sale del SharedWorker*: por el puerto solo vuelven la huella y si está abierta. Ninguna
+  pestaña recibe la clave ni firma nada.
+- *No firma lo que le pidan*: el SharedWorker solo firma las actualizaciones que él mismo manda al
+  demonio; el puerto no tiene ningún mensaje de «firma estos bytes». Un SharedWorker no es una
+  frontera de seguridad (cualquier script del mismo origen le habla), así que lo que impide un
+  oráculo de firma es que no lo haya; lo demás lo paran la CSP y Trusted Types.
+- *Lo que queda*: mientras la clave está abierta, un script del mismo origen (un XSS, por ejemplo)
+  puede escribir en un documento por el puerto, como lo hace una pestaña, y esa edición sale firmada
+  a nombre de la persona. La firma no lo impide: lo impiden la CSP y Trusted Types, y los topes de
+  tiempo de abajo lo acotan.
+- *Se olvida* (=forget= y =dispose=, como la página): al salir de la sesión, y cuando el servidor la
+  da por acabada aunque no se haya salido (un 401 en una petición, o el cierre de =/ws= que hace el
+  servidor de sesión al acabarla, o 4401 =token_expired= del demonio, cuando el token caduca o una
+  renovación falla; un corte de red, sin trama de cierre, no la olvida, y lo escrito espera); cuando
+  cambia el principal (4403 =principal_changed=) o el identificador de la sesión; con «Olvidar» en cualquier pestaña;
+  cuando se cierra la última pestaña (el SharedWorker termina); tras *15 minutos sin un cambio de
+  quien edita* en ninguna pestaña, y *a las 12 horas* de abrirla, aunque se siga editando
+  /(decidido)/. Este reloj es el de la clave y cuenta las ediciones; el de la sesión, en el servidor,
+  cuenta cualquier actividad. Los dos topes se toman de los de la sesión de NIST SP 800-63B-4 para
+  AAL3 (inactividad: «SHOULD be no more than 15 minutes»; total: «SHALL be no more than 12 hours»),
+  como criterio prudente para una firma que atribuye cada cambio a una persona. No se pretende AAL3:
+  una clave abierta con una frase, en la memoria del navegador, no es un autenticador de hardware.
+  Olvidarla no pierde nada: lo escrito espera sin firmar en el SharedWorker hasta que se vuelve a
+  abrir. Un despliegue puede subir la inactividad a una hora (el tope de AAL2) solo por una decisión
+  escrita: NIST pide que los límites estén documentados.
+- *Sin la clave no se envía*. Para una cuenta de persona con la firma encendida, lo que se escribe
+  sin la clave abierta se queda en el SharedWorker, como sin conexión, y la página dice «abre tu
+  clave para guardar». Se envía firmado al abrirla. La firma se enciende *por KB*, en la configuración
+  del editor, para el despliegue de ejemplo /(decidido)/: es el editor quien decide si firma en una KB. Exigirla es
+  cosa del demonio y vale para todas sus KB (=require_signed_content_ops=, sin interruptor por KB;
+  la verificación de cada firma está en el demonio desde 0.14.167, MAE): se enciende
+  después del despliegue de ejemplo, cuando el contador de operaciones sin firmar del demonio está en cero.
+
+** Qué cambia de lo de antes
+
+- «Dónde vive la clave»: la página de la clave sigue igual (genera, vincula, guarda la copia y
+  olvida). La clave *para editar* vive en el SharedWorker, con las reglas de arriba.
+- Con la sesión en el servidor (ADR-0005, enmienda del 2026-11-21), el SharedWorker tiene la clave
+  y ningún token: su socket va a =/ws= del servidor de sesión, que lo reenvía al demonio con el
+  token de la persona. Un script del mismo origen que alcanzara el SharedWorker no vería ningún
+  token, pero podría hacer firmar ediciones («Lo que queda», arriba): eso es lo que tiene que
+  proteger la CSP del despliegue.
+
+** Pruebas (cuando se construya)
+
+- La firma de cada operación, contra el vector de prueba de MAE y contra el demonio de verdad. Una
+  operación sin firmar o mal firmada, el demonio la cuenta o la rechaza.
+- Que la clave no sale del SharedWorker: ningún mensaje del puerto lleva la semilla ni la clave
+  (como en la página).
+- Cada salida la olvida, con la memoria del módulo a cero.
+- Que no se manda nada sin firmar con la firma encendida, ni tras olvidarla.
+- Una clave de otra cuenta no se queda.
+
+Es código de identidad y de firma: la construcción lleva mutantes declarados para cada mecanismo y
+una revisión independiente al acabar.
+
+** Lo que se miró y se dejó para después
+
+- *Una clave Ed25519 de WebCrypto, no extraíble*. Ya la tienen Chrome 137, Firefox 129 y Safari 17,
+  y una firma Ed25519 es determinista (la misma con mae-crypto). Haría la clave imposible de copiar
+  desde un script, pero no de usar mientras la página está abierta. Para importarla, la semilla
+  tendría que pasar una vez por JavaScript, lo que esta ADR prohíbe, y MAE tendría que dar los bytes
+  exactos que se firman. Queda como endurecimiento posible.
+
+** Fuentes (2026-11-21)
+
+- NIST SP 800-63B-4, los niveles de autenticación: https://pages.nist.gov/800-63-4/sp800-63b/aal
+- Por qué un SharedWorker no aísla la clave de un script del mismo origen: OWASP, HTML5 Security
+  Cheat Sheet, y la lista de WebCrypto del W3C (2012).
+- Ed25519 en WebCrypto: las notas de Igalia sobre las curvas seguras en producción web.

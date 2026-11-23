@@ -218,17 +218,17 @@ M = {
     "C: lo leído, más que el tope de salida del demonio": ("src/demonio/marcos.ts",
         "export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 1024 * 1024;",
         "export const MAX_RECIBIDO = Math.ceil(TOPE_NODO_MAE / 3) * 4 + 2 * 1024 * 1024;"),
-    # El guion v2: session/hello con limits.max_outbound_bytes, y su valor, comparado.
-    "guion C v2: otro max_outbound_bytes": ("pruebas/datos/c-guion-v2.json",
+    # El guion (v2 en adelante): session/hello con limits.max_outbound_bytes, y su valor, comparado.
+    "guion C v3: otro max_outbound_bytes": ("pruebas/datos/c-script-v3.json",
         '"max_outbound_bytes": 15029592', '"max_outbound_bytes": 15029591'),
-    "guion C v2: sin max_outbound_bytes": ("pruebas/datos/c-guion-v2.json",
+    "guion C v3: sin max_outbound_bytes": ("pruebas/datos/c-script-v3.json",
         '"max_open_docs": 64,\n                  "max_outbound_bytes": 15029592\n',
         '"max_open_docs": 64\n'),
     # El documento lento del guion (B4): el aviso se compara con su plantilla (el motivo solo lo mira
     # la prueba del entorno: la unitaria del guion admite not_member y slow_consumer), y el lector
     # vuelve leyendo del socket aunque el aviso llegue con la inundación en marcha (lo que con la
     # máquina cargada lo dejaba en pausa y «n2 sigue» no llegaba nunca, 2026-11-15).
-    "guion C v2: el documento lento con otro motivo": ("pruebas/datos/c-guion-v2.json",
+    "guion C v3: el documento lento con otro motivo": ("pruebas/datos/c-script-v3.json",
         '"reason": "slow_consumer"', '"reason": "not_member"'),
     "C: el lector lento vuelve en pausa": ("pruebas/entorno/c-guion.test.ts",
         "    // Lo que viene después se lee de este socket: nunca vuelve en pausa.\n    r.reanudar();\n",

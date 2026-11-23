@@ -5,7 +5,7 @@
 // token-de-prueba.ts: nada que un escáner tome por una clave.
 import { createHash } from "node:crypto";
 import type { ConfiguracionOidc, PedirOidc } from "../../src/editor/oidc.ts";
-import { SesionOidc } from "../../src/editor/oidc.ts";
+import { basica, SesionOidc } from "../../src/editor/oidc.ts";
 import { tokenConReclamaciones } from "./token-de-prueba.ts";
 
 export const EMISOR = "https://idp.example/application/o/mae-web/";
@@ -25,6 +25,7 @@ export interface Peticion {
   metodo: string;
   campos: Record<string, string>;
   modo?: string;
+  cabeceras?: Record<string, string>;
 }
 
 /** Cambia las reclamaciones del token de identidad (o del cuerpo) que dará el proveedor. */
@@ -45,6 +46,10 @@ export class Proveedor {
   sub = "sujeto-1";
   amr: string[] | undefined = ["pwd", "mfa"];
   retoque: Retoque | undefined;
+  /** Con secreto, el cliente es confidencial: client_secret_basic, y sin client_id en el cuerpo. */
+  secreto: string | undefined;
+  /** La URI de vuelta registrada (la del editor, salvo que una prueba ponga otra). */
+  vuelta = CONFIG.vuelta;
   /** Si el punto de token contesta con un error (y cuál). */
   errorToken: { estado: number; error: string } | undefined;
   /** Mientras exista, el punto de token espera a que se cumpla antes de contestar. */
@@ -114,7 +119,14 @@ export class Proveedor {
       metodo: init.method,
       campos,
       ...(init.mode === undefined ? {} : { modo: init.mode }),
+      ...(init.headers === undefined ? {} : { cabeceras: init.headers }),
     });
+    /** Si el cliente se autentica como debe (público: client_id; confidencial: la cabecera). */
+    const clienteBien = () =>
+      this.secreto === undefined
+        ? campos["client_id"] === CLIENTE
+        : init.headers?.["Authorization"] === basica(CLIENTE, this.secreto) &&
+          campos["client_id"] === undefined;
     const responder = (estado: number, cuerpo: unknown) => ({
       status: estado,
       text: () => Promise.resolve(JSON.stringify(cuerpo)),
@@ -122,6 +134,7 @@ export class Proveedor {
     if (url === `${EMISOR}.well-known/openid-configuration`)
       return responder(200, this.descubrimiento);
     if (url.endsWith("/revoke/")) {
+      if (!clienteBien()) return responder(401, { error: "invalid_client" });
       this.revocados.push(campos["token"] ?? "");
       this.renovaciones.delete(campos["token"] ?? "");
       return responder(200, {});
@@ -133,11 +146,11 @@ export class Proveedor {
       await new Promise((r) => setTimeout(r, 1));
       if (this.errorToken)
         return responder(this.errorToken.estado, { error: this.errorToken.error });
-      if (campos["client_id"] !== CLIENTE) return responder(400, { error: "invalid_client" });
+      if (!clienteBien()) return responder(400, { error: "invalid_client" });
       if (campos["grant_type"] === "authorization_code") {
         const c = this.codigos.get(campos["code"] ?? "");
         this.codigos.delete(campos["code"] ?? "");
-        if (!c || campos["redirect_uri"] !== CONFIG.vuelta)
+        if (!c || campos["redirect_uri"] !== this.vuelta)
           return responder(400, { error: "invalid_grant" });
         if (s256(campos["code_verifier"] ?? "") !== c.reto)
           return responder(400, { error: "invalid_grant" });

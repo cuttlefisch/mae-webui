@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>sibling-dark-under-dark-text</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 40px;
+        background: #fbf1c7;
+        font: 16px sans-serif;
+      }
+      .box {
+        position: relative;
+        width: 320px;
+        height: 60px;
+      }
+      .under {
+        position: absolute;
+        inset: 0;
+      }
+      .t {
+        position: relative;
+        margin: 0;
+        padding: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <div style="width: 340px; height: 80px; overflow: auto">
+      <div style="height: 600px"></div>
+      <div class="box">
+        <div class="under" style="background: #282828; right: 50%"></div>
+        <p class="t" style="color: #3c3836">At the bottom of a scroll box</p>
+      </div>
+    </div>
+  </body>
+</html>

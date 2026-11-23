@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La sesión del servidor del lector (src/servicio/sesion/, src/servicio/bff/servidor.ts; ADR-0005,
+// enmienda del 2026-11-21), contra el proveedor de mentira (como
+// cliente confidencial) y un demonio de prueba que apunta lo que le llega: las cookies, la entrada,
+// la fijación, los plazos, salir con su CSRF y que el token de la persona solo va al demonio.
+import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
+import { get as httpsGet } from "node:https";
+import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
+import { crearServidor } from "../../src/servicio/bff/servidor.ts";
+import { NO_EXISTE } from "../../src/servicio/html.ts";
+import { COOKIE_ENTRADA, COOKIE_SESION } from "../../src/servicio/sesion/rutas.ts";
+import {
+  INACTIVA_MS,
+  MAX_POR_PERSONA,
+  MAXIMA_MS,
+  type Sesiones,
+} from "../../src/servicio/sesion/sesiones.ts";
+import { CONFIG, Proveedor } from "../comun/proveedor-oidc.ts";
+
+const SECRETO = "un-secreto-de-prueba-bastante-largo";
+const ORIGEN = "https://lector.example";
+
+interface Llegada {
+  url: string;
+  headers: IncomingHttpHeaders;
+}
+let llegadas: Llegada[] = [];
+let demonio: Server;
+let servidor: Server;
+let sesiones: Sesiones;
+let p: Proveedor;
+let puerto = 0;
+
+/** Monta el demonio de prueba y el servidor (con otros topes, si se dan). */
+async function montar(topes: { maxSesiones?: number; maxEntradas?: number } = {}): Promise<void> {
+  llegadas = [];
+  p = new Proveedor();
+  p.secreto = SECRETO;
+  p.vuelta = `${ORIGEN}/_/vuelta`;
+  demonio = createServer((req, res) => {
+    llegadas.push({ url: req.url ?? "", headers: req.headers });
+    res.writeHead(200, { ...DE_PAGINA, "Content-Type": "text/html" });
+    res.end("<main>página</main>");
+  });
+  await new Promise<void>((ok) => demonio.listen(0, "127.0.0.1", ok));
+  const pd = (demonio.address() as AddressInfo).port;
+  const s = crearServidor({
+    demonio: new URL(`http://127.0.0.1:${String(pd)}`),
+    origen: ORIGEN,
+    sesiones: {
+      oidc: { ...CONFIG, vuelta: `${ORIGEN}/_/vuelta`, secreto: SECRETO },
+      dependencias: { pedir: p.pedir, ahora: () => p.ahora },
+      ...topes,
+    },
+  });
+  servidor = s.servidor;
+  sesiones = s.sesiones;
+  await new Promise<void>((ok) => servidor.listen(0, "127.0.0.1", ok));
+  puerto = (servidor.address() as AddressInfo).port;
+}
+async function desmontar(): Promise<void> {
+  await new Promise((ok) => servidor.close(ok));
+  await new Promise((ok) => demonio.close(ok));
+}
+beforeEach(async () => {
+  await montar();
+});
+afterEach(async () => {
+  await desmontar();
+});
+
+interface Respuesta {
+  estado: number;
+  headers: IncomingHttpHeaders;
+  cuerpo: string;
+}
+function pedir(
+  ruta: string,
+  o: { metodo?: string; headers?: Record<string, string>; cuerpo?: string } = {},
+): Promise<Respuesta> {
+  return new Promise((ok, mal) => {
+    const q = request(
+      {
+        host: "127.0.0.1",
+        port: puerto,
+        path: ruta,
+        method: o.metodo ?? "GET",
+        headers: o.headers,
+      },
+      (res) => {
+        const partes: Buffer[] = [];
+        res.on("data", (b: Buffer) => partes.push(b));
+        res.on("end", () => {
+          ok({
+            estado: res.statusCode ?? 0,
+            headers: res.headers,
+            cuerpo: Buffer.concat(partes).toString(),
+          });
+        });
+      },
+    );
+    q.on("error", mal);
+    q.end(o.cuerpo);
+  });
+}
+
+/** Las cookies que pone una respuesta: nombre → la línea entera. */
+function cookies(r: Respuesta): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const l of r.headers["set-cookie"] ?? []) m.set(l.split("=")[0] ?? "", l);
+  return m;
+}
+const valor = (linea: string | undefined) => (linea ?? "").split(";")[0]?.split("=")[1] ?? "";
+
+/** Entra de punta a punta; devuelve la cookie de sesión («nombre=valor»). */
+async function entrar(): Promise<string> {
+  const e = await pedir("/_/entrar");
+  expect(e.estado).toBe(302);
+  const entrada = valor(cookies(e).get(COOKIE_ENTRADA));
+  const { code, state } = p.autorizar(e.headers.location ?? "");
+  const v = await pedir(`/_/vuelta?code=${code}&state=${state}`, {
+    headers: { Cookie: `${COOKIE_ENTRADA}=${entrada}` },
+  });
+  expect(v.estado).toBe(200);
+  return `${COOKIE_SESION}=${valor(cookies(v).get(COOKIE_SESION))}`;
+}
+
+describe("entrar", () => {
+  it("la cookie de entrada (Lax, corta) y al proveedor; la vuelta da la de sesión (Strict) y un refresco", async () => {
+    const e = await pedir("/_/entrar");
+    const ce = cookies(e).get(COOKIE_ENTRADA) ?? "";
+    expect(ce).toMatch(
+      /^__Host-mw-entrada=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/,
+    );
+    expect(new URL(e.headers.location ?? "").origin).toBe("https://idp.example");
+    const { code, state } = p.autorizar(e.headers.location ?? "");
+    const v = await pedir(`/_/vuelta?code=${code}&state=${state}`, {
+      headers: { Cookie: `${COOKIE_ENTRADA}=${valor(ce)}` },
+    });
+    const cs = cookies(v).get(COOKIE_SESION) ?? "";
+    expect(cs).toMatch(
+      /^__Host-mw-sesion=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/,
+    );
+    expect(cookies(v).get(COOKIE_ENTRADA)).toMatch(/Max-Age=0$/);
+    // Una sesión nueva: nunca el identificador de la entrada (fijación).
+    expect(valor(cs)).not.toBe(valor(ce));
+    expect(v.cuerpo).toContain('<meta http-equiv="refresh" content="0;url=/_/">');
+    expect(v.headers.location).toBeUndefined();
+    // Ningún token en lo que ve el navegador.
+    for (const t of p.dados) expect(JSON.stringify(v)).not.toContain(t);
+  });
+  it("una vuelta sin la cookie de entrada, o con otro state, no da sesión", async () => {
+    const e = await pedir("/_/entrar");
+    const { code, state } = p.autorizar(e.headers.location ?? "");
+    const sin = await pedir(`/_/vuelta?code=${code}&state=${state}`);
+    expect(sin.estado).toBe(400);
+    expect(cookies(sin).get(COOKIE_SESION)).toBeUndefined();
+    const otra = await pedir("/_/entrar");
+    const mala = await pedir(`/_/vuelta?code=${code}&state=otro`, {
+      headers: { Cookie: `${COOKIE_ENTRADA}=${valor(cookies(otra).get(COOKIE_ENTRADA))}` },
+    });
+    expect(mala.estado).toBe(400);
+    expect(sesiones.cuantas).toBe(0);
+  });
+  it("la entrada se gasta: la misma vuelta dos veces, una sesión", async () => {
+    const e = await pedir("/_/entrar");
+    const ce = `${COOKIE_ENTRADA}=${valor(cookies(e).get(COOKIE_ENTRADA))}`;
+    const { code, state } = p.autorizar(e.headers.location ?? "");
+    await pedir(`/_/vuelta?code=${code}&state=${state}`, { headers: { Cookie: ce } });
+    const otra = await pedir(`/_/vuelta?code=${code}&state=${state}`, { headers: { Cookie: ce } });
+    expect(otra.estado).toBe(400);
+    expect(sesiones.cuantas).toBe(1);
+  });
+  it("sin segundo factor no hay sesión", async () => {
+    p.amr = ["pwd"];
+    const e = await pedir("/_/entrar");
+    const { code, state } = p.autorizar(e.headers.location ?? "");
+    const v = await pedir(`/_/vuelta?code=${code}&state=${state}`, {
+      headers: { Cookie: `${COOKIE_ENTRADA}=${valor(cookies(e).get(COOKIE_ENTRADA))}` },
+    });
+    expect(v.estado).toBe(400);
+    expect(sesiones.cuantas).toBe(0);
+  });
+});
+
+describe("con sesión", () => {
+  it("el lector pide al demonio con el token de la persona; el navegador no lo ve", async () => {
+    const c = await entrar();
+    const r = await pedir("/kb/k/n", { headers: { Cookie: c } });
+    expect(r.estado).toBe(200);
+    expect(llegadas).toHaveLength(1);
+    const auth = llegadas[0]?.headers.authorization ?? "";
+    expect(p.dados).toContain(auth.replace(/^Bearer /, ""));
+    expect(llegadas[0]?.headers.cookie).toBeUndefined();
+    expect(JSON.stringify(r.headers) + r.cuerpo).not.toContain(auth.replace(/^Bearer /, ""));
+  });
+  it("muchas páginas, un solo token mientras vale; dos a la vez con él caducado, una renovación", async () => {
+    const c = await entrar();
+    await pedir("/kb/k/a", { headers: { Cookie: c } });
+    await pedir("/kb/k/b", { headers: { Cookie: c } });
+    expect(p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token")).toHaveLength(0);
+    p.ahora += 14 * 60_000;
+    await Promise.all([
+      pedir("/kb/k/c", { headers: { Cookie: c } }),
+      pedir("/kb/k/d", { headers: { Cookie: c } }),
+    ]);
+    expect(p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token")).toHaveLength(1);
+    expect(p.maxEnVuelo).toBe(1);
+  });
+  it("una renovación que ya no vale es como no tener sesión", async () => {
+    const c = await entrar();
+    p.ahora += 14 * 60_000;
+    p.errorToken = { estado: 400, error: "invalid_grant" };
+    const r = await pedir("/kb/k/n", { headers: { Cookie: c } });
+    expect(r.estado).toBe(302);
+    expect(r.headers.location).toBe("/_/entrar");
+    expect(sesiones.cuantas).toBe(0);
+  });
+  it("15 minutos sin actividad: se acaba, y su renovación se revoca", async () => {
+    const c = await entrar();
+    p.ahora += INACTIVA_MS + 1;
+    const r = await pedir("/kb/k/n", { headers: { Cookie: c } });
+    expect(r.estado).toBe(302);
+    expect(llegadas).toEqual([]);
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(p.revocados).toHaveLength(1);
+  });
+  it("12 horas como mucho, aunque haya actividad", async () => {
+    const c = await entrar();
+    for (let t = 0; t < MAXIMA_MS; t += 10 * 60_000) {
+      p.ahora += 10 * 60_000;
+      expect(sesiones.de(valor(c)), `a los ${String(t / 60_000)} min`).not.toBeNull();
+    }
+    p.ahora += 10 * 60_000;
+    expect(sesiones.de(valor(c))).toBeNull();
+  });
+  it("una cookie de sesión repetida, o desconocida, no es una sesión", async () => {
+    const c = await entrar();
+    const dos = await pedir("/kb/k/n", { headers: { Cookie: `${c}; ${c}` } });
+    expect(dos.estado).toBe(302);
+    const otra = await pedir("/kb/k/n", {
+      headers: { Cookie: `${COOKIE_SESION}=${"a".repeat(43)}` },
+    });
+    expect(otra.estado).toBe(302);
+    expect(llegadas).toEqual([]);
+  });
+});
+
+describe("salir", () => {
+  async function csrf(c: string): Promise<string> {
+    const r = await pedir("/_/", { headers: { Cookie: c } });
+    return /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(r.cuerpo)?.[1] ?? "";
+  }
+  const formulario = (c: string, token: string, extra: Record<string, string> = {}) => ({
+    metodo: "POST",
+    headers: {
+      Cookie: c,
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: ORIGEN,
+      "Sec-Fetch-Site": "same-origin",
+      ...extra,
+    },
+    cuerpo: `csrf=${token}`,
+  });
+
+  it("la salida del proveedor va escapada en el refresco y en el enlace", async () => {
+    p.descubrimiento["end_session_endpoint"] =
+      `https://idp.example/application/o/mae-web/end-session/?a="b"&c=<d>;e='f'`;
+    const c = await entrar();
+    const r = await pedir("/_/salir", formulario(c, await csrf(c)));
+    expect(r.estado).toBe(200);
+    const escapada =
+      "https://idp.example/application/o/mae-web/end-session/?a=&quot;b&quot;&amp;c=&lt;d&gt;;e=&#39;f&#39;";
+    expect(r.cuerpo).toContain(`<meta http-equiv="refresh" content="0;url=${escapada}">`);
+    expect(r.cuerpo).toContain(`<a href="${escapada}">`);
+    expect(r.cuerpo).not.toMatch(/"b"|<d>|'f'/);
+  });
+  it("la página del formulario no pide no-referrer: con él, el navegador mandaría «Origin: null» y no se podría salir", async () => {
+    const c = await entrar();
+    const r = await pedir("/_/", { headers: { Cookie: c } });
+    expect(r.estado).toBe(200);
+    expect(r.headers["referrer-policy"]).toBe("same-origin");
+    // Y un POST con «Origin: null» (lo que mandaría con no-referrer) sigue sin valer.
+    const nulo = await pedir("/_/salir", formulario(c, await csrf(c), { Origin: "null" }));
+    expect(nulo.estado).toBe(403);
+    expect(sesiones.cuantas).toBe(1);
+  });
+  it("con todo en orden: borra la sesión, revoca su renovación y quita la cookie", async () => {
+    const c = await entrar();
+    const r = await pedir("/_/salir", formulario(c, await csrf(c)));
+    // Sin redirección (Chromium la cortaría por form-action): una página que se refresca hacia la
+    // salida del proveedor.
+    expect(r.estado).toBe(200);
+    expect(r.headers.location).toBeUndefined();
+    expect(r.cuerpo).toContain(
+      '<meta http-equiv="refresh" content="0;url=https://idp.example/application/o/mae-web/end-session/">',
+    );
+    expect(cookies(r).get(COOKIE_SESION)).toMatch(/Max-Age=0$/);
+    expect(sesiones.cuantas).toBe(0);
+    expect(p.revocados).toHaveLength(1);
+    expect((await pedir("/kb/k/n", { headers: { Cookie: c } })).estado).toBe(302);
+  });
+  it.each([
+    ["sin Origin", { Origin: "" }],
+    ["con Origin: null", { Origin: "null" }],
+    ["de otro origen", { Origin: "https://otro.example" }],
+    ["de otro sitio (Sec-Fetch-Site)", { "Sec-Fetch-Site": "cross-site" }],
+  ])("%s: rechazado, y la sesión sigue", async (_, extra) => {
+    const c = await entrar();
+    const f = formulario(c, await csrf(c), extra);
+    if ((extra as Record<string, string>)["Origin"] === "")
+      delete (f.headers as Record<string, string>)["Origin"];
+    const r = await pedir("/_/salir", f);
+    expect(r.estado).toBe(403);
+    expect(sesiones.cuantas).toBe(1);
+  });
+  it("sin el token anti-CSRF, o con el de otra sesión: rechazado", async () => {
+    const a = await entrar();
+    const b = await entrar();
+    expect((await pedir("/_/salir", formulario(a, ""))).estado).toBe(403);
+    expect((await pedir("/_/salir", formulario(a, await csrf(b)))).estado).toBe(403);
+    expect(sesiones.cuantas).toBe(2);
+  });
+  it("GET no sale", async () => {
+    const c = await entrar();
+    expect((await pedir("/_/salir", { headers: { Cookie: c } })).estado).toBe(405);
+    expect(sesiones.cuantas).toBe(1);
+  });
+});
+
+describe("al arrancar", () => {
+  it("la vuelta tiene que ser la de este servidor, y el origen exacto", () => {
+    const base = {
+      demonio: new URL("http://127.0.0.1:1"),
+      origen: ORIGEN,
+      sesiones: { oidc: { ...CONFIG, vuelta: `${ORIGEN}/_/vuelta`, secreto: SECRETO } },
+    };
+    expect(() =>
+      crearServidor({
+        ...base,
+        sesiones: { oidc: { ...base.sesiones.oidc, vuelta: "https://otro.example/_/vuelta" } },
+      }),
+    ).toThrow(/vuelta/);
+    expect(() => crearServidor({ ...base, origen: `${ORIGEN}/` })).toThrow(/origen/);
+    expect(() =>
+      crearServidor({ ...base, sesiones: { oidc: { ...base.sesiones.oidc, secreto: "corto" } } }),
+    ).toThrow(/secreto/);
+  });
+  it("con tls, el servidor habla TLS, y su origen tiene que ser https", async () => {
+    const { clave, certificado } = crearCertificadoTls();
+    const tls = { key: clave, cert: certificado };
+    const http = "http://127.0.0.1:1";
+    expect(() =>
+      crearServidor({
+        demonio: new URL("http://127.0.0.1:1"),
+        origen: http,
+        sesiones: { oidc: { ...CONFIG, vuelta: `${http}/_/vuelta`, secreto: SECRETO } },
+        tls,
+      }),
+    ).toThrow(/https/);
+    const o = "https://127.0.0.1:1";
+    const { servidor: s } = crearServidor({
+      demonio: new URL("http://127.0.0.1:1"),
+      origen: o,
+      sesiones: { oidc: { ...CONFIG, vuelta: `${o}/_/vuelta`, secreto: SECRETO } },
+      tls,
+    });
+    await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+    try {
+      const pt = (s.address() as AddressInfo).port;
+      // Con el certificado como única autoridad: si no hablara TLS, o con otro, falla.
+      const r = await new Promise<{ estado: number; donde: string | undefined }>((ok, mal) => {
+        httpsGet(`https://127.0.0.1:${String(pt)}/_/`, { ca: certificado }, (res) => {
+          res.resume();
+          ok({ estado: res.statusCode ?? 0, donde: res.headers.location });
+        }).on("error", mal);
+      });
+      expect(r).toEqual({ estado: 302, donde: "/_/entrar" });
+    } finally {
+      await new Promise((ok) => s.close(ok));
+    }
+  });
+});
+
+describe("lo que no se puede abusar", () => {
+  it("el descubrimiento se pide una vez para todas las entradas", async () => {
+    for (let i = 0; i < 3; i++) await pedir("/_/entrar");
+    expect(p.peticiones.filter((q) => q.url.includes(".well-known"))).toHaveLength(1);
+  });
+  it("con las entradas a medias llenas, la nueva se rechaza (503) y las que había siguen", async () => {
+    await desmontar();
+    await montar({ maxEntradas: 2 });
+    const a = await pedir("/_/entrar");
+    await pedir("/_/entrar");
+    const c = await pedir("/_/entrar");
+    expect(c.estado).toBe(503);
+    const { code, state } = p.autorizar(a.headers.location ?? "");
+    const v = await pedir(`/_/vuelta?code=${code}&state=${state}`, {
+      headers: { Cookie: `${COOKIE_ENTRADA}=${valor(cookies(a).get(COOKIE_ENTRADA))}` },
+    });
+    expect(v.estado).toBe(200);
+  });
+  it("una vuelta falsa (otro state) no gasta la entrada: la de verdad sigue valiendo", async () => {
+    const e = await pedir("/_/entrar");
+    const ce = `${COOKIE_ENTRADA}=${valor(cookies(e).get(COOKIE_ENTRADA))}`;
+    const falsa = await pedir("/_/vuelta?code=x&state=otro", { headers: { Cookie: ce } });
+    expect(falsa.estado).toBe(400);
+    const { code, state } = p.autorizar(e.headers.location ?? "");
+    const v = await pedir(`/_/vuelta?code=${code}&state=${state}`, { headers: { Cookie: ce } });
+    expect(v.estado).toBe(200);
+  });
+  it("una persona, como mucho MAX_POR_PERSONA sesiones: sale la suya con menos actividad", async () => {
+    const primera = await entrar();
+    const demas: string[] = [];
+    for (let i = 1; i < MAX_POR_PERSONA; i++) demas.push(await entrar());
+    p.ahora += 1000;
+    for (const c of demas) sesiones.de(valor(c));
+    expect(sesiones.cuantas).toBe(MAX_POR_PERSONA);
+    await entrar();
+    expect(sesiones.cuantas).toBe(MAX_POR_PERSONA);
+    expect(sesiones.de(valor(primera))).toBeNull();
+    for (const c of demas) expect(sesiones.de(valor(c))).not.toBeNull();
+  });
+  it("con el servidor lleno, sale la sesión con menos actividad (de cualquiera)", async () => {
+    await desmontar();
+    await montar({ maxSesiones: 2 });
+    p.sub = "a";
+    const a = await entrar();
+    p.sub = "b";
+    const b = await entrar();
+    p.ahora += 1000;
+    sesiones.de(valor(a));
+    p.sub = "c";
+    await entrar();
+    expect(sesiones.cuantas).toBe(2);
+    expect(sesiones.de(valor(b))).toBeNull();
+    expect(sesiones.de(valor(a))).not.toBeNull();
+  });
+  it("una sesión caducada sin barrer no sirve para salir con su token anti-CSRF", async () => {
+    const c = await entrar();
+    const r = await pedir("/_/", { headers: { Cookie: c } });
+    const token = /name="csrf" value="([A-Za-z0-9_-]{43})"/.exec(r.cuerpo)?.[1] ?? "";
+    p.ahora += INACTIVA_MS + 1;
+    expect(sesiones.csrfValido(valor(c), token)).toBe(false);
+  });
+});
+
+describe("una ruta de /_/ que no existe", () => {
+  it("es la misma 404 que la del lector: no dice cuál, ni nada de la petición", async () => {
+    const marca = "marca-de-la-peticion-7f3a";
+    const r = await pedir(`/_/${marca}`);
+    expect(r.estado).toBe(404);
+    expect(r.cuerpo).toBe(NO_EXISTE);
+    expect(r.cuerpo).not.toContain(marca);
+  });
+});

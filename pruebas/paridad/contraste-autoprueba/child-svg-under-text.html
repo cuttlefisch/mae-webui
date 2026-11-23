@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>sibling-dark-under-dark-text</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 40px;
+        background: #fbf1c7;
+        font: 16px sans-serif;
+      }
+      .box {
+        position: relative;
+        width: 320px;
+        height: 60px;
+      }
+      .under {
+        position: absolute;
+        inset: 0;
+      }
+      .t {
+        position: relative;
+        margin: 0;
+        padding: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="box">
+      <p class="t" style="color: #3c3836; z-index: 0">
+        Text over its own child SVG<svg
+          style="position: absolute; top: 0; left: 0; z-index: -1"
+          width="160"
+          height="60"
+        >
+          <rect width="160" height="60" fill="#282828" />
+        </svg>
+      </p>
+    </div>
+  </body>
+</html>

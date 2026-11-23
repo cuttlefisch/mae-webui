@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La sesión del servidor del lector contra el authentik de desarrollo (ADR-0005, enmienda del
+// 2026-11-21; npm run test:navegador:oidc): el servidor (desarrollo/bff.ts) es el cliente confidencial
+// mae-web-lector-desarrollo, en https://127.0.0.1:<MAE_WEB_PUERTO_LECTOR>; authentik, en localhost, es
+// otro sitio, como en un despliegue real. Lo que las pruebas unitarias no pueden ver (pruebas/unidad/
+// bff-sesion.test.ts, contra un proveedor de mentira): que authentik de verdad acepta el secreto
+// (client_secret_basic), el PKCE y la vuelta; que la cookie Strict llega pese a que la vuelta viene de
+// otro sitio (la página que se refresca); que salir revoca de verdad; y las puertas de authentik.
+//
+// Y el lector (/kb/…), contra el demonio propio del lector (desarrollo/demonio-lector.ts: el sitio vivo
+// de MAE, ADR-119 L1a, con su KB pequeña): usuario1, vinculada y lectora, ve las páginas, sus enlaces, la
+// de la etiqueta y la hoja; sin vincular, o fuera del grupo del demonio (usuario3), la misma 404 nuestra.
+// El servidor corre aparte (node desarrollo/bff.ts), con NODE_EXTRA_CA_CERTS: fetch solo lo lee al
+// arrancar, y el certificado del demonio es nuevo en cada arranque.
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { akShell, CLIENTE_LECTOR, type Usuario } from "../../../desarrollo/authentik.ts";
+import { origenLector } from "../../../desarrollo/bff.ts";
+import {
+  arrancarDemonioLector,
+  cuentaLector,
+  desvincular,
+  ETIQUETA_LECTOR,
+  KB_LECTOR,
+  PAGINAS_LECTOR,
+  vincular,
+  type DemonioLector,
+} from "../../../desarrollo/demonio-lector.ts";
+import { RAIZ } from "../../../desarrollo/entorno.ts";
+import { MENSAJE_SIN_SEGUNDO_FACTOR } from "../../../src/editor/oidc.ts";
+import { COOKIE_ENTRADA, COOKIE_SESION } from "../../../src/servicio/sesion/rutas.ts";
+import { AUTHENTIK, campo, rellenarEntrada } from "./oidc-comun.ts";
+
+test.describe.configure({ mode: "serial", timeout: 120_000 });
+// El certificado del servidor es autofirmado, nuevo en cada arranque.
+test.use({ ignoreHTTPSErrors: true });
+
+const ORIGEN = origenLector();
+let demonio: DemonioLector | undefined;
+let servidor: ChildProcess | undefined;
+/** El demonio del lector, ya arrancado (beforeAll). */
+function elDemonio(): DemonioLector {
+  if (demonio === undefined) throw new Error("el demonio del lector no arrancó");
+  return demonio;
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  demonio = await arrancarDemonioLector();
+  servidor = spawn(process.execPath, ["desarrollo/bff.ts"], {
+    cwd: RAIZ,
+    env: { ...process.env, NODE_EXTRA_CA_CERTS: demonio.ca },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const h = servidor;
+  await new Promise<void>((bien, mal) => {
+    h.once("exit", (c) => {
+      mal(new Error(`el servidor del lector salió (${String(c)})`));
+    });
+    if (!h.stdout) {
+      mal(new Error("sin salida del servidor"));
+      return;
+    }
+    createInterface({ input: h.stdout }).on("line", (l) => {
+      if (l.startsWith("lector: ")) bien();
+    });
+  });
+});
+test.afterAll(async () => {
+  // Si el arranque falló a medias, lo que haya; sin tapar el error del arranque.
+  const h = servidor;
+  if (h && h.exitCode === null) {
+    await new Promise<void>((bien) => {
+      h.once("exit", () => {
+        bien();
+      });
+      h.kill("SIGTERM");
+    });
+  }
+  await demonio?.cerrar();
+});
+
+/** Cuántos tokens de renovación vivos tiene `u` en el proveedor del lector (ak shell). */
+async function renovacionesVivas(u: Usuario): Promise<number> {
+  const r = await akShell(
+    [
+      "from authentik.providers.oauth2.models import RefreshToken",
+      `n = RefreshToken.objects.filter(user__username='${u}', provider__client_id='${CLIENTE_LECTOR}', revoked=False).count()`,
+      "print('vivas=' + str(n))",
+      "",
+    ].join("\n"),
+  );
+  const m = /vivas=(\d+)/.exec(r);
+  if (!m) throw new Error("ak shell no dijo cuántas");
+  return Number(m[1]);
+}
+
+/** Un token (un JWT) en un texto: el navegador no tiene que ver ninguno. */
+const JWT = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./;
+
+/** Lo que el navegador recibe del servidor del lector (los cuerpos de texto), para buscar tokens. */
+function recogerCuerpos(ctx: BrowserContext): string[] {
+  const cuerpos: string[] = [];
+  ctx.on("response", (r) => {
+    if (!r.url().startsWith(`${ORIGEN}/`)) return;
+    void r
+      .text()
+      .then((t) => cuerpos.push(t))
+      .catch(() => undefined);
+  });
+  return cuerpos;
+}
+
+/** Entra en el lector como `u`: /_/ → /_/entrar → authentik → /_/vuelta → (refresco) → /_/. */
+async function entrar(page: Page, u: Usuario): Promise<void> {
+  await page.goto(`${ORIGEN}/_/`);
+  await expect(page).toHaveURL(new RegExp(`^${AUTHENTIK}/`), { timeout: 30_000 });
+  await rellenarEntrada(page, u, true);
+}
+
+async function cookiesDelLector(ctx: BrowserContext) {
+  return (await ctx.cookies(ORIGEN)).filter((c) => c.name.startsWith("__Host-mw-"));
+}
+
+test("usuario1 entra: la cookie es opaca, __Host-, HttpOnly, Secure y Strict; el navegador no ve ningún token", async ({
+  page,
+  context,
+}) => {
+  const cuerpos = recogerCuerpos(context);
+  await entrar(page, "usuario1");
+  // La vuelta viene de otro sitio (authentik, en localhost): la página que se refresca lleva adentro
+  // con la cookie Strict, y /_/ dice quién es.
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tu sesión");
+  await expect(page.getByText("Usuario 1 (pruebas)")).toBeVisible();
+  const cookies = await cookiesDelLector(context);
+  expect(cookies.map((c) => c.name)).toEqual([COOKIE_SESION]);
+  const [c] = cookies;
+  expect(c?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect({
+    httpOnly: c?.httpOnly,
+    secure: c?.secure,
+    sameSite: c?.sameSite,
+    path: c?.path,
+    domain: c?.domain,
+  }).toEqual({ httpOnly: true, secure: true, sameSite: "Strict", path: "/", domain: "127.0.0.1" });
+  // JavaScript de la página no la ve.
+  expect(await page.evaluate(() => document.cookie)).toBe("");
+  // Ningún token en lo que mandó el servidor, ni en la URL.
+  expect(page.url()).not.toMatch(/code=|state=/);
+  await expect.poll(() => cuerpos.length).toBeGreaterThan(0);
+  for (const t of cuerpos) expect(JWT.test(t)).toBe(false);
+});
+
+test("salir revoca la renovación en authentik, cierra su sesión, y la cookie de antes ya no vale", async ({
+  page,
+  context,
+}) => {
+  const antes = await renovacionesVivas("usuario1");
+  await entrar(page, "usuario1");
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+  expect(await renovacionesVivas("usuario1")).toBe(antes + 1);
+  const vieja = (await cookiesDelLector(context)).find((c) => c.name === COOKIE_SESION)?.value;
+  expect(vieja).toBeDefined();
+
+  await page.getByRole("button", { name: "Salir" }).click();
+  // authentik cierra su sesión y vuelve al lector, que, sin sesión, lleva a entrar: authentik pide
+  // otra vez el usuario.
+  await expect(campo(page, "uidField")).toBeVisible({ timeout: 30_000 });
+  expect(page.url().startsWith(`${AUTHENTIK}/`)).toBe(true);
+  expect(await renovacionesVivas("usuario1")).toBe(antes);
+  expect((await cookiesDelLector(context)).map((c) => c.name)).not.toContain(COOKIE_SESION);
+
+  // La cookie de antes, puesta a mano, ya no es una sesión: el servidor la borró.
+  const r = await context.request.get(`${ORIGEN}/_/`, {
+    headers: { Cookie: `${COOKIE_SESION}=${vieja ?? ""}` },
+    maxRedirects: 0,
+  });
+  expect(r.status()).toBe(302);
+  expect(r.headers()["location"]).toBe("/_/entrar");
+});
+
+test("usuario2, fuera de grupo-prueba-editores, no pasa la puerta de authentik: no hay sesión", async ({
+  page,
+  context,
+}) => {
+  const vueltas: string[] = [];
+  context.on("request", (r) => {
+    if (r.url().startsWith(`${ORIGEN}/_/vuelta`)) vueltas.push(r.url());
+  });
+  await entrar(page, "usuario2");
+  await expect(page.getByText(/permission denied|access denied|denied/i).first()).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(vueltas.filter((u) => new URL(u).searchParams.has("code"))).toEqual([]);
+  expect((await cookiesDelLector(context)).map((c) => c.name)).not.toContain(COOKIE_SESION);
+});
+
+test("sin segundo factor (amr sin «mfa») no hay sesión: la vuelta lo dice y borra la entrada", async ({
+  page,
+  context,
+}) => {
+  // usuario1 entra en authentik por la entrada de pruebas sin segundo factor…
+  await page.goto(`${AUTHENTIK}/if/flow/mae-web-pruebas-sin-segundo-factor/`);
+  await rellenarEntrada(page, "usuario1", false);
+  await expect(page).toHaveURL(/\/if\/user\//, { timeout: 30_000 });
+  // …y después entra en el lector: authentik no pide nada más, y el token trae amr ["pwd"].
+  await page.goto(`${ORIGEN}/_/`);
+  await expect(page).toHaveURL(new RegExp(`^${ORIGEN}/_/vuelta\\?`), { timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No se pudo entrar");
+  await expect(page.getByText(MENSAJE_SIN_SEGUNDO_FACTOR)).toBeVisible();
+  const nombres = (await cookiesDelLector(context)).map((c) => c.name);
+  expect(nombres).not.toContain(COOKIE_SESION);
+  expect(nombres).not.toContain(COOKIE_ENTRADA);
+});
+
+/** cuentaLector, una vez por usuario (ak shell tarda unos segundos). */
+const cuentas = new Map<Usuario, Promise<{ iss: string; sub: string }>>();
+function cuenta(u: Usuario): Promise<{ iss: string; sub: string }> {
+  let c = cuentas.get(u);
+  if (c === undefined) {
+    c = cuentaLector(u);
+    cuentas.set(u, c);
+  }
+  return c;
+}
+
+const pagina = (id: string) => `${ORIGEN}/kb/${KB_LECTOR}/${encodeURIComponent(id)}`;
+
+/** La 404 nuestra (estado y cuerpo), la de una KB que no existe: la referencia de las negativas. */
+async function noExiste(ctx: BrowserContext): Promise<string> {
+  const r = await ctx.request.get(`${ORIGEN}/kb/no-existe/nada`, { maxRedirects: 0 });
+  expect(r.status()).toBe(404);
+  return r.text();
+}
+
+test("usuario1, vinculada y lectora, ve las páginas: el título, el enlace, la vuelta y la hoja", async ({
+  page,
+  context,
+}) => {
+  const { portada, otra } = PAGINAS_LECTOR;
+  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
+  await entrar(page, "usuario1");
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+
+  const r = await page.goto(pagina(portada.id));
+  expect(r?.status()).toBe(200);
+  expect(r?.headers()["cache-control"]).toBe("private, no-store");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(portada.titulo);
+  // La hoja de la paleta, por el servidor y sin sesión (inmutable).
+  const hoja = await page.locator('link[rel="stylesheet"]').first().getAttribute("href");
+  expect(hoja).toMatch(/^\/site-assets\/palette-[0-9a-f]+\.css$/);
+  const rh = await context.request.get(`${ORIGEN}${hoja ?? ""}`);
+  expect(rh.status()).toBe(200);
+  expect(rh.headers()["content-type"]).toBe("text/css; charset=utf-8");
+
+  // El enlace lleva a la otra página, que tiene la portada entre las que la enlazan.
+  await page.getByRole("link", { name: "la otra página" }).click();
+  await expect(page).toHaveURL(pagina(otra.id));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(otra.titulo);
+  await expect(page.getByRole("link", { name: portada.titulo })).toBeVisible();
+});
+
+test("la página de la etiqueta: hoy (MAE 0.14.182), la 404, como la de una KB que no existe", async ({
+  page,
+  context,
+}) => {
+  // En b122cc83 la siembra no deja etiquetas: toda /kb/<kb>/tags… es la 404 del demonio, también con
+  // la fijación de MAE (arreglado en MAE #988). Cuando se fije una versión con el arreglo, esta prueba falla: entonces
+  // pide un 200 y las dos páginas en la lista.
+  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
+  await entrar(page, "usuario1");
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+  const referencia = await noExiste(context);
+  const r = await context.request.get(`${ORIGEN}/kb/${KB_LECTOR}/tags/${ETIQUETA_LECTOR}`, {
+    maxRedirects: 0,
+  });
+  expect(r.status()).toBe(404);
+  expect(await r.text()).toBe(referencia);
+});
+
+test("usuario1 sin vincular: su token vale, pero la página es la misma 404 que la de una KB que no existe", async ({
+  page,
+  context,
+}) => {
+  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
+  await entrar(page, "usuario1");
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+  const referencia = await noExiste(context);
+  await desvincular(elDemonio(), await cuenta("usuario1"));
+  const r = await context.request.get(pagina(PAGINAS_LECTOR.portada.id), { maxRedirects: 0 });
+  expect(r.status()).toBe(404);
+  expect(await r.text()).toBe(referencia);
+});
+
+test("usuario3, vinculada pero fuera del grupo del demonio: la misma 404, no un fallo", async ({
+  page,
+  context,
+}) => {
+  await vincular(elDemonio(), await cuenta("usuario3"), elDemonio().lectora);
+  await entrar(page, "usuario3");
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+  const referencia = await noExiste(context);
+  const r = await context.request.get(pagina(PAGINAS_LECTOR.portada.id), { maxRedirects: 0 });
+  expect(r.status()).toBe(404);
+  expect(await r.text()).toBe(referencia);
+});

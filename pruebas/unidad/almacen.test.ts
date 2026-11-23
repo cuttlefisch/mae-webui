@@ -2,7 +2,15 @@
 // El almacén de lectura, con una KB de mentira y mae-org de verdad: qué compone, cuándo, y qué
 // dice cuando no puede.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { componer } from "../../src/mae-org/componer";
@@ -468,7 +476,10 @@ describe("el almacén en ficheros", () => {
   // filtro), no queda un directorio sin borrar.
   let dir = "";
   beforeAll(() => {
-    dir = mkdtempSync(join(process.env["TMPDIR"] ?? ".cache", "almacen-"));
+    // Su base puede no existir aún (un árbol recién sacado, sin .cache): mkdtemp no la crea.
+    const base = process.env["TMPDIR"] ?? ".cache";
+    mkdirSync(base, { recursive: true });
+    dir = mkdtempSync(join(base, "almacen-"));
   });
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });

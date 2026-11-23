@@ -35,6 +35,17 @@ export interface ConfiguracionOidc {
   audienciaDemonio: string;
   /** La URI de vuelta, absoluta (la del servidor de la página: vuelta.html). */
   vuelta: string;
+  /**
+   * Solo en el servidor (cliente confidencial, ADR-0005, enmienda del 2026-11-21): el secreto del
+   * cliente. Va en la cabecera Authorization (client_secret_basic, RFC 6749 2.3.1), nunca en el cuerpo
+   * ni en una URL; y entonces client_id tampoco va en el cuerpo (un solo método de autenticación).
+   */
+  secreto?: string;
+  /**
+   * Si un token de acceso se puede dar más de una vez mientras le quede vida (el lector, que pide una
+   * página por petición). Sin esto, cada uno se da una sola vez (el editor: cada conexión, uno nuevo).
+   */
+  reutilizarAcceso?: boolean;
 }
 
 /** Los alcances que se piden: identidad, perfil (con los grupos), renovación y la audiencia del demonio. */
@@ -86,6 +97,16 @@ export interface DependenciasOidc {
   sha256?: (datos: Uint8Array) => Promise<Uint8Array>;
   /** La hora, en milisegundos. */
   ahora?: () => number;
+  /**
+   * El descubrimiento, compartido entre sesiones del mismo emisor (el servidor tiene una por persona,
+   * y una por entrada a medias: sin esto, cada entrada pediría el documento al proveedor).
+   */
+  cache?: CacheOidc;
+}
+
+/** Lo que se comparte entre las SesionOidc de un mismo emisor y cliente. */
+export class CacheOidc {
+  descubrimiento: Promise<Descubrimiento> | undefined;
 }
 
 export type PedirOidc = (
@@ -199,6 +220,15 @@ export function comprobarConfiguracion(c: ConfiguracionOidc): void {
   if (c.audienciaDemonio === "" || c.audienciaDemonio === c.cliente) {
     throw new Error("la audiencia del demonio no es válida");
   }
+  if (c.secreto !== undefined && (c.secreto.length < 16 || /[\s\p{Cc}]/u.test(c.secreto))) {
+    throw new Error("el secreto del cliente no es válido");
+  }
+}
+
+/** client_secret_basic (RFC 6749 2.3.1): id y secreto, cada uno codificado como formulario. */
+export function basica(cliente: string, secreto: string): string {
+  const f = (v: string) => new URLSearchParams({ v }).toString().slice(2);
+  return `Basic ${btoa(`${f(cliente)}:${f(secreto)}`)}`;
 }
 
 /** Un fallo del proveedor: solo su código (error) y el estado HTTP; nunca el cuerpo entero. */
@@ -225,7 +255,7 @@ export class SesionOidc implements FuenteDeToken {
   private readonly azar: (n: number) => Uint8Array;
   private readonly sha256: (d: Uint8Array) => Promise<Uint8Array>;
   private readonly ahora: () => number;
-  private descubrimiento: Promise<Descubrimiento> | undefined;
+  private readonly cache: CacheOidc;
   private pendiente: Pendiente | undefined;
   private tokens: Tokens | undefined;
   private actual: Estado = { estado: "fuera", mensaje: MENSAJE_FUERA };
@@ -242,6 +272,7 @@ export class SesionOidc implements FuenteDeToken {
     this.azar = d.azar ?? azarDelNavegador;
     this.sha256 = d.sha256 ?? sha256DelNavegador;
     this.ahora = d.ahora ?? (() => Date.now());
+    this.cache = d.cache ?? new CacheOidc();
   }
 
   get estado(): Estado {
@@ -282,7 +313,7 @@ export class SesionOidc implements FuenteDeToken {
 
   /** El documento de descubrimiento del emisor, una vez (si falla, se vuelve a pedir la siguiente). */
   private descubrir(): Promise<Descubrimiento> {
-    this.descubrimiento ??= (async () => {
+    this.cache.descubrimiento ??= (async () => {
       const r = await this.pedir(
         `${this.c.emisor.replace(/\/?$/, "/")}.well-known/openid-configuration`,
         {
@@ -322,9 +353,9 @@ export class SesionOidc implements FuenteDeToken {
         ...(salida === undefined ? {} : { salida }),
       };
     })();
-    const d = this.descubrimiento;
+    const d = this.cache.descubrimiento;
     d.catch(() => {
-      if (this.descubrimiento === d) this.descubrimiento = undefined;
+      if (this.cache.descubrimiento === d) this.cache.descubrimiento = undefined;
     });
     return d;
   }
@@ -394,7 +425,6 @@ export class SesionOidc implements FuenteDeToken {
         grant_type: "authorization_code",
         code: vuelta.code,
         redirect_uri: this.c.vuelta,
-        client_id: this.c.cliente,
         code_verifier: p.verificador,
       });
       if (epoca !== this.epoca) throw new Error("otra entrada o una salida mientras se entraba");
@@ -446,7 +476,7 @@ export class SesionOidc implements FuenteDeToken {
     const t = this.tokens;
     if (t === undefined) throw new SinSesion(this.actual.mensaje ?? MENSAJE_FUERA);
     const ahora = this.ahora() / 1000;
-    if (!t.dado && t.vence - ahora > VIDA_MINIMA_S) {
+    if ((!t.dado || this.c.reutilizarAcceso === true) && t.vence - ahora > VIDA_MINIMA_S) {
       t.dado = true;
       return t.acceso;
     }
@@ -457,7 +487,6 @@ export class SesionOidc implements FuenteDeToken {
       cuerpo = await this.pedirToken(d.token, {
         grant_type: "refresh_token",
         refresh_token: t.renovacion,
-        client_id: this.c.cliente,
       });
     } catch (e) {
       // Se salió (o se entró otra vez) mientras se renovaba: sin sesión, falle como falle.
@@ -528,11 +557,11 @@ export class SesionOidc implements FuenteDeToken {
       if (d.revocacion === undefined) return;
       await this.pedir(d.revocacion, {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        headers: { "Content-Type": "application/x-www-form-urlencoded", ...this.autorizacion() },
         body: new URLSearchParams({
           token: renovacion,
           token_type_hint: "refresh_token",
-          client_id: this.c.cliente,
+          ...this.cliente(),
         }).toString(),
         cache: "no-store",
         credentials: "omit",
@@ -546,14 +575,30 @@ export class SesionOidc implements FuenteDeToken {
     }
   }
 
+  /** La cabecera de un cliente confidencial; nada si es público. */
+  private autorizacion(): Record<string, string> {
+    return this.c.secreto === undefined
+      ? {}
+      : { Authorization: basica(this.c.cliente, this.c.secreto) };
+  }
+
+  /** client_id en el cuerpo, solo si el cliente es público (si no, va en Authorization). */
+  private cliente(): Record<string, string> {
+    return this.c.secreto === undefined ? { client_id: this.c.cliente } : {};
+  }
+
   private async pedirToken(
     url: string,
     campos: Record<string, string>,
   ): Promise<Record<string, unknown>> {
     const r = await this.pedir(url, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams(campos).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+        ...this.autorizacion(),
+      },
+      body: new URLSearchParams({ ...campos, ...this.cliente() }).toString(),
       cache: "no-store",
       credentials: "omit",
       redirect: "error",

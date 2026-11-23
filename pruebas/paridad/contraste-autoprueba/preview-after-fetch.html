@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>preview-after-fetch</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 40px;
+        background: #fbf1c7;
+        font: 16px sans-serif;
+      }
+      a {
+        color: #3c3836;
+      }
+    </style>
+  </head>
+  <body>
+    <p><a id="enlace" href="#">A link with a preview</a></p>
+    <script>
+      // Like a link preview: it only exists once its fetch returns (here, 3 s
+      // after the hover), with nothing animating or loading before that.
+      document.getElementById("enlace").addEventListener("mouseenter", () => {
+        setTimeout(() => {
+          const d = document.createElement("div")
+          d.className = "popover active-popover"
+          d.innerHTML = '<p style="color: #d5c4a1">Low-contrast text in the preview</p>'
+          document.body.appendChild(d)
+        }, 3000)
+      })
+    </script>
+  </body>
+</html>
