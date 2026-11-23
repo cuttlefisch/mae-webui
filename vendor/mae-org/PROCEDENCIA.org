@@ -29,7 +29,26 @@ versión, junto con =fijado.env=.
 
 La huella que fija =fijado.env= es la canónica: la de la toolchain oficial de Rust que registra la CI
 de MAE, con el número de ejecución (la de una rustc de distribución va aparte y rotulada).
-=v0.2.0=, =v0.3.0=, =v0.5.0= y =v0.5.1= la traen en el mensaje de la etiqueta; =v0.4.0= no.
+=v0.2.0=, =v0.3.0=, =v0.5.0=, =v0.5.1= y =v0.10.0= la traen en el mensaje de la etiqueta; =v0.4.0= no.
+
+Para =v0.10.0= (commit =c34485f3=, la fusión de #974; objeto de etiqueta =cd788bf1=, firmada con SSH):
+979745 bytes y sha256 =f996a2a4…d2a178d7=, rustc 1.98.0, ejecución 45054956186 (trabajo «mae-org
+WASM»; esa ejecución de main, entera en verde). La etiqueta no va en la fusión de #973 (=68fa2f49=,
+con las mismas fuentes de mae-org), cuya CI de main se canceló con la fusión siguiente, sino en el
+primer commit después con la CI completa. =scripts/construir-mae-org.sh= da esos mismos bytes.
+De =v0.5.1= a =v0.10.0= el contrato solo crece:
+- =v0.6.0=: los parámetros de un bloque especial salen en =data-org-params= (en =div=, junto a
+  =data-org-block=; recortados, no vacíos, hasta 512 bytes, sin controles). Es el único atributo
+  nuevo en la salida; la lista cerrada (=src/mae-org/lista-cerrada.ts=) lo admite, y la prueba hostil
+  lleva un bloque con parámetros hostiles.
+- =v0.7.0= y =v0.8.0=: las operaciones de CUSTOM_ID (=headingsMissingCustomId=, =customIdEdits=,
+  =duplicateCustomIds=, =replaceCustomId=) y =headlineProperties=. Nada aquí las usa todavía.
+- =v0.9.0=: =render.toplevel_hlevel= (por omisión 1: la salida de siempre).
+- =v0.10.0=: =Rendered.custom_ids= (y =custom_ids= en el JSON) y, en el mapa de enlaces,
+  =targets[id].custom_ids=: =[[id:X::#C]]= va al ancla de C en la página de X si está, y si no a la
+  página. Nuestro mapa de enlaces no lo da todavía: esos enlaces van a la página. Cuando lo dé, los
+  valores serán los =Rendered.custom_ids= de la composición de esa página (las anclas que da
+  mae-org), nunca un CUSTOM_ID escrito por el autor.
 
 Para =v0.5.1= (commit =62ea5d49=, la fusión de #891; etiqueta firmada con SSH): 937544 bytes y
 sha256 =d9eca72d…9180ea34=, rustc 1.98.0, ejecución 43196681818 (trabajo «mae-org WASM», dos
