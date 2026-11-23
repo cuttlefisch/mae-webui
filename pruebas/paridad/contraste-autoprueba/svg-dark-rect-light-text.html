@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>svg-dark-rect-light-text</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 40px;
+        background: #fbf1c7;
+        font: 16px sans-serif;
+      }
+      .box {
+        position: relative;
+        width: 320px;
+        height: 60px;
+      }
+      .under {
+        position: absolute;
+        inset: 0;
+      }
+      .t {
+        position: relative;
+        margin: 0;
+        padding: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="320" height="60">
+      <rect width="320" height="60" fill="#282828" />
+      <text x="16" y="36" fill="#fbf1c7" style="font-size: 16px">SVG light on dark</text>
+    </svg>
+  </body>
+</html>

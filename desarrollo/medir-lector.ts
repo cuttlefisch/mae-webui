@@ -316,6 +316,8 @@ async function medir() {
   const versionDemonio = (
     await ejecutar("docker", ["exec", contenedor, "mae-daemon", "--version"])
   ).stdout.trim();
+  // Su base puede no existir aún (un árbol recién sacado, sin .cache): mkdtemp no la crea.
+  mkdirSync(join(RAIZ, ".cache"), { recursive: true });
   dir = mkdtempSync(join(RAIZ, ".cache", "medida-lector-"));
   writeFileSync(join(dir, PID), String(process.pid));
   const dirAlmacen = dir;

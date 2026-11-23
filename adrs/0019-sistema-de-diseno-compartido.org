@@ -133,6 +133,58 @@ Lo que tienen en común el lector y el editor, y lo propio de cada uno:
 - *Sin =title= nativo* como etiqueta (la decisión del grafo, del 2026-11-17), y sin atributos
   =style=: la CSP no los deja.
 
+** El primer contrato: el modo y las paletas /(acordado con MAE el 2026-11-23)/
+
+El control de modo y el menú de paletas con su submenú de énfasis (P-91 a P-99). Lo construye MAE,
+detrás de su enrutador; el comportamiento fino son las filas 9.1 a 9.9 de su lista de paridad, y
+esto es el contrato de marcado, lo que ya fijan nuestras pruebas de aceptación
+(=pruebas/paridad/paletas.spec.ts=, P-91 en =paridad.spec.ts=, P-97 en =diseno.spec.ts=) y el
+almacenamiento.
+
+- *El modo* (botón de alternar, APG): =<button type="button" id="mae-mode-toggle"
+  aria-pressed="true|false">=; =aria-pressed= es verdadero con el oscuro en vigor. El nombre, del
+  idioma y fijo (no cambia con el estado); el icono, =aria-hidden=; sin =title=.
+- *Las paletas* (botón de menú, APG): =<button type="button" id="mae-palette-button"
+  aria-haspopup="menu" aria-expanded aria-controls="mae-palette-menu">=. El menú, =role="menu"
+  id="mae-palette-menu"= con =aria-label= igual al nombre del botón (no =aria-labelledby=: las
+  pruebas encuentran el submenú como el menú que no lleva esa etiqueta). Cada paleta,
+  =role="menuitemradio"= con =aria-checked=, =tabindex="-1"= y =data-palette="<id>"=, y su nombre
+  como texto (las muestras, =aria-hidden=); con énfasis, además =aria-haspopup="menu"=,
+  =aria-expanded= y =aria-controls="mae-accent-menu-<id>"=; sin énfasis, sin submenú. El submenú,
+  =role="menu" id="mae-accent-menu-<id>" aria-label="<la paleta>"=, de =menuitemradio= con
+  =data-accent="<id>"=, el de omisión primero.
+- *El foco se mueve de verdad* (índice de tabulación itinerante, no =aria-activedescendant=): las
+  pruebas leen el papel y los estados de =document.activeElement=.
+- *Teclado*: Intro en el botón abre con el foco en la paleta elegida; arriba, abajo, Inicio y Fin se
+  mueven; Intro en una paleta la elige (con su énfasis recordado) y cierra, y el foco vuelve al
+  botón; → abre el submenú con el foco en el énfasis elegido (el de omisión si no hay); Intro en un
+  énfasis elige la paleta y el énfasis y cierra todo; ← cierra el submenú y vuelve a su paleta;
+  Escape cierra el menú entero y vuelve al botón; Tab cierra y sigue.
+- *Ratón y táctil*: los de la fila 9.8 (intención de pasar por encima, clic); en táctil no hay
+  encima, así que un toque abre el submenú, y un toque fuera cierra. Objetivos de 24 px como mínimo.
+- *A 1440, 390 y 320 px* (y 320 por un zum del 400 %): el menú y el submenú dentro de la ventana y
+  sin desplazamiento horizontal; una lista larga se desplaza dentro del menú, con el foco a la
+  vista; el submenú encima de la lista si al lado no cabe.
+- *Antes de pintar*: en =<html>=, =data-mode="light|dark"=, =data-theme="<paleta>"= y
+  =data-emphasis="<énfasis>"= (sin él, el de omisión), y la propiedad =color-scheme=. Lo pone un
+  guion clásico del mismo origen, bloqueante, en =<head>= antes de las hojas
+  (=/site-assets/prepaint-<16 hex>.js=); el menú es un comportamiento del módulo del enrutador. Sin
+  JavaScript, el CSS sigue a =prefers-color-scheme=.
+- *Almacenamiento* (=localStorage=, textos sueltos): =mae.mode= (="light"= o ="dark"=; sin él, el
+  sistema, siguiéndolo en vivo), =mae.palette= (el =id=; sin él, la del sitio) y
+  =mae.accent.<paleta>= (por paleta; sin él, el de omisión). Se validan con =hasOwn= contra las listas
+  publicadas, nunca como claves de un objeto; lo desconocido es lo de omisión, y una paleta quitada
+  pasa a su sucesora sin su énfasis (P-98). Con el almacenamiento que lanza, sin errores y todo
+  funciona en la sesión (P-97). Nombres neutros: viven en el código público de MAE. El lector y el
+  editor comparten la elección solo en el mismo origen.
+- *Textos*: del catálogo de MAE (=en-US= y =fr-FR=); los nombres de las paletas son nombres propios y
+  vienen de sus datos. =es-ES= no está en el catálogo de MAE (pendiente de decidir).
+- *Fijaciones de oro*: las primeras las escribe MAE (la página de entrada y el árbol de accesibilidad
+  normalizado: cerrado, con el menú abierto y con el submenú abierto), y se comprueban aquí contra
+  este contrato y la batería.
+- *En el servidor*: =prepaint-<16 hex>.js=, como =router-<16 hex>.js=, es una clase de recurso nueva
+  del lector, con sus cabeceras fijadas por versión del demonio.
+
 ** Quién hace qué (acordado con MAE el 2026-11-21)
 
 - *MAE*: el motor y la biblioteca (marcado, CSS y comportamiento), y los tokens en =palette=.

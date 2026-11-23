@@ -11,6 +11,7 @@ import {
   ALCANCES,
   aleatorio,
   base64url,
+  basica,
   comprobarConfiguracion,
   MENSAJE_SIN_SEGUNDO_FACTOR,
   MENSAJE_TERMINADA,
@@ -544,5 +545,73 @@ describe("nunca se guardan ni salen", () => {
     expect(() =>
       reclamaciones(tokenConReclamaciones({}, "f").replace(/\.[^.]*\./, ".W10.")),
     ).toThrow(/objeto/);
+  });
+});
+
+describe("cliente confidencial (el servidor, ADR-0005)", () => {
+  const SECRETO = "un-secreto-de-prueba-bastante-largo";
+  const confidencial = (p: Proveedor) => {
+    p.secreto = SECRETO;
+    return p.sesion({ ...CONFIG, secreto: SECRETO });
+  };
+
+  it("el canje, la renovación y la revocación llevan client_secret_basic, sin client_id ni secreto en el cuerpo", async () => {
+    const p = new Proveedor();
+    const s = confidencial(p);
+    expect((await s.completar(p.autorizar(await s.iniciar()))).estado).toBe("dentro");
+    await s.token();
+    await s.token();
+    await s.salir();
+    const alProveedor = p.peticiones.filter((q) => q.metodo === "POST");
+    expect(alProveedor.length).toBeGreaterThanOrEqual(3);
+    for (const q of alProveedor) {
+      expect(q.cabeceras?.["Authorization"]).toBe(basica(CLIENTE, SECRETO));
+      expect(q.campos["client_id"]).toBeUndefined();
+      expect(JSON.stringify(q.campos)).not.toContain(SECRETO);
+    }
+    expect(p.revocados).toHaveLength(1);
+  });
+
+  it("la URL de autorización no lleva el secreto", async () => {
+    const p = new Proveedor();
+    const u = await confidencial(p).iniciar();
+    expect(u).not.toContain(SECRETO);
+    expect(new URL(u).searchParams.get("client_id")).toBe(CLIENTE);
+  });
+
+  it("client_secret_basic codifica id y secreto como formulario (RFC 6749 2.3.1)", () => {
+    expect(basica("a b", "c:d%")).toBe(`Basic ${btoa("a+b:c%3Ad%25")}`);
+  });
+
+  it("un secreto corto o con espacios no se acepta", () => {
+    expect(() => {
+      comprobarConfiguracion({ ...CONFIG, secreto: "corto" });
+    }).toThrow(/secreto/);
+    expect(() => {
+      comprobarConfiguracion({ ...CONFIG, secreto: "con espacios en medio de él" });
+    }).toThrow(/secreto/);
+  });
+
+  it("con reutilizarAcceso, el mismo token de acceso mientras le quede vida, sin renovar", async () => {
+    const p = new Proveedor();
+    p.secreto = SECRETO;
+    const s = p.sesion({ ...CONFIG, secreto: SECRETO, reutilizarAcceso: true });
+    await s.completar(p.autorizar(await s.iniciar()));
+    const a = await s.token();
+    const b = await s.token();
+    expect(b).toBe(a);
+    expect(p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token")).toEqual([]);
+    // Cerca del vencimiento, sí se renueva.
+    p.ahora += 3600 * 1000;
+    const c = await s.token();
+    expect(c).not.toBe(a);
+  });
+
+  it("sin reutilizarAcceso (el editor), cada token se da una vez", async () => {
+    const { p, s } = await dentro();
+    const a = await s.token();
+    const b = await s.token();
+    expect(b).not.toBe(a);
+    expect(p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token")).toHaveLength(1);
   });
 });

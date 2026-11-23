@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El lector a través del servidor (src/servicio/bff/lector.ts),
+// contra un demonio de prueba que apunta cada petición que le llega: qué le llega (y qué no), qué
+// cabeceras pasan, y que ninguna negativa dice si una página existe.
+import { request, createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CSP_DEMONIO, DE_HOJA, DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
+import { crearLector, NO_EXISTE, type SesionLector } from "../../src/servicio/bff/lector.ts";
+
+const TOKEN = "token-de-prueba-de-la-persona";
+const ENTRAR = "/_/entrar";
+
+interface Llegada {
+  url: string;
+  headers: IncomingHttpHeaders;
+}
+let llegadas: Llegada[] = [];
+/** Lo que contesta el demonio de prueba a cada ruta (por omisión, su 404). */
+let respuestas = new Map<
+  string,
+  { estado: number; cabeceras: Record<string, string>; cuerpo: string }
+>();
+const NEGATIVA_DEL_DEMONIO = "<!doctype html><p>not found (daemon)</p>";
+
+/** El demonio de prueba manda Content-Security-Policy dos veces. */
+let demonioConCabeceraRepetida = false;
+let demonio: Server;
+let lector: Server;
+let puerto = 0;
+let sesion: SesionLector | null = { token: () => Promise.resolve(TOKEN) };
+
+beforeAll(async () => {
+  demonio = createServer((req, res) => {
+    llegadas.push({ url: req.url ?? "", headers: req.headers });
+    const r = respuestas.get(req.url ?? "") ?? {
+      estado: 404,
+      cabeceras: { ...DE_PAGINA, "Content-Type": "text/html" },
+      cuerpo: NEGATIVA_DEL_DEMONIO,
+    };
+    const cabeceras = { ...r.cabeceras };
+    if (demonioConCabeceraRepetida) {
+      delete cabeceras["content-security-policy"];
+      res.setHeader("Content-Security-Policy", [CSP_DEMONIO, CSP_DEMONIO]);
+    }
+    res.writeHead(r.estado, cabeceras);
+    res.end(r.cuerpo);
+  });
+  await new Promise<void>((ok) => demonio.listen(0, "127.0.0.1", ok));
+  const pd = (demonio.address() as AddressInfo).port;
+  lector = crearLector({
+    demonio: new URL(`http://127.0.0.1:${String(pd)}`),
+    sesionDe: () => sesion,
+    entrar: ENTRAR,
+    plazoMs: 2000,
+  });
+  await new Promise<void>((ok) => lector.listen(0, "127.0.0.1", ok));
+  puerto = (lector.address() as AddressInfo).port;
+});
+afterAll(async () => {
+  await new Promise((ok) => lector.close(ok));
+  await new Promise((ok) => demonio.close(ok));
+});
+beforeEach(() => {
+  llegadas = [];
+  respuestas = new Map();
+  sesion = { token: () => Promise.resolve(TOKEN) };
+});
+
+/** Una petición con la ruta en crudo, tal cual (sin que un cliente la normalice). */
+function pedir(
+  ruta: string,
+  metodo = "GET",
+  headers: Record<string, string> = {},
+): Promise<{ estado: number; headers: IncomingHttpHeaders; cuerpo: string }> {
+  return new Promise((ok, mal) => {
+    const q = request(
+      { host: "127.0.0.1", port: puerto, path: ruta, method: metodo, headers },
+      (res) => {
+        const partes: Buffer[] = [];
+        res.on("data", (p: Buffer) => partes.push(p));
+        res.on("end", () => {
+          ok({
+            estado: res.statusCode ?? 0,
+            headers: res.headers,
+            cuerpo: Buffer.concat(partes).toString(),
+          });
+        });
+      },
+    );
+    q.on("error", mal);
+    q.end();
+  });
+}
+
+const pagina = (
+  cuerpo = "<!doctype html><main>la página</main>",
+  extra: Record<string, string> = {},
+) => ({
+  estado: 200,
+  cabeceras: { ...DE_PAGINA, "Content-Type": "text/html; charset=utf-8", ...extra },
+  cuerpo,
+});
+
+/** Lo que dice una respuesta, sin lo que cambia de una a otra (la fecha, la conexión). */
+function huella(r: { estado: number; headers: IncomingHttpHeaders; cuerpo: string }) {
+  const h = { ...r.headers };
+  delete h.date;
+  delete h.connection;
+  delete h["keep-alive"];
+  return { estado: r.estado, h, cuerpo: r.cuerpo };
+}
+
+describe("lo que llega al demonio", () => {
+  it("una página: su ruta, con el token de la persona y nada del navegador", async () => {
+    respuestas.set("/kb/k/n", pagina());
+    const r = await pedir("/kb/k/n?x=1", "GET", {
+      Cookie: "__Host-s=abc",
+      Origin: "https://otro.example",
+    });
+    expect(r.estado).toBe(200);
+    expect(r.cuerpo).toBe("<!doctype html><main>la página</main>");
+    expect(llegadas).toHaveLength(1);
+    expect(llegadas[0]?.url).toBe("/kb/k/n");
+    expect(llegadas[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(llegadas[0]?.headers.cookie).toBeUndefined();
+    expect(llegadas[0]?.headers.origin).toBeUndefined();
+  });
+  it.each([
+    ["/kb/k/a%2Fb", "/kb/k/a%2Fb"],
+    ["/kb/k/a%2F..%2Fb", "/kb/k/a%2F..%2Fb"],
+    ["/kb/k/a%3Fb%23c", "/kb/k/a%3Fb%23c"],
+    ["/kb/k/a%252Fb", "/kb/k/a%252Fb"],
+    ["/kb/k/a%5Cb", "/kb/k/a%5Cb"],
+    ["/kb/k/a%E2%88%95b", "/kb/k/a%E2%88%95b"],
+    ["/kb/k/%C3%B1and%C3%BA", "/kb/k/%C3%B1and%C3%BA"],
+    ["/kb/k/tags/e%CC%81", "/kb/k/tags/e%CC%81"],
+  ])("%s llega como un solo tramo: %s", async (ruta, llega) => {
+    await pedir(ruta);
+    expect(llegadas.map((l) => l.url)).toEqual([llega]);
+  });
+  it.each([
+    "/kb/k/a/b",
+    "/KB/k/n",
+    "//kb/k/n",
+    "/kb/k/n/",
+    "/kb/k/%2e%2e",
+    "/kb/k/..",
+    "/kb/k/tags",
+    "/kb/k/index.json",
+    "/kb/k/a%E2%80%AEb",
+    "/kb/K/n",
+    "/kb/k/%ff",
+    "/admin",
+    "/kb/k/n/../../admin",
+  ])("%s no llega al demonio, y es la 404", async (ruta) => {
+    const r = await pedir(ruta);
+    expect(llegadas).toEqual([]);
+    expect(r.estado).toBe(404);
+    expect(r.cuerpo).toBe(NO_EXISTE);
+  });
+  it("un id de 513 bytes no llega, y es la 404", async () => {
+    const r = await pedir(`/kb/k/${"%C3%A9".repeat(256)}a`);
+    expect(llegadas).toEqual([]);
+    expect(r.cuerpo).toBe(NO_EXISTE);
+  });
+  it("un id de 512 bytes, con letras de varios bytes, sí llega", async () => {
+    await pedir(`/kb/k/${"%C3%A9".repeat(256)}`);
+    expect(llegadas).toHaveLength(1);
+  });
+  it("la hoja de estilo, sin token ni cookie", async () => {
+    respuestas.set("/site-assets/palette-0123456789abcdef.css", {
+      estado: 200,
+      cabeceras: { ...DE_HOJA, "Content-Type": "text/css" },
+      cuerpo: ":root{}",
+    });
+    sesion = null;
+    const r = await pedir("/site-assets/palette-0123456789abcdef.css", "GET", {
+      Cookie: "__Host-s=abc",
+    });
+    expect(r.estado).toBe(200);
+    expect(r.cuerpo).toBe(":root{}");
+    expect(r.headers["content-type"]).toBe("text/css; charset=utf-8");
+    expect(r.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(llegadas[0]?.headers.authorization).toBeUndefined();
+    expect(llegadas[0]?.headers.cookie).toBeUndefined();
+  });
+  it("lo que no es GET ni HEAD no llega", async () => {
+    const r = await pedir("/kb/k/n", "POST");
+    expect(r.estado).toBe(405);
+    expect(llegadas).toEqual([]);
+  });
+});
+
+describe("las cabeceras: las escribe el servidor", () => {
+  it("las de una página, fijadas, y ninguna otra del demonio", async () => {
+    respuestas.set(
+      "/kb/k/n",
+      pagina(undefined, {
+        "Set-Cookie": "demonio=1",
+        Location: "https://otro.example/",
+        "Access-Control-Allow-Origin": "*",
+        Link: "</x>; rel=preload",
+        "X-Otra": "1",
+      }),
+    );
+    const r = await pedir("/kb/k/n");
+    expect(r.estado).toBe(200);
+    expect(r.headers["content-security-policy"]).toBe(CSP_DEMONIO);
+    expect(r.headers["x-content-type-options"]).toBe("nosniff");
+    expect(r.headers["referrer-policy"]).toBe("no-referrer");
+    expect(r.headers["cache-control"]).toBe("private, no-store");
+    expect(r.headers.vary).toBe("Cookie");
+    expect(r.headers["content-type"]).toBe("text/html; charset=utf-8");
+    for (const h of ["set-cookie", "location", "access-control-allow-origin", "link", "x-otra"])
+      expect(r.headers[h], h).toBeUndefined();
+  });
+  it.each(Object.keys(DE_PAGINA))("sin %s del demonio, 502", async (k) => {
+    const c: Record<string, string> = Object.fromEntries(
+      Object.entries({ ...DE_PAGINA, "Content-Type": "text/html" }).filter(([n]) => n !== k),
+    );
+    respuestas.set("/kb/k/n", { estado: 200, cabeceras: c, cuerpo: "secreto" });
+    const r = await pedir("/kb/k/n");
+    expect(r.estado).toBe(502);
+    expect(r.cuerpo).not.toContain("secreto");
+  });
+  it("una CSP más floja, o repetida, es un 502", async () => {
+    respuestas.set(
+      "/kb/k/n",
+      pagina(undefined, {
+        "Content-Security-Policy": `${CSP_DEMONIO}; script-src 'unsafe-inline'`,
+      }),
+    );
+    expect((await pedir("/kb/k/n")).estado).toBe(502);
+    respuestas.set("/kb/k/m", {
+      estado: 200,
+      cabeceras: { ...DE_PAGINA },
+      cuerpo: "x",
+    });
+    // Dos Content-Security-Policy: fetch las junta, y ya no es el valor fijado.
+    demonioConCabeceraRepetida = true;
+    expect((await pedir("/kb/k/m")).estado).toBe(502);
+    demonioConCabeceraRepetida = false;
+  });
+  it("las de la hoja: sin una de ellas, 502", async () => {
+    const c: Record<string, string> = { ...DE_HOJA };
+    delete c["cache-control"];
+    respuestas.set("/site-assets/palette-1111111111111111.css", {
+      estado: 200,
+      cabeceras: c,
+      cuerpo: "x",
+    });
+    expect((await pedir("/site-assets/palette-1111111111111111.css")).estado).toBe(502);
+  });
+  it("un 3xx del demonio no se sigue: 502", async () => {
+    respuestas.set("/kb/k/n", {
+      estado: 302,
+      cabeceras: { ...DE_PAGINA, Location: "/kb/k/otra" },
+      cuerpo: "",
+    });
+    const r = await pedir("/kb/k/n");
+    expect(r.estado).toBe(502);
+    expect(llegadas.map((l) => l.url)).toEqual(["/kb/k/n"]);
+  });
+  it("un 5xx del demonio: 502, sin nada de su respuesta", async () => {
+    respuestas.set("/kb/k/n", {
+      estado: 500,
+      cabeceras: { ...DE_PAGINA },
+      cuerpo: "traza secreta",
+    });
+    const r = await pedir("/kb/k/n");
+    expect(r.estado).toBe(502);
+    expect(r.cuerpo).not.toContain("traza");
+  });
+});
+
+describe("las negativas no dicen si una página existe", () => {
+  it("la 404 del demonio, la de una ruta que no cabe y la de una hoja que no es: iguales", async () => {
+    const delDemonio = huella(await pedir("/kb/k/no-existe"));
+    expect(llegadas).toHaveLength(1);
+    const noCabe = huella(await pedir("/kb/k/a/b"));
+    const hojaMala = huella(await pedir("/site-assets/otra.css"));
+    expect(delDemonio.estado).toBe(404);
+    expect(delDemonio.cuerpo).toBe(NO_EXISTE);
+    expect(delDemonio.cuerpo).not.toContain("daemon");
+    expect(noCabe).toEqual(delDemonio);
+    expect(hojaMala).toEqual(delDemonio);
+    expect(delDemonio.h.vary).toBe("Cookie");
+    expect(delDemonio.h["cache-control"]).toBe("private, no-store");
+    expect(delDemonio.h["set-cookie"]).toBeUndefined();
+  });
+  it("sin sesión: la misma redirección para una página que existe y otra que no, sin preguntar", async () => {
+    respuestas.set("/kb/k/existe", pagina());
+    sesion = null;
+    const a = huella(await pedir("/kb/k/existe"));
+    const b = huella(await pedir("/kb/k/no-existe"));
+    expect(llegadas).toEqual([]);
+    expect(a.estado).toBe(302);
+    expect(a.h.location).toBe(ENTRAR);
+    expect(a).toEqual(b);
+    expect(a.h.vary).toBe("Cookie");
+    expect(a.h["cache-control"]).toBe("private, no-store");
+  });
+  it("un token que no se renueva es como no tener sesión", async () => {
+    sesion = { token: () => Promise.resolve(null) };
+    const r = huella(await pedir("/kb/k/n"));
+    expect(llegadas).toEqual([]);
+    sesion = null;
+    expect(r).toEqual(huella(await pedir("/kb/k/n")));
+  });
+  it("un 403 del demonio (la puerta de grupo, antes de la ruta y sin las cabeceras del sitio): la misma 404", async () => {
+    const referencia = huella(await pedir("/kb/k/no-existe"));
+    respuestas.set("/kb/k/n", {
+      estado: 403,
+      cabeceras: { "content-type": "application/json" },
+      // Lo que manda el demonio (MAE 0.14.182, oauth.rs: group_refusal y kinded_response).
+      cuerpo: JSON.stringify({
+        error: "insufficient_scope",
+        error_description: "this token carries none of the groups oauth.allowed_groups names",
+        kind: "group_required",
+      }),
+    });
+    const r = huella(await pedir("/kb/k/n"));
+    expect(r).toEqual(referencia);
+    expect(r.cuerpo).not.toContain("group");
+  });
+  it("otro 403 (no el de la puerta de grupo) es un fallo: 502, sin su cuerpo", async () => {
+    for (const [cabeceras, cuerpo] of [
+      [{ "content-type": "text/html" }, "<h1>403 Forbidden</h1>"],
+      [{ "content-type": "application/json" }, '{"error":"insufficient_scope"}'],
+      [{ "content-type": "application/json" }, '{"error":"group_required"}'],
+      [
+        { "content-type": "application/json" },
+        '{"error":"insufficient_scope","kind":"identity_not_bound"}',
+      ],
+      [{ "content-type": "application/json" }, '{"error":"invalid_token","kind":"group_required"}'],
+      [{ "content-type": "application/json" }, "no es json"],
+      [{ "content-type": "text/plain" }, '{"error":"insufficient_scope","kind":"group_required"}'],
+    ] as const) {
+      respuestas.set("/kb/k/n", { estado: 403, cabeceras: { ...cabeceras }, cuerpo });
+      const r = await pedir("/kb/k/n");
+      expect(r.estado).toBe(502);
+      expect(r.cuerpo).not.toContain("403");
+    }
+  });
+  it("un 401 del demonio también", async () => {
+    respuestas.set("/kb/k/n", { estado: 401, cabeceras: { ...DE_PAGINA }, cuerpo: "" });
+    const r = await pedir("/kb/k/n");
+    expect(r.estado).toBe(302);
+    expect(r.headers.location).toBe(ENTRAR);
+  });
+});
+
+describe("lo que cuida el servidor", () => {
+  const hojaBuena = (nombre: string) => {
+    respuestas.set(`/site-assets/${nombre}`, {
+      estado: 200,
+      cabeceras: { ...DE_HOJA, "Content-Type": "text/css" },
+      cuerpo: ":root{}",
+    });
+  };
+  it("la hoja se pide al demonio una vez: después, y a la vez, sale de lo guardado", async () => {
+    hojaBuena("palette-2222222222222222.css");
+    await pedir("/site-assets/palette-2222222222222222.css");
+    await pedir("/site-assets/palette-2222222222222222.css");
+    hojaBuena("palette-3333333333333333.css");
+    await Promise.all([
+      pedir("/site-assets/palette-3333333333333333.css"),
+      pedir("/site-assets/palette-3333333333333333.css"),
+      pedir("/site-assets/palette-3333333333333333.css"),
+    ]);
+    expect(llegadas.map((l) => l.url)).toEqual([
+      "/site-assets/palette-2222222222222222.css",
+      "/site-assets/palette-3333333333333333.css",
+    ]);
+  });
+  it("una hoja que falló no se guarda: la siguiente vez se vuelve a pedir", async () => {
+    const r1 = await pedir("/site-assets/palette-4444444444444444.css");
+    expect(r1.estado).toBe(404);
+    hojaBuena("palette-4444444444444444.css");
+    expect((await pedir("/site-assets/palette-4444444444444444.css")).estado).toBe(200);
+    expect(llegadas).toHaveLength(2);
+  });
+  it("la hoja, solo con GET: HEAD no llega al demonio", async () => {
+    hojaBuena("palette-5555555555555555.css");
+    const r = await pedir("/site-assets/palette-5555555555555555.css", "HEAD");
+    expect(r.estado).toBe(405);
+    expect(llegadas).toEqual([]);
+  });
+  it("sin sesión, toda ruta /kb/…, bien formada o no, es la misma redirección", async () => {
+    sesion = null;
+    const bien = huella(await pedir("/kb/k/n"));
+    for (const ruta of ["/kb/k/a/b", "/kb/K/n", "/kb/k/..", "/kb/"])
+      expect(huella(await pedir(ruta)), ruta).toEqual(bien);
+    expect(bien.estado).toBe(302);
+    expect(llegadas).toEqual([]);
+  });
+  it("el demonio es un origen: con ruta, consulta o ancla no arranca", () => {
+    for (const d of [
+      "http://127.0.0.1:1/prefijo",
+      "http://127.0.0.1:1/?x=1",
+      "http://127.0.0.1:1/#a",
+    ])
+      expect(
+        () => crearLector({ demonio: new URL(d), sesionDe: () => null, entrar: ENTRAR }),
+        d,
+      ).toThrow();
+  });
+});

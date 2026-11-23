@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La configuración del demonio del lector en local (desarrollo/demonio-lector.ts): lo que tiene
+// que ver con la identidad, fijado. Que el demonio la acepta y lo que hace con ella lo prueba
+// pruebas/navegador/entorno/oidc-lector.spec.ts.
+import { describe, expect, it } from "vitest";
+import { GRUPO_DEMONIO } from "../../desarrollo/authentik.ts";
+import {
+  configuracionLector,
+  ETIQUETA_LECTOR,
+  fijacionLector,
+  PAGINAS_LECTOR,
+} from "../../desarrollo/demonio-lector.ts";
+
+const c = configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476 });
+const lineas = c.split("\n");
+
+describe("la configuración del demonio del lector", () => {
+  it("los tokens de la aplicación del lector: su emisor, su JWKS y su audiencia", () => {
+    expect(lineas).toContain('issuer = "http://localhost:9476/application/o/mae-web-lector/"');
+    expect(lineas).toContain(
+      'jwks_url = "http://localhost:9476/application/o/mae-web-lector/jwks/"',
+    );
+    expect(lineas).toContain('canonical_resource_uri = "https://127.0.0.1:9478"');
+  });
+  it("la puerta de grupo del demonio, como el del entorno", () => {
+    expect(lineas).toContain('groups_claim = "groups"');
+    expect(lineas).toContain(`allowed_groups = ["${GRUPO_DEMONIO}"]`);
+  });
+  it("el sitio vivo, y nada más que lo pida: ni tokens propios, ni /ws, ni kb/query", () => {
+    expect(lineas).toContain("site_enabled = true");
+    expect(c).not.toMatch(/self_issued_tokens_enabled|ws_enabled|kb_query_enabled/);
+  });
+  it("solo en 127.0.0.1", () => {
+    expect(lineas).toContain('bind = "127.0.0.1:9478"');
+    expect(lineas).toContain('bind = "127.0.0.1:0"');
+    expect(c).not.toContain("0.0.0.0");
+  });
+  it("un puerto que no lo es, o un directorio que no cabe en TOML, no da configuración", () => {
+    expect(() => configuracionLector({ dir: "/d", puerto: 0, puertoAuthentik: 9476 })).toThrow();
+    expect(() =>
+      configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 70000 }),
+    ).toThrow();
+    expect(() =>
+      configuracionLector({ dir: '/d"x', puerto: 9478, puertoAuthentik: 9476 }),
+    ).toThrow();
+  });
+});
+
+describe("la KB del lector", () => {
+  it("dos páginas con sus id, la portada enlaza con la otra, y las dos con la etiqueta", () => {
+    const f = fijacionLector();
+    expect(Object.keys(f).sort()).toEqual(["otra.org", "portada.org"]);
+    expect(f["portada.org"]).toContain(`:ID: ${PAGINAS_LECTOR.portada.id}\n`);
+    expect(f["portada.org"]).toContain(`[[id:${PAGINAS_LECTOR.otra.id}][la otra página]]`);
+    expect(f["otra.org"]).toContain(`:ID: ${PAGINAS_LECTOR.otra.id}\n`);
+    for (const t of Object.values(f)) expect(t).toContain(`#+filetags: :${ETIQUETA_LECTOR}:\n`);
+  });
+});

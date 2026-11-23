@@ -4,7 +4,7 @@
 // mapa de enlaces, un cambio recompone solo ese nodo, y el lector no puede escribir.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -37,6 +37,8 @@ const como = async (q: Parameters<typeof abrirComo>[0]) => {
   abiertas.push(c);
   return c;
 };
+// Su base puede no existir aún (un árbol recién sacado, sin .cache): mkdtemp no la crea.
+mkdirSync(join(RAIZ, ".cache"), { recursive: true });
 const dir = mkdtempSync(join(RAIZ, ".cache", "lector-prueba-"));
 
 beforeAll(async () => {

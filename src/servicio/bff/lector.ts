@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El lector a través del servidor (RFC 10017): el navegador pide
+// /kb/<kb-id>/<id>, /kb/<kb-id>/tags/<etiqueta> o la hoja de estilo, y el servidor la pide al demonio
+// con el token de la persona (la hoja, sin nada). El navegador no ve nunca un token.
+//
+// Lo que se cuida aquí:
+// - solo las rutas de rutas.ts llegan al demonio, armadas de nuevo sobre el origen configurado; no se
+//   siguen redirecciones;
+// - las cabeceras de la respuesta las escribe el servidor; del demonio solo se leen el estado, el
+//   cuerpo y las cabeceras fijadas (cabeceras.ts), que tienen que venir con su valor exacto;
+// - toda negativa es la misma 404, la nuestra; sin sesión (o con un token que no se renueva), la misma
+//   redirección a la entrada; un fallo del demonio, el mismo 502. Ninguna dice si una página existe.
+//
+// La sesión (la cookie, la entrada, renovar y salir) es de ADR-0005 y va aparte: aquí llega como
+// SesionesLector.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { NO_EXISTE, paginaPropia } from "../html.ts";
+import { cabecerasFijadas, DE_HOJA, DE_PAGINA } from "./cabeceras.ts";
+import { leerRuta, urlAlDemonio, type Ruta } from "./rutas.ts";
+
+/** La sesión de una persona, para el lector. */
+export interface SesionLector {
+  /** Su token para el demonio, renovado si hace falta; null si no se puede (es como no tener sesión). */
+  token(): Promise<string | null>;
+}
+
+export interface OpcionesLector {
+  /** El origen del demonio (http o https, sin ruta): de la configuración, nunca de la petición. */
+  demonio: URL;
+  /** La sesión de quien pide, o null si no hay. */
+  sesionDe(req: IncomingMessage): SesionLector | null;
+  /** Adónde se redirige sin sesión: una ruta propia, fija, sin nada de la petición. */
+  entrar: string;
+  /** Cuánto se espera al demonio (ms). */
+  plazoMs?: number;
+  /** El cuerpo más grande que se acepta del demonio (bytes). */
+  maxBytes?: number;
+}
+
+/** Las de toda respuesta propia (la 404, la redirección, el 502): sin scripts ni estilos. */
+const PROPIAS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy":
+    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "private, no-store",
+  Vary: "Cookie",
+};
+
+/** La única 404 (html.ts): para lo que no existe, lo que no se puede leer y lo que no es una ruta. */
+export { NO_EXISTE };
+const NO_DISPONIBLE = paginaPropia("No disponible", "<p>Prueba dentro de un momento.</p>");
+
+function enviar(
+  req: IncomingMessage,
+  res: ServerResponse,
+  estado: number,
+  cabeceras: Record<string, string>,
+  cuerpo: Buffer,
+): void {
+  res.writeHead(estado, { ...cabeceras, "Content-Length": String(cuerpo.length) });
+  res.end(req.method === "HEAD" ? undefined : cuerpo);
+}
+
+function propia(req: IncomingMessage, res: ServerResponse, estado: number, texto: string): void {
+  enviar(
+    req,
+    res,
+    estado,
+    { ...PROPIAS, "Content-Type": "text/html; charset=utf-8" },
+    Buffer.from(texto),
+  );
+}
+
+const noExiste = (req: IncomingMessage, res: ServerResponse) => {
+  propia(req, res, 404, NO_EXISTE);
+};
+const fallo = (req: IncomingMessage, res: ServerResponse) => {
+  propia(req, res, 502, NO_DISPONIBLE);
+};
+
+/**
+ * Si un 403 es el de la puerta de grupo del demonio (oauth.rs, group_refusal): JSON con «error»:
+ * «insufficient_scope» (el código de RFC 6750) y «kind»: «group_required». MAE fija la forma con una
+ * prueba (daemon/src/oauth_tests.rs, the_group_refusal_body_is_a_pinned_contract, desde #988) y avisa
+ * antes de cambiarla.
+ */
+export function esPuertaDeGrupo(cabeceras: Headers, cuerpo: Buffer): boolean {
+  if (!/^application\/json\b/i.test(cabeceras.get("content-type") ?? "")) return false;
+  try {
+    const j = JSON.parse(cuerpo.toString("utf-8")) as unknown;
+    if (typeof j !== "object" || j === null) return false;
+    const o = j as Record<string, unknown>;
+    return o["error"] === "insufficient_scope" && o["kind"] === "group_required";
+  } catch {
+    return false;
+  }
+}
+
+/** Lo que contestó el demonio, o null si no contestó a tiempo o el cuerpo pasa del tope. */
+async function pedir(
+  o: OpcionesLector,
+  url: URL,
+  token: string | null,
+): Promise<{ estado: number; cabeceras: Headers; cuerpo: Buffer } | null> {
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      // Ni cookies ni nada de la petición del navegador; el token, solo a las páginas.
+      headers: token === null ? {} : { Authorization: `Bearer ${token}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(o.plazoMs ?? 10_000),
+    });
+  } catch {
+    return null;
+  }
+  const max = o.maxBytes ?? 8 * 1024 * 1024;
+  const partes: Buffer[] = [];
+  let total = 0;
+  try {
+    if (r.body !== null)
+      for await (const p of r.body) {
+        total += p.byteLength;
+        if (total > max) {
+          await r.body.cancel();
+          return null;
+        }
+        partes.push(Buffer.from(p));
+      }
+  } catch {
+    return null;
+  }
+  return { estado: r.status, cabeceras: r.headers, cuerpo: Buffer.concat(partes) };
+}
+
+/** Lo que dio el demonio para una hoja: su cuerpo, «no existe» o un fallo. */
+type Hoja = { tipo: "ok"; cuerpo: Buffer } | { tipo: "no" } | { tipo: "fallo" };
+/** Las hojas ya pedidas, por servidor: la hoja es inmutable y va por su huella. */
+const HOJAS = new WeakMap<OpcionesLector, Map<string, Promise<Hoja>>>();
+const MAX_HOJAS = 8;
+const MAX_BYTES_HOJA = 1024 * 1024;
+
+/**
+ * La hoja `r`, pedida al demonio una sola vez: las peticiones a la vez comparten la misma, y la que
+ * salió bien se guarda (sin sesión, cualquiera puede pedirla; así no multiplica lo que se pide al
+ * demonio). Un fallo o un «no existe» no se guardan.
+ */
+function pedirHoja(o: OpcionesLector, r: Ruta & { tipo: "hoja" }): Promise<Hoja> {
+  let hojas = HOJAS.get(o);
+  if (hojas === undefined) {
+    hojas = new Map();
+    HOJAS.set(o, hojas);
+  }
+  const ya = hojas.get(r.nombre);
+  if (ya !== undefined) return ya;
+  const p = pedir({ ...o, maxBytes: MAX_BYTES_HOJA }, urlAlDemonio(o.demonio, r), null).then(
+    (d): Hoja => {
+      if (d === null) return { tipo: "fallo" };
+      if (d.estado === 404) return { tipo: "no" };
+      if (d.estado !== 200 || !cabecerasFijadas(d.cabeceras, DE_HOJA)) return { tipo: "fallo" };
+      return { tipo: "ok", cuerpo: d.cuerpo };
+    },
+  );
+  if (hojas.size >= MAX_HOJAS) {
+    const vieja = hojas.keys().next().value;
+    if (vieja !== undefined) hojas.delete(vieja);
+  }
+  hojas.set(r.nombre, p);
+  void p.then((h) => {
+    if (h.tipo !== "ok") hojas.delete(r.nombre);
+  });
+  return p;
+}
+
+async function hoja(
+  o: OpcionesLector,
+  r: Ruta & { tipo: "hoja" },
+  req: IncomingMessage,
+  res: ServerResponse,
+) {
+  const h = await pedirHoja(o, r);
+  if (h.tipo === "fallo") {
+    fallo(req, res);
+    return;
+  }
+  if (h.tipo === "no") {
+    noExiste(req, res);
+    return;
+  }
+  enviar(
+    req,
+    res,
+    200,
+    {
+      "Content-Security-Policy": DE_HOJA["content-security-policy"] ?? "",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": DE_HOJA["cache-control"] ?? "",
+      "Content-Type": "text/css; charset=utf-8",
+    },
+    h.cuerpo,
+  );
+}
+
+/** La redirección a la entrada: la misma para toda ruta /kb/… sin sesión. */
+function aEntrar(o: OpcionesLector, req: IncomingMessage, res: ServerResponse): void {
+  enviar(req, res, 302, { ...PROPIAS, Location: o.entrar }, Buffer.alloc(0));
+}
+
+async function deLaPersona(
+  o: OpcionesLector,
+  r: Ruta | null,
+  req: IncomingMessage,
+  res: ServerResponse,
+) {
+  // Sin sesión, la misma redirección para toda ruta /kb/…, bien formada o no, sin preguntar al demonio.
+  const sesion = o.sesionDe(req);
+  const token = sesion === null ? null : await sesion.token();
+  if (token === null) {
+    aEntrar(o, req, res);
+    return;
+  }
+  if (r === null || r.tipo === "hoja") {
+    noExiste(req, res);
+    return;
+  }
+  const d = await pedir(o, urlAlDemonio(o.demonio, r), token);
+  if (d === null) {
+    fallo(req, res);
+    return;
+  }
+  // El token ya no vale para el demonio: como sin sesión.
+  if (d.estado === 401) {
+    aEntrar(o, req, res);
+    return;
+  }
+  // Toda negativa del demonio es una 404, y la nuestra: su cuerpo no pasa.
+  if (d.estado === 404 && cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
+    noExiste(req, res);
+    return;
+  }
+  // La puerta de grupo del demonio (oauth.allowed_groups) contesta antes de la ruta, con un 403
+  // group_required y sin las cabeceras del sitio: también es una negativa, no un fallo. No dice nada
+  // de la página (es la misma para todas), y su cuerpo tampoco pasa. Solo esa: otro 403 (un proxy mal
+  // puesto delante del demonio, por ejemplo) sigue siendo un 502, que se ve como fallo.
+  if (d.estado === 403 && esPuertaDeGrupo(d.cabeceras, d.cuerpo)) {
+    noExiste(req, res);
+    return;
+  }
+  if (d.estado !== 200 || !cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
+    fallo(req, res);
+    return;
+  }
+  enviar(
+    req,
+    res,
+    200,
+    {
+      "Content-Security-Policy": DE_PAGINA["content-security-policy"] ?? "",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "private, no-store",
+      Vary: "Cookie",
+      "Content-Type": "text/html; charset=utf-8",
+    },
+    d.cuerpo,
+  );
+}
+
+export async function atenderLector(
+  o: OpcionesLector,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    enviar(
+      req,
+      res,
+      405,
+      { ...PROPIAS, Allow: "GET, HEAD", "Content-Type": "text/html; charset=utf-8" },
+      Buffer.from(NO_DISPONIBLE),
+    );
+    return;
+  }
+  const url = req.url ?? "";
+  const r = leerRuta(url);
+  if (r?.tipo === "hoja") {
+    // La hoja, solo con GET.
+    if (req.method !== "GET") {
+      enviar(
+        req,
+        res,
+        405,
+        { ...PROPIAS, Allow: "GET", "Content-Type": "text/html; charset=utf-8" },
+        Buffer.from(NO_DISPONIBLE),
+      );
+      return;
+    }
+    await hoja(o, r, req, res);
+    return;
+  }
+  if (url.startsWith("/kb/")) {
+    await deLaPersona(o, r, req, res);
+    return;
+  }
+  noExiste(req, res);
+}
+
+/** Comprueba las opciones al arrancar: lanza si no valen. */
+export function comprobarLector(o: OpcionesLector): void {
+  if (!o.entrar.startsWith("/") || o.entrar.startsWith("//"))
+    throw new Error("entrar tiene que ser una ruta propia");
+  // Un origen, sin ruta: urlAlDemonio arma sobre el origen, y una ruta se perdería sin avisar.
+  if (o.demonio.pathname !== "/" || o.demonio.search !== "" || o.demonio.hash !== "")
+    throw new Error("el demonio es un origen, sin ruta, consulta ni ancla");
+  urlAlDemonio(o.demonio, { tipo: "hoja", nombre: "palette-0000000000000000.css" });
+}
+
+/** El servidor HTTP del lector (sin escuchar: quien lo arranca elige dónde). */
+export function crearLector(o: OpcionesLector): Server {
+  comprobarLector(o);
+  return createServer((req, res) => {
+    atenderLector(o, req, res).catch((e: unknown) => {
+      // Ni la ruta ni nada de la petición al registro: solo qué clase de fallo.
+      console.error("lector:", e instanceof Error ? e.name : "error");
+      if (!res.headersSent) fallo(req, res);
+      else res.destroy();
+    });
+  });
+}

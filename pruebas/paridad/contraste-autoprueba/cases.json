@@ -1,0 +1,210 @@
+[
+  {
+    "path": "sibling-dark-under-dark-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "1.3:1 behind a non-ancestor; the ancestor walk read 10.2",
+    "name": "sibling-dark-under-dark-text"
+  },
+  {
+    "path": "sibling-dark-under-light-text.html",
+    "expect": "pass",
+    "via": "estimate",
+    "name": "sibling-dark-under-light-text"
+  },
+  {
+    "path": "svg-dark-rect-dark-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "SVG text over a sibling rect, painted with fill",
+    "name": "svg-dark-rect-dark-text"
+  },
+  {
+    "path": "svg-dark-rect-light-text.html",
+    "expect": "pass",
+    "via": "estimate",
+    "name": "svg-dark-rect-light-text"
+  },
+  {
+    "path": "pseudo-under.html",
+    "expect": "unresolved",
+    "why": "a positioned ::before background cannot be composited",
+    "name": "pseudo-under"
+  },
+  {
+    "path": "covered.html",
+    "expect": "unresolved",
+    "why": "something is painted over the text",
+    "name": "covered"
+  },
+  {
+    "path": "faded-group.html",
+    "expect": "fail",
+    "why": "opacity fades text and background together",
+    "name": "faded-group"
+  },
+  {
+    "path": "mix-dark-text-over-sibling.html",
+    "expect": "pass",
+    "via": "estimate",
+    "why": "color(srgb) read in 0-1",
+    "name": "mix-dark-text-over-sibling"
+  },
+  {
+    "path": "mix-light-text-over-sibling.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "color(srgb) read in 0-1; read as 0-255 it would pass",
+    "name": "mix-light-text-over-sibling"
+  },
+  {
+    "path": "plain-good.html",
+    "expect": "pass",
+    "name": "plain-good"
+  },
+  {
+    "path": "below-the-fold-dark-under-dark-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "measured only once scrolled into view: a bounded hidden budget, not a silent skip",
+    "name": "below-the-fold-dark-under-dark-text"
+  },
+  {
+    "path": "below-the-fold-light-under-dark-text.html",
+    "expect": "pass",
+    "via": "estimate",
+    "why": "a pass via the estimate needs a node actually measured",
+    "name": "below-the-fold-light-under-dark-text"
+  },
+  {
+    "path": "inner-scroller-dark-under-dark-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "the scroll box itself must be scrolled, not just the window",
+    "name": "inner-scroller-dark-under-dark-text"
+  },
+  {
+    "path": "link-with-icon-over-sibling.html",
+    "expect": "pass",
+    "via": "estimate",
+    "why": "the link's own icon is its content, not its background",
+    "name": "link-with-icon-over-sibling"
+  },
+  {
+    "path": "child-box-under-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "a child of the text that paints under it is a background",
+    "name": "child-box-under-text"
+  },
+  {
+    "path": "child-svg-under-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "so is a child SVG shape",
+    "name": "child-svg-under-text"
+  },
+  {
+    "path": "scaled-scroller-dark-under-dark-text.html",
+    "expect": "fail",
+    "via": "estimate",
+    "why": "an inner scroll box under a transform scrolls in its own unscaled pixels",
+    "name": "scaled-scroller-dark-under-dark-text"
+  },
+  {
+    "path": "text-owned-by-a-child.html",
+    "estimate": ["#owner-test"],
+    "expect": "fail",
+    "via": "estimate",
+    "why": "with no text of its own, the element's glyphs are its child's: colour from the child (1.3:1), not from the element (13:1)",
+    "name": "text-owned-by-a-child"
+  },
+  {
+    "path": "bad-span-in-the-middle.html",
+    "estimate": ["#middle-test"],
+    "expect": "fail",
+    "via": "estimate",
+    "why": "every line of every text node is sampled, not just the first and last",
+    "name": "bad-span-in-the-middle"
+  },
+  {
+    "path": "no-such-page.html",
+    "expect": "error",
+    "why": "a missing page fails, it does not leave axe an empty page",
+    "name": "no-such-page"
+  },
+  {
+    "path": "clipped.html",
+    "estimate": ["#clipped"],
+    "hidden": {
+      "#clipped": "clipped on purpose"
+    },
+    "expect": "pass",
+    "why": "text that cannot be measured passes only where the scenario names it",
+    "name": "hidden-named"
+  },
+  {
+    "path": "clipped.html",
+    "estimate": ["#clipped"],
+    "expect": "fail",
+    "why": "unmeasured text not named in `hidden` fails",
+    "name": "hidden-unnamed"
+  },
+  {
+    "path": "clipped.html",
+    "estimate": ["#clipped"],
+    "hidden": {
+      "#elsewhere": "names another element"
+    },
+    "expect": "fail",
+    "why": "an allowance covers only the element it names",
+    "name": "hidden-names-another"
+  },
+  {
+    "path": "clipped.html",
+    "estimate": ["#clipped"],
+    "hidden": 1,
+    "expect": "error",
+    "why": "a bare count is refused: every exception names its element",
+    "name": "hidden-as-a-count"
+  },
+  {
+    "path": "svg-dark-rect-dark-text.html",
+    "hidden": {
+      "text": "claims the text is off-screen"
+    },
+    "expect": "fail",
+    "via": "estimate",
+    "why": "`hidden` excuses only text that is not painted: text it names that is in view is still measured (the chord graph's «You are here» label, named for the sidebar box under the dialog, is in view everywhere else)",
+    "name": "hidden-names-text-in-view"
+  },
+  {
+    "path": "svg-dark-rect-dark-text.html",
+    "unresolved": {
+      "text": "claims the text is covered"
+    },
+    "expect": "fail",
+    "via": "estimate",
+    "why": "`unresolved` excuses only text that cannot be measured: text it names that can be is still measured",
+    "name": "unresolved-names-measurable"
+  },
+  {
+    "path": "fading-in.html",
+    "expect": "pass",
+    "why": "measured once its animation ends (dark on cream), not part-way through a fixed wait",
+    "name": "fading-in"
+  },
+  {
+    "path": "never-settles.html",
+    "expect": "error",
+    "why": "an animation that never ends is an error, never a measurement taken part-way",
+    "name": "never-settles"
+  },
+  {
+    "path": "preview-after-fetch.html",
+    "steps": [{ "hover": "#enlace", "waitFor": ".popover.active-popover" }],
+    "expect": "fail",
+    "why": "the step's `waitFor` measures the preview that appears after its fetch, not the page before it",
+    "name": "preview-after-fetch"
+  }
+]

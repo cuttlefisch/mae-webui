@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>pseudo-under</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 40px;
+        background: #fbf1c7;
+        font: 16px sans-serif;
+      }
+      .box {
+        position: relative;
+        width: 320px;
+        height: 60px;
+      }
+      .under {
+        position: absolute;
+        inset: 0;
+      }
+      .t {
+        position: relative;
+        margin: 0;
+        padding: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <style>
+      .p {
+        position: relative;
+        background: #fbf1c7;
+      }
+      .p::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: #282828;
+      }
+    </style>
+    <div class="box p"><p class="t" style="color: #3c3836">Text over a pseudo-element</p></div>
+  </body>
+</html>

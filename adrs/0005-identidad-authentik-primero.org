@@ -10,6 +10,8 @@ copia cifrada de la clave la guarda la persona (no un servidor) y se abre con un
 de al menos 12 caracteres: lo de «Consecuencias» sobre la clave de recuperación generada vale si la
 copia pasa a guardarse en el demonio.
 
+Enmienda del 2026-11-21: la sesión en el servidor, para el lector y para el editor (abajo).
+
 * Contexto
 
 Se quiere un proveedor de identidad OIDC desde el principio; el primero es Authentik. MAE autentica hoy por TLS mutuo
@@ -68,3 +70,106 @@ estático también expone contenido (=contentIndex.json= lleva el texto completo
 - Opción a considerar: la extensión PRF de WebAuthn para *derivar la clave que cifra el sobre* (un
   modo de desbloqueo en lugar de teclear la clave de recuperación; no es una clave de firma).
 - Que Authentik no reevalúe los grupos al renovar.
+
+* Enmienda 2026-11-21: la sesión en el servidor (el «backend para el frontend») /(decidida)/
+
+Hasta ahora el editor es un cliente OIDC público: el SharedWorker hace el código de autorización con
+PKCE y guarda los tokens en su memoria. RFC 10017 (BCP 212, OAuth 2.0 para aplicaciones del navegador)
+recomienda, para las aplicaciones de empresa y las que llevan datos sensibles, que los tokens no los
+tenga el navegador sino un servidor del mismo sitio (§6.1.4.3: «strongly recommended for business
+applications, sensitive applications»). Se decide eso, para el lector y para el
+editor:
+
+- *Un servidor de sesión* (el servicio de lectura, que ya está delante) es un *cliente confidencial*
+  que hace el código de autorización (§6.1.3.1). Guarda los tokens de la persona y los presenta a MAE:
+  en las peticiones del lector, y en el WebSocket del editor, que pasa por él como pasa hoy por la
+  pasarela de desarrollo. El navegador no ve nunca un token.
+- *La cookie de sesión* (§6.1.3.2; NIST SP 800-63B-4, gestión de sesiones): =Secure= y =HttpOnly=
+  siempre; =SameSite=Strict=; un nombre con el prefijo =__Host-=; ruta =/= y sin =Domain=; solo un
+  identificador opaco, nunca datos de la persona. El identificador es nuevo al entrar (nunca el de
+  antes de entrar, contra la fijación de sesión) y se borra en el servidor al salir; =state=, =nonce=
+  y el verificador de PKCE van ligados a la petición de entrada que los creó.
+- *Contra CSRF* (§6.1.3.3): cada petición que cambia algo lleva una cabecera propia que el servidor
+  exige (y que obliga al navegador a la comprobación previa de CORS, §6.1.3.3.2); =SameSite= solo no basta si el sitio lo comparte otra aplicación.
+- *Lo que reenvía* (§6.1.3.6): solo al demonio configurado, nunca a un destino que venga de la
+  petición.
+- *Los tiempos* son los de la clave para firmar (ADR-0017, enmienda del 2026-11-21): 15 minutos sin
+  actividad y 12 horas como mucho. Al acabar la sesión, por salir o porque caduca, el servidor
+  responde 401 y cierra =/ws= con su propio código de sesión acabada, y el SharedWorker olvida la
+  clave abierta (ADR-0017). Del demonio, «sesión acabada» son 4401 =token_expired= (el token caducó,
+  o una renovación falló) y 4403 =principal_changed=; el servidor cierra entonces el socket del
+  navegador con el suyo. Un demonio no cierra el socket al quitar a un miembro: lo que deja de poder
+  leer llega como el cierre de ese documento.
+
+*El WebSocket del editor a través del servidor* (lo que hace hoy el demonio, MAE:
+=upgrade.rs=, =session.rs=, =oauth_config.rs=):
+- *El servidor comprueba el =Origin= de cada subida a =/ws=*, exacto contra los orígenes del editor;
+  una subida sin =Origin=, o con =Origin: null=, se rechaza.
+  Es la defensa de verdad contra el secuestro de un WebSocket desde otro sitio: el navegador manda las
+  cookies en la subida, =SameSite=Strict= ayuda pero no basta, y una cabecera contra CSRF no sirve
+  aquí, porque JavaScript no puede ponerla en una subida a WebSocket. La cabecera contra CSRF se
+  queda para las rutas HTTP.
+- *El servidor reenvía el =Origin= del navegador al demonio*, y el demonio tiene en
+  =ws_allowed_origins= el del editor, para que comprueben los dos: una subida sin =Origin= el
+  demonio la toma por un cliente nativo y no la comprueba.
+- *Un socket al demonio por cada socket del navegador, y de una sola persona*: el demonio liga cada
+  socket a un principal al subir, y cada operación tiene que ser de ese principal. Nunca se
+  juntan en un socket los de dos personas.
+- *El token va como =Authorization: Bearer=* desde el servidor (los tickets son para el navegador, que
+  no puede poner esa cabecera), y la renovación (=session/renew_needed= → =session/renew=) la hace el
+  servidor, con el mismo emisor y el mismo sujeto: si no, el demonio cierra el socket.
+- *Firmar*: el autor de cada operación tiene que ser el principal de la sesión, así que la clave
+  abierta en el SharedWorker tiene que ser la vinculada a ese sujeto (ADR-0017); si no, cuando el
+  demonio exija la firma (=require_signed_content_ops=, para todas sus KB; la verificación está desde
+  0.14.167), se rechaza todo.
+- *Los topes del demonio* (MAE): ninguno cuenta por dirección de origen. El de
+  conexiones (ADR-054) es uno por escucha (=oauth.max_connections=, 256 por omisión), y lo comparten
+  todos los que llegan por el servidor, con sus propias conexiones; las cuotas (ADR-060) van por
+  principal. Por eso *el servidor pone un tope por persona* de sockets y de peticiones antes de
+  reenviar: si no, un cliente roto o abusivo gasta el cupo de todos. Y *nunca se fía de
+  =X-Forwarded-For=*: no hace falta, y una cabecera así de confianza es un agujero clásico.
+
+Qué cambia: el SharedWorker deja de tener los tokens (la separación de ADR-0017 entre la página, que
+tiene la clave, y el SharedWorker, que tenía los tokens, pasa a ser entre el navegador, con la clave, y
+el servidor, con los tokens). Se construye antes de que entre una KB privada, y es código de identidad:
+con su revisión independiente.
+
+*Lo construido para el lector* (2026-11-22, =src/servicio/sesion/=), y lo que se decidió al hacerlo:
+- *Salir* es un formulario (=POST /_/salir=), y un formulario no puede poner una cabecera propia: en
+  su lugar lleva el token anti-CSRF de la sesión en un campo, y el servidor exige además el =Origin=
+  exacto y, si el navegador lo manda, =Sec-Fetch-Site: same-origin=. Lo que el editor mande con
+  =fetch= sí llevará la cabecera propia.
+- *La entrada*: su cookie es =SameSite=Lax= y dura 10 minutos, porque la vuelta llega del proveedor,
+  de otro sitio. La de sesión es =Strict=, y por eso la vuelta no redirige: contesta una página que
+  se refresca hacia adentro (una redirección seguiría siendo de otro sitio y no llevaría la cookie).
+  Una vuelta con otro =state= no gasta la entrada.
+- *Topes*: 1000 entradas a medias (llenas, la nueva se rechaza con un 503, no se echa a otra), 10 000
+  sesiones (llenas, sale la de menos actividad) y 10 por persona. Un tope por dirección, si hace
+  falta, va en el proxy de delante: el servidor no se fía de =X-Forwarded-For=.
+- *Lo que vio el navegador de verdad* (2026-11-23, =pruebas/navegador/entorno/oidc-lector.spec.ts=,
+  contra el authentik de desarrollo; las pruebas unitarias ponían las cabeceras a mano y no lo
+  veían). Primero: con =Referrer-Policy: no-referrer=, el navegador manda =Origin: null= en el =POST=
+  del formulario de salir (Fetch, «serializing a request origin»: fuera de CORS decide la política
+  del documento), y la comprobación del =Origin= exacto lo rechazaba siempre. La página de =/_/=
+  lleva =same-origin=: el origen de verdad a este mismo origen, nada a otros. Lo mismo valdrá para lo
+  que el editor mande con =fetch= desde una página con =no-referrer=. Segundo: Chromium aplica
+  =form-action= también a la redirección que sigue a un formulario, y la del =303= a la salida del
+  proveedor (otro origen) la cortaba. Salir contesta, como la vuelta, una página que se refresca
+  hacia allí.
+- *En local*: =desarrollo/bff.ts= arranca el servidor con TLS (certificado nuevo en cada
+  arranque) en =https://127.0.0.1:9477=, como el cliente confidencial =mae-web-lector-desarrollo=
+  del authentik de desarrollo (=desarrollo/authentik/mae-web.yaml=). Su emisor es otro que el del
+  editor y el demonio solo admite uno, así que el lector habla con un demonio propio
+  (=desarrollo/demonio-lector.ts=: el binario de la imagen del entorno, en el commit fijado, con el
+  sitio vivo, una KB pequeña y la cuenta vinculada con la CLI del operador); cuando el editor pase
+  también por el servidor, queda un solo cliente.
+  Salir del lector cierra la sesión entera de authentik (su etapa de salir es la del editor), así
+  que el editor del mismo navegador tiene que volver a entrar en authentik; es lo que se quiere de un
+  «salir».
+- *Lo que se acepta*: quien llega por un enlace de otro sitio entra sin la cookie =Strict= y abre otra
+  sesión; la anterior dura hasta sus 15 minutos sin actividad (el tope por persona lo limita). Al
+  salir se revoca el token de renovación; el de acceso, que nunca sale del servidor, vale hasta que
+  vence (los del proveedor son cortos).
+
+Fuentes: RFC 10017, https://www.ietf.org/ietf-ftp/rfc/rfc10017.html; NIST SP 800-63B-4, gestión de
+sesiones, https://pages.nist.gov/800-63-4/sp800-63b/session.

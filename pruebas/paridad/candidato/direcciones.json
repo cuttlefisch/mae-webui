@@ -1,0 +1,23 @@
+{
+  "etiquetas": "/tags",
+  "etiqueta": "/tags/{etiqueta}",
+  "soloExportacion": {
+    "P-03": "ADR-119 de MAE, enmienda 2 (#986), B2: las redirecciones estáticas de /<id>",
+    "P-04": "ADR-119 de MAE, enmienda 2 (#986), B2: /<kb-id>/<id>; el sitio vivo tiene una sola dirección",
+    "P-05": "ADR-119 de MAE, enmienda 2 (#986), B2: las redirecciones del historial",
+    "P-06": "ADR-119 de MAE, enmienda 2 (#986), B2: las redirecciones del historial",
+    "P-08": "ADR-119 de MAE, enmienda 2 (#986), B2: los nombres de fichero seguros",
+    "P-29": "ADR-119 de MAE, enmienda 2 (#986), B1: las carpetas",
+    "P-46": "ADR-119 de MAE, enmienda 2 (#986), B1: las carpetas",
+    "P-72": "ADR-119 de MAE, enmienda 2 (#986), B1: las carpetas",
+    "P-75": "ADR-119 de MAE, enmienda 2 (#986), B2: el canal",
+    "P-76": "ADR-119 de MAE, enmienda 2 (#986), B2: el mapa del sitio"
+  },
+  "pendientes": {
+    "P-02 secciones": "el sitio vivo aún no da dirección al ID de una sección (ADR-119 de MAE, enmienda 2)"
+  },
+  "noEncontrado": {
+    "idioma": "es",
+    "titulo": "mae-web"
+  }
+}

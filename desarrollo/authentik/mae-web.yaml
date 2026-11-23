@@ -304,3 +304,114 @@ entries:
       target: !KeyOf aplicacion
       policy: !KeyOf pkce-s256
       order: 10
+
+  # --- el lector (ADR-0005, enmienda del 2026-11-21) ---
+  # El servidor del lector es un cliente confidencial: su secreto (client_secret_basic) lo genera
+  # desarrollo/authentik.ts en .cache/authentik/secretos/cliente-lector (0600) y lo pone con `ak shell`
+  # por la entrada estándar; aquí no va. Con la misma entrada (contraseña y TOTP), la misma
+  # autorización y el mismo grupo que el editor. Su emisor es otro (issuer_mode per_provider:
+  # /application/o/mae-web-lector/), así que habla con un demonio propio, de usar y tirar
+  # (desarrollo/bff.ts), con su propia audiencia: el demonio del entorno solo admite un emisor, el del
+  # editor. Cuando el editor pase también por el servidor (la misma enmienda), queda un solo cliente.
+  # Su vuelta, exacta: la del servidor del lector, en 127.0.0.1 (otro sitio que authentik, en
+  # localhost: así la vuelta llega de otro sitio, como en un despliegue real).
+  - model: authentik_flows.flow
+    id: salir-lector
+    identifiers:
+      slug: mae-web-lector-salir
+    attrs:
+      name: mae-web, lector, salir
+      title: mae-web (desarrollo)
+      designation: invalidation
+      authentication: none
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf salir-lector
+      stage: !KeyOf cerrar-sesion
+      order: 0
+  # Después de salir, al lector, que sin sesión lleva a entrar.
+  - model: authentik_stages_redirect.redirectstage
+    id: volver-lector
+    identifiers:
+      name: mae-web-lector-volver
+    attrs:
+      mode: static
+      keep_context: false
+      target_static: !Format
+        - "https://127.0.0.1:%s/_/"
+        - !Env [MAE_WEB_PUERTO_LECTOR, "9477"]
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !KeyOf salir-lector
+      stage: !KeyOf volver-lector
+      order: 10
+  - model: authentik_providers_oauth2.scopemapping
+    id: alcance-demonio-lector
+    identifiers:
+      name: "mae-web: audiencia del demonio del lector"
+    attrs:
+      scope_name: mae-daemon
+      description: "mae-daemon (el demonio del lector)"
+      expression: !Format
+        - 'return {"aud": [provider.client_id, "https://127.0.0.1:%s"]}'
+        - !Env [MAE_WEB_PUERTO_DEMONIO_LECTOR, "9478"]
+  - model: authentik_providers_oauth2.oauth2provider
+    id: proveedor-lector
+    identifiers:
+      name: mae-web-lector
+    attrs:
+      client_type: confidential
+      client_id: mae-web-lector-desarrollo
+      grant_types:
+        - authorization_code
+        - refresh_token
+      redirect_uris:
+        - matching_mode: strict
+          url: !Format
+            - "https://127.0.0.1:%s/_/vuelta"
+            - !Env [MAE_WEB_PUERTO_LECTOR, "9477"]
+      authentication_flow: !KeyOf entrar
+      authorization_flow: !KeyOf autorizar
+      invalidation_flow: !KeyOf salir-lector
+      signing_key:
+        !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      access_code_validity: minutes=1
+      access_token_validity: minutes=5
+      refresh_token_validity: hours=8
+      refresh_token_threshold: seconds=0
+      include_claims_in_id_token: true
+      issuer_mode: per_provider
+      sub_mode: hashed_user_id
+      property_mappings:
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-openid],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-profile],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-offline_access],
+          ]
+        - !KeyOf alcance-demonio-lector
+  - model: authentik_core.application
+    id: aplicacion-lector
+    identifiers:
+      slug: mae-web-lector
+    attrs:
+      name: mae-web, lector (desarrollo)
+      provider: !KeyOf proveedor-lector
+      policy_engine_mode: all
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf aplicacion-lector
+      group: !KeyOf grupo
+      order: 0
+  # También con PKCE S256 (el servidor lo manda; RFC 9700 2.1.1 lo pide también a los confidenciales).
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf aplicacion-lector
+      policy: !KeyOf pkce-s256
+      order: 10

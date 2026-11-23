@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Comparar lo que manda el demonio con una plantilla del guion de C (pruebas/datos/c-guion-v2.json),
+// Comparar lo que manda el demonio con una plantilla del guion de C (pruebas/datos/c-script-v3.json),
 // con las mismas reglas que la prueba de MAE que lo reproduce (daemon/tests/ws_client_script_e2e.rs,
 // `conforms`): un objeto lleva exactamente las claves de la plantilla (otras, solo si se nombran);
 // "<…>" es cualquier texto no vacío; los valores de ejemplo del guion (un ticket, un principal, una
