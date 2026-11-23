@@ -19,6 +19,7 @@ import {
 import { aplicarAYText, aplicarAYTextPorPartes, deltaAChangeSet } from "../../src/editor/yjs.ts";
 import { docNodo, estadoBase64 } from "../../src/demonio/kb.ts";
 import { NodoCompartido, TOPE_CUERPO_NODO } from "../../src/editor/nodo.ts";
+import { veces } from "../comun/casos.ts";
 
 const TROZOS = ["a", "ñ", "𝄞", "\r\n", "\n", "\r", "* ", "xyz", "é"];
 const trozo = fc.constantFrom(...TROZOS);
@@ -104,7 +105,7 @@ describe("Autoridad", () => {
         for (const s of tabs) expect(sendableUpdates(s)).toHaveLength(0);
         return true;
       }),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 
@@ -259,7 +260,7 @@ describe("Y.Text y CodeMirror", () => {
         }
         return true;
       }),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 
@@ -295,7 +296,7 @@ describe("Y.Text y CodeMirror", () => {
           return true;
         },
       ),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 
@@ -350,7 +351,7 @@ describe("Y.Text y CodeMirror", () => {
           return true;
         },
       ),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 
@@ -495,7 +496,7 @@ describe("el tope del cuerpo (ADR-109 D6 de MAE)", () => {
         expect(bytesUtf8(textoDe(t))).toBe(new TextEncoder().encode(t).length);
         return true;
       }),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 });

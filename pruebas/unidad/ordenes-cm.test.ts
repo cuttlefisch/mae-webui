@@ -40,6 +40,7 @@ import {
 import { ariaDeAtajo } from "../../src/editor/barra";
 import { documentoSintetico } from "../comun/sinteticos";
 import { maeOrg } from "./maeorg";
+import { veces } from "../comun/casos.ts";
 
 /** «|» marca el cursor; «[» y «]», una selección (ancla, cabeza). */
 function estado(conMarcas: string, opciones: { activo?: boolean; soloLectura?: boolean } = {}) {
@@ -306,7 +307,7 @@ describe("el enlace a otro nodo", () => {
         }));
         expect(vistos).toEqual([{ destino: "n", descripcion: d.replace(/ +/g, " ") }]);
       }),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 
@@ -328,7 +329,7 @@ describe("el enlace a otro nodo", () => {
         const enlace = textoDeEnlace({ id, titulo: "t" }, "t");
         expect(enlaces(`p ${enlace ?? ""} q\n`)).toEqual([{ destino: id, descripcion: "t" }]);
       }),
-      { numRuns: 300 },
+      { numRuns: veces(300) },
     );
   });
 
