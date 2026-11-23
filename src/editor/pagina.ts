@@ -10,7 +10,13 @@ import { montarFichas, montarMarca } from "./fichas.ts";
 import { montarPropiedades } from "./propiedades.ts";
 import { abrirBuscador, fuenteDeNodos } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
-import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
+import {
+  baseLector,
+  enlaceIndice,
+  enlaceLector,
+  leerParametros,
+  nombreTrabajador,
+} from "./parametros.ts";
 import { identidad } from "./identidad.ts";
 import { ClientePestana } from "./pestana.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
@@ -21,6 +27,15 @@ const parametros = leerParametros(location.search);
 const { editor, kb, url } = parametros;
 const idNodo = new URLSearchParams(location.search).get("nodo") ?? "n01";
 (document.getElementById("al-indice") as HTMLAnchorElement).href = enlaceIndice(parametros);
+// «Ver»: la misma página en el lector, si hay uno configurado.
+const aVer = enlaceLector(baseLector(), kb, idNodo);
+if (aVer !== null) {
+  const a = document.createElement("a");
+  a.id = "a-ver";
+  a.href = aVer;
+  a.textContent = "Ver";
+  (document.getElementById("al-indice") as HTMLElement).after(a);
+}
 
 const elEstado = document.getElementById("estado") as HTMLElement;
 const elModo = document.getElementById("modo") as HTMLElement;

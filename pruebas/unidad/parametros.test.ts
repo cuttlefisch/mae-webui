@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   enlaceEditor,
   enlaceIndice,
+  enlaceLector,
   leerParametros,
   nombreTrabajador,
 } from "../../src/editor/parametros.ts";
@@ -73,5 +74,33 @@ describe("parámetros de las páginas", () => {
     const uno = nombreTrabajador(leerParametros("?editor=a/b&kb=c"));
     const otro = nombreTrabajador(leerParametros("?editor=a&kb=b/c"));
     expect(uno).not.toBe(otro);
+  });
+});
+
+describe("enlaceLector: «Ver», la misma página en el lector", () => {
+  it("con un origen http o https, la página del nodo o el índice de la KB, codificados", () => {
+    expect(enlaceLector("http://127.0.0.1:8473", "sandbox", "hub:start-here")).toBe(
+      "http://127.0.0.1:8473/sandbox/hub%3Astart-here",
+    );
+    expect(enlaceLector("https://lector.example/", "a b", undefined)).toBe(
+      "https://lector.example/a%20b/",
+    );
+    expect(enlaceLector("https://lector.example", "kb", "../x")).toBe(
+      "https://lector.example/kb/..%2Fx",
+    );
+  });
+
+  it("sin un origen de verdad no hay enlace", () => {
+    for (const base of [
+      "",
+      "lector.example",
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "https://lector.example/ruta",
+      "https://lector.example/?q=1",
+      "https://lector.example/#x",
+      "https://usuario@lector.example/",
+    ])
+      expect(enlaceLector(base, "kb", "n01"), base).toBeNull();
   });
 });

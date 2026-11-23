@@ -50,6 +50,31 @@ export function enlaceIndice(p: Parametros): string {
   return `./indice.html?${consulta(p)}`;
 }
 
+/**
+ * El enlace a lo mismo en el lector (el servicio de lectura), si está configurado: `base` es su origen
+ * (http o https, sin ruta, consulta ni ancla); `nodo`, la página de un nodo, y sin él, el índice de la
+ * KB. Sin base, o con una que no es un origen, no hay enlace (null).
+ */
+export function enlaceLector(base: string, kb: string, nodo?: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(base);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (u.pathname !== "/" || u.search !== "" || u.hash !== "" || u.username !== "") return null;
+  const resto = nodo === undefined ? "" : encodeURIComponent(nodo);
+  return `${u.origin}/${encodeURIComponent(kb)}/${resto}`;
+}
+
+declare const __MAE_WEB_LECTOR__: unknown;
+
+/** El origen del lector, de la configuración (vite.config.ts, MAE_WEB_LECTOR_URL); "" si no hay. */
+export function baseLector(): string {
+  return typeof __MAE_WEB_LECTOR__ === "string" ? __MAE_WEB_LECTOR__ : "";
+}
+
 /** El enlace a la página de la clave (ADR-0017): con el mismo SharedWorker, la misma sesión. */
 export function enlaceClave(p: Parametros): string {
   return `./clave.html?${consulta(p)}`;

@@ -30,6 +30,11 @@ export const CABECERAS: Readonly<Record<string, string>> = {
 
 export interface OpcionesServicio {
   autorizador: Autorizador;
+  /**
+   * El enlace «Editar» al editor: de la KB (sin `id`) o de un nodo. Sin él, las páginas no lo llevan.
+   * Sale de la configuración del servicio, nunca de la petición.
+   */
+  editar?: (kb: string, id?: string) => string;
   /** La sesión de quien pide, o null si no hay (más adelante, de la cookie de sesión). */
   sesionDe(req: IncomingMessage): Sesion | null;
 }
@@ -110,7 +115,12 @@ async function inicio(o: OpcionesServicio, sesion: Sesion): Promise<HtmlSeguro> 
   );
 }
 
-function indiceKb(k: KbAutorizada): HtmlSeguro {
+/** El enlace «Editar», si el servicio lo tiene configurado. */
+function editarEn(o: OpcionesServicio, kb: string, id?: string): HtmlSeguro {
+  return o.editar ? html` <a id="mw-editar" href="${o.editar(kb, id)}">Editar</a>` : html``;
+}
+
+function indiceKb(o: OpcionesServicio, k: KbAutorizada): HtmlSeguro {
   const entradas = k
     .indice()
     .filter((e) => e.pagina)
@@ -119,6 +129,7 @@ function indiceKb(k: KbAutorizada): HtmlSeguro {
     k.kb,
     html`<main>
       <h1>${k.kb}</h1>
+      <nav>${editarEn(o, k.kb)}</nav>
       <ul>
         ${entradas.map(
           (e) => html`<li><a href="${hrefNodo(k.kb, e.id)}">${e.titulo || e.id}</a></li>`,
@@ -129,7 +140,7 @@ function indiceKb(k: KbAutorizada): HtmlSeguro {
 }
 
 /** La página de un nodo, o null si no la hay. Lanza FueraDeLista si el cuerpo no pasa la lista. */
-function paginaNodo(k: KbAutorizada, id: string): HtmlSeguro | null {
+function paginaNodo(o: OpcionesServicio, k: KbAutorizada, id: string): HtmlSeguro | null {
   const e = k.indice().find((x) => x.id === id);
   // pagina() vuelve a mirar el índice: una página solo se lee si el índice la tiene.
   const cuerpo = e?.pagina ? k.pagina(id) : null;
@@ -142,7 +153,7 @@ function paginaNodo(k: KbAutorizada, id: string): HtmlSeguro | null {
         </p>`;
   return carcasa(
     e.titulo || e.id,
-    html`<nav><a href="${hrefKb(k.kb)}">${k.kb}</a></nav>
+    html`<nav><a href="${hrefKb(k.kb)}">${k.kb}</a>${editarEn(o, k.kb, e.id)}</nav>
       <main>
         <h1>${e.titulo || e.id}</h1>
         ${aviso}
@@ -234,12 +245,12 @@ async function atender(
     return;
   }
   if (id === "") {
-    responder(req, res, 200, indiceKb(k));
+    responder(req, res, 200, indiceKb(o, k));
     return;
   }
   let pagina: HtmlSeguro | null;
   try {
-    pagina = paginaNodo(k, id);
+    pagina = paginaNodo(o, k, id);
   } catch (e) {
     if (e instanceof FueraDeLista) {
       responder(req, res, 500, NO_SE_PUEDE_MOSTRAR);

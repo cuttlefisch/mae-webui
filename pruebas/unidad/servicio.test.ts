@@ -232,4 +232,27 @@ describe("el servicio de lectura: la capa de acceso", () => {
     writeFileSync(join(raiz, "a", "paginas", ficheroDePagina("escondida")), "<p>escondida</p>");
     expect((await pedir("/a/escondida")).estado).toBe(404);
   });
+
+  it("«Editar» solo si el servicio lo tiene configurado, escapado, en la página y en el índice", async () => {
+    expect((await pedir("/a/n01")).cuerpo).not.toContain("mw-editar");
+    const otro = crearServicio({
+      autorizador: new AccesoFijo(new Map([["a", join(raiz, "a")]]), ["a"]),
+      editar: (kb, id) => `http://editor.example/e?kb=${kb}&nodo=${id ?? ""}"x`,
+      sesionDe: () => ({ principal: "local" }),
+    });
+    await new Promise<void>((ok) => otro.listen(0, "127.0.0.1", ok));
+    const b2 = `http://127.0.0.1:${String((otro.address() as AddressInfo).port)}`;
+    try {
+      const p = await (await fetch(`${b2}/a/n01`)).text();
+      expect(p).toContain('id="mw-editar" href="http://editor.example/e?kb=a&amp;nodo=n01&quot;x"');
+      const i = await (await fetch(`${b2}/a/`)).text();
+      expect(i).toContain('href="http://editor.example/e?kb=a&amp;nodo=&quot;x"');
+    } finally {
+      await new Promise((ok) =>
+        otro.close(() => {
+          ok(undefined);
+        }),
+      );
+    }
+  });
 });
