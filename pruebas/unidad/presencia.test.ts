@@ -10,6 +10,7 @@ import {
   estadoAwareness,
   leerPresencia,
 } from "../../src/editor/presencia.ts";
+import { veces } from "../comun/casos.ts";
 
 const TROZOS = [
   "a",
@@ -67,7 +68,7 @@ describe("posiciones de MAE", () => {
           );
         }
       }),
-      { numRuns: 500 },
+      { numRuns: veces(500) },
     );
   });
 
@@ -82,7 +83,7 @@ describe("posiciones de MAE", () => {
         const p = dePosicionMae(t, { fila, columna });
         expect(posiciones(t)).toContain(p);
       }),
-      { numRuns: 500 },
+      { numRuns: veces(500) },
     );
   });
 

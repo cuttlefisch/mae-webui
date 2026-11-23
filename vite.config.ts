@@ -72,6 +72,14 @@ const configuracion = {
       process.env["MAE_WEB_ENTORNO"] === "1"
         ? ["pruebas/entorno/**/*.test.ts"]
         : ["pruebas/unidad/**/*.test.ts"],
+    // Los casos de cada propiedad de fast-check (FC_VECES) y su semilla (FC_SEED), para todas:
+    // pruebas/comun/casos.ts.
+    setupFiles: ["pruebas/comun/casos.ts"],
+    // Con FC_VECES, cada propiedad saca n veces más casos y tarda n veces más: el plazo de una prueba
+    // (un tope contra cuelgues) crece igual. Sin FC_VECES, el de siempre.
+    ...(process.env["FC_VECES"] !== undefined && process.env["MAE_WEB_ENTORNO"] !== "1"
+      ? { testTimeout: 5_000 * Math.max(1, Math.floor(Number(process.env["FC_VECES"])) || 1) }
+      : {}),
     ...(process.env["MAE_WEB_ENTORNO"] === "1" ? { testTimeout: 60_000, hookTimeout: 60_000 } : {}),
   },
 } satisfies UserConfig;

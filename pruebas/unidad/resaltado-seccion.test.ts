@@ -11,6 +11,7 @@ import { aDecoraciones, aplicarResaltado, tocadoPor } from "../../src/editor/res
 import { resaltar, ResaltadoPorSeccion } from "../../src/mae-org/resaltado";
 import { documentoSintetico } from "../comun/sinteticos";
 import { maeOrg } from "./maeorg";
+import { veces } from "../comun/casos.ts";
 
 /** Las marcas de un conjunto, como «desde-hasta:clase», ordenadas. */
 function marcas(d: DecorationSet): string[] {
@@ -151,7 +152,7 @@ describe("ResaltadoPorSeccion", () => {
         },
       ),
       {
-        numRuns: Number(process.env["MAE_WEB_VUELTAS"] ?? 200),
+        numRuns: veces(Number(process.env["MAE_WEB_VUELTAS"] ?? 200)),
         seed: Number(process.env["MAE_WEB_SEMILLA_FC"] ?? 20261111),
       },
     );

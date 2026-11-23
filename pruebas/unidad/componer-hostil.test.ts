@@ -11,6 +11,7 @@ import { componer } from "../../src/mae-org/componer";
 import { mapaDeEnlaces } from "../../src/mae-org/enlaces";
 import { comprobarHtml } from "../../src/mae-org/lista-cerrada";
 import { maeOrg } from "./maeorg";
+import { veces } from "../comun/casos.ts";
 
 // Enlaces a los nodos de identificador o título hostil (ENLACES, abajo), con el identificador tal
 // cual: el de las comillas también.
@@ -179,7 +180,8 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
         const { html } = componer(maeOrg, { texto: trozos.join(""), enlaces: ENLACES });
         comprobarHtml(html);
       }),
-      { numRuns: 300, seed: 2026_11_09 },
+      // Sin semilla fija: una mezcla hostil nueva en cada vuelta (FC_SEED repite una).
+      { numRuns: veces(300) },
     );
   });
 });

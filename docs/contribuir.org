@@ -16,6 +16,14 @@ descripción dice qué se ejecutó y pega la última línea de cada resultado.
 - Lo que corre en el navegador se prueba en el navegador (Chromium y Firefox).
 - Una propiedad aleatoria que falla es un hallazgo, no un error intermitente, hasta que se demuestre
   lo contrario.
+- Una propiedad afirma solo lo que el código garantiza (así, una semilla nueva solo encuentra fallos
+  de verdad), y su semilla es nueva en cada vuelta. =FC_SEED=<semilla>= repite una vuelta, todas las
+  propiedades incluidas; =FC_VECES=<n>= multiplica sus casos (=pruebas/comun/casos.ts=). Un fallo que
+  encontró el azar pasa a ser una prueba con ese ejemplo fijo, y se arregla el código o lo que afirmaba
+  la propiedad: nunca se fija la semilla ni se afloja la comprobación.
+- Antes de cada solicitud de fusión que toque código con propiedades, se las remoja con muchos casos
+  (=FC_VECES=25 npx vitest run=): lo que se escapa a una sola muestra se ve antes de fusionar, no en
+  main.
 
 * Comprobaciones en local antes de cada pull request
 - =python3 -m unittest discover -s pruebas= y =python3 scripts/comprobar-enlaces.py=.
