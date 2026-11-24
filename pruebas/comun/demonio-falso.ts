@@ -20,6 +20,10 @@
 //   documento solo llegan a las sesiones suscritas a él: la colección, a las unidas; un nodo, a las
 //   que se unieron cuando ya estaba en la colección (kb/join los suscribe todos) o que lo trajeron,
 //   lo escribieron o mandaron presencia en él (un nodo añadido después de unirse, no hasta eso).
+// - kb/join por páginas (ADR-022 de MAE, enmienda 1), con nodosPorPagina: con «paged», los nodos
+//   de la colección en el orden de sus bytes tras «after», tantos por página, cada página con la
+//   colección, el principal y la época, y «next_after» (el último servido) si quedan; unirse suscribe
+//   a los nodos de cada página al servirla. Sin «paged», o sin nodosPorPagina, todos en una respuesta.
 //   sync/awareness (una
 //   notificación) llega como
 //   notifications/awareness_update a las demás sesiones con awareness_update y suscritas a ese
@@ -120,6 +124,16 @@ export class DemonioFalso {
   principalDelJoin: unknown;
   /** Si es true, kb/join no lleva principal (como MAE antes de 0.14.144). */
   joinSinPrincipal = false;
+  /** Cuántos nodos por página da kb/join con «paged» (sin él, todos en una). */
+  nodosPorPagina: number | undefined;
+  /** Si está, cada página de kb/join que no es la primera (con «after») espera a esta promesa. */
+  retenerPaginaJoin: Promise<void> | undefined;
+  /** Cuántas páginas de kb/join más, de las que no son la primera, fallan con un error de MAE. */
+  fallarPaginaJoin = 0;
+  /** Si está, cambia la respuesta de cada página de kb/join (con «after») antes de mandarla. */
+  cambiarPaginaJoin: ((r: Record<string, unknown>) => Record<string, unknown>) | undefined;
+  /** Los parámetros de cada kb/join, con la huella y la conexión (1, 2, …) de quien lo pide. */
+  readonly uniones: { huella: string; conexion: number; params: Record<string, unknown> }[] = [];
   /** Documento → clientID de presencia → huella de quien lo usó primero (B5). */
   private readonly dueñosPresencia = new Map<string, Map<number, string>>();
   private readonly quitados = new Set<string>();
@@ -309,6 +323,26 @@ export class DemonioFalso {
     }
   }
 
+  /** Los nodos de una página de kb/join, y el `next_after` si quedan (ver nodosPorPagina). */
+  private paginaJoin(
+    ids: string[],
+    p: Record<string, unknown>,
+  ): { ids: string[]; siguiente: string | undefined } {
+    if (p["paged"] !== true || this.nodosPorPagina === undefined) {
+      return { ids, siguiente: undefined };
+    }
+    const bytes = (x: string) => Buffer.from(x, "utf8");
+    const after = typeof p["after"] === "string" ? p["after"] : undefined;
+    const quedan = ids
+      .filter((id) => after === undefined || Buffer.compare(bytes(id), bytes(after)) > 0)
+      .sort((a, b) => Buffer.compare(bytes(a), bytes(b)));
+    const servidos = quedan.slice(0, Math.max(1, this.nodosPorPagina));
+    return {
+      ids: servidos,
+      siguiente: quedan.length > servidos.length ? servidos.at(-1) : undefined,
+    };
+  }
+
   private enLaColeccion(id: string): boolean {
     return (this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).has(id);
   }
@@ -463,7 +497,16 @@ export class DemonioFalso {
     };
     switch (m["method"]) {
       case "kb/join": {
+        this.uniones.push({ huella: s.huella, conexion: s.numero, params: p });
         if (this.retenerJoin) await this.retenerJoin;
+        if (typeof p["after"] === "string") {
+          if (this.retenerPaginaJoin) await this.retenerPaginaJoin;
+          if (this.fallarPaginaJoin > 0) {
+            this.fallarPaginaJoin--;
+            mal(`tenant budget exhausted: ${this.kb}`);
+            return;
+          }
+        }
         if (this.fallarJoin > 0) {
           this.fallarJoin--;
           mal(`kb not found or failed to read collection: ${this.kb}`);
@@ -487,23 +530,28 @@ export class DemonioFalso {
         s.unida = true;
         s.sorda = false;
         s.tipos.add("sync_update");
-        // Como MAE: unirse suscribe a cada nodo que la colección tiene ahora (no a los de después).
-        for (const id of (
-          this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>
-        ).keys()) {
-          s.docs.add(`kbn:${this.kb}:${id}`);
-        }
-        ok({
+        // Como MAE: unirse suscribe a cada nodo que la colección tiene ahora (no a los de después);
+        // por páginas, a los de cada página al servirla.
+        const enColeccion = [
+          ...(this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).keys(),
+        ];
+        const pagina = this.paginaJoin(enColeccion, p);
+        for (const id of pagina.ids) s.docs.add(`kbn:${this.kb}:${id}`);
+        const r: Record<string, unknown> = {
           kb_id: this.kb,
           collection_state: estadoBase64(this.coleccion),
-          nodes: [...this.nodos.keys()].map((n) => ({ id: n })),
+          nodes: pagina.ids.map((n) => ({ id: n })),
           ...(this.joinSinPrincipal
             ? {}
             : {
                 principal: this.principalDelJoin === undefined ? s.huella : this.principalDelJoin,
               }),
           epoch: (this.miembro(s.huella) as { epoch: string }).epoch,
-        });
+          ...(pagina.siguiente === undefined ? {} : { next_after: pagina.siguiente }),
+        };
+        ok(
+          typeof p["after"] === "string" && this.cambiarPaginaJoin ? this.cambiarPaginaJoin(r) : r,
+        );
         return;
       }
       case "notifications/subscribe": {

@@ -3,8 +3,8 @@
 // desarrollo/pasarela-c.ts, como el SharedWorker): dos editores (editor-a con dos pestañas, editor-b
 // con una), cada uno con su proveedor MAE, escriben a la vez y convergen entre ellos y con lo que tiene
 // el demonio; un "\r" y un carácter astral llegan tal cual; editor-b pierde la conexión,
-// sigue escribiendo y converge al volver; y una KB que no cabe en el tope de salida del demonio (1011)
-// se para con su aviso, sin bucle, y las demás siguen. Con `npm run test:entorno`.
+// sigue escribiendo y converge al volver; y una KB más grande que el tope de salida del demonio se une
+// por páginas (kb/join sin páginas cierra con 1011), y las demás siguen. Con `npm run test:entorno`.
 import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
 import { ChangeSet, EditorState } from "@codemirror/state";
 import { randomBytes } from "node:crypto";
@@ -23,7 +23,7 @@ import { abrirWs, origenVite, pedirHttps, type SesionWs, token } from "../../des
 import { CampoInvalido, leerCampos } from "../../src/editor/campos.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import type { PresenciaMae } from "../../src/editor/presencia.ts";
-import { KB_DEMASIADO_GRANDE, ProveedorMae } from "../../src/editor/proveedor.ts";
+import { ProveedorMae } from "../../src/editor/proveedor.ts";
 import * as Y from "yjs";
 import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
 import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
@@ -33,8 +33,8 @@ const kb = `editor-${randomBytes(4).toString("hex")}`;
 /** La KB de la prueba del tope del demonio: un nodo en su tope, que la prueba siguiente trae entero
  * con kb/join por C. No toca la de las demás. */
 const kbTope = `tope-${randomBytes(4).toString("hex")}`;
-/** La KB de la prueba del 1011: dos nodos de 7 MB, más que el tope de salida del demonio. La
- * siguiente prueba abre el editor en ella. */
+/** La KB de la prueba del 1011: dos nodos de 7 MB, más que el tope de salida del demonio. Las
+ * siguientes la unen por páginas, a mano y con el editor. */
 const kbSuma = `suma-${randomBytes(4).toString("hex")}`;
 const INICIAL = "* Título\r\nCuerpo con 𝄞 y ñ.\n";
 let pasarela: Awaited<ReturnType<typeof arrancarPasarela>>;
@@ -501,8 +501,9 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
   // 2 × 4/3 × CUERPO. Con 7 MB por nodo son unos 18,7 MB, más que los 15 029 592 bytes del
   // tope de omisión (un nodo en los 10 MB de MAE, en base64, y 1 MiB de sobre), y aun así cada nodo,
   // solo, cabe en una respuesta y en el tope de un nodo. Cada nodo se escribe en dos cambios de 3,5 MB
-  // (como en la prueba del tope, cada uno cabe en un cambio de MAE).
-  it("kb/join de una KB cuyos nodos suman más que max_outbound_bytes cierra el WebSocket con 1011 y response_too_large, y sin respuesta", async () => {
+  // (como en la prueba del tope, cada uno cabe en un cambio de MAE). Sin pedir páginas (un cliente de
+  // antes, ADR-022 de MAE, enmienda 1), todo va en una respuesta, que no cabe.
+  it("kb/join sin páginas de una KB cuyos nodos suman más que max_outbound_bytes cierra el WebSocket con 1011 y response_too_large, y sin respuesta", async () => {
     const CUERPO = 7_000_000;
     await compartir(kbSuma, [
       { id: "n1", titulo: "Uno", cuerpo: "", creado: "0" },
@@ -542,11 +543,45 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     }
   }, 180_000);
 
-  // Lo que hace el editor con ese 1011 (la KB de la prueba anterior): así no se puede abrir, y volver
-  // a unirse daría otra vez lo mismo (hasta kb/join por páginas, mae-daemon 0.14.154). Su proveedor
-  // se para con el aviso y no vuelve a conectar; el de otra KB de la misma identidad, abierto antes y
+  // La misma KB, por páginas (ADR-022 de MAE, enmienda 1): el demonio llena cada respuesta hasta
+  // su tope de salida, con al menos un nodo, y pone next_after (el último nodo servido) si quedan. Con
+  // dos nodos de 7 MB (unos 9,3 MB cada uno en base64) caben de uno en uno: dos páginas, ninguna por
+  // encima del tope, sin cierre, y next_after solo en la primera.
+  it("kb/join por páginas de esa KB contesta por C: varias respuestas, cada una dentro de max_outbound_bytes, con todos los nodos una vez y next_after en todas menos la última", async () => {
+    const { s, hola } = await sesionC("editor-a");
+    try {
+      const tope = (hola["params"] as { limits: { max_outbound_bytes: number } }).limits
+        .max_outbound_bytes;
+      const servidos: string[] = [];
+      const siguientes: (string | undefined)[] = [];
+      let after: string | undefined;
+      for (let id = 1; id <= 10; id++) {
+        s.enviar({
+          jsonrpc: "2.0",
+          id,
+          method: "kb/join",
+          params: { kb_id: kbSuma, paged: true, ...(after === undefined ? {} : { after }) },
+        });
+        const r = await s.hasta((v) => v["id"] === id, 60_000);
+        expect(r["error"]).toBeUndefined();
+        expect(new TextEncoder().encode(JSON.stringify(r)).length).toBeLessThanOrEqual(tope);
+        const res = r["result"] as { nodes: { id: string }[]; next_after?: unknown };
+        servidos.push(...res.nodes.map((n) => n.id));
+        after = typeof res.next_after === "string" ? res.next_after : undefined;
+        siguientes.push(after);
+        if (after === undefined) break;
+      }
+      expect(servidos).toEqual(["n1", "n2"]);
+      expect(siguientes).toEqual(["n1", undefined]);
+    } finally {
+      s.cerrar();
+    }
+  }, 120_000);
+
+  // Lo que hace el editor con esa KB (la de las pruebas anteriores): la une por páginas, por una sola
+  // conexión, y abre sus nodos de 7 MB; el proveedor de otra KB de la misma identidad, abierto antes y
   // durante, no se entera, y sigue escribiendo.
-  it("el proveedor de una KB que no cabe en max_outbound_bytes se para con el aviso, sin volver a conectar; el de otra KB sigue en línea y escribe", async () => {
+  it("el proveedor de una KB más grande que max_outbound_bytes la une por páginas y abre sus nodos, sin volver a conectar; el de otra KB sigue en línea y escribe", async () => {
     cerrarDe("editor-a");
     cerrarDe("editor-b");
     // La otra KB, suya: lo que escribe no toca los nodos de las demás pruebas.
@@ -567,20 +602,24 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
         return conectarPorC({ puerto: pasarela.puerto, fuente: fuenteDe("editor-a") });
       },
       espera: () => 100,
+      // Cada página, unos 9,3 MB por el WebSocket: más plazo que el de omisión, por si la máquina va
+      // cargada.
+      plazoMs: 60_000,
     });
     proveedores.push(grande);
-    const estados: { e: string; detalle?: string }[] = [];
-    grande.alCambiarEstado((e, detalle) => estados.push({ e, ...(detalle ? { detalle } : {}) }));
-    await expect(grande.abrirNodo("n1")).rejects.toThrow(KB_DEMASIADO_GRANDE);
-    expect(grande.estado).toBe("bloqueado");
-    expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: KB_DEMASIADO_GRANDE });
+    const estados: string[] = [];
+    grande.alCambiarEstado((e) => estados.push(e));
+    const n1 = await grande.abrirNodo("n1");
+    const n2 = await grande.abrirNodo("n2");
+    expect(grande.estado).toBe("en-linea");
+    expect(n1.autoridad.longitud).toBe(7_000_000);
+    expect(n2.autoridad.longitud).toBe(7_000_000);
+    expect(n1.bloqueado).toBeUndefined();
     // Con 100 ms de espera, un bucle habría vuelto a conectar (y a unirse) varias veces en 3 s.
     await new Promise((r) => setTimeout(r, 3000));
     expect(conexiones).toBe(1);
-    expect(estados.map((x) => x.e)).not.toContain("sin-conexion");
-    // Abrir otro nodo de esa KB tampoco vuelve a intentarlo.
-    await expect(grande.abrirNodo("n2")).rejects.toThrow(KB_DEMASIADO_GRANDE);
-    expect(conexiones).toBe(1);
+    expect(estados).not.toContain("sin-conexion");
+    expect(estados).not.toContain("bloqueado");
 
     // La otra KB: ni un corte en todo esto, y lo que escribe llega.
     const t = new Pestaña(nOtra, "otra-kb");
@@ -593,7 +632,8 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     // (Escribir pasa por «sincronizando»: es la misma conexión.)
     expect(estadosOtra.filter((e) => e !== "en-linea" && e !== "sincronizando")).toEqual([]);
     expect(nOtra.bloqueado).toBeUndefined();
-  }, 120_000);
+    grande.cerrar();
+  }, 180_000);
 
   it("dos editores cambian el título a la vez: el demonio lo acepta (ningún invalid_field), convergen y el cuerpo no cambia", async () => {
     cerrarDe("editor-a");

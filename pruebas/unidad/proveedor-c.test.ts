@@ -106,7 +106,7 @@ describe("el proveedor con lo de C", () => {
     expect(d.conexiones).toBe(1);
   });
 
-  it("1011 response_too_large al unirse (la KB no cabe en el tope de salida): para esta KB con el aviso, sin volver a unirse", async () => {
+  it("1011 response_too_large al unirse (una respuesta que ni por páginas cabe en el tope de salida: un nodo, o la colección con un nodo, pasa de él): para esta KB con el aviso, sin volver a unirse", async () => {
     const d = demonio();
     let suelta: () => void = () => undefined;
     d.retenerJoin = new Promise<void>((r) => (suelta = r));
@@ -120,7 +120,7 @@ describe("el proveedor con lo de C", () => {
     expect(p.estado).toBe("bloqueado");
     expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: KB_DEMASIADO_GRANDE });
     expect(KB_DEMASIADO_GRANDE).toBe(
-      "Esta KB es demasiado grande para abrirla así; hace falta la carga por páginas",
+      "Esta KB no se puede abrir: una página de MAE no cabe en su tope de salida (un nodo, o la colección con un nodo, pasa de él)",
     );
     // Con una espera de 5 ms, un bucle de reconexión habría abierto decenas en este tiempo.
     await esperar(100);
@@ -372,6 +372,221 @@ describe("el proveedor con lo de C", () => {
     const { p } = montar(d, HB);
     await expect(p.abrirNodo("n1")).rejects.toThrow(/no deja abrir más documentos/);
     expect(metodos(d, HB).filter((m) => m === "kb/node_fetch")).toHaveLength(1);
+  });
+
+  // kb/join por páginas (ADR-022 de MAE, enmienda 1; src/editor/union-paginada.ts): una página por
+  // nodo, para que cualquier KB de la prueba tenga varias.
+  describe("kb/join por páginas", () => {
+    function paginado(nodos: Record<string, string> = { n1: "uno", n2: "dos", n3: "tres" }) {
+      const d = new DemonioFalso("kb1", nodos, HA);
+      d.ponerMiembro(HB, "editor");
+      d.nodosPorPagina = 1;
+      return d;
+    }
+    const unionesDe = (d: DemonioFalso, huella: string) =>
+      d.uniones.filter((u) => u.huella === huella);
+    /** Retiene las páginas que no son la primera hasta llamar a la función que devuelve. */
+    function retenerPaginas(d: DemonioFalso): () => void {
+      let soltar: () => void = () => undefined;
+      d.retenerPaginaJoin = new Promise<void>((r) => (soltar = r));
+      return () => {
+        d.retenerPaginaJoin = undefined;
+        soltar();
+      };
+    }
+
+    it("sigue next_after hasta la última página antes de estar en línea, y abre un nodo de la última", async () => {
+      const d = paginado();
+      const soltar = retenerPaginas(d);
+      const { p } = montar(d, HB);
+      const abierto = p.abrirNodo("n3");
+      await hasta(() => unionesDe(d, HB).length === 2);
+      await esperar(30);
+      // Con la segunda página en camino, la unión no está hecha: ni en línea ni nada más pedido.
+      expect(p.estado).toBe("conectando");
+      expect(metodos(d, HB)).toEqual(["kb/join", "kb/join"]);
+      soltar();
+      const n3 = await abierto;
+      expect(n3.autoridad.texto).toBe("tres");
+      expect(p.estado).toBe("en-linea");
+      expect(unionesDe(d, HB).map((u) => u.params)).toStrictEqual([
+        { kb_id: "kb1", paged: true },
+        { kb_id: "kb1", paged: true, after: "n1" },
+        { kb_id: "kb1", paged: true, after: "n2" },
+      ]);
+      expect(d.conexiones).toBe(1);
+    });
+
+    it("un error de MAE en una página que no es la primera: no se da por unida, reconecta y empieza otra vez por la primera", async () => {
+      const d = paginado();
+      d.fallarPaginaJoin = 1;
+      const { p, estados } = montar(d, HB);
+      const n1 = await p.abrirNodo("n1");
+      expect(n1.autoridad.texto).toBe("uno");
+      expect(unionesDe(d, HB).map((u) => [u.conexion, u.params["after"]])).toStrictEqual([
+        [1, undefined],
+        [1, "n1"],
+        [2, undefined],
+        [2, "n1"],
+        [2, "n2"],
+      ]);
+      // En línea solo después del corte: la primera conexión nunca lo estuvo.
+      const corte = estados.findIndex((x) => x.e === "sin-conexion");
+      expect(corte).toBeGreaterThanOrEqual(0);
+      expect(estados.findIndex((x) => x.e === "en-linea")).toBeGreaterThan(corte);
+      expect(p.estado).toBe("en-linea");
+    });
+
+    it("deja de ser miembro entre páginas (la página siguiente dice pending): la sesión termina, sin reconectar", async () => {
+      const d = paginado();
+      const soltar = retenerPaginas(d);
+      const { p, estados } = montar(d, HB);
+      const abierto = p.abrirNodo("n1");
+      await hasta(() => unionesDe(d, HB).length === 2);
+      // Sin el aviso de la colección: lo dice la página.
+      d.ensordecer(HB);
+      d.quitarMiembro(HB);
+      soltar();
+      await expect(abierto).rejects.toThrow(/solicitud pendiente/);
+      expect(p.estado).toBe("bloqueado");
+      expect(estados.at(-1)?.detalle).toBe(
+        "esta identidad no es miembro de la KB (solicitud pendiente)",
+      );
+      await esperar(50);
+      expect(d.conexiones).toBe(1);
+    });
+
+    it("un cambio de rol entre páginas: el nodo se abre con el rol y la época de la colección más nueva", async () => {
+      const d = paginado();
+      const soltar = retenerPaginas(d);
+      const { p } = montar(d, HB);
+      await hasta(() => unionesDe(d, HB).length === 2);
+      // Sin el aviso de la colección: lo trae la página siguiente.
+      d.ensordecer(HB);
+      d.ponerMiembro(HB, "viewer");
+      soltar();
+      const n1 = await p.abrirNodo("n1");
+      expect(n1.soloLectura).toBe(true);
+      expect(n1.idCliente).toBe(idClienteKb(HB, 1000003n));
+    });
+
+    it("otro principal en una página que no es la primera: la sesión termina, sin escribir como otro", async () => {
+      const d = paginado();
+      d.cambiarPaginaJoin = (r) => ({ ...r, principal: HC });
+      const { p, estados } = montar(d, HB);
+      await expect(p.abrirNodo("n1")).rejects.toThrow(/otro principal/);
+      expect(estados.at(-1)?.detalle).toBe("kb/join autorizó a otro principal que el de la sesión");
+      expect(metodos(d, HB)).toEqual(["kb/join", "kb/join"]);
+      await esperar(50);
+      expect(d.conexiones).toBe(1);
+    });
+
+    it("un next_after que no avanza: la sesión termina, sin pedir páginas en bucle ni reconectar", async () => {
+      const d = paginado();
+      d.cambiarPaginaJoin = (r) => ({ ...r, next_after: "n1" });
+      const { p, estados } = montar(d, HB);
+      await expect(p.abrirNodo("n1")).rejects.toThrow(/no avanza/);
+      expect(estados.at(-1)?.e).toBe("bloqueado");
+      await esperar(50);
+      expect(metodos(d, HB)).toEqual(["kb/join", "kb/join"]);
+      expect(d.conexiones).toBe(1);
+    });
+
+    it("session/doc_closed: se une otra vez por todas las páginas, y lo que cambió en la colección se trata", async () => {
+      const d = paginado();
+      const { p } = montar(d, HB);
+      const n3 = await p.abrirNodo("n3");
+      const antes = unionesDe(d, HB).length;
+      d.cerrarDocumento(HB, undefined, "slow_consumer");
+      d.ensordecer(HB);
+      d.quitarNodo("n3");
+      await hasta(() => n3.bloqueado?.motivo === "retirado");
+      // Sin n3, dos páginas: n1 y n2.
+      expect(
+        unionesDe(d, HB)
+          .slice(antes)
+          .map((u) => u.params["after"]),
+      ).toStrictEqual([undefined, "n1"]);
+      expect(p.estado).toBe("en-linea");
+    });
+
+    it("session/doc_closed y, entre páginas, deja de ser miembro: la sesión termina", async () => {
+      const d = paginado();
+      const { p } = montar(d, HB);
+      await p.abrirNodo("n1");
+      const soltar = retenerPaginas(d);
+      d.cerrarDocumento(HB, "n1", "not_member");
+      await hasta(() => unionesDe(d, HB).filter((u) => u.params["after"] === "n1").length === 2);
+      d.ensordecer(HB);
+      d.quitarMiembro(HB);
+      soltar();
+      await hasta(() => p.estado === "bloqueado");
+      expect(d.conexiones).toBe(1);
+    });
+
+    /** El «after» de cada kb/join de `huella` desde el número `desde`, ordenados (dos uniones a la
+     * vez se entrelazan). */
+    const despuesDe = (d: DemonioFalso, huella: string, desde: number) =>
+      unionesDe(d, huella)
+        .slice(desde)
+        .map((u) => (typeof u.params["after"] === "string" ? u.params["after"] : "-"))
+        .sort();
+
+    it("dos uniones a la vez (un rechazo mientras vuelve a unirse tras session/doc_closed): las dos recorren todas las páginas, y el proveedor queda unido y en línea por la misma conexión", async () => {
+      const d = paginado();
+      const { p } = montar(d, HB);
+      const n1 = await p.abrirNodo("n1");
+      const n2 = await p.abrirNodo("n2");
+      const antes = unionesDe(d, HB).length;
+      const soltar = retenerPaginas(d);
+      // Primera unión: la de session/doc_closed de n2; se queda en su segunda página.
+      d.cerrarDocumento(HB, "n2", "slow_consumer");
+      await hasta(() => unionesDe(d, HB).length === antes + 2);
+      // Segunda: la de un rechazo (que nada explica) de un cambio de n1; también en su segunda.
+      d.rechazarUpdates = "rejected";
+      d.rechazarUpdatesVeces = 1;
+      escribir(n1, 0, "x");
+      await hasta(() => unionesDe(d, HB).length === antes + 4);
+      expect(p.estado).not.toBe("bloqueado");
+      soltar();
+      await hasta(() => n1.bloqueado !== undefined && unionesDe(d, HB).length === antes + 6);
+      // Cada una, entera: tres páginas (tras nada, n1 y n2), y ninguna más.
+      expect(despuesDe(d, HB, antes)).toEqual(["-", "-", "n1", "n1", "n2", "n2"]);
+      // El rechazo, sin explicación en la colección, para solo n1; n2 se trajo otra vez.
+      expect(n1.bloqueado?.motivo).toBe("rechazado");
+      expect(n2.bloqueado).toBeUndefined();
+      await hasta(() => p.estado === "en-linea");
+      expect(d.conexiones).toBe(1);
+      expect(unionesDe(d, HB).every((u) => u.conexion === 1)).toBe(true);
+      // Y lo de otros en n2 le llega.
+      const a2 = await montar(d, HA).p.abrirNodo("n2");
+      escribir(a2, 0, "[A] ");
+      await hasta(() => n2.autoridad.texto === "[A] dos");
+    });
+
+    it("session/doc_closed a mitad de las páginas del saludo: se trata al acabarlo, con otra unión por páginas", async () => {
+      const d = paginado();
+      const soltar = retenerPaginas(d);
+      const { p } = montar(d, HB);
+      const abierto = p.abrirNodo("n1");
+      await hasta(() => unionesDe(d, HB).length === 2);
+      d.cerrarDocumento(HB, undefined, "slow_consumer");
+      soltar();
+      await abierto;
+      // La del saludo y, ya en línea, la de session/doc_closed: las dos enteras, por la misma conexión.
+      await hasta(() => unionesDe(d, HB).length === 6);
+      expect(despuesDe(d, HB, 0)).toEqual(["-", "-", "n1", "n1", "n2", "n2"]);
+      expect(unionesDe(d, HB).map((u) => u.params["after"] ?? "-")).toEqual([
+        "-",
+        "n1",
+        "n2",
+        "-",
+        "n1",
+        "n2",
+      ]);
+      expect(d.conexiones).toBe(1);
+      expect(p.estado).toBe("en-linea");
+    });
   });
 
   it("la presencia de y-protocols de otra KB, sin principal sellado o vacía (se fue) no cuenta", async () => {

@@ -1283,13 +1283,14 @@ async function crecer(
   }
 }
 
-test("una KB que no cabe en el tope de salida del demonio (1011 response_too_large) dice por qué no se abre, sin volver a conectar; otra KB del mismo navegador sigue", async ({
+test("una KB más grande que el tope de salida del demonio se abre (kb/join por páginas), sin volver a conectar; otra KB del mismo navegador sigue", async ({
   page,
   context,
 }, info) => {
   test.setTimeout(240_000);
   // Como en pruebas/entorno/editor.test.ts: dos nodos de 7 MB, unos 18,7 MB en base64 en la
-  // respuesta de kb/join, más que limits.max_outbound_bytes (15 029 592 en el entorno).
+  // respuesta de kb/join, más que limits.max_outbound_bytes (15 029 592 en el entorno): sin páginas
+  // cerraría con 1011 response_too_large; por páginas, se une en dos.
   const grande = `${kb}-${info.project.name}-grande`;
   await crearKb(grande, [
     { id: "n1", titulo: "Uno", cuerpo: "", creado: "0" },
@@ -1305,14 +1306,11 @@ test("una KB que no cabe en el tope de salida del demonio (1011 response_too_lar
 
   await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${grande}`);
   const estado = page.locator("#estado");
-  await expect(estado).toHaveAttribute("data-estado", "bloqueado");
-  await expect(estado).toHaveText(
-    "bloqueado: Esta KB es demasiado grande para abrirla así; hace falta la carga por páginas",
-  );
-  // Sin bucle: el proveedor espera de 0,5 s en adelante entre intentos; en 5 s habría abierto más.
+  await expect(estado).toHaveAttribute("data-estado", "en-linea", { timeout: 60_000 });
+  // Sin cortes: el proveedor espera de 0,5 s en adelante entre intentos; en 5 s habría abierto más.
   await page.waitForTimeout(5000);
   expect(sesionesDe("editor-a", grande)).toBe(1);
-  await expect(estado).toHaveAttribute("data-estado", "bloqueado");
+  await expect(estado).toHaveAttribute("data-estado", "en-linea");
 
   // La otra KB no se enteró: sigue en línea, con una sola sesión, y lo que se escribe llega.
   await expect(pagOtra.locator("#estado")).toHaveAttribute("data-estado", "en-linea");

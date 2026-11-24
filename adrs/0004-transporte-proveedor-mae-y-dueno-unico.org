@@ -212,10 +212,44 @@ en las suites); el WebSocket era lo de omisión en la página y en las suites.
 2026-11-07 y las comparaciones de abajo es historia.
 - *La respuesta que no cabe*: si la de =kb/join= (todos los nodos de la KB, en base64) pasa de
   =limits.max_outbound_bytes=, =mae-daemon= (0.14.153) cierra con =1011= y =response_too_large=.
-  Volver a unirse daría lo mismo: el proveedor de esa KB se para (=bloqueado=) con «Esta KB es
-  demasiado grande para abrirla así; hace falta la carga por páginas», sin reintentar; cada KB tiene
-  su SharedWorker, y las demás siguen. Otro =1011= es un corte más. Lo arregla =kb/join= por páginas
-  (=mae-daemon= 0.14.154).
+  /2026-11-24/: el proveedor pide =kb/join= por páginas (ADR-022 de MAE, enmienda 1;
+  =src/editor/union-paginada.ts=), así que una KB de cualquier tamaño se une por C:
+  - Cada página es un =kb/join= con ="paged": true=, y desde la segunda con ="after"= (el
+    =next_after= de la anterior). El demonio sirve los nodos de la colección en el orden de sus bytes
+    tras =after=, hasta que la respuesta pasaría de su tope (por C, =max_outbound_bytes=: MAE #1011, desde
+    =mae-daemon= 0.14.189; antes, el de un mensaje, que en el entorno es el mismo porque no lo baja),
+    con al menos un nodo por página, y pone =next_after= (el último nodo servido) si quedan. Cada
+    página lleva la colección, el principal y la época; la suscripción a cada nodo empieza al servir
+    su página, y la de la colección con la primera. Las páginas no son una foto: un nodo quitado entre
+    páginas no sale, y uno añadido llega por la colección. Un demonio sin páginas no mira =paged= y
+    contesta todo en una respuesta, sin =next_after=: la unión de siempre.
+  - Lo que se comprueba en cada página: que trae la colección (sin ella, =pending= o no, no se puede
+    seguir), el principal (el de =session/hello=, como antes en la única respuesta), y que
+    =next_after=, si está, es texto y va después del =after= pedido en el orden de MAE (bytes de UTF-8,
+    no el de JavaScript): un cursor que se repite o vuelve atrás es un error y no un bucle. La
+    colección de cada página se aplica al llegar, una vez (es estado vivo: un cambio de rol o de época
+    entre páginas lo trae la página siguiente, o su =sync_update=).
+  - Un tope de páginas que el demonio no puede agrandar: con n nodos en la colección de la primera
+    página, como mucho 2n + 16 peticiones. Con al menos un nodo por página, una colección fija da como
+    mucho n; lo de más deja que la KB crezca mientras dura la unión (otros n nodos, y 16 para una KB
+    pequeña). Pasar de ahí (un demonio cuya colección crece con cada página) termina la sesión, no
+    reconecta: reconectar empezaría otra vez por la primera página y tampoco acabaría.
+  - La unión solo cuenta como hecha con la última página. Un error de MAE a medias (el presupuesto
+    del inquilino, la colección que no se pudo leer) se trata como el de una unión de una sola
+    respuesta: al saludar, se reconecta y la conexión nueva empieza por la primera página; sin
+    conexión, la de siempre. Dejar de ser miembro entre páginas (=pending=), otro principal, un
+    =next_after= que no avanza o pasar del tope de páginas terminan la sesión, como al saludar; también al volver a unirse tras
+    =session/doc_closed= o tras un rechazo.
+  - No se manda =node_svs=: los nodos de =kb/join= no se usan (cada nodo abierto se trae con
+    =kb/node_fetch=), así que solo cambiaría el tamaño de las páginas.
+  - Un =1011= con =response_too_large= aún puede llegar si una página con un solo nodo no cabe: MAE
+    llena cada página hasta su tope menos la colección (en base64) y 4096 bytes, pero pone siempre al
+    menos un nodo, así que pasa con un nodo más grande que el tope (uno guardado por encima del tope de
+    documento antes de que lo hubiera) o con una colección que, con un nodo, pasa de él.
+    Volver a unirse daría lo mismo: el proveedor de esa KB se para (=bloqueado=) con «Esta KB no se
+    puede abrir: una página de MAE no cabe en su tope de salida (un nodo, o la colección con un nodo,
+    pasa de él)», sin reintentar; cada KB tiene
+    su SharedWorker, y las demás siguen. Otro =1011= es un corte más.
 
 - *El mismo origen*: el navegador solo habla con el origen de la página. En desarrollo, el servidor
   de Vite pasa =/mae/ws/ticket= y =/mae/ws= al escucha del demonio (=desarrollo/pasarela-c.ts=), con su
