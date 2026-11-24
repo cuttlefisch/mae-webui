@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El lector a través del servidor (RFC 10017): el navegador pide
-// /kb/<kb-id>/<id>, /kb/<kb-id>/tags/<etiqueta>, una hoja de estilo o un guion del sitio, y el servidor
-// la pide al demonio con el token de la persona (la hoja y el guion, sin nada). El navegador no ve nunca
-// un token.
+// /kb/<kb-id>/<id>, /kb/<kb-id>/tags/<etiqueta>, /kb/<kb-id>/site/<nombre> (la página de un componente,
+// MAE #1013), una hoja de estilo o un guion del sitio (los del demonio o los de un componente), y el
+// servidor la pide al demonio con el token de la persona (la hoja y el guion, sin nada). El navegador no
+// ve nunca un token.
 //
 // Lo que se cuida aquí:
 // - solo las rutas de rutas.ts llegan al demonio, armadas de nuevo sobre el origen configurado; no se
@@ -137,6 +138,9 @@ async function pedir(
   return { estado: r.status, cabeceras: r.headers, cuerpo: Buffer.concat(partes) };
 }
 
+/** Un recurso del sitio: una hoja o un guion, del demonio o de un componente (MAE #1013). */
+type Recurso = Ruta & { tipo: "hoja" | "componente" };
+
 /**
  * El tipo de un recurso del sitio, por su extensión (rutas.ts solo deja pasar .css y .js). El demonio
  * tiene que decir el mismo: un guion que llegara como otra cosa, o una hoja como guion, no se sirve
@@ -153,7 +157,10 @@ function tipoDicho(cabeceras: Headers): string {
 
 /** Lo que dio el demonio para una hoja: su cuerpo, «no existe» o un fallo. */
 type Hoja = { tipo: "ok"; cuerpo: Buffer } | { tipo: "no" } | { tipo: "fallo" };
-/** Las hojas ya pedidas, por servidor: la hoja es inmutable y va por su huella. */
+/**
+ * Las hojas ya pedidas, por servidor: la hoja es inmutable y va por su huella. Las de los componentes
+ * van en la misma lista: su nombre empieza por «c-», que no es el de ninguna del demonio.
+ */
 const HOJAS = new WeakMap<OpcionesLector, Map<string, Promise<Hoja>>>();
 const MAX_HOJAS = 8;
 const MAX_BYTES_HOJA = 1024 * 1024;
@@ -163,7 +170,7 @@ const MAX_BYTES_HOJA = 1024 * 1024;
  * salió bien se guarda (sin sesión, cualquiera puede pedirla; así no multiplica lo que se pide al
  * demonio). Un fallo o un «no existe» no se guardan.
  */
-function pedirHoja(o: OpcionesLector, r: Ruta & { tipo: "hoja" }): Promise<Hoja> {
+function pedirHoja(o: OpcionesLector, r: Recurso): Promise<Hoja> {
   let hojas = HOJAS.get(o);
   if (hojas === undefined) {
     hojas = new Map();
@@ -191,12 +198,7 @@ function pedirHoja(o: OpcionesLector, r: Ruta & { tipo: "hoja" }): Promise<Hoja>
   return p;
 }
 
-async function hoja(
-  o: OpcionesLector,
-  r: Ruta & { tipo: "hoja" },
-  req: IncomingMessage,
-  res: ServerResponse,
-) {
+async function hoja(o: OpcionesLector, r: Recurso, req: IncomingMessage, res: ServerResponse) {
   const h = await pedirHoja(o, r);
   if (h.tipo === "fallo") {
     fallo(req, res);
@@ -238,7 +240,7 @@ async function deLaPersona(
     aEntrar(o, req, res);
     return;
   }
-  if (r === null || r.tipo === "hoja") {
+  if (r === null || r.tipo === "hoja" || r.tipo === "componente") {
     noExiste(req, res);
     return;
   }
@@ -268,6 +270,7 @@ async function deLaPersona(
   // Una página es HTML (mae_daemon site_response): otra cosa con las cabeceras de una página (la
   // sonda del portador, en JSON y con el principal, si un día las llevara) no se sirve como HTML. El
   // explorador (MAE #1007, site_json) es JSON, con las mismas cabeceras, y tiene que serlo de verdad.
+  // La página de un componente (MAE #1013, component_document) es una página más: HTML.
   const tipo = r.tipo === "explorador" ? "application/json" : "text/html";
   if (
     d.estado !== 200 ||
@@ -321,8 +324,8 @@ export async function atenderLector(
   }
   const url = req.url ?? "";
   const r = leerRuta(url);
-  if (r?.tipo === "hoja") {
-    // La hoja, solo con GET.
+  if (r?.tipo === "hoja" || r?.tipo === "componente") {
+    // La hoja, solo con GET; la de un componente, igual.
     if (req.method !== "GET") {
       enviar(
         req,

@@ -5,13 +5,17 @@
 import { describe, expect, it } from "vitest";
 import { GRUPO_DEMONIO } from "../../desarrollo/authentik.ts";
 import {
+  componentesLector,
   configuracionLector,
+  DIR_COMPONENTES,
   ETIQUETA_LECTOR,
   fijacionLector,
   KB_LECTOR,
+  PAGINA_COMPONENTE,
   PAGINAS_LECTOR,
   TITULO_SITIO_LECTOR,
 } from "../../desarrollo/demonio-lector.ts";
+import { leerRuta } from "../../src/servicio/bff/rutas.ts";
 
 const c = configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476 });
 const lineas = c.split("\n");
@@ -76,6 +80,32 @@ describe("la configuración del demonio del lector", () => {
         JSON.stringify(editor),
       ).toThrow();
   });
+  it("los componentes (MAE #1013), solo con la opción: su tabla, la última, con el directorio de la KB del lector", () => {
+    // Sin la opción, o con false, nada: un componente que no carga no para el demonio de las demás.
+    expect(c).not.toContain("site_components");
+    expect(
+      configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476, componentes: false }),
+    ).toBe(c);
+    const k = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      componentes: true,
+    }).split("\n");
+    const tablas = k.filter((l) => l.startsWith("["));
+    expect(tablas.slice(-4)).toEqual([
+      "[oauth]",
+      "[oauth.site_home]",
+      "[oauth.site_title]",
+      "[oauth.site_components]",
+    ]);
+    expect(k[k.indexOf("[oauth.site_components]") + 1]).toBe(
+      `"${KB_LECTOR}" = "/d/${DIR_COMPONENTES}"`,
+    );
+    expect(k.filter((l) => l.includes(DIR_COMPONENTES))).toHaveLength(1);
+    // Lo demás, igual que sin la opción.
+    expect(k.slice(0, k.indexOf("[oauth.site_components]"))).toEqual(lineas.slice(0, -1));
+  });
   it("solo en 127.0.0.1", () => {
     expect(lineas).toContain('bind = "127.0.0.1:9478"');
     expect(lineas).toContain('bind = "127.0.0.1:0"');
@@ -100,5 +130,36 @@ describe("la KB del lector", () => {
     expect(f["portada.org"]).toContain(`[[id:${PAGINAS_LECTOR.otra.id}][la otra página]]`);
     expect(f["otra.org"]).toContain(`:ID: ${PAGINAS_LECTOR.otra.id}\n`);
     for (const t of Object.values(f)) expect(t).toContain(`#+filetags: :${ETIQUETA_LECTOR}:\n`);
+  });
+});
+
+describe("los componentes del lector (MAE #1013)", () => {
+  const f = componentesLector();
+  const manifiesto = f["components.toml"] ?? "";
+  it("el manifiesto nombra exactamente los ficheros que se escriben", () => {
+    const nombrados = [
+      ...manifiesto.matchAll(/^(?:template|script|stylesheet|file) = "([^"]+)"$/gm),
+    ].map((m) => m[1]);
+    expect([...new Set(nombrados), "components.toml"].sort()).toEqual(Object.keys(f).sort());
+  });
+  it("copy-link (un guion y una hoja) y versions (la página PAGINA_COMPONENTE), del ejemplo de MAE", () => {
+    expect([...manifiesto.matchAll(/^name = "([^"]+)"$/gm)].map((m) => m[1])).toEqual([
+      "copy-link",
+      "versions",
+      PAGINA_COMPONENTE.nombre,
+    ]);
+    expect(manifiesto).toContain('script = "copy-link.js"');
+    expect(manifiesto).toContain(`title = "${PAGINA_COMPONENTE.titulo}"`);
+    expect(f["copy-link.js"]).toContain(
+      'globalThis.mae?.site?.register({ id: "copy-link", init });',
+    );
+    expect(JSON.parse(f["versions.json"] ?? "")).toHaveLength(3);
+  });
+  it("el nombre de la página es uno que el lector deja pasar", () => {
+    expect(leerRuta(`/kb/${KB_LECTOR}/site/${PAGINA_COMPONENTE.nombre}`)).toEqual({
+      tipo: "sitio",
+      kb: KB_LECTOR,
+      nombre: PAGINA_COMPONENTE.nombre,
+    });
   });
 });

@@ -8,6 +8,7 @@
 // paridad (desarrollo/candidato.sh), con XDG_* en un directorio de usar y tirar.
 //
 //   node desarrollo/demonio-lector.ts     # el demonio, la KB sembrada y usuario1 vinculada, hasta Ctrl-C
+//   (con --editor, también el editor; con --componentes, los componentes del lector, MAE #1013)
 //
 // Siembra una KB pequeña propia (KB_LECTOR: dos páginas, un enlace, una etiqueta) y da de alta una
 // huella de usar y tirar como lectora; vincular una cuenta del proveedor a esa huella es `vincular`
@@ -58,6 +59,198 @@ export function fijacionLector(): Record<string, string> {
   };
 }
 
+/** El directorio de los componentes del lector, dentro del del demonio (solo con `componentes`). */
+export const DIR_COMPONENTES = "componentes";
+/** La página que emite el componente «versions»: /kb/<KB_LECTOR>/site/<nombre>. */
+export const PAGINA_COMPONENTE = { nombre: "changes", titulo: "Site changes" } as const;
+
+/**
+ * Los componentes del operador del lector (MAE #1013, ADR-119 enmienda 4), fichero → texto: dos del
+ * ejemplo de MAE (docs/verification/fixtures/components/slots/ en 5175dee8), tal cual salvo
+ * versions.json (sin comillas escapadas) y la cita de ADR-119 en dos comentarios (sin su apartado). copy-link (header-row, un guion y una hoja: un enlace a la
+ * página que el guion cambia por un botón «Copy link») y versions (left-panel-footer, la misma hoja, sus
+ * datos y la página PAGINA_COMPONENTE). Solo con la opción `componentes` de arrancarDemonioLector: un
+ * componente que no carga para el arranque del demonio, y así no toca las demás pruebas del lector.
+ */
+export function componentesLector(): Record<string, string> {
+  return {
+    "components.toml": `# Dos componentes del ejemplo de MAE (docs/verification/fixtures/components/slots/components.toml).
+[[component]]
+name = "copy-link"
+slot = "header-row"
+template = "copy-link.html"
+script = "copy-link.js"
+stylesheet = "components.css"
+attributes = ["role"]
+
+[[component]]
+name = "versions"
+slot = "left-panel-footer"
+template = "version-footer.html"
+stylesheet = "components.css"
+
+[component.data]
+file = "versions.json"
+list = true
+fields = { version = "string", date = "date", summary = "string?" }
+
+[component.page]
+name = "changes"
+title = "Site changes"
+template = "site-changes.html"
+`,
+    "copy-link.html": `{# P-162. A plain link to this page, which works and can be copied without
+   JavaScript; the behaviour (copy-link.js) adds a copy button. #}
+<span class="site-copy-link">
+<a class="site-copy-link-anchor" href="{{ page.url }}">Link to this page</a>
+<span class="site-copy-link-status" role="status"></span>
+</span>
+`,
+    "copy-link.js": `// P-162: copy a link to the page, and to each addressable section heading.
+//
+// Progressive enhancement (MAE ADR-119): the template writes a plain link to
+// the page, which works and can be copied without JavaScript. This behaviour
+// keeps that link's address, hides the link and puts a copy button in its
+// place, and adds one button per addressable section heading. It registers
+// with the router (D18: \`mae.site.register({id, init(ctx) -> cleanup})\`),
+// runs once per navigation and is cleaned up before the next (P-156). It
+// builds DOM and never writes HTML, as the router's Trusted Types policy
+// requires.
+//
+// The router is loaded before this script (module scripts run in document
+// order), so \`mae.site\` exists when it runs; without the router (no
+// JavaScript site at all) the link stays a link.
+
+const COPY_LABEL = "Copy link";
+const STATUS_COPIED = "Link copied.";
+const STATUS_MANUAL = "Copy this link: ";
+const SECTION_LABEL = "Copy a link to this section";
+
+async function copy(win, url, status) {
+  try {
+    if (!win.navigator.clipboard) throw new Error("no clipboard");
+    await win.navigator.clipboard.writeText(url);
+    status.textContent = STATUS_COPIED;
+  } catch {
+    // No clipboard (an insecure origin, or permission refused): show the
+    // address as text the reader can select.
+    status.textContent = STATUS_MANUAL + url;
+  }
+}
+
+function button(doc, className, text, label) {
+  const b = doc.createElement("button");
+  b.type = "button";
+  b.className = className;
+  b.textContent = text;
+  if (label) b.setAttribute("aria-label", label);
+  return b;
+}
+
+export function init(ctx) {
+  const doc = ctx.root;
+  const win = doc.defaultView;
+  const control = doc.querySelector(".site-copy-link");
+  const anchor = control?.querySelector("a.site-copy-link-anchor[href]");
+  const status = control?.querySelector(".site-copy-link-status");
+  if (!win || !anchor || !status) return undefined;
+  const page = new URL(anchor.getAttribute("href"), win.location.href).href;
+  const main = button(doc, "site-copy-link-button", COPY_LABEL);
+  main.addEventListener("click", () => copy(win, page, status), { signal: ctx.signal });
+  anchor.hidden = true;
+  anchor.after(main);
+
+  const added = [main];
+  for (const h of doc.querySelectorAll("h2[id], h3[id], h4[id], h5[id], h6[id]")) {
+    if (h.id.startsWith("mae-")) continue; // the chrome's, not a section
+    const b = button(doc, "site-copy-link-section", "#", SECTION_LABEL);
+    const at = page + "#" + encodeURIComponent(h.id);
+    b.addEventListener("click", () => copy(win, at, status), { signal: ctx.signal });
+    h.append(b);
+    added.push(b);
+  }
+  return () => {
+    for (const b of added) b.remove();
+    anchor.hidden = false;
+    status.textContent = "";
+  };
+}
+
+globalThis.mae?.site?.register({ id: "copy-link", init });
+`,
+    "components.css": `/* Styles for the example slot components (MAE ADR-119: the palette's tokens
+   only). */
+
+.site-state-badge {
+  display: inline-block;
+  margin: 0 0 0.75rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--ui-accent);
+  border-radius: 0.25rem;
+  color: var(--ui-foreground);
+  background: var(--ui-panel);
+}
+
+.site-state-unknown {
+  border-style: dashed;
+  color: var(--ui-muted);
+}
+
+.site-copy-link-button,
+.site-copy-link-section {
+  font: inherit;
+  color: var(--ui-link);
+  background: none;
+  border: 1px solid var(--ui-muted);
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+
+.site-copy-link-section {
+  margin-inline-start: 0.5rem;
+  font-size: 0.75em;
+}
+
+.site-copy-link-status {
+  margin-inline-start: 0.5rem;
+  color: var(--ui-muted);
+}
+
+.site-version-footer {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ui-muted);
+}
+
+/* P-163: hidden on narrow screens. */
+@media (max-width: 48rem) {
+  .site-version-footer {
+    display: none;
+  }
+}
+`,
+    "version-footer.html": `{# P-163. The newest version, linking to the site-changes page. #}
+{% if data %}
+{% set latest = (data | sort(attribute="date", reverse=true)) | first %}
+<p class="site-version-footer"><a href="{{ site.pages.changes }}">Version {{ latest.version }}</a></p>
+{% endif %}
+`,
+    "site-changes.html": `{# P-160. Every version, newest first, with its date. #}
+<ol class="site-changes">
+{% for v in data | sort(attribute="date", reverse=true) %}
+<li><time datetime="{{ v.date }}">{{ v.date }}</time> <strong>{{ v.version }}</strong>{% if v.summary %}: {{ v.summary }}{% endif %}</li>
+{% endfor %}
+</ol>
+`,
+    "versions.json": `[
+  { "version": "1.0", "date": "2026-01-15", "summary": "First published version." },
+  { "version": "1.1", "date": "2026-03-02", "summary": "New section on <review> & approval." },
+  { "version": "2.0", "date": "2026-09-30" }
+]
+`,
+  };
+}
+
 /** Un puerto de verdad, o un error. */
 function puertoValido(p: number): number {
   if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error(`no es un puerto: ${String(p)}`);
@@ -79,6 +272,8 @@ export function configuracionLector(o: {
    * demonio da también /ws, kb/query.my_kbs y la vinculación, solo al origen del servidor.
    */
   editor?: { origen: string; topeSesionS: number };
+  /** Los componentes del lector (componentesLector), en <dir>/DIR_COMPONENTES: solo si es true. */
+  componentes?: boolean;
 }): string {
   const puerto = puertoValido(o.puerto);
   const pa = puertoValido(o.puertoAuthentik);
@@ -136,6 +331,10 @@ export function configuracionLector(o: {
     `"${KB_LECTOR}" = "${PAGINAS_LECTOR.portada.id}"`,
     "[oauth.site_title]",
     `"${KB_LECTOR}" = "${TITULO_SITIO_LECTOR}"`,
+    // Los componentes (MAE #1013): un directorio por KB; uno que no carga para el arranque.
+    ...(o.componentes === true
+      ? ["[oauth.site_components]", `"${KB_LECTOR}" = "${o.dir}/${DIR_COMPONENTES}"`]
+      : []),
     "",
   ].join("\n");
 }
@@ -229,6 +428,8 @@ export async function arrancarDemonioLector(
     puertoAuthentik?: number;
     /** Con el editor a través del servidor (configuracionLector). */
     editor?: { origen: string; topeSesionS: number };
+    /** Con los componentes del lector (componentesLector; configuracionLector). */
+    componentes?: boolean;
   } = {},
 ): Promise<DemonioLector> {
   const puerto = o.puerto ?? puertoDemonioLector();
@@ -269,9 +470,16 @@ export async function arrancarDemonioLector(
         puerto,
         puertoAuthentik: o.puertoAuthentik ?? puertoAuthentik(),
         ...(o.editor === undefined ? {} : { editor: o.editor }),
+        componentes: o.componentes === true,
       }),
       { mode: 0o600 },
     );
+    if (o.componentes === true) {
+      const dc = join(dir, DIR_COMPONENTES);
+      mkdirSync(dc, { mode: 0o700 });
+      for (const [f, texto] of Object.entries(componentesLector()))
+        writeFileSync(join(dc, f), texto, { mode: 0o600 });
+    }
     const bin = join(dir, "mae-daemon");
     await binarioDelDemonio(bin);
     const env: NodeJS.ProcessEnv = {
@@ -422,11 +630,14 @@ export async function desvincular(
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
   // Con --editor, también para el editor a través del servidor (node desarrollo/bff.ts --editor).
   const conEditor = process.argv.includes("--editor");
-  const d = await arrancarDemonioLector(
-    conEditor
+  // Con --componentes, los del lector (componentesLector).
+  const componentes = process.argv.includes("--componentes");
+  const d = await arrancarDemonioLector({
+    componentes,
+    ...(conEditor
       ? { editor: { origen: `https://127.0.0.1:${String(puertoLector())}`, topeSesionS: 900 } }
-      : {},
-  );
+      : {}),
+  });
   await vincular(d, await cuentaLector("usuario1"), d.lectora);
   console.log(`demonio del lector: ${d.origen} (KB ${KB_LECTOR}; usuario1 vinculada)`);
   console.log(
