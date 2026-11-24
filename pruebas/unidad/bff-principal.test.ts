@@ -3,6 +3,7 @@
 // escribe. La configuración mala, 2; SIGTERM (una o dos veces), 0; el puerto ocupado, 1. Salir con 1 al
 // acabar el plazo de parada (15 s) lo prueba bff-parada.test.ts con relojes de mentira. Sin red: el
 // proveedor y el demonio no se tocan.
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -11,7 +12,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 const PRINCIPAL = join(import.meta.dirname, "..", "..", "src", "servicio", "bff", "principal.ts");
-const SECRETO = "s3creto-de-prueba_0123456789abcdefXYZ";
+// Al azar en cada pasada (32 caracteres de base64url, visibles): un literal con forma de secreto
+// lo marca gitleaks.
+const SECRETO = randomBytes(24).toString("base64url");
 
 let dir: string;
 let ocupado: Server | null = null;
