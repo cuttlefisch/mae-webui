@@ -1,0 +1,168 @@
+#+title: Desplegar el servidor
+
+Cómo se despliega el servidor de mae-web (=src/servicio/bff/=): el lector, la sesión OIDC bajo =/_/= y
+el editor, los tres a través del servidor (ADR-0005, con sus enmiendas). El de desarrollo
+es otro (=desarrollo/bff.ts=, en [[file:contribuir.org::*El editor a través del servidor][contribuir]]).
+Los nombres de aquí son de ejemplo (=*.example=); los de verdad van en la configuración de despliegue.
+
+* La imagen
+=Dockerfile=, en la raíz (el contexto es el repositorio, limitado por =.dockerignore= a una lista
+cerrada: nunca =.cache/=).
+
+#+begin_src sh
+docker build -t mae-web-servidor .
+#+end_src
+
+- Node: la misma imagen que la integración continua (=NODE_IMAGE= en =.gitlab-ci.yml=), por digest.
+  =pruebas/test_imagen.py= comprueba que son la misma.
+- Dos etapas. La primera instala las dependencias (=npm ci --ignore-scripts=) y construye el editor
+  (=npm run construir:editor=, con =MAE_WEB_IDENTIDAD=servidor=). La segunda lleva solo Node, =src/=,
+  =package.json=, =LICENSE= y el editor construido en =/app/dist-editor=: ningún paquete de npm, porque
+  el servidor solo usa módulos de Node (=pruebas/test_imagen.py= también lo comprueba). Node ejecuta el
+  TypeScript tal cual.
+- =MAE_WEB_LECTOR_URL= (argumento de construcción, opcional): el origen del lector para el enlace «Ver»
+  del editor. Sin él, no hay enlace.
+- Corre como =node= (uid 1000); los ficheros son de root. No escribe nada: vale con el sistema de
+  ficheros raíz de solo lectura (=--read-only=), sin capacidades (=--cap-drop ALL=) y con
+  =no-new-privileges=.
+- Escucha en HTTP, sin TLS, en =0.0.0.0:8080= (=EXPOSE 8080=). TLS lo pone el proxy de delante.
+- =HEALTHCHECK=: =GET /_/= sin sesión tiene que dar 302 (a =/_/entrar=). Lo contesta el propio
+  servidor, sin preguntar al proveedor ni al demonio. Pide a =127.0.0.1=: si =MAE_WEB_ESCUCHA= es otra
+  dirección que no sea la de todas (=0.0.0.0= o =::=), no llega. Un orquestador con sus propias sondas
+  puede usar la misma petición.
+
+* La configuración
+Solo variables de entorno y ficheros. Al arrancar se comprueba todo; si algo falta o no vale, no
+arranca (sale con 2) y dice cada problema con el nombre de su variable, sin repetir ningún valor.
+Cualquier otra variable =MAE_WEB_…= también es un error: una errata no se ignora. Menos las que pone
+Kubernetes si un servicio del mismo espacio se llama =mae-web=, y solo con su forma exacta, nombre y
+valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:8080=…):
+=MAE_WEB_PORT=8080= sigue siendo una errata.
+
+| Variable                       | Qué es                                                              | Ejemplo                                      |
+|--------------------------------+---------------------------------------------------------------------+----------------------------------------------|
+| =MAE_WEB_ORIGEN=               | El origen público del servidor, exacto: =https=, sin ruta ni barra. | =https://servidor.example=                   |
+| =MAE_WEB_OIDC_EMISOR=          | El emisor del proveedor, exacto (el =iss= de sus tokens), =https=.  | =https://idp.example/application/o/mae-web/= |
+| =MAE_WEB_OIDC_CLIENTE=         | El =client_id= del cliente confidencial.                            | =mae-web=                                    |
+| =MAE_WEB_OIDC_SECRETO_FICHERO= | La ruta absoluta del fichero con el secreto del cliente.            | =/run/secretos/cliente-oidc=                 |
+| =MAE_WEB_OIDC_AUDIENCIA=       | El =canonical_resource_uri= del demonio, =https=.                   | =https://mae.example=                        |
+| =MAE_WEB_DEMONIO=              | El origen del demonio, exacto, =https=.                             | =https://mae.example:8443=                   |
+| =MAE_WEB_ESCUCHA=              | La dirección IP en que escucha. La imagen pone =0.0.0.0=.           | =0.0.0.0=                                    |
+| =MAE_WEB_PUERTO=               | El puerto (1 a 65535). La imagen pone =8080=.                       | =8080=                                       |
+| =MAE_WEB_EDITOR=               | Opcional: la carpeta del editor construido. Sin ella, no hay editor. | =/app/dist-editor=                           |
+| =MAE_WEB_PLAZO_DEMONIO_MS=     | Opcional: cuánto espera el lector al demonio (1000 a 120000).       | =10000= (el de omisión)                      |
+| =MAE_WEB_MAX_SESIONES=         | Opcional: sesiones a la vez (1 a 100000).                           | =10000= (el de omisión)                      |
+| =MAE_WEB_MAX_ENTRADAS=         | Opcional: entradas a medias a la vez (1 a 100000).                  | =1000= (el de omisión)                       |
+| =NODE_EXTRA_CA_CERTS=          | Opcional: la autoridad del certificado del demonio, en PEM.         | =/run/ca/demonio.pem=                        |
+
+- *Exactos*: los orígenes, el emisor y la audiencia se comparan como cadenas, así que se escriben como
+  los escribe el analizador de URL: sin espacios ni saltos de línea, el nombre en minúsculas, sin =\=
+  y sin un punto al final del nombre (=servidor.example.=). El emisor y la audiencia pueden llevar
+  ruta; sin ruta, con o sin la barra final.
+- *El secreto del cliente*: solo en un fichero, nunca en una variable ni en un argumento. Se lee una
+  vez, al arrancar; se quita un salto de línea final (=\n= o =\r\n=) y nada más. De 32 a 512
+  caracteres ASCII visibles: con menos de 32, un secreto en hexadecimal no llega a 128 bits (RFC 6749
+  §10.10). Ningún mensaje ni línea del registro dice nada de él.
+- *Con =MAE_WEB_EDITOR=*, el servidor sirve el editor y abre sus rutas (=/ws=, =/_/ws/ticket=,
+  =/_/kb/query=, =/_/identity/…=), solo para páginas de =MAE_WEB_ORIGEN=. Sin ella, esas rutas dan 404.
+  En la imagen, el editor está en =/app/dist-editor=, pero no se sirve si no se pide.
+- *=NODE_EXTRA_CA_CERTS=*: Node la lee al arrancar y la añade a las autoridades de siempre, también para
+  hablar con el proveedor. Si no se puede leer, Node solo avisa; el servidor, en cambio, no arranca si
+  no es un fichero con un certificado en PEM. El certificado del demonio se comprueba siempre.
+
+* Arrancar y parar
+#+begin_src sh
+docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --env-file servidor.env \
+    -v /ruta/del/secreto:/run/secretos/cliente-oidc:ro \
+    -p 8080:8080 mae-web-servidor
+#+end_src
+
+- Al arrancar escribe una línea: dónde escucha, el origen, el demonio, el emisor y si sirve el editor.
+- Con =SIGTERM= (o =SIGINT=; una segunda señal no hace nada): deja de aceptar conexiones, cierra los
+  WebSocket del editor (1001) y las conexiones sin petición, rechaza (503) las subidas a =/ws= que
+  esperaban al demonio, y deja acabar las peticiones a medias, que cierran su conexión al contestar.
+  A los 10 s corta las que queden (=GRACIA_MS=, en =src/servicio/bff/parada.ts=: lo que el lector
+  espera al demonio). Cuando no queda ninguna, sale con 0; si a los 15 s aún no ha acabado, con 1. El
+  orquestador tiene que esperar más que eso antes de matar: =docker stop -t 20=, o un
+  =terminationGracePeriodSeconds= de 20 o más.
+- Sale con 2 si la configuración no vale, y con 1 si no puede escuchar (el puerto, ocupado).
+- Al registro, solo líneas de estado: el estado de una respuesta del demonio, la clase de un error. Ni
+  rutas, ni cookies, ni tokens, ni nada de una petición.
+
+* El proxy
+TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al servidor:
+
+| Ruta            | Qué es                                                                 |
+|-----------------+------------------------------------------------------------------------|
+| =/_/=           | La sesión (entrar, vuelta, salir) y las rutas del editor (=/_/ws/ticket=, =/_/kb/query=, =/_/identity/…=) |
+| =/ws=           | El WebSocket del editor                                                |
+| =/kb/=          | Las páginas del lector                                                 |
+| =/site-assets/= | Las hojas de estilo y los guiones del sitio                            |
+| =/src/editor/=  | Las páginas del editor                                                 |
+| =/assets/=      | Lo demás del editor, con su huella en el nombre                        |
+
+- =/ws=: con la subida (=Upgrade= y =Connection=, y =Sec-WebSocket-Protocol= tal cual), sin búfer y
+  con un plazo de inactividad largo (una hora, por ejemplo): una conexión de edición puede pasar
+  minutos sin tráfico.
+- Sin búfer de respuestas en =/ws= y sin caché propia en ninguna: las respuestas dicen la suya
+  (=private, no-store=; lo de =/assets/=, inmutable).
+- Las cabeceras =Origin=, =Sec-Fetch-Site=, =Cookie= y =X-Mae-Web= llegan sin tocar: el servidor decide
+  con ellas. No mira =X-Forwarded-For= ni =Host=: el origen es el de la configuración.
+- Un cuerpo de hasta 64 KiB (=/_/kb/query=).
+
+* El demonio
+Lo que el servidor necesita en la configuración de =mae-daemon= (la de desarrollo, con el porqué de
+cada clave: =desarrollo/demonio-lector.ts= y =configuracionDemonio= en =desarrollo/authentik.ts=):
+
+#+begin_src toml
+[collab]
+enabled = true
+[collab.auth]
+mode = "key"
+
+[oauth]
+enabled = true
+canonical_resource_uri = "https://mae.example"   # = MAE_WEB_OIDC_AUDIENCIA
+issuer = "https://idp.example/application/o/mae-web/"   # = MAE_WEB_OIDC_EMISOR, exacto
+jwks_url = "https://idp.example/application/o/mae-web/jwks/"
+groups_claim = "groups"
+allowed_groups = ["grupo-del-despliegue de ejemplo"]
+site_enabled = true                  # el lector
+# El editor (con MAE_WEB_EDITOR):
+kb_query_enabled = true              # mis KB (/_/kb/query)
+identity_binding_enabled = true      # vincular la cuenta a una clave (la página de la clave)
+ws_enabled = true
+self_issued_tokens_enabled = true    # sin esto, /ws/ticket no existe
+ws_accept_bound_idp = true           # /ws con un token del proveedor vinculado
+ws_allowed_origins = ["https://servidor.example"]   # = MAE_WEB_ORIGEN
+ws_max_idp_session_secs = 900        # 900 o menos
+ws_renew_lead_secs = 60
+#+end_src
+
+- =ws_max_idp_session_secs= no puede pasar de 900: la sesión del servidor acaba tras 15 min sin
+  actividad (=INACTIVA_MS= en =src/servicio/sesion/sesiones.ts=). El editor renueva la sesión de =/ws=
+  a través del servidor antes del tope, y eso cuenta como actividad; con un tope mayor, la sesión del
+  servidor caducaría mientras se edita, y el servidor cortaría el WebSocket (4401).
+- =allowed_groups=: el grupo de quien puede usar el demonio, en la reclamación =groups= del token.
+- El certificado del demonio, de una autoridad pública o de la que diga =NODE_EXTRA_CA_CERTS=.
+
+* El proveedor
+Un cliente por despliegue. Lo que usa el de desarrollo, la aplicación =mae-web-lector= de
+=desarrollo/authentik/mae-web.yaml=:
+
+- Cliente *confidencial*: el secreto, con =client_secret_basic=. Solo el código de autorización y la
+  renovación (=authorization_code=, =refresh_token=). PKCE S256: el servidor lo manda siempre, y el
+  proveedor lo puede exigir.
+- La URI de vuelta, una sola y exacta: =https://servidor.example/_/vuelta= (=MAE_WEB_ORIGEN= más
+  =/_/vuelta=). Al salir del proveedor, de vuelta a =https://servidor.example/_/=.
+- Alcances: =openid=, =profile= (con los grupos), =offline_access= (la renovación) y uno que añade
+  =MAE_WEB_OIDC_AUDIENCIA= a =aud= (en desarrollo, =mae-daemon=). El servidor no admite otra
+  audiencia que el =client_id= y la del demonio.
+- Segundo factor obligatorio: el token de identidad tiene que traer =mfa= en =amr=; sin él, no hay
+  sesión.
+- La reclamación =groups=, la que mira el demonio (=groups_claim=). El proveedor puede limitar además
+  quién autoriza la aplicación (en desarrollo, otro grupo).
+- Un =sub= estable por persona: el demonio vincula la cuenta por =(iss, sub)=.
+- En desarrollo: el token de acceso dura 5 min y la renovación 8 h. La sesión del servidor dura como
+  mucho 12 h.

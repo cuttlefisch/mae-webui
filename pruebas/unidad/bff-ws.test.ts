@@ -12,6 +12,7 @@ import type { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
+import { conexionesHasta, subidaMedioAbierta } from "../comun/subida-medio-abierta.ts";
 import type { SesionViva } from "../../src/servicio/sesion/sesiones.ts";
 import {
   CIERRE_SESION,
@@ -465,6 +466,24 @@ describe("el fin de la sesión mientras el demonio contesta", () => {
   });
 });
 
+describe("al parar (cerrarTodo)", () => {
+  it("una subida nueva: 503, sin preguntar al demonio", async () => {
+    const t = await ticketDe();
+    ws.cerrarTodo();
+    expect(estadoDe(await subir({ protocolos: ["mae.v1", `mae.ticket.${t}`] }))).toBe(503);
+    expect(demonio.subidas).toHaveLength(0);
+  });
+
+  it("una subida que espera al demonio se corta: 503, aunque el demonio conteste 101 después", async () => {
+    const t = await ticketDe();
+    demonio.antesDeSubir = () => {
+      ws.cerrarTodo();
+    };
+    const r = await subir({ protocolos: ["mae.v1", `mae.ticket.${t}`] });
+    expect(estadoDe(r)).toBe(503);
+  });
+});
+
 describe("los topes", () => {
   it("como mucho maxPorPersona sockets por persona: el siguiente, 429, sin preguntar al demonio", async () => {
     await remontar({ maxPorPersona: 2 });
@@ -493,6 +512,24 @@ describe("los topes", () => {
     // Pasado el plazo, con el sitio libre, otra subida pasa (sin el plazo, 429 para siempre).
     await new Promise((r) => setTimeout(r, 300));
     expect(estadoDe(await conTicket())).toBe("abierto");
+  });
+
+  it("una subida rechazada a un cliente que no cierra su lado: pasado el plazo, el servidor suelta el socket", async () => {
+    await remontar({ plazoCierreMs: 50 });
+    // Una ruta que no es /ws (404) y una subida sin Origin (403): las dos por la misma negativa.
+    for (const [ruta, estado] of [
+      ["/otra", 404],
+      ["/ws", 403],
+    ] as const) {
+      const { respuesta, cliente } = await subidaMedioAbierta(puertoBff, ruta);
+      try {
+        expect(respuesta).toMatch(new RegExp(`^HTTP/1\\.1 ${String(estado)} `));
+        // Sin el plazo, el servidor tendría el socket medio abierto mientras el cliente quisiera.
+        expect(await conexionesHasta(bff, 0, 2_000)).toBe(0);
+      } finally {
+        cliente.destroy();
+      }
+    }
   });
 
   it("más bytes de los que caben a la persona: 1008, y lo de más no llega al demonio", async () => {

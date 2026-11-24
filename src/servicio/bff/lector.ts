@@ -38,6 +38,9 @@ export interface OpcionesLector {
   maxBytes?: number;
 }
 
+/** Cuánto se espera al demonio, por omisión (OpcionesLector.plazoMs). */
+export const PLAZO_DEMONIO_MS = 10_000;
+
 /** Las de toda respuesta propia (la 404, la redirección, el 502): sin scripts ni estilos. */
 const PROPIAS: Readonly<Record<string, string>> = {
   "Content-Security-Policy":
@@ -110,7 +113,7 @@ async function pedir(
       // Ni cookies ni nada de la petición del navegador; el token, solo a las páginas.
       headers: token === null ? {} : { Authorization: `Bearer ${token}` },
       redirect: "manual",
-      signal: AbortSignal.timeout(o.plazoMs ?? 10_000),
+      signal: AbortSignal.timeout(o.plazoMs ?? PLAZO_DEMONIO_MS),
     });
   } catch {
     return null;
