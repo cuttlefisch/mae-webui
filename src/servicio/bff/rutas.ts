@@ -4,6 +4,7 @@
 // ruta del demonio, ni a otro sitio. Por eso:
 // - la ruta en crudo se parte por «/» antes de descodificar nada, y solo valen estas formas:
 //   kb/<kb-id>/ (la portada), kb/<kb-id>/<id>, kb/<kb-id>/tags (el índice de etiquetas),
+//   kb/<kb-id>/explorer.json (el explorador, MAE #1007: JSON, no HTML),
 //   kb/<kb-id>/tags/<etiqueta>, las hojas de estilo, site-assets/palette-<hex>.css y
 //   site-assets/base-<hex>.css (16 cifras: FNV-1a de 64 bits, MAE #988), y los guiones,
 //   site-assets/router-<hex>.js y site-assets/prepaint-<hex>.js (MAE #1002). kb/<kb-id> sin la barra no
@@ -17,6 +18,7 @@
 export type Ruta =
   | { readonly tipo: "portada"; readonly kb: string }
   | { readonly tipo: "etiquetas"; readonly kb: string }
+  | { readonly tipo: "explorador"; readonly kb: string }
   | { readonly tipo: "pagina"; readonly kb: string; readonly id: string }
   | { readonly tipo: "etiqueta"; readonly kb: string; readonly etiqueta: string }
   | { readonly tipo: "hoja"; readonly nombre: string };
@@ -26,7 +28,7 @@ const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Lo que no puede llevar un id: controles, espacios de Unicode, los de dirección y U+FEFF. */
 const FUERA_DE_ID = /[\p{Cc}\p{White_Space}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
 /** Los id que son rutas del demonio, no páginas. */
-const RESERVADOS: ReadonlySet<string> = new Set(["tags", "index.json"]);
+const RESERVADOS: ReadonlySet<string> = new Set(["tags", "index.json", "explorer.json"]);
 const ID_MAX_BYTES = 512;
 /** La clase de las etiquetas de org, con las marcas que combinan; sin normalizar. */
 const ETIQUETA = /^[\p{L}\p{M}\p{N}_@#%]{1,64}$/u;
@@ -84,9 +86,13 @@ export function leerRuta(url: string): Ruta | null {
     return HOJA.test(nombre) ? { tipo: "hoja", nombre } : null;
   }
   if (partes[1] !== "kb") return null;
-  if (partes.length === 4 && (partes[3] === "" || partes[3] === "tags")) {
+  if (
+    partes.length === 4 &&
+    (partes[3] === "" || partes[3] === "tags" || partes[3] === "explorer.json")
+  ) {
     const kb = descodificar(partes[2] ?? "");
     if (kb === null || !esKbId(kb)) return null;
+    if (partes[3] === "explorer.json") return { tipo: "explorador", kb };
     return partes[3] === "" ? { tipo: "portada", kb } : { tipo: "etiquetas", kb };
   }
   if (partes.length === 4) {
@@ -111,6 +117,8 @@ function tramos(r: Ruta): string[] {
       return ["kb", r.kb];
     case "etiquetas":
       return ["kb", r.kb, "tags"];
+    case "explorador":
+      return ["kb", r.kb, "explorer.json"];
     case "pagina":
       return ["kb", r.kb, r.id];
     case "etiqueta":
