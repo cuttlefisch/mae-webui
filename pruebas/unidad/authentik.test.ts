@@ -25,6 +25,7 @@ import {
   TOPE_SESION_S,
   type Trabajador,
   USUARIOS,
+  PLAZO_ARRANQUE_MS,
 } from "../../desarrollo/authentik.ts";
 
 const SECRETO = "A".repeat(43);
@@ -449,5 +450,18 @@ describe("el arranque de authentik, antes de configurarlo", () => {
       ),
     ).rejects.toThrow(/no dijo si authentik/);
     expect(pasos).toEqual([]);
+  });
+});
+
+describe("el arranque de authentik en el compose", () => {
+  it("su comprobación de salud espera al menos PLAZO_ARRANQUE_MS (las migraciones de una base nueva), y mira cada 5 s mientras", () => {
+    // La de la imagen (120 s de arranque y tres fallos cada 30 s) se quedaba corta con una base nueva
+    // y el puesto cargado (medido: 214 s sin carga), y `up --wait` fallaba al primer arranque.
+    const bloque = COMPOSE.slice(COMPOSE.indexOf("x-authentik:"), COMPOSE.indexOf("\nservices:"));
+    const arranque = /\n {4}start_period: (\d+)m\n/.exec(bloque);
+    expect(arranque, "start_period en minutos en x-authentik").not.toBeNull();
+    expect(Number(arranque?.[1]) * 60_000).toBeGreaterThanOrEqual(PLAZO_ARRANQUE_MS);
+    expect(bloque).toMatch(/\n {4}start_interval: 5s\n/);
+    expect(bloque).toMatch(/\n {4}test: \["CMD", "ak", "healthcheck"\]\n/);
   });
 });
