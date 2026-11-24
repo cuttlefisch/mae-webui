@@ -271,6 +271,10 @@ describe("lo que se rechaza sin preguntar al demonio", () => {
   });
 
   it("ningún método fuera de la lista llega al demonio", async () => {
+    // Una petición por caso: con FC_VECES, más que el tope por persona (PETICIONES_POR_MINUTO), que
+    // contestaría 429 antes de mirar el método. El tope lo prueba su propia prueba (abajo).
+    await cerrar(bff);
+    await montar(1_000_000);
     await fc.assert(
       fc.asyncProperty(
         fc.oneof(
