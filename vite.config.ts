@@ -29,15 +29,15 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
 }
 
 // De dónde saca el SharedWorker los tokens (src/editor/identidad.ts): del servidor con
-// MAE_WEB_IDENTIDAD=servidor (el token no llega al navegador); OIDC con MAE_WEB_OIDC_EMISOR,
-// MAE_WEB_OIDC_CLIENTE y MAE_WEB_OIDC_AUDIENCIA (scripts/entorno.sh las pone con MAE_WEB_OIDC=1); sin
-// ellas, los tokens de desarrollo del propio Vite. Una construcción, solo con OIDC: nunca sale una
-// aplicación que entre con los tokens de desarrollo, ni que lo elija por la URL.
+// MAE_WEB_IDENTIDAD=servidor (el token no llega al navegador); sin ella, los tokens de desarrollo del
+// propio Vite. El editor no tiene OIDC propio: MAE_WEB_OIDC_* es un error. Una construcción, solo con
+// el servidor: nunca sale una aplicación que entre con los tokens de desarrollo, ni que lo elija por
+// la URL.
 const identidad = desdeEntorno(process.env);
 
 export default defineConfig(({ command }) => {
-  // Una construcción, solo para el servidor (el servidor la sirve: estaticos.ts): ni los tokens de
-  // desarrollo ni el OIDC del propio editor.
+  // Una construcción, solo para el servidor (el servidor la sirve: estaticos.ts): nunca los tokens de
+  // desarrollo.
   if (command === "build" && identidad.tipo !== "servidor") {
     throw new Error(`construir solo con MAE_WEB_IDENTIDAD=servidor (no «${identidad.tipo}»)`);
   }

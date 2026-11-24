@@ -404,12 +404,13 @@ M = {
         "    if (!Array.isArray(v)) return [];\n    return v.filter(esEntrada);\n",
         "    return v as EntradaIndice[];\n"),
     # La entrada OIDC (ADR-0004, enmienda del 2026-11-15): la sesión del SharedWorker
-    # (src/editor/oidc.ts; mata pruebas/unidad/oidc.test.ts y, la renovación con C, transporte-c.test.ts),
-    # lo que se dice a las pestañas (sesion.ts: sesion.test.ts), la configuración (identidad.ts:
-    # sesion.test.ts), las negativas que terminan (transporte-c.ts y proveedor.ts: transporte-c.test.ts),
-    # kb/query.* por la pasarela (pasarela-consulta.test.ts) y el authentik de desarrollo
+    # (src/editor/oidc.ts, hoy la de las sesiones del servidor; mata pruebas/unidad/oidc.test.ts y, la
+    # renovación con C, transporte-c.test.ts), lo que se dice a las pestañas (sesion.ts:
+    # sesion.test.ts), la configuración (identidad.ts: sesion.test.ts), las negativas que terminan
+    # (transporte-c.ts y proveedor.ts: transporte-c.test.ts) y el authentik de desarrollo
     # (desarrollo/authentik.ts y su blueprint: authentik.test.ts; lo que hace cada decisión del
-    # blueprint contra authentik lo prueba pruebas/navegador/entorno/oidc.spec.ts, fuera de esta pasada).
+    # blueprint contra authentik lo prueban pruebas/navegador/entorno/oidc-*.spec.ts, fuera de esta
+    # pasada).
     "oidc: el reto PKCE es el verificador (plain)": ("src/editor/oidc.ts",
         "return base64url(await sha256(new TextEncoder().encode(verificador)));",
         "return verificador;"),
@@ -509,12 +510,6 @@ M = {
     "oidc: el token de acceso, en sessionStorage": ("src/editor/oidc.ts",
         "      t.dado = true;\n      return t.acceso;",
         "      t.dado = true;\n      sessionStorage.setItem(\"t\", t.acceso);\n      return t.acceso;"),
-    "sesion: el token a la pestaña": ("src/editor/sesion.ts",
-        "this.enviar(p, { t: \"sesion/mis-kbs\", kbs: leerMisKbs(r) });",
-        "this.enviar(p, { t: \"sesion/mis-kbs\", kbs: leerMisKbs(r), token } as never);"),
-    "sesion: la vuelta sin filtrar": ("src/editor/sesion.ts",
-        "const error = texto(m.error);",
-        "const error = m.error;"),
     "sesion: el cuerpo del error a la pestaña": ("src/editor/sesion.ts",
         "const codigo = typeof e === \"string\" && /^[a-z_]{1,64}$/.test(e) ? ` ${e}` : \"\";\n    throw new Error(`${metodo}:",
         "const codigo = ` ${JSON.stringify(o)}`;\n    throw new Error(`${metodo}:"),
@@ -527,28 +522,23 @@ M = {
     "identidad: una construcción con la fuente de desarrollo": ("src/editor/identidad.ts",
         'if (produccion && c.tipo !== "servidor") {',
         "if (false) {"),
-    # En producción, ni el OIDC del propio editor: solo la sesión del servidor. Mata
-    # sesion-servidor.test.ts (en producción vale «servidor» y nunca «desarrollo» ni el OIDC).
-    "identidad: en producción, el OIDC del editor": ("src/editor/identidad.ts",
-        'if (produccion && c.tipo !== "servidor") {',
-        'if (produccion && c.tipo === "desarrollo") {'),
-    "identidad: OIDC a medias cae en desarrollo": ("src/editor/identidad.ts",
-        "if (puestas.length === 0) return { tipo: \"desarrollo\" };",
-        "if (puestas.length < 3) return { tipo: \"desarrollo\" };"),
     # La sesión del servidor en el SharedWorker (sesion-servidor.ts, sesion.ts, identidad.ts): mata
     # sesion-servidor.test.ts.
     "sesion: por el servidor, sin la cabecera propia": ("src/editor/sesion.ts",
-        '    ? { headers: { "X-Mae-Web": "1" }, credentials: "same-origin" }',
-        '    ? { headers: {}, credentials: "same-origin" }'),
+        '  headers: { "X-Mae-Web": "1", "Content-Type": "application/json" },',
+        '  headers: { "Content-Type": "application/json" },'),
     "sesion: por el servidor, sin la cookie": ("src/editor/sesion.ts",
-        '    ? { headers: { "X-Mae-Web": "1" }, credentials: "same-origin" }',
-        '    ? { headers: { "X-Mae-Web": "1" }, credentials: "omit" }'),
-    "sesion: sin token, a las rutas de /mae": ("src/editor/sesion.ts",
-        "    const ruta =\n      token === null\n", "    const ruta =\n      false\n"),
+        '  credentials: "same-origin",\n} as const;', '  credentials: "omit",\n} as const;'),
+    # Lo del demonio, siempre por el servidor: una ruta de la pasarela de Vite de antes (/mae/…) no.
+    "sesion: kb/query por /mae, no por el servidor": ("src/editor/sesion.ts",
+        "      consulta: RUTA_CONSULTA_SERVIDOR,", '      consulta: "/mae/kb/query",'),
+    "sesion: el reto por /mae, no por el servidor": ("src/editor/sesion.ts",
+        "      reto: RUTA_RETO_SERVIDOR,", '      reto: "/mae/identity/challenge",'),
     "sesion: el saludo no mira la sesión otra vez": ("src/editor/sesion.ts",
         "          await this.sesion.refrescar?.();\n", ""),
     "sesion: salir sin el token anti-CSRF": ("src/editor/sesion.ts",
-        "            ...(csrf === undefined ? {} : { csrf }),\n", ""),
+        '          this.enviar(p, { t: "sesion/salida", ...(csrf === undefined ? {} : { csrf }) });',
+        '          this.enviar(p, { t: "sesion/salida" });'),
     "sesion-servidor: /_/yo sin la cabecera propia": ("src/editor/sesion-servidor.ts",
         '        headers: { "X-Mae-Web": "1" },', "        headers: {},"),
     "sesion-servidor: /_/yo sin la cookie": ("src/editor/sesion-servidor.ts",
@@ -570,12 +560,14 @@ M = {
         "    !URL_DE_CONFIANZA.test(aud) ||\n", ""),
     "sesion-servidor: leerYo, http a cualquier sitio": ("src/editor/sesion-servidor.ts",
         r"http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/|$)", r"http:\/\/"),
-    # El reto lleva la audiencia de la sesión (la del servidor), y la de la configuración manda. Matan
-    # sesion-servidor.test.ts (el reto) y clave.test.ts (la de la configuración, aunque la sesión diga otra).
+    # El reto lleva la audiencia de la sesión (/_/yo), la única que se firma; sin ella, no se vincula.
+    # Matan sesion-servidor.test.ts y sesion-vinculacion.test.ts (el reto) y clave.test.ts.
     "sesion: el reto sin la audiencia de la sesión": ("src/editor/sesion.ts",
-        "          ...(this.sesion.audiencia === undefined ? {} : { aud: this.sesion.audiencia }),\n", ""),
-    "clave: la audiencia de la sesión antes que la de la configuración": ("src/editor/clave.ts",
-        "this.audiencia ?? r0.aud;", "r0.aud ?? this.audiencia;"),
+        "          ...(aud === undefined ? {} : { aud }),\n", ""),
+    "clave: sin audiencia, se firma igual": ("src/editor/clave.ts",
+        '      if (audiencia === undefined || audiencia === "") {', "      if (false) {"),
+    "clave: una audiencia vacía vale": ("src/editor/clave.ts",
+        '      if (audiencia === undefined || audiencia === "") {', "      if (audiencia === undefined) {"),
     "pasarela: /_/yo sin la audiencia": ("src/servicio/bff/pasarela.ts",
         "      aud: o.audiencia,\n", ""),
     # El editor servido por el servidor (estaticos.ts). Matan bff-estaticos.test.ts.
@@ -606,8 +598,20 @@ M = {
         '        "Content-Security-Policy": CSP_EDITOR,', '        "Content-Security-Policy": "default-src *",'),
     "sesion-servidor: leerYo, cualquier token anti-CSRF": ("src/editor/sesion-servidor.ts",
         "    !/^[A-Za-z0-9_-]{16,256}$/.test(csrf) ||\n", ""),
-    "identidad: «servidor» con OIDC a la vez": ("src/editor/identidad.ts",
-        "    if (puestas.length > 0) {", "    if (false) {"),
+    # El editor ya no tiene OIDC propio: MAE_WEB_OIDC_* es un error, cualquiera de las tres, sola o con
+    # «servidor»; vacías, como si no estuvieran. Y una configuración desconocida (la «oidc» de antes) no
+    # vale. Matan sesion.test.ts (la configuración de la identidad).
+    "identidad: MAE_WEB_OIDC_* se ignora": ("src/editor/identidad.ts",
+        "  if (puestas.length > 0) {", "  if (false) {"),
+    "identidad: MAE_WEB_OIDC_* solo con las tres": ("src/editor/identidad.ts",
+        "  if (puestas.length > 0) {", "  if (puestas.length === 3) {"),
+    "identidad: MAE_WEB_OIDC_AUDIENCIA sola no cuenta": ("src/editor/identidad.ts",
+        '"MAE_WEB_OIDC_CLIENTE", "MAE_WEB_OIDC_AUDIENCIA"];', '"MAE_WEB_OIDC_CLIENTE"];'),
+    "identidad: MAE_WEB_OIDC_* vacía cuenta": ("src/editor/identidad.ts",
+        '(k) => env[k] !== undefined && env[k] !== ""', "(k) => env[k] !== undefined"),
+    "identidad: una configuración desconocida vale como la del servidor": ("src/editor/identidad.ts",
+        '    throw new Error("falta la configuración de la identidad (__MAE_WEB_IDENTIDAD__)");',
+        '    c = { tipo: "servidor" };'),
     # Los tickets del servidor (ADR-0005, enmienda del 2026-11-21): mata transporte-c.test.ts.
     "C: el ticket del servidor, sin la cookie": ("src/editor/transporte-c.ts",
         '    credentials: token === null ? "same-origin" : "omit",', '    credentials: "omit",'),
@@ -638,21 +642,6 @@ M = {
     "proveedor: una SesionRechazada reconecta": ("src/editor/proveedor.ts",
         "      if (e instanceof SesionRechazada) {\n        this.terminar(e.message);\n        return;\n      }\n",
         ""),
-    "pasarela consulta: sin Origin pasa": ("desarrollo/pasarela-c.ts",
-        "      origen === undefined\n    ) {\n      responder(res, 403, \"no es de esta máquina, Host no es el de este servidor, o falta Origin\");\n      return;\n    }\n    if (!/^application",
-        "      false\n    ) {\n      responder(res, 403, \"no es de esta máquina, Host no es el de este servidor, o falta Origin\");\n      return;\n    }\n    if (!/^application"),
-    "pasarela consulta: cualquier tipo pasa": ("desarrollo/pasarela-c.ts",
-        "if (!/^application\\/json(;|$)/.test(una(req.headers[\"content-type\"]) ?? \"\")) {",
-        "if (false) {"),
-    "pasarela consulta: sin tope de cuerpo": ("desarrollo/pasarela-c.ts",
-        "if (largo > MAX_CUERPO_CONSULTA) {",
-        "if (false) {"),
-    "pasarela consulta: las cookies pasan": ("desarrollo/pasarela-c.ts",
-        "          \"Content-Length\": String(cuerpo.length),\n",
-        "          \"Content-Length\": String(cuerpo.length),\n          ...(req.headers.cookie ? { Cookie: req.headers.cookie } : {}),\n"),
-    "pasarela consulta: sin el certificado fijado": ("desarrollo/pasarela-c.ts",
-        "        path: arriba,\n        ca: d.ca,\n        // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.\n        rejectUnauthorized: true,",
-        "        path: arriba,\n        ca: d.ca,\n        // Explícito: NODE_TLS_REJECT_UNAUTHORIZED=0 en el entorno no apaga el certificado fijado.\n        rejectUnauthorized: false,"),
     "authentik: TOTP con el paso siguiente": ("desarrollo/authentik.ts",
         "contador.writeBigUInt64BE(BigInt(paso));",
         "contador.writeBigUInt64BE(BigInt(paso + 1));"),
@@ -777,10 +766,9 @@ M = {
     # La página de la clave (ADR-0017): la clave en la memoria de la página (src/editor/clave.ts:
     # pruebas/unidad/clave.test.ts y construccion-clave.test.ts), su vista (clave-vista.ts:
     # pruebas/navegador/clave.spec.ts), la vinculación en el SharedWorker (sesion.ts:
-    # sesion-vinculacion.test.ts), la pasarela (pasarela-consulta.test.ts) y la carga de mae-crypto.
-    # De punta a punta, con authentik y el demonio: pruebas/navegador/entorno/oidc-clave.spec.ts,
-    # fuera de esta pasada.
-    'clave: la audiencia del reto, no la de la configuración': ('src/editor/clave.ts',
+    # sesion-vinculacion.test.ts) y la carga de mae-crypto. De punta a punta, con authentik, el servidor
+    # y el demonio: pruebas/navegador/entorno/oidc-editor.spec.ts, fuera de esta pasada.
+    'clave: la audiencia del reto, no la de la sesión': ('src/editor/clave.ts',
         '        audience: audiencia,',
         '        audience: (JSON.parse(r.reto) as { aud: string }).aud,'),
     'clave: el emisor del reto, no el de la sesión': ('src/editor/clave.ts',
@@ -789,9 +777,6 @@ M = {
     'clave: el sujeto del reto, no el de la sesión': ('src/editor/clave.ts',
         '        subject: r.sub,',
         '        subject: (JSON.parse(r.reto) as { sub: string }).sub,'),
-    'clave: la audiencia sin OIDC, la del reto': ('src/editor/clave.ts',
-        '  return c.tipo === "oidc" ? c.audienciaDemonio : undefined;',
-        '  return c.tipo === "oidc" ? c.emisor : undefined;'),
     'clave: la prueba de otro reto se presenta': ('src/editor/clave.ts',
         'if (firmado.body.challenge_id !== r.id || firmado.body.public_key !== t.info.public_key) {',
         'if (firmado.body.public_key !== t.info.public_key) {'),
@@ -870,8 +855,8 @@ M = {
         'export const WASM_SHA256 = "',
         'export const WASM_SHA256 = "0'),
     'vinculación: el emisor del reto, no el de la sesión': ('src/editor/sesion.ts',
-        '          iss: this.sesion.emisor,',
-        '          iss: String((JSON.parse(r.reto) as { iss: unknown }).iss),'),
+        '          iss,\n          sub: quien.sub,',
+        '          iss: String((JSON.parse(r.reto) as { iss: unknown }).iss),\n          sub: quien.sub,'),
     'vinculación: el sujeto del reto, no el de la sesión': ('src/editor/sesion.ts',
         '          sub: quien.sub,',
         '          sub: String((JSON.parse(r.reto) as { sub: unknown }).sub),'),
@@ -899,24 +884,9 @@ M = {
     'vinculación: la prueba sin mirar su base64': ('src/editor/sesion.ts',
         '        !b64.test(c.public_key) ||\n        !b64.test(c.signature)',
         '        false'),
-    'vinculación: sin el token': ('src/editor/sesion.ts',
-        '    : { headers: { Authorization: `Bearer ${token}` }, credentials: "omit" };',
-        '    : { headers: {}, credentials: "omit" };'),
     'vinculación: la pestaña empareja por orden': ('src/editor/sesion.ts',
         '        const w = this.esperando.get(m.n);\n        this.esperando.delete(m.n);\n        if (m.t === "sesion/reto") {',
         '        const [n0, w] = [...this.esperando.entries()][0] ?? [];\n        this.esperando.delete(n0 ?? -1);\n        if (m.t === "sesion/reto") {'),
-    'pasarela identidad: a la ruta de kb/query': ('desarrollo/pasarela-c.ts',
-        '        atenderConsulta(req, res, identidad);',
-        '        atenderConsulta(req, res);'),
-    'pasarela identidad: el reto a la vinculación': ('desarrollo/pasarela-c.ts',
-        '  ["/mae/identity/challenge", "/identity/challenge"],',
-        '  ["/mae/identity/challenge", "/identity/bind"],'),
-    # Sin mutante para las rutas del prototipo: RUTAS_IDENTIDAD es un Map (con un objeto, el mutante
-    # que quitaba Object.hasOwn era equivalente: una ruta de URL empieza por «/», y ningún nombre de
-    # Object.prototype).
-    'pasarela identidad: otra ruta de /mae/identity pasa': ('desarrollo/pasarela-c.ts',
-        '      const identidad = RUTAS_IDENTIDAD.get(url.pathname);',
-        '      const identidad = url.pathname.startsWith("/mae/identity/") ? url.pathname.slice(4) : undefined;'),
     'vista: olvidar antes de confirmar la copia': ('src/editor/clave-vista.ts',
         '    olvidar.disabled = v === undefined || !v.guardada;',
         '    olvidar.disabled = v === undefined;'),
@@ -1091,11 +1061,11 @@ M = {
     # Solo leerlo, sin que nada falle si no está (Node lanza al escribir sin --localstorage-file, y eso
     # lo ve cualquier prueba): esto solo lo ve el espía de los almacenes.
     'vinculación: lee localStorage, en el SharedWorker, sin fallar': ('src/editor/sesion.ts',
-        '        const token = await this.sesion.token();\n        // El emisor y el sujeto de ESTA sesión',
-        '        const token = await this.sesion.token();\n        try {\n          void Reflect.get(globalThis, atob("bG9jYWxTdG9yYWdl"));\n        } catch {\n          // nada\n        }\n        // El emisor y el sujeto de ESTA sesión'),
+        '        // El emisor, el sujeto y la audiencia de ESTA sesión',
+        '        try {\n          void Reflect.get(globalThis, atob("bG9jYWxTdG9yYWdl"));\n        } catch {\n          // nada\n        }\n        // El emisor, el sujeto y la audiencia de ESTA sesión'),
     'vinculación: la huella en localStorage, en el SharedWorker': ('src/editor/sesion.ts',
-        '        const token = await this.sesion.token();\n        // El emisor y el sujeto de ESTA sesión',
-        '        const token = await this.sesion.token();\n        (Reflect.get(globalThis, atob("bG9jYWxTdG9yYWdl")) as Storage).setItem("huella", m.huella);\n        // El emisor y el sujeto de ESTA sesión'),
+        '        // El emisor, el sujeto y la audiencia de ESTA sesión',
+        '        (Reflect.get(globalThis, atob("bG9jYWxTdG9yYWdl")) as Storage).setItem("huella", m.huella);\n        // El emisor, el sujeto y la audiencia de ESTA sesión'),
     # la cabecera de org-literal-v1 rehecha desde los campos (src/lector/org-literal.ts), contra los
     # vectores compartidos con MAE (pruebas/datos/org-literal-v1.json)
     "org-literal: sin espacio entre la clave y el valor": ("src/lector/org-literal.ts",

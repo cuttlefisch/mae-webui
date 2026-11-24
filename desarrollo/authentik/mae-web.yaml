@@ -226,6 +226,10 @@ entries:
         return {"aud": [provider.client_id, "https://127.0.0.1:9475"]}
 
   # --- el proveedor y la aplicación ---
+  # El editor ya no entra con este cliente público (entra por el servidor, con el cliente del lector):
+  # queda para las pruebas del contrato del demonio sin navegador (oidc-vinculada.spec.ts,
+  # entrarDesdeLaPrueba), que sacan el código de la petición a su vuelta; la página de la vuelta ya no
+  # existe, y no hace falta.
   - model: authentik_providers_oauth2.oauth2provider
     id: proveedor
     identifiers:

@@ -6,12 +6,10 @@
 //
 // La fuente de los tickets la elige la configuración (identidad.ts), nunca la URL: con «servidor», la
 // sesión del servidor (sesion-servidor.ts: su cookie; los tickets de /_/ws/ticket y /ws, sin token en
-// el navegador); con OIDC, la sesión de este SharedWorker (oidc.ts), a la que se entra desde las
-// pestañas (sesion.ts); si no, la de desarrollo (el servidor de Vite), que solo existe al servir.
+// el navegador); si no, la de desarrollo (el servidor de Vite), que solo existe al servir.
 import { conectorPara } from "./conector.ts";
 import { Despachador } from "./despacho.ts";
 import { identidad } from "./identidad.ts";
-import { SesionOidc } from "./oidc.ts";
 import { ProveedorMae } from "./proveedor.ts";
 import { ControlSesion } from "./sesion.ts";
 import { SesionDelServidor } from "./sesion-servidor.ts";
@@ -31,19 +29,10 @@ let control: ControlSesion | undefined;
 if (config.tipo === "servidor") {
   control = new ControlSesion(new SesionDelServidor(origen), origen);
   tickets = () => ticketsDelServidor(origen);
-} else if (config.tipo === "oidc") {
-  const sesion = new SesionOidc({
-    emisor: config.emisor,
-    cliente: config.cliente,
-    audienciaDemonio: config.audienciaDemonio,
-    vuelta: new URL(config.vuelta, origen).href,
-  });
-  control = new ControlSesion(sesion, origen);
-  fuente = () => sesion;
 } else if (import.meta.env.DEV) {
   fuente = fuenteDeTokenDesarrollo;
 } else {
-  throw new Error("sin OIDC no hay tokens fuera del servidor de desarrollo");
+  throw new Error("sin la sesión del servidor no hay tokens fuera del servidor de desarrollo");
 }
 
 const despacho = new Despachador(

@@ -405,8 +405,10 @@ describe("piezas del transporte C", () => {
 
 // Con un token del proveedor de identidad (ADR-099 enmienda 2 de MAE, 0.14.156): lo que no se arregla
 // reconectando termina la sesión con un mensaje claro, y cada session/renew lleva un token recién
-// renovado (una sesión /ws de un token del proveedor dura como mucho 15 min).
-describe("C con la sesión OIDC", () => {
+// renovado (una sesión /ws de un token del proveedor dura como mucho 15 min). En el navegador no hay
+// token del proveedor (el editor entra por el servidor); las negativas son las mismas por el servidor
+// (abajo), y la renovación, la de ticketsConToken con una fuente que renueva.
+describe("C con un token del proveedor", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -549,7 +551,7 @@ describe("C con la sesión OIDC", () => {
     }
   });
 
-  it("session/renew_needed con la fuente OIDC: cada renovación lleva un token recién renovado, sin caducar, distinto del de la conexión", async () => {
+  it("session/renew_needed con una fuente que renueva (una SesionOidc): cada renovación lleva un token recién renovado, sin caducar, distinto del de la conexión", async () => {
     const p = new Proveedor();
     const s = p.sesion();
     await s.completar(p.autorizar(await s.iniciar()));

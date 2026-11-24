@@ -3,7 +3,7 @@
 // verdad, con estilos.css, el WASM de mae-crypto de verdad (cargado con su huella) y, en lugar del
 // SharedWorker, un vinculador que pide el reto y presenta la prueba en /__falso/identity/* (la prueba
 // lo contesta con el demonio de mentira de pruebas/comun/vinculacion-falsa.ts) y dice como suyos el
-// emisor y el sujeto de la sesión de la prueba. Con ?cripto-rota, forget y dispose fallan (olvidar
+// emisor, el sujeto y la audiencia de la sesión de la prueba (como el SharedWorker los de /_/yo). Con ?cripto-rota, forget y dispose fallan (olvidar
 // tiene que decirlo igual).
 import claveHtml from "../../src/editor/clave.html?raw";
 import wasmUrl from "../../vendor/mae-crypto/mae_crypto_wasm.wasm?url";
@@ -12,8 +12,6 @@ import { ClaveEnMemoria, type Vinculador } from "../../src/editor/clave";
 import { montarClave } from "../../src/editor/clave-vista";
 import { leerReto, leerVinculacion, pedirIdentidad } from "../../src/editor/sesion";
 import { AUDIENCIA, SESION } from "./clave-comun";
-
-const TOKEN = "token-de-la-pagina-de-pruebas";
 
 const main = new DOMParser().parseFromString(claveHtml, "text/html").querySelector("main");
 if (main === null) throw new Error("clave.html no tiene <main>");
@@ -24,19 +22,17 @@ const vinculador: Vinculador = {
     const r = leerReto(
       await pedirIdentidad(
         new URL("/__falso/identity/challenge", location.href).href,
-        TOKEN,
         { fingerprint: huella },
         undefined,
         { senal },
       ),
     );
-    return { ...r, ...SESION };
+    return { ...r, ...SESION, aud: AUDIENCIA };
   },
   async vincular(cuerpo, senal) {
     return leerVinculacion(
       await pedirIdentidad(
         new URL("/__falso/identity/bind", location.href).href,
-        TOKEN,
         { ...cuerpo },
         undefined,
         { senal },
@@ -61,7 +57,7 @@ const clave = new ClaveEnMemoria(async () => {
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   });
-}, AUDIENCIA);
+});
 // ?sin-sesion: la página sin sesión (la barra de la sesión diría «fuera»).
 montarClave(document, clave, { vinculador }).sesion(
   !new URLSearchParams(location.search).has("sin-sesion"),

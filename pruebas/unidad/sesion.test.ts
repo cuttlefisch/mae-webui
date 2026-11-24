@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La sesión OIDC en el SharedWorker (src/editor/sesion.ts, ControlSesion): lo que se dice a las
-// pestañas (el estado y quién es; nunca un token), kb/query.my_kbs con el token de la sesión por el
-// mismo origen, y la vuelta (solo texto). Y la configuración de la identidad (src/editor/identidad.ts):
-// de dónde salen los tokens, nunca de la URL (la del servidor, en sesion-servidor.test.ts). De punta a punta: pruebas/navegador/entorno/oidc.spec.ts.
+// La sesión en el SharedWorker (src/editor/sesion.ts, ControlSesion): lo que se dice a las pestañas (el
+// estado y quién es; nunca el token anti-CSRF salvo para salir), y kb/query.my_kbs por el servidor
+// (/_/kb/query, con la cookie y X-Mae-Web: 1, sin Authorization). Y la configuración de la identidad
+// (src/editor/identidad.ts): de dónde salen los tokens, nunca de la URL, y sin OIDC propio del editor
+// (la sesión del servidor, en sesion-servidor.test.ts).
 import { describe, expect, it } from "vitest";
-import { desdeEntorno, leerIdentidad, RUTA_VUELTA } from "../../src/editor/identidad.ts";
-import type { Estado, SesionOidc } from "../../src/editor/oidc.ts";
+import { desdeEntorno, leerIdentidad } from "../../src/editor/identidad.ts";
+import type { Estado } from "../../src/editor/oidc.ts";
 import {
   consultarKb,
   ControlSesion,
@@ -13,36 +14,44 @@ import {
   leerMisKbs,
   type PedirConsulta,
   type PuertoSesion,
-  RUTA_CONSULTA,
+  RUTA_CONSULTA_SERVIDOR,
+  type SesionDelTrabajador,
 } from "../../src/editor/sesion.ts";
-import { RUTA_CONSULTA as RUTA_PASARELA } from "../../desarrollo/pasarela-c.ts";
-import { tokenConReclamaciones } from "../comun/token-de-prueba.ts";
 
-const TOKEN = tokenConReclamaciones({ sub: "s" }, "acceso");
+/** Un texto del demonio que no tiene que llegar a ninguna pestaña. */
+const SECRETO = "texto-libre-del-demonio-que-no-sale";
+const CSRF = "c".repeat(43);
 
-/** Una sesión de mentira: lo que usa ControlSesion. */
+/** Una sesión del servidor de mentira, sin token: lo que usa ControlSesion. */
 function sesionFalsa() {
   const oyentes: ((e: Estado) => void)[] = [];
-  const llamadas: unknown[] = [];
   let estado: Estado = { estado: "fuera", mensaje: "fuera" };
-  const s = {
+  let salidas = 0;
+  const s: SesionDelTrabajador = {
     get estado() {
       return estado;
+    },
+    get emisor() {
+      return "https://idp.example/a/";
+    },
+    get csrf() {
+      return estado.estado === "dentro" ? CSRF : undefined;
     },
     alCambiar(o: (e: Estado) => void) {
       oyentes.push(o);
     },
-    iniciar: () => Promise.resolve("https://idp.example/authorize?x=1"),
-    completar(v: unknown) {
-      llamadas.push(v);
-      estado = { estado: "dentro", quien: { sub: "s", grupos: [] } };
-      for (const o of oyentes) o(estado);
-      return Promise.resolve(estado);
+    iniciar: () => Promise.resolve("https://mae-web.example/_/entrar"),
+    salir: () => {
+      salidas++;
+      return Promise.resolve();
     },
-    salir: () => Promise.resolve("https://idp.example/salir"),
-    token: () => Promise.resolve(TOKEN),
   };
-  return { s: s as unknown as SesionOidc, llamadas };
+  /** La sesión empezó (en la ventana de entrar, en el servidor). */
+  const entrar = () => {
+    estado = { estado: "dentro", quien: { sub: "s", grupos: [] } };
+    for (const o of oyentes) o(estado);
+  };
+  return { s, entrar, salidas: () => salidas };
 }
 
 function puerto() {
@@ -65,8 +74,8 @@ const respuesta = (estado: number, cuerpo: unknown) =>
   Promise.resolve({ status: estado, text: () => Promise.resolve(JSON.stringify(cuerpo)) });
 
 describe("ControlSesion", () => {
-  it("el estado, a quien saluda y cada vez que cambia; la vuelta, solo como texto; nunca un token a una pestaña", async () => {
-    const { s, llamadas } = sesionFalsa();
+  it("el estado, a quien saluda y cada vez que cambia; mis KB por /_/kb/query sin Authorization; salir con el token anti-CSRF", async () => {
+    const { s, entrar, salidas } = sesionFalsa();
     const pedidas: { url: string; init: Parameters<PedirConsulta>[1] }[] = [];
     const c = new ControlSesion(s, "https://mae-web.example", (url, init) => {
       pedidas.push({ url, init });
@@ -81,10 +90,9 @@ describe("ControlSesion", () => {
     await a.mandar({ t: "sesion/entrar" });
     expect(a.recibido.at(-1)).toEqual({
       t: "sesion/autorizar",
-      url: "https://idp.example/authorize?x=1",
+      url: "https://mae-web.example/_/entrar",
     });
-    await a.mandar({ t: "sesion/vuelta", code: "c", state: "s", error: { no: "texto" }, otro: 1 });
-    expect(llamadas).toEqual([{ code: "c", state: "s" }]);
+    entrar();
     expect(a.recibido.at(-1)).toEqual({
       t: "sesion/estado",
       estado: { estado: "dentro", quien: { sub: "s", grupos: [] } },
@@ -92,22 +100,51 @@ describe("ControlSesion", () => {
     await a.mandar({ t: "sesion/mis-kbs" });
     expect(a.recibido.at(-1)).toEqual({ t: "sesion/mis-kbs", kbs: [] });
     await a.mandar({ t: "sesion/salir" });
-    expect(a.recibido.at(-1)).toEqual({ t: "sesion/salida", url: "https://idp.example/salir" });
-    // kb/query.my_kbs: al mismo origen, con el token en Authorization (nunca en la URL).
+    expect(a.recibido.at(-1)).toEqual({ t: "sesion/salida", csrf: CSRF });
+    expect(salidas()).toBe(1);
+    // kb/query.my_kbs: por el servidor, con la cookie y la cabecera propia; nunca un token.
     expect(pedidas).toHaveLength(1);
-    expect(pedidas[0]?.url).toBe(`https://mae-web.example${RUTA_CONSULTA}`);
-    expect(pedidas[0]?.init.headers["Authorization"]).toBe(`Bearer ${TOKEN}`);
+    expect(pedidas[0]?.url).toBe(`https://mae-web.example${RUTA_CONSULTA_SERVIDOR}`);
+    expect(RUTA_CONSULTA_SERVIDOR).toBe("/_/kb/query");
+    expect(pedidas[0]?.init.headers).toEqual({
+      "X-Mae-Web": "1",
+      "Content-Type": "application/json",
+    });
+    expect(pedidas[0]?.init.credentials).toBe("same-origin");
     expect(JSON.parse(pedidas[0]?.init.body ?? "")).toEqual({
       jsonrpc: "2.0",
       id: 1,
       method: "kb/query.my_kbs",
       params: {},
     });
-    expect(JSON.stringify(a.recibido)).not.toContain(TOKEN);
+  });
+
+  it("la vuelta OIDC de antes (sesion/vuelta) ya no hace nada: ni una respuesta ni una petición", async () => {
+    const { s } = sesionFalsa();
+    const pedidas: string[] = [];
+    const c = new ControlSesion(s, "https://mae-web.example", (url) => {
+      pedidas.push(url);
+      return respuesta(200, {});
+    });
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/vuelta", code: "c", state: "s" });
+    expect(a.recibido).toEqual([]);
+    expect(pedidas).toEqual([]);
+    expect(s.estado.estado).toBe("fuera");
+  });
+
+  it("sin sesión de la que salir, la salida no lleva token anti-CSRF", async () => {
+    const { s } = sesionFalsa();
+    const c = new ControlSesion(s, "https://mae-web.example");
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/salir" });
+    expect(a.recibido).toEqual([{ t: "sesion/salida" }]);
   });
 
   it("una pestaña que no saludó no recibe el estado; las que se despiden, tampoco", async () => {
-    const { s } = sesionFalsa();
+    const { s, entrar } = sesionFalsa();
     const c = new ControlSesion(s, "https://mae-web.example");
     const a = puerto();
     const b = puerto();
@@ -118,7 +155,7 @@ describe("ControlSesion", () => {
     await a.mandar({ t: "sesion/hola" });
     await b.mandar({ t: "sesion/hola" });
     await b.mandar({ t: "adios" });
-    await s.completar({});
+    entrar();
     expect(a.recibido.filter((m) => m.t === "sesion/estado")).toHaveLength(2);
     expect(b.recibido.filter((m) => m.t === "sesion/estado")).toHaveLength(1);
     expect(callada.recibido).toEqual([]);
@@ -127,7 +164,7 @@ describe("ControlSesion", () => {
   it("un error de MAE o del escucha llega como error, con el código y el tipo, sin el cuerpo", async () => {
     const { s } = sesionFalsa();
     const c = new ControlSesion(s, "https://mae-web.example", () =>
-      respuesta(401, { error: "invalid_token", error_description: `nada de ${TOKEN}` }),
+      respuesta(401, { error: "invalid_token", error_description: `nada de ${SECRETO}` }),
     );
     const a = puerto();
     c.conectar(a.p);
@@ -141,25 +178,25 @@ describe("ControlSesion", () => {
 describe("consultarKb y leerMisKbs", () => {
   it("un error JSON-RPC: el código y data.kind; el resultado, tal cual", async () => {
     await expect(
-      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+      consultarKb("u", "kb/query.my_kbs", {}, () =>
         respuesta(200, { error: { code: -32002, message: "x", data: { kind: "not_member" } } }),
       ),
     ).rejects.toThrow("kb/query.my_kbs: -32002 not_member");
     await expect(
-      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () => respuesta(200, { result: { kbs: [] } })),
+      consultarKb("u", "kb/query.my_kbs", {}, () => respuesta(200, { result: { kbs: [] } })),
     ).resolves.toEqual({ kbs: [] });
   });
 
   it("un data.kind que no es un identificador (espacios, mayúsculas, largo) no se muestra", async () => {
-    for (const kind of ["no vale", "NOT_MEMBER", "a".repeat(65), `not_member\n${TOKEN}`]) {
+    for (const kind of ["no vale", "NOT_MEMBER", "a".repeat(65), `not_member\n${SECRETO}`]) {
       await expect(
-        consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+        consultarKb("u", "kb/query.my_kbs", {}, () =>
           respuesta(200, { error: { code: -32002, message: "x", data: { kind } } }),
         ),
       ).rejects.toThrow(/^kb\/query\.my_kbs: -32002$/);
     }
     await expect(
-      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+      consultarKb("u", "kb/query.my_kbs", {}, () =>
         respuesta(200, { error: { code: -32002, message: "x", data: { kind: "a".repeat(64) } } }),
       ),
     ).rejects.toThrow(/^kb\/query\.my_kbs: -32002 a{64}$/);
@@ -167,7 +204,7 @@ describe("consultarKb y leerMisKbs", () => {
 
   it("una negativa del escucha: el estado y el kind de MAE si lo hay (group_required); si no, error", async () => {
     await expect(
-      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+      consultarKb("u", "kb/query.my_kbs", {}, () =>
         respuesta(403, {
           error: "insufficient_scope",
           error_description: "x",
@@ -176,7 +213,7 @@ describe("consultarKb y leerMisKbs", () => {
       ),
     ).rejects.toThrow(/^kb\/query\.my_kbs: 403 group_required$/);
     await expect(
-      consultarKb("u", TOKEN, "kb/query.my_kbs", {}, () =>
+      consultarKb("u", "kb/query.my_kbs", {}, () =>
         respuesta(403, { error: "insufficient_scope", kind: "no vale" }),
       ),
     ).rejects.toThrow(/^kb\/query\.my_kbs: 403$/);
@@ -192,49 +229,59 @@ describe("consultarKb y leerMisKbs", () => {
     expect(() => leerMisKbs({ kbs: [{ ...k, role: 1 }] })).toThrow(/forma/);
     expect(() => leerMisKbs({ kbs: [{ ...k, title: 1 }] })).toThrow(/forma/);
   });
-
-  it("la ruta de kb/query.* de la página es la de la pasarela de Vite", () => {
-    expect(RUTA_CONSULTA).toBe(RUTA_PASARELA);
-  });
 });
 
 describe("la configuración de la identidad", () => {
-  it("de las variables: las tres, OIDC; ninguna, desarrollo; a medias, un error", () => {
+  it("de las variables: MAE_WEB_IDENTIDAD=servidor, la del servidor; sin ella, desarrollo; otro valor, un error", () => {
     expect(desdeEntorno({})).toEqual({ tipo: "desarrollo" });
+    expect(desdeEntorno({ MAE_WEB_IDENTIDAD: "" })).toEqual({ tipo: "desarrollo" });
+    expect(desdeEntorno({ MAE_WEB_IDENTIDAD: "servidor" })).toEqual({ tipo: "servidor" });
+    expect(() => desdeEntorno({ MAE_WEB_IDENTIDAD: "oidc" })).toThrow(/no conocida/);
+  });
+
+  it("el editor ya no tiene OIDC propio: cualquiera de MAE_WEB_OIDC_*, sola, con las otras o con «servidor», un error que dice qué usar", () => {
     const env = {
       MAE_WEB_OIDC_EMISOR: "https://idp.example/a/",
       MAE_WEB_OIDC_CLIENTE: "c",
       MAE_WEB_OIDC_AUDIENCIA: "https://mae.example",
     };
-    expect(desdeEntorno(env)).toEqual({
+    const casos: Record<string, string | undefined>[] = [
+      env,
+      { ...env, MAE_WEB_IDENTIDAD: "servidor" },
+      ...Object.entries(env).map(([k, v]) => ({ [k]: v })),
+      ...Object.entries(env).map(([k, v]) => ({ [k]: v, MAE_WEB_IDENTIDAD: "servidor" })),
+    ];
+    for (const caso of casos) {
+      expect(() => desdeEntorno(caso), JSON.stringify(caso)).toThrow(
+        /ya no tiene OIDC propio.*MAE_WEB_IDENTIDAD=servidor/,
+      );
+    }
+    // Vacías, como si no estuvieran (lo que deja un `export X=` sin valor).
+    expect(
+      desdeEntorno({
+        MAE_WEB_OIDC_EMISOR: "",
+        MAE_WEB_OIDC_CLIENTE: "",
+        MAE_WEB_OIDC_AUDIENCIA: "",
+      }),
+    ).toEqual({ tipo: "desarrollo" });
+  });
+
+  it("en una construcción para producción, solo la sesión del servidor; y una configuración que no es ninguna de las conocidas (también la «oidc» de antes), un error", () => {
+    expect(() => leerIdentidad({ tipo: "desarrollo" }, true)).toThrow(/producción/);
+    expect(leerIdentidad({ tipo: "servidor" }, true)).toEqual({ tipo: "servidor" });
+    expect(leerIdentidad({ tipo: "desarrollo" }, false)).toEqual({ tipo: "desarrollo" });
+    const oidc = {
       tipo: "oidc",
       emisor: "https://idp.example/a/",
       cliente: "c",
       audienciaDemonio: "https://mae.example",
-      vuelta: RUTA_VUELTA,
-    });
-    for (const k of Object.keys(env)) {
-      expect(() => desdeEntorno({ ...env, [k]: undefined }), k).toThrow(/a medias/);
-      expect(() => desdeEntorno({ ...env, [k]: "" }), k).toThrow(/a medias/);
+      vuelta: "/src/editor/vuelta.html",
+    };
+    for (const produccion of [false, true]) {
+      expect(() => leerIdentidad(oidc, produccion)).toThrow(/falta/);
+      expect(() => leerIdentidad(undefined, produccion)).toThrow(/falta/);
+      expect(() => leerIdentidad({ tipo: "otro" }, produccion)).toThrow(/falta/);
     }
-  });
-
-  it("en una construcción para producción, solo la sesión del servidor; y una configuración que no es ninguna de las conocidas, un error", () => {
-    expect(() => leerIdentidad({ tipo: "desarrollo" }, true)).toThrow(/producción/);
-    expect(leerIdentidad({ tipo: "servidor" }, true)).toEqual({ tipo: "servidor" });
-    expect(leerIdentidad({ tipo: "desarrollo" }, false)).toEqual({ tipo: "desarrollo" });
-    const oidc = desdeEntorno({
-      MAE_WEB_OIDC_EMISOR: "https://idp.example/a/",
-      MAE_WEB_OIDC_CLIENTE: "c",
-      MAE_WEB_OIDC_AUDIENCIA: "https://mae.example",
-    });
-    expect(() => leerIdentidad(oidc, true)).toThrow(/producción/);
-    expect(leerIdentidad(oidc, false)).toEqual(oidc);
-    expect(() => leerIdentidad(undefined, false)).toThrow(/falta/);
-    expect(() => leerIdentidad({ tipo: "otro" }, false)).toThrow(/falta/);
-    expect(() => leerIdentidad({ ...oidc, vuelta: "https://otro.example/v" }, false)).toThrow(
-      /completa/,
-    );
   });
 
   it("la que llega al código en estas pruebas (vite.config.ts): sin las variables, desarrollo", async () => {
@@ -248,6 +295,7 @@ describe("la configuración de la identidad", () => {
       "parametros.ts",
       "indice.ts",
       "pagina.ts",
+      "clave-pagina.ts",
       "trabajador-compartido.ts",
       "identidad.ts",
     ]) {

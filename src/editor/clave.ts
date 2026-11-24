@@ -7,9 +7,10 @@
 //   nace con la clave y se retira (dispose: su memoria entera a cero) al olvidarla. Nunca se escribe
 //   en localStorage, sessionStorage, IndexedDB, cookies ni ningún otro almacén, y su semilla nunca sale
 //   del módulo (no se llama a exportSeed ni a importSeed): solo cifrada, en la copia (backupSeal).
-// - El reto se firma con lo que dice esta página, nunca con lo que dice el reto: la audiencia, el
-//   canonical_resource_uri del demonio de la configuración; el emisor y el sujeto, los de la sesión
-//   del SharedWorker. mae-crypto se niega a firmar un reto que no los nombra byte a byte.
+// - El reto se firma con lo que dice la sesión, nunca con lo que dice el reto: la audiencia (el
+//   canonical_resource_uri del demonio), el emisor y el sujeto, los de la sesión del servidor (/_/yo),
+//   que da el SharedWorker con el reto. Sin audiencia, no se vincula. mae-crypto se niega a firmar un
+//   reto que no los nombra byte a byte.
 // - La copia: el sobre v1 de mae-crypto (argon2id, XChaCha20-Poly1305, la huella en los datos
 //   asociados), con una frase de al menos MINIMO_FRASE caracteres, y confirmada.
 // - Los errores, por su código: nunca el texto de un error, que podría llevar cualquier cosa.
@@ -19,7 +20,6 @@
 // - Una vinculación que se presentó y no tuvo respuesta (cancelada al olvidar, o sin respuesta a
 //   tiempo) pudo hacerse: la vista lo dice (vinculacionIncierta), y la página también.
 import { MaeCryptoError, type KeyInfo, type MaeCrypto } from "mae-crypto";
-import type { ConfiguracionIdentidad } from "./identidad.ts";
 import {
   ErrorDelDemonio,
   SinRespuesta,
@@ -33,14 +33,6 @@ import {
  * mismo suelo que el de mae-crypto (passphrase-weak), que una prueba compara con el del módulo.
  */
 export const MINIMO_FRASE = 12;
-
-/**
- * La audiencia que se firma: el canonical_resource_uri del demonio, de la configuración de la
- * aplicación (la misma que el SharedWorker exige en «aud» del token de identidad). Sin OIDC, ninguna.
- */
-export function audienciaDe(c: ConfiguracionIdentidad): string | undefined {
-  return c.tipo === "oidc" ? c.audienciaDemonio : undefined;
-}
 
 /** Lo que se usa de mae-crypto (las pruebas ponen lo suyo). */
 export type Cripto = Pick<
@@ -206,23 +198,19 @@ export interface Copia {
 }
 
 /**
- * La clave de esta página, en memoria. `crear` da una instancia nueva de mae-crypto para cada clave;
- * `audiencia`, el canonical_resource_uri del demonio (la configuración de la aplicación: la audiencia
- * del demonio de OIDC), o undefined sin OIDC (no se vincula).
+ * La clave de esta página, en memoria. `crear` da una instancia nueva de mae-crypto para cada clave.
+ * La audiencia que se firma al vincular es la de la sesión (RetoDeLaSesion.aud), no de aquí.
  */
 export class ClaveEnMemoria {
   private readonly crear: () => Promise<Cripto>;
-  private readonly audiencia: string | undefined;
   private tenida: Tenida | undefined;
   /** La operación en curso (generar, vincular, guardar, abrir), una a la vez; olvidar no la espera. */
   private enCurso: AbortController | undefined;
   /** Sube con cada olvido: lo que estaba en curso ya no deja ninguna clave. */
   private epoca = 0;
 
-  constructor(crear: () => Promise<Cripto>, audiencia: string | undefined) {
-    if (audiencia === "") throw new Error("la audiencia del demonio está vacía");
+  constructor(crear: () => Promise<Cripto>) {
     this.crear = crear;
-    this.audiencia = audiencia;
   }
 
   get vista(): VistaDeClave | undefined {
@@ -296,19 +284,18 @@ export class ClaveEnMemoria {
   }
 
   /**
-   * Vincula la clave a la cuenta de la sesión: pide el reto, lo firma con la audiencia de la
-   * configuración y el emisor y el sujeto de la sesión (nunca los del reto), y presenta la prueba.
+   * Vincula la clave a la cuenta de la sesión: pide el reto, lo firma con la audiencia, el emisor y el
+   * sujeto de la sesión (nunca los del reto), y presenta la prueba. Sin audiencia, no se vincula.
    * Olvidar la clave mientras tanto cancela las peticiones.
    */
   vincular(v: Vinculador): Promise<Vinculacion> {
     return this.turno(async (senal) => {
       const t = this.tiene();
       const r0 = await v.reto(t.info.fingerprint, senal);
-      // La de la configuración (OIDC) o la de la sesión del servidor (/_/yo, por el SharedWorker): la
-      // de la aplicación, nunca la del reto del demonio.
-      const audiencia = this.audiencia ?? r0.aud;
+      // La de la sesión del servidor (/_/yo, por el SharedWorker), nunca la del reto del demonio.
+      const audiencia = r0.aud;
       if (audiencia === undefined || audiencia === "") {
-        throw new FalloDeClave("Vincular necesita la entrada con tu cuenta (OIDC).");
+        throw new FalloDeClave("Vincular necesita la entrada con tu cuenta.");
       }
       const r = r0;
       if (this.tenida !== t) throw new FalloDeClave("La clave cambió mientras se vinculaba.");

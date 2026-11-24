@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La sesión OIDC del SharedWorker (src/editor/oidc.ts) contra un proveedor de mentira: PKCE S256, el
-// state y el nonce, lo que se comprueba del token de identidad (emisor, audiencias, plazos, segundo
-// factor), los tokens nuevos de cada token() con la renovación (de una en una, con rotación), salir
-// (revocar) y que ningún token se guarda ni sale en una URL. De punta a punta, contra authentik:
-// pruebas/navegador/entorno/oidc.spec.ts.
+// La sesión OIDC (src/editor/oidc.ts; hoy, la de cada sesión del servidor, src/servicio/sesion/) contra
+// un proveedor de mentira: PKCE S256, el state y el nonce, lo que se comprueba del token de identidad
+// (emisor, audiencias, plazos, segundo factor), los tokens nuevos de cada token() con la renovación (de
+// una en una, con rotación), salir (revocar) y que ningún token se guarda ni sale en una URL. De punta a
+// punta, contra authentik: pruebas/navegador/entorno/oidc-editor.spec.ts y oidc-lector.spec.ts.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -503,7 +503,7 @@ describe("nunca se guardan ni salen", () => {
   });
 
   it("el código de oidc.ts y de sesion.ts no nombra ningún almacenamiento", () => {
-    for (const f of ["oidc.ts", "sesion.ts", "trabajador-compartido.ts", "vuelta.ts"]) {
+    for (const f of ["oidc.ts", "sesion.ts", "sesion-servidor.ts", "trabajador-compartido.ts"]) {
       const texto = readFileSync(new URL(`../../src/editor/${f}`, import.meta.url), "utf8")
         .split("\n")
         .filter((l) => !l.trim().startsWith("//"))

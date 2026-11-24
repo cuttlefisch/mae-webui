@@ -7,7 +7,7 @@
 // - Entrar: la pestaña abre /_/entrar en una ventana; al volver a la pestaña, saluda otra vez al
 //   SharedWorker, y este mira /_/yo (refrescar).
 // - Salir: la pestaña manda el formulario de /_/salir con el token anti-CSRF (sesion.ts).
-// - Lo del demonio por HTTP va por /_/ (sesion.ts, con token null); el WebSocket, con los tickets del
+// - Lo del demonio por HTTP va por /_/ (sesion.ts, sin token); el WebSocket, con los tickets del
 //   servidor (transporte-c.ts, ticketsDelServidor).
 import type { Estado, Quien } from "./oidc.ts";
 import type { SesionDelTrabajador } from "./sesion.ts";
@@ -170,18 +170,8 @@ export class SesionDelServidor implements SesionDelTrabajador {
     return Promise.resolve(new URL(RUTA_ENTRAR, this.origen).href);
   }
 
-  /** No hay vuelta que completar aquí (la recibe el servidor): solo se mira otra vez. */
-  completar(): Promise<void> {
-    return this.refrescar();
-  }
-
   /** Sale la pestaña, con el formulario (ControlSesion le da el token anti-CSRF). */
-  salir(): Promise<undefined> {
-    return Promise.resolve(undefined);
-  }
-
-  /** Sin token: lo del demonio va por el servidor. */
-  token(): Promise<null> {
-    return Promise.resolve(null);
+  salir(): Promise<void> {
+    return Promise.resolve();
   }
 }

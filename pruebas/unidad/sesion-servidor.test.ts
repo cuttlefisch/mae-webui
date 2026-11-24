@@ -83,7 +83,7 @@ describe("SesionDelServidor", () => {
     expect(sesion.estado).toEqual(esperado);
     expect(sesion.emisor).toBe(YO.iss);
     expect(sesion.csrf).toBe(YO.csrf);
-    expect(await sesion.token()).toBeNull();
+    expect(sesion.audiencia).toBe(YO.aud);
     // Otra vez lo mismo: no se avisa.
     await sesion.refrescar();
     expect(cambios).toEqual([esperado]);
@@ -252,15 +252,15 @@ describe("ControlSesion con la sesión del servidor", () => {
 });
 
 describe("la configuración «servidor»", () => {
-  it("con MAE_WEB_IDENTIDAD=servidor; con OIDC a la vez, o con otro valor, un error", () => {
+  it("con MAE_WEB_IDENTIDAD=servidor; con MAE_WEB_OIDC_* a la vez, o con otro valor, un error", () => {
     expect(desdeEntorno({ MAE_WEB_IDENTIDAD: "servidor" })).toEqual({ tipo: "servidor" });
     expect(() =>
       desdeEntorno({ MAE_WEB_IDENTIDAD: "servidor", MAE_WEB_OIDC_EMISOR: "https://idp.example/" }),
-    ).toThrow(/servidor/);
+    ).toThrow(/OIDC propio/);
     expect(() => desdeEntorno({ MAE_WEB_IDENTIDAD: "oidc" })).toThrow(/no conocida/);
   });
 
-  it("en producción vale «servidor» y nunca «desarrollo» ni el OIDC del editor", () => {
+  it("en producción vale «servidor» y nunca «desarrollo» ni el OIDC que tuvo el editor", () => {
     expect(leerIdentidad({ tipo: "servidor" }, true)).toEqual({ tipo: "servidor" });
     expect(() => leerIdentidad({ tipo: "desarrollo" }, true)).toThrow(/desarrollo/);
     expect(() =>
@@ -274,6 +274,6 @@ describe("la configuración «servidor»", () => {
         },
         true,
       ),
-    ).toThrow(/oidc/);
+    ).toThrow(/falta/);
   });
 });

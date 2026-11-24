@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La sesión OIDC entre las pestañas y el SharedWorker (ADR-0004, enmienda del 2026-11-15): lo que se
-// dicen por el mismo puerto que el editor (mensajes «sesion/…», aparte de los de mensajes.ts), el
-// lado del SharedWorker (ControlSesion, dueño de la SesionOidc de oidc.ts) y el de la pestaña
-// (ClienteSesion, que abre la ventana para entrar y lleva la vuelta al SharedWorker).
+// La sesión entre las pestañas y el SharedWorker (ADR-0004, enmienda del 2026-11-15; ADR-0005,
+// enmienda del 2026-11-21): lo que se dicen por el mismo puerto que el editor (mensajes «sesion/…»,
+// aparte de los de mensajes.ts), el lado del SharedWorker (ControlSesion, con la sesión del servidor
+// de sesion-servidor.ts) y el de la pestaña (ClienteSesion, que abre la ventana para entrar y manda el
+// formulario para salir).
 //
-// Los tokens no salen del SharedWorker: a las pestañas solo llega el estado de la sesión, quién es, y
-// lo que dice MAE (kb/query.my_kbs). Lo que va de la pestaña al SharedWorker es la vuelta de la
-// autorización (el código, que sin el verificador PKCE no sirve, y el state).
+// El servidor es el cliente OIDC y guarda los tokens: en el navegador no hay ninguno. Lo del demonio
+// por HTTP (kb/query.*, /identity/*) va por las rutas /_/ del servidor, con la cookie de la sesión y
+// la cabecera X-Mae-Web: 1, nunca con «Authorization». A las pestañas solo llega el estado de la
+// sesión, quién es, y lo que dice MAE (kb/query.my_kbs).
 //
 // La vinculación de la clave (la página de la clave, ADR-0017): el SharedWorker pide el reto
-// (POST /identity/challenge) y presenta la prueba (POST /identity/bind) con el token de su sesión; la
-// pestaña firma el reto con la clave, que nunca llega aquí. Con el reto, el SharedWorker dice el emisor
-// y el sujeto de SU sesión (la configuración y su token de identidad), nunca los que trae el reto: son
-// los que la pestaña firma como suyos.
-//
-// La sesión del SharedWorker (SesionDelTrabajador) es una de dos: la del servidor (sesion-servidor.ts;
-// ADR-0005, enmienda del 2026-11-21), en la que el token no llega nunca al navegador y todo va por las
-// rutas /_/ del servidor con la cookie, o la OIDC de este SharedWorker (oidc.ts), con su token.
+// (POST /_/identity/challenge) y presenta la prueba (POST /_/identity/bind); la pestaña firma el reto
+// con la clave, que nunca llega aquí. Con el reto, el SharedWorker dice el emisor, el sujeto y la
+// audiencia de SU sesión (/_/yo), nunca los que trae el reto: son los que la pestaña firma como suyos.
 import type { Estado } from "./oidc.ts";
 import type { PedirHttp } from "./transporte-c.ts";
 
@@ -31,7 +28,6 @@ export interface KbDeLaLista {
 export type ASesion =
   | { t: "sesion/hola" }
   | { t: "sesion/entrar" }
-  | { t: "sesion/vuelta"; code?: string; state?: string; error?: string }
   | { t: "sesion/salir" }
   | { t: "sesion/mis-kbs" }
   | { t: "sesion/reto"; n: number; huella: string }
@@ -40,14 +36,14 @@ export type ASesion =
 export type DeSesion =
   | { t: "sesion/estado"; estado: Estado }
   | { t: "sesion/autorizar"; url: string }
-  /** `url`: la salida del proveedor; `csrf`: salir por el servidor (POST /_/salir) con ese token. */
-  | { t: "sesion/salida"; url?: string; csrf?: string }
+  /** `csrf`: salir por el servidor (POST /_/salir) con ese token; sin él, no hay sesión de la que salir. */
+  | { t: "sesion/salida"; csrf?: string }
   | { t: "sesion/mis-kbs"; kbs: KbDeLaLista[] }
   | ({ t: "sesion/reto"; n: number } & RetoDeLaSesion)
   | ({ t: "sesion/vinculada"; n: number } & Vinculacion)
   | {
       t: "sesion/error";
-      que: "entrar" | "vuelta" | "salir" | "mis-kbs";
+      que: "entrar" | "salir" | "mis-kbs";
       mensaje: string;
     }
   | {
@@ -98,12 +94,10 @@ export interface PuertoSesion {
   addEventListener(tipo: "message", f: (e: MessageEvent) => void): void;
 }
 
-/** La ruta de kb/query.* en el mismo origen, con un token (desarrollo/pasarela-c.ts). */
-export const RUTA_CONSULTA = "/mae/kb/query";
-/** Las de la vinculación (POST /identity/challenge e /identity/bind del escucha), igual. */
-export const RUTA_RETO = "/mae/identity/challenge";
-export const RUTA_VINCULAR = "/mae/identity/bind";
-/** Las mismas por el servidor, con la cookie de la sesión (src/servicio/bff/pasarela.ts). */
+/**
+ * kb/query.* y la vinculación (POST /identity/challenge e /identity/bind del escucha), por el
+ * servidor, con la cookie de la sesión (src/servicio/bff/pasarela.ts).
+ */
 export const RUTA_CONSULTA_SERVIDOR = "/_/kb/query";
 export const RUTA_RETO_SERVIDOR = "/_/identity/challenge";
 export const RUTA_VINCULAR_SERVIDOR = "/_/identity/bind";
@@ -111,63 +105,52 @@ export const RUTA_VINCULAR_SERVIDOR = "/_/identity/bind";
 export const RUTA_SALIR_SERVIDOR = "/_/salir";
 
 /**
- * Lo que ControlSesion necesita de la sesión del SharedWorker. La de oidc.ts lo cumple tal cual; la del
- * servidor (sesion-servidor.ts) no tiene token (null): sus peticiones van por /_/ con la cookie.
+ * Lo que ControlSesion necesita de la sesión del SharedWorker (la del servidor, sesion-servidor.ts):
+ * sin token; sus peticiones van por /_/ con la cookie.
  */
 export interface SesionDelTrabajador {
   readonly estado: Estado;
   /** El emisor de la sesión: el iss que la pestaña firma con el reto. */
   readonly emisor: string;
-  /** La audiencia del demonio, si la sesión la sabe (la del servidor): la que se firma con el reto. */
+  /** La audiencia del demonio, si la sesión la sabe (/_/yo): la que se firma con el reto. */
   readonly audiencia?: string | undefined;
   alCambiar(f: (e: Estado) => void): void;
   /** La URL que abre la pestaña para entrar. */
   iniciar(): Promise<string>;
-  completar(vuelta: { code?: string; state?: string; error?: string }): Promise<unknown>;
-  /** Sale; la URL de salida del proveedor, si la hay. */
-  salir(): Promise<string | undefined>;
-  /** El token para el demonio; null si las peticiones van por el servidor. */
-  token(): Promise<string | null>;
+  /** Sale (la del servidor, nada aquí: sale la pestaña, con el formulario y `csrf`). */
+  salir(): Promise<void>;
   /** Vuelve a mirar la sesión (cada vez que una pestaña saluda). */
   refrescar?(): Promise<void>;
-  /** Con el servidor: el token anti-CSRF de la sesión, para salir. */
+  /** El token anti-CSRF de la sesión, para salir. */
   readonly csrf?: string | undefined;
 }
 
 /**
- * Cómo va una petición al demonio: con `token`, «Authorization: Bearer» y sin cookies; sin él (null),
- * por el servidor, con la cookie y la cabecera propia (X-Mae-Web: 1).
+ * Cómo va toda petición al demonio: por el servidor, con la cookie y la cabecera propia (X-Mae-Web:
+ * 1). Nunca «Authorization»: en el navegador no hay token.
  */
-function autorizacion(token: string | null): {
-  headers: Record<string, string>;
-  credentials: "omit" | "same-origin";
-} {
-  return token === null
-    ? { headers: { "X-Mae-Web": "1" }, credentials: "same-origin" }
-    : { headers: { Authorization: `Bearer ${token}` }, credentials: "omit" };
-}
-
-const texto = (v: unknown): string | undefined =>
-  typeof v === "string" && v.length > 0 && v.length <= 4096 ? v : undefined;
+const POR_EL_SERVIDOR = {
+  headers: { "X-Mae-Web": "1", "Content-Type": "application/json" },
+  credentials: "same-origin",
+} as const;
 
 /**
- * Una llamada kb/query.* al escucha HTTPS del demonio, por el mismo origen, con el token de quien
- * pregunta. El error no lleva el cuerpo: el estado, y el código y el tipo de MAE si los hay.
+ * Una llamada kb/query.* al escucha HTTPS del demonio, por el servidor (RUTA_CONSULTA_SERVIDOR), con
+ * la sesión de quien pregunta. El error no lleva el cuerpo: el estado, y el código y el tipo de MAE si
+ * los hay.
  */
 export async function consultarKb(
   url: string,
-  token: string | null,
   metodo: string,
   params: Record<string, unknown>,
   pedir: PedirConsulta = (u, i) => fetch(u, i),
 ): Promise<unknown> {
-  const a = autorizacion(token);
   const r = await pedir(url, {
     method: "POST",
-    headers: { ...a.headers, "Content-Type": "application/json" },
+    headers: { ...POR_EL_SERVIDOR.headers },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: metodo, params }),
     cache: "no-store",
-    credentials: a.credentials,
+    credentials: POR_EL_SERVIDOR.credentials,
     redirect: "error",
   });
   let v: unknown;
@@ -207,8 +190,8 @@ export async function consultarKb(
 export const PLAZO_IDENTIDAD_MS = 15_000;
 
 /**
- * Lo más que la pestaña espera al SharedWorker por un reto o una vinculación: el token (que puede
- * renovarse) y PLAZO_IDENTIDAD_MS. Pasado, la petición se rechaza aunque el SharedWorker no conteste
+ * Lo más que la pestaña espera al SharedWorker por un reto o una vinculación: PLAZO_IDENTIDAD_MS y
+ * lo que tarde el servidor. Pasado, la petición se rechaza aunque el SharedWorker no conteste
  * nunca (colgado o muerto): la página de la clave no se queda esperando con la clave dentro.
  */
 export const PLAZO_TRABAJADOR_MS = 30_000;
@@ -245,18 +228,18 @@ export class ErrorDelDemonio extends Error {
 }
 
 /**
- * POST de un cuerpo JSON a /identity/* por el mismo origen, con el token de la sesión. Con plazo
- * (`plazoMs`, PLAZO_IDENTIDAD_MS si no): pasado, la petición se aborta y se rechaza con SinRespuesta,
- * conteste o no `pedir` a la señal. `senal` la cancela antes (la página de la clave, al olvidar).
+ * POST de un cuerpo JSON a /identity/* por el servidor (RUTA_RETO_SERVIDOR, RUTA_VINCULAR_SERVIDOR),
+ * con la sesión. Con plazo (`plazoMs`, PLAZO_IDENTIDAD_MS si no): pasado, la petición se aborta y se
+ * rechaza con SinRespuesta, conteste o no `pedir` a la señal. `senal` la cancela antes (la página de
+ * la clave, al olvidar).
  */
 export async function pedirIdentidad(
   url: string,
-  token: string | null,
   cuerpo: Record<string, unknown>,
   pedir: PedirConsulta = (u, i) => fetch(u, i),
   op: { plazoMs?: number | undefined; senal?: AbortSignal | undefined } = {},
 ): Promise<Record<string, unknown>> {
-  const que = new URL(url).pathname.replace(/^\/(?:mae|_)\//, "/");
+  const que = new URL(url).pathname.replace(/^\/_\//, "/");
   if (op.senal?.aborted === true) throw motivoDe(op.senal);
   // La petición se aborta al pasar el plazo o al cancelarla `senal`; y se rechaza en ese momento,
   // la oiga `pedir` o no.
@@ -275,13 +258,12 @@ export async function pedirIdentidad(
     op.senal?.addEventListener("abort", cancelar, { once: true });
   });
   const leer = (async () => {
-    const a = autorizacion(token);
     const r = await pedir(url, {
       method: "POST",
-      headers: { ...a.headers, "Content-Type": "application/json" },
+      headers: { ...POR_EL_SERVIDOR.headers },
       body: JSON.stringify(cuerpo),
       cache: "no-store",
-      credentials: a.credentials,
+      credentials: POR_EL_SERVIDOR.credentials,
       redirect: "error",
       signal: corte.signal,
     });
@@ -361,7 +343,7 @@ export type PedirConsulta = (
     headers: Record<string, string>;
     body: string;
     cache: "no-store";
-    credentials: "omit" | "same-origin";
+    credentials: "same-origin";
     redirect: "error";
     signal?: AbortSignal;
   },
@@ -414,16 +396,13 @@ export class ControlSesion {
     });
   }
 
-  /** La URL de una petición al demonio: por el servidor sin token, por /mae/… con él. */
-  private url(token: string | null, que: "consulta" | "reto" | "vincular"): string {
-    const ruta =
-      token === null
-        ? {
-            consulta: RUTA_CONSULTA_SERVIDOR,
-            reto: RUTA_RETO_SERVIDOR,
-            vincular: RUTA_VINCULAR_SERVIDOR,
-          }
-        : { consulta: RUTA_CONSULTA, reto: RUTA_RETO, vincular: RUTA_VINCULAR };
+  /** La URL de una petición al demonio: siempre por el servidor. */
+  private url(que: "consulta" | "reto" | "vincular"): string {
+    const ruta = {
+      consulta: RUTA_CONSULTA_SERVIDOR,
+      reto: RUTA_RETO_SERVIDOR,
+      vincular: RUTA_VINCULAR_SERVIDOR,
+    };
     return new URL(ruta[que], this.origen).href;
   }
 
@@ -440,7 +419,7 @@ export class ControlSesion {
       await this.atenderVinculacion(p, m);
       return;
     }
-    const que = m.t.slice("sesion/".length) as "hola" | "entrar" | "vuelta" | "salir" | "mis-kbs";
+    const que = m.t.slice("sesion/".length) as "hola" | "entrar" | "salir" | "mis-kbs";
     try {
       switch (m.t) {
         case "sesion/hola":
@@ -452,33 +431,15 @@ export class ControlSesion {
         case "sesion/entrar":
           this.enviar(p, { t: "sesion/autorizar", url: await this.sesion.iniciar() });
           return;
-        case "sesion/vuelta": {
-          // Solo lo que se espera, y como texto.
-          const code = texto(m.code);
-          const state = texto(m.state);
-          const error = texto(m.error);
-          await this.sesion.completar({
-            ...(code === undefined ? {} : { code }),
-            ...(state === undefined ? {} : { state }),
-            ...(error === undefined ? {} : { error }),
-          });
-          return;
-        }
         case "sesion/salir": {
-          // Con el servidor, sale la pestaña (un formulario a /_/salir con el token anti-CSRF).
+          // Sale la pestaña (un formulario a /_/salir con el token anti-CSRF).
           const csrf = this.sesion.csrf;
-          const url = await this.sesion.salir();
-          this.enviar(p, {
-            t: "sesion/salida",
-            ...(url === undefined ? {} : { url }),
-            ...(csrf === undefined ? {} : { csrf }),
-          });
+          await this.sesion.salir();
+          this.enviar(p, { t: "sesion/salida", ...(csrf === undefined ? {} : { csrf }) });
           return;
         }
         case "sesion/mis-kbs": {
-          const token = await this.sesion.token();
-          const url = this.url(token, "consulta");
-          const r = await consultarKb(url, token, "kb/query.my_kbs", {}, this.pedir);
+          const r = await consultarKb(this.url("consulta"), "kb/query.my_kbs", {}, this.pedir);
           this.enviar(p, { t: "sesion/mis-kbs", kbs: leerMisKbs(r) });
           return;
         }
@@ -493,7 +454,7 @@ export class ControlSesion {
     }
   }
 
-  /** El reto y la prueba de la vinculación, con el token de la sesión (ADR-0017). */
+  /** El reto y la prueba de la vinculación, por el servidor, con la sesión (ADR-0017). */
   private async atenderVinculacion(
     p: PuertoSesion,
     m: Extract<ASesion, { t: "sesion/reto" | "sesion/vincular" }>,
@@ -505,29 +466,27 @@ export class ControlSesion {
         if (typeof m.huella !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(m.huella)) {
           throw new Error("no es la huella de una clave de miembro");
         }
-        const token = await this.sesion.token();
-        // El emisor y el sujeto de ESTA sesión, de la configuración y de su token de identidad, con el
-        // token con que se pide el reto: nunca los que diga el reto.
+        // El emisor, el sujeto y la audiencia de ESTA sesión (/_/yo), la misma con que se pide el
+        // reto: nunca los que diga el reto.
+        // Los tres, a la vez y antes de esperar al demonio: si la sesión cambia mientras, el reto
+        // sale con los de la sesión que lo pidió, nunca mezclados.
         const quien = this.sesion.estado.quien;
         if (this.sesion.estado.estado !== "dentro" || quien === undefined) {
           throw new Error("no hay sesión");
         }
+        const iss = this.sesion.emisor;
+        const aud = this.sesion.audiencia;
         const r = leerReto(
-          await pedirIdentidad(
-            this.url(token, "reto"),
-            token,
-            { fingerprint: m.huella },
-            this.pedir,
-          ),
+          await pedirIdentidad(this.url("reto"), { fingerprint: m.huella }, this.pedir),
         );
         this.enviar(p, {
           t: "sesion/reto",
           n,
           reto: r.reto,
           id: r.id,
-          iss: this.sesion.emisor,
+          iss,
           sub: quien.sub,
-          ...(this.sesion.audiencia === undefined ? {} : { aud: this.sesion.audiencia }),
+          ...(aud === undefined ? {} : { aud }),
         });
         return;
       }
@@ -542,10 +501,8 @@ export class ControlSesion {
       ) {
         throw new Error("la prueba no tiene la forma de /identity/bind");
       }
-      const token = await this.sesion.token();
       const r = await pedirIdentidad(
-        this.url(token, "vincular"),
-        token,
+        this.url("vincular"),
         { challenge_id: c.challenge_id, public_key: c.public_key, signature: c.signature },
         this.pedir,
       );
@@ -569,11 +526,6 @@ export class ControlSesion {
   }
 }
 
-/** El mensaje de vuelta.html a la página que abrió la ventana. */
-export const TIPO_VUELTA = "mae-web-oidc-vuelta";
-/** El canal por el que llega si la ventana perdió a quien la abrió (Cross-Origin-Opener-Policy). */
-export const CANAL_VUELTA = "mae-web-oidc-vuelta";
-
 const NOMBRE_VENTANA_SALIR = "mae-web-salir";
 
 /** El lado de la pestaña. */
@@ -583,8 +535,6 @@ export class ClienteSesion {
   estado: Estado | undefined;
   alEstado: (e: Estado) => void = () => undefined;
   alError: (que: string, mensaje: string) => void = () => undefined;
-  /** El proveedor cerró su sesión (la ventana de salida volvió). */
-  alSalida: () => void = () => undefined;
   private esperandoKbs: { ok: (k: KbDeLaLista[]) => void; mal: (e: Error) => void }[] = [];
   private n = 0;
   private readonly esperando = new Map<
@@ -600,20 +550,9 @@ export class ClienteSesion {
     puerto.addEventListener("message", (e) => {
       this.recibir(e.data as DeSesion);
     });
-    // La vuelta, de la ventana que abrió esta página (o por el canal, si la perdió).
-    addEventListener("message", (e: MessageEvent) => {
-      if (e.origin !== location.origin || this.ventana === null || e.source !== this.ventana)
-        return;
-      this.vuelta(e.data);
-    });
-    if (typeof BroadcastChannel !== "undefined") {
-      new BroadcastChannel(CANAL_VUELTA).onmessage = (e: MessageEvent) => {
-        if (this.ventana !== null) this.vuelta(e.data);
-      };
-    }
     puerto.postMessage({ t: "sesion/hola" } satisfies ASesion);
-    // Al volver a esta pestaña (de la ventana de entrar o salir, o de otra), se saluda otra vez: con la
-    // sesión del servidor, el SharedWorker mira si cambió.
+    // Al volver a esta pestaña (de la ventana de entrar o salir, o de otra), se saluda otra vez: el
+    // SharedWorker mira si la sesión del servidor cambió.
     const otraVez = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       puerto.postMessage({ t: "sesion/hola" } satisfies ASesion);
@@ -643,24 +582,6 @@ export class ClienteSesion {
     this.ventana = null;
   }
 
-  private vuelta(d: unknown): void {
-    const o = d as Record<string, unknown> | null;
-    if (o?.["t"] !== TIPO_VUELTA) return;
-    // La vuelta de la salida: la sesión del proveedor está cerrada.
-    if (o["salida"] === "1") {
-      this.ventana = null;
-      this.alSalida();
-      return;
-    }
-    const m: ASesion = { t: "sesion/vuelta" };
-    for (const k of ["code", "state", "error"] as const) {
-      const v = texto(o[k]);
-      if (v !== undefined) m[k] = v;
-    }
-    this.ventana = null;
-    this.puerto.postMessage(m);
-  }
-
   private recibir(m: DeSesion): void {
     switch (m.t) {
       case "sesion/estado":
@@ -675,10 +596,9 @@ export class ClienteSesion {
           this.salirPorElServidor(m.csrf);
           return;
         }
-        if (this.ventana && !this.ventana.closed) {
-          if (m.url !== undefined) this.ventana.location.href = m.url;
-          else this.ventana.close();
-        }
+        // Sin sesión de la que salir: la ventana de salir sobra.
+        if (this.ventana && !this.ventana.closed) this.ventana.close();
+        this.ventana = null;
         return;
       case "sesion/mis-kbs":
         for (const w of this.esperandoKbs.splice(0)) w.ok(m.kbs);
@@ -774,7 +694,7 @@ export class ClienteSesion {
     return this.pedirAlTrabajador({ t: "sesion/reto", n: ++this.n, huella }, senal);
   }
 
-  /** Presenta la prueba firmada (POST /identity/bind) con el token de la sesión. */
+  /** Presenta la prueba firmada (POST /identity/bind) por el servidor, con la sesión. */
   vincular(cuerpo: CuerpoVincular, senal?: AbortSignal): Promise<Vinculacion> {
     return this.pedirAlTrabajador({ t: "sesion/vincular", n: ++this.n, cuerpo }, senal);
   }
@@ -789,13 +709,13 @@ export class ClienteSesion {
     this.puerto.postMessage({ t: "sesion/entrar" } satisfies ASesion);
   }
 
-  /** Sale: el SharedWorker olvida los tokens y revoca la renovación; la ventana cierra la del proveedor. */
+  /** Sale: el formulario de /_/salir (salirPorElServidor), en la ventana de salir. */
   salir(): void {
     this.ventana = open("about:blank", NOMBRE_VENTANA_SALIR, "popup,width=520,height=520");
     this.puerto.postMessage({ t: "sesion/salir" } satisfies ASesion);
   }
 
-  /** Las KB de quien entró (kb/query.my_kbs, con su token, en el SharedWorker). */
+  /** Las KB de quien entró (kb/query.my_kbs, por el servidor, desde el SharedWorker). */
   misKbs(): Promise<KbDeLaLista[]> {
     return new Promise((ok, mal) => {
       this.esperandoKbs.push({ ok, mal });
@@ -805,7 +725,8 @@ export class ClienteSesion {
 }
 
 /**
- * La barra de la sesión (indice.html y editor.html, solo con OIDC): el estado, Entrar y Salir; con
+ * La barra de la sesión (indice.html, editor.html y clave.html, con la sesión del servidor): el estado,
+ * Entrar y Salir; con
  * `conKbs`, también la lista de las KB de quien entró. Todo con textContent: nada se lee como marcado.
  *
  * Los botones, al final de la barra, y la barra, al final de la cabecera (estilos.css, #sesion): así
@@ -875,7 +796,6 @@ export function montarSesion(
     const nuevo = ahora !== antes;
     antes = ahora;
     barra.dataset["estado"] = e.estado;
-    if (e.estado === "dentro") delete barra.dataset["proveedor"];
     estado.textContent =
       e.estado === "dentro"
         ? `dentro: ${e.quien?.nombre ?? e.quien?.usuario ?? e.quien?.sub ?? ""}`
@@ -892,9 +812,6 @@ export function montarSesion(
   };
   cliente.alError = (_que, mensaje) => {
     aviso.textContent = mensaje;
-  };
-  cliente.alSalida = () => {
-    barra.dataset["proveedor"] = "fuera";
   };
   entrar.addEventListener("click", () => {
     cliente.entrar();

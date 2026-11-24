@@ -5,15 +5,12 @@
 // configuracionDemonio: allowed_groups, identity_binding_enabled, ws_accept_bound_idp y, en las
 // pruebas, un tope de sesión de 75 s): npm run test:navegador:oidc.
 //
-// - En el navegador (Chromium y Firefox): usuario1 entra con contraseña y TOTP, la prueba la vincula a la
-//   clave de editor-c con la CLI del operador (`mae-daemon binding bind`), y el editor abre /ws con su
-//   token: entra como editor-c, edita, y lo escrito se lee en el demonio (por mTLS, como editor-a). La
-//   sesión pasa del tope renovándose (session/renew con un token renovado en authentik), sin
-//   reconectar.
-// - Sin navegador (una vez): con el token en la prueba (código de autorización con PKCE S256), lo que
-//   dice el demonio en cada caso. Vinculada: session/hello con la huella de editor-c y el plazo del
-//   tope (no el del token), una edición por kb/node_update que se lee en el demonio, la renovación
-//   que mueve el plazo, y una sesión que no renueva cerrada con 4401 al tope; al desvincular, la
+// El contrato del demonio, sin navegador (una vez): con el token en la prueba (código de autorización
+// con PKCE S256, entrarDesdeLaPrueba), lo que dice el demonio en cada caso. El editor ya no tiene
+// OIDC propio: entra por el servidor (oidc-editor.spec.ts).
+//
+// - Vinculada: session/hello con la huella de editor-c y el plazo del tope (no el del token), una
+//   edición por kb/node_update que se lee en el demonio, la renovación que mueve el plazo, y una sesión que no renueva cerrada con 4401 al tope; al desvincular, la
 //   renovación siguiente cierra con 4403. Un token con la firma cambiada: 401 en /ws/ticket, y error
 //   invalid_token en session/renew, con el plazo de antes. Un token de la misma cuenta sin la audiencia
 //   del demonio en «aud» (sin el alcance mae-daemon): 401 invalid_token en /ws/ticket y en kb/query.*,
@@ -22,9 +19,7 @@
 //   Fuera del grupo del demonio (usuario3): 403 group_required en /ws/ticket, en kb/query.* y en
 //   /identity/challenge. Y la vinculación por prueba de posesión: /identity/challenge da el reto.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser } from "@playwright/test";
 import * as Y from "yjs";
 import {
   AUDIENCIA_DEMONIO,
@@ -34,8 +29,7 @@ import {
   GRUPO_DEMONIO,
   TOPE_SESION_S,
 } from "../../../desarrollo/authentik.ts";
-import { abrirComo, huellaEditor, puertoVite } from "../../../desarrollo/entorno.ts";
-import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
+import { abrirComo, huellaEditor } from "../../../desarrollo/entorno.ts";
 import {
   abrirWs,
   origenVite,
@@ -58,7 +52,6 @@ import {
   cuentaDe,
   type CuentaProveedor,
   desvincular,
-  entrar,
   entrarDesdeLaPrueba,
   reclamaciones,
   vincular,
@@ -112,19 +105,6 @@ async function enElDemonio(nombre: string, nodo: string): Promise<string> {
   } finally {
     c.cerrar();
   }
-}
-
-/** Cuántas sesiones con el demonio ha abierto `editor` en la KB, según la pasarela de Vite. */
-function sesionesDe(editor: string, nombre: string): number {
-  const f = join(dirControlDe(puertoVite()), "sesiones", `${nombre}@${editor}`);
-  return existsSync(f) ? Number(readFileSync(f, "utf8")) : 0;
-}
-
-/** Escribe al final del documento, como quien teclea. */
-async function escribirAlFinal(page: Page, texto: string): Promise<void> {
-  await page.locator(".cm-content").click();
-  await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.insertText(texto);
 }
 
 /** El kind (o, si no, error) de una negativa del escucha, y su estado. */
@@ -213,39 +193,6 @@ async function anaEnLaPrueba(browser: Browser): Promise<CuentaProveedor> {
   usuario1 ??= await entrarDesdeLaPrueba(browser, "usuario1");
   return usuario1;
 }
-
-test("usuario1, vinculada a la clave de editor-c: el editor entra por /ws como editor-c, edita, lo escrito está en el demonio, y pasa del tope renovando, sin reconectar", async ({
-  page,
-  context,
-}, info) => {
-  await vincular(await cuentaDe("usuario1"), CLAVE);
-  const nombre = `${kb}-${info.project.name}`;
-  await crearKb(nombre);
-  await entrar(
-    page,
-    context,
-    "usuario1",
-    `/src/editor/editor.html?editor=${CLAVE}&kb=${nombre}&nodo=n1`,
-  );
-  await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea", {
-    timeout: 30_000,
-  });
-  const abierta = Date.now();
-  await escribirAlFinal(page, "de usuario1. ");
-  await expect
-    .poll(() => enElDemonio(nombre, "n1"), { timeout: 30_000 })
-    .toContain("de usuario1. ");
-  // Más allá del tope (75 s desde que abrió): la sesión siguió porque se renovó; si no, el demonio la
-  // habría cerrado (4401) y el proveedor habría abierto otra.
-  await page.waitForTimeout(Math.max(0, abierta + (TOPE_S + 15) * 1000 - Date.now()));
-  await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
-  expect(sesionesDe(CLAVE, nombre)).toBe(1);
-  await escribirAlFinal(page, "pasado el tope. ");
-  await expect
-    .poll(() => enElDemonio(nombre, "n1"), { timeout: 30_000 })
-    .toContain("pasado el tope. ");
-  expect(sesionesDe(CLAVE, nombre)).toBe(1);
-});
 
 test("sin navegador, vinculada: hello con la huella vinculada y el plazo del tope; edita; renovar mueve el plazo (una firma cambiada, no); quien no renueva, 4401 al tope; desvinculada, 4403 al renovar", async ({
   browser,
