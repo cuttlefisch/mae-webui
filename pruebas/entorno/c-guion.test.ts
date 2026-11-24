@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El guion de tramas de C (pruebas/datos/c-script-v3.json) contra el demonio de verdad (MAE 0.14.182): el
+// El guion de tramas de C (pruebas/datos/c-script-v3.json) contra el demonio de verdad (MAE 873c9456): el
 // de usar y tirar de `npm run test:entorno`, por su escucha HTTPS, con el certificado del entorno
 // fijado y tokens de las identidades del entorno. Lo mismo que hace MAE con este guion
 // (daemon/tests/ws_client_script_e2e.rs), desde este lado: cada escenario, con las peticiones como las
@@ -716,7 +716,7 @@ const ESCENARIOS: [string, (sc: Escenario) => Promise<void>][] = [
 /** Va solo y al final: es el que más carga (una inundación de cambios). */
 const SOLO = "two documents on one socket; one slow";
 
-describe("el guion de C contra el demonio (MAE 0.14.182)", () => {
+describe("el guion de C contra el demonio (MAE 873c9456)", () => {
   it("cada escenario del guion tiene su prueba, y nada corre fuera del guion", () => {
     expect(guion.format).toBe("c-script-v3");
     expect(guion.scenarios.map((e) => e.name)).toEqual(ESCENARIOS.map(([n]) => n));
@@ -733,7 +733,60 @@ describe("el guion de C contra el demonio (MAE 0.14.182)", () => {
   }
 });
 
+/** La negativa de una renovación con ticket: siempre la misma (MAE #1006). */
+function ticketInvalido(r: Obj): void {
+  const e = obj(r["error"]);
+  expect(e["code"]).toBe(-32600);
+  expect(obj(e["data"])["kind"]).toBe("ticket_invalid");
+}
+
 describe.concurrent("C en el entorno, más allá del guion", () => {
+  it("session/renew con un ticket (MAE #1006, lo que usa el editor a través del servidor): alarga el plazo; uno usado o de otro origen, la misma negativa, y el socket sigue abierto; ticket y token a la vez, invalid_params", async () => {
+    const { s, hola } = await conectarComo("editor-a", "120");
+    const plazo = segundos(obj(hola["params"])["auth_deadline"]);
+    const tok = await token("editor-a", "1h");
+    const t = await ticketDe(tok, ORIGEN_A);
+    const r = await s.llamar("session/renew", { ticket: t });
+    expect(bien(r), mostrar(r)).toBe(true);
+    const nuevo = segundos(obj(r["result"])["auth_deadline"]);
+    expect(nuevo).toBeGreaterThan(plazo + 60);
+    ticketInvalido(await s.llamar("session/renew", { ticket: t }));
+    ticketInvalido(await s.llamar("session/renew", { ticket: await ticketDe(tok, ORIGEN_B) }));
+    const ambos = await s.llamar("session/renew", {
+      ticket: await ticketDe(tok, ORIGEN_A),
+      token: tok,
+    });
+    expect(obj(obj(obj(ambos["error"])["data"]))["kind"]).toBe("invalid_params");
+    // Sigue abierto y renueva con otro ticket.
+    const otra = await s.llamar("session/renew", { ticket: await ticketDe(tok, ORIGEN_A) });
+    expect(bien(otra), mostrar(otra)).toBe(true);
+  });
+
+  it("session/renew con un ticket que no vale (de otro origen, inventado): el plazo no se mueve, y al vencer, 4401", async () => {
+    const { s, hola } = await conectarComo("editor-a", "20");
+    const plazo = segundos(obj(hola["params"])["auth_deadline"]);
+    const tok = await token("editor-a", "1h");
+    ticketInvalido(await s.llamar("session/renew", { ticket: await ticketDe(tok, ORIGEN_B) }));
+    ticketInvalido(
+      await s.llamar("session/renew", { ticket: randomBytes(32).toString("base64url") }),
+    );
+    const c = await s.cierre(40_000);
+    expect(Math.floor(ahora()), "no antes del plazo").toBeGreaterThanOrEqual(plazo);
+    expect(ahora(), "al plazo de antes, no a uno nuevo").toBeLessThan(plazo + 10);
+    expect(c.codigo).toBe(4401);
+  }, 60_000);
+
+  it("session/renew con un ticket de otra identidad: 4403 principal_changed", async () => {
+    const { s } = await conectarComo("editor-a");
+    s.enviar({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "session/renew",
+      params: { ticket: await ticketDe(await token("editor-b", "1h"), ORIGEN_A) },
+    });
+    expect(await s.cierre()).toEqual({ codigo: 4403, motivo: "principal_changed" });
+  });
+
   it("un ticket sacado desde un origen no vale desde otro, ni sin origen", async () => {
     const tok = await token("editor-a", "1h");
     for (const cabeceras of [{ Origin: ORIGEN_B }, {}]) {

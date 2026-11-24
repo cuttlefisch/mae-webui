@@ -117,6 +117,30 @@ M = {
     # El lector a través del servidor: qué llega al demonio con
     # el token de la persona, y qué no dice ninguna negativa. Matan pruebas/unidad/bff-rutas.test.ts
     # y bff-lector.test.ts (contra un demonio de prueba que apunta lo que le llega).
+    "bff: la portada, sin su barra (la sonda del portador)": ("src/servicio/bff/rutas.ts",
+        '(r.tipo === "portada" ? "/" : "")',
+        '""'),
+    # Los guiones del sitio (MAE #1002): solo los dos nombres, y servidos como guion solo si el demonio
+    # dice lo mismo. Matan bff-rutas.test.ts y bff-lector.test.ts.
+    "bff: un guion se sirve como hoja": ("src/servicio/bff/lector.ts",
+        '      "Content-Type": `${tipoDeRecurso(r.nombre)}; charset=utf-8`,',
+        '      "Content-Type": "text/css; charset=utf-8",'),
+    "bff: no se mira el tipo que dice el demonio": ("src/servicio/bff/lector.ts",
+        '      if (tipoDicho(d.cabeceras) !== tipoDeRecurso(r.nombre)) return { tipo: "fallo" };\n', ''),
+    # Una página es HTML: la sonda del portador con las cabeceras de una página no pasa. Mata
+    # bff-lector.test.ts (la portada contra un demonio de antes de #988).
+    "bff: una página que no es HTML, servida como HTML": ("src/servicio/bff/lector.ts",
+        '    !cabecerasFijadas(d.cabeceras, DE_PAGINA) ||\n    tipoDicho(d.cabeceras) !== "text/html"\n',
+        '    !cabecerasFijadas(d.cabeceras, DE_PAGINA)\n'),
+    "bff: cualquier guion del sitio": ("src/servicio/bff/rutas.ts",
+        "(?:router|prepaint)-[0-9a-f]{16}\\.js", "[a-z]+-[0-9a-f]{16}\\.js"),
+    "bff: la hoja, de 16 a 64 cifras otra vez": ("src/servicio/bff/rutas.ts",
+        "(?:palette|base)-[0-9a-f]{16}\\.css", "(?:palette|base)-[0-9a-f]{16,64}\\.css"),
+    "bff: cualquier hoja del demonio, no solo palette y base": ("src/servicio/bff/rutas.ts",
+        "(?:palette|base)-[0-9a-f]{16}\\.css", "[a-z]+-[0-9a-f]{16}\\.css"),
+    "bff: la portada, con cualquier kb-id": ("src/servicio/bff/rutas.ts",
+        '    if (kb === null || !esKbId(kb)) return null;\n    return partes[3] === ""',
+        '    if (kb === null) return null;\n    return partes[3] === ""'),
     "bff: la ruta se descodifica antes de partirla": ("src/servicio/bff/rutas.ts",
         '  const partes = cruda.split("/");\n',
         '  const partes = decodeURIComponent(cruda).split("/");\n'),
@@ -126,9 +150,11 @@ M = {
     "bff: la URL armada no se comprueba": ("src/servicio/bff/rutas.ts",
         '  if (u.origin !== origen.origin || u.pathname !== ruta || u.search !== "" || u.hash !== "")\n'
         '    throw new Error("la ruta al demonio no es la que se armó");\n'
-        '  for (const t of u.pathname.split("/").slice(1))\n'
+        '  const partes = u.pathname.split("/").slice(1);\n'
+        '  if (r.tipo === "portada" && partes.pop() !== "") throw new Error("la portada sin su barra");\n'
+        '  for (const t of partes)\n'
         '    if (t === "." || t === ".." || t === "") throw new Error("un tramo vacío o de puntos");\n',
-        ''),
+        '  const partes = u.pathname.split("/").slice(1);\n'),
     "bff: un kb-id con mayúsculas o _": ("src/servicio/bff/rutas.ts",
         "const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;",
         "const KB_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;"),

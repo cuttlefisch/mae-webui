@@ -4,10 +4,11 @@
 // cambia el demonio (MAE avisa); el modo candidato de la batería de paridad las compara con el de
 // verdad.
 
-/** mae_daemon::site::CSP (MAE). */
+/** mae_daemon::site::CSP (MAE 873c9456: con Trusted Types y la política del guion del sitio, #1002). */
 export const CSP_DEMONIO =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
+  "require-trusted-types-for 'script'; trusted-types mae-router";
 
 /** Las de una página, de una vista de etiqueta y de una negativa del demonio. */
 export const DE_PAGINA: Readonly<Record<string, string>> = {

@@ -8,7 +8,9 @@ import {
   configuracionLector,
   ETIQUETA_LECTOR,
   fijacionLector,
+  KB_LECTOR,
   PAGINAS_LECTOR,
+  TITULO_SITIO_LECTOR,
 } from "../../desarrollo/demonio-lector.ts";
 
 const c = configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476 });
@@ -29,6 +31,14 @@ describe("la configuración del demonio del lector", () => {
   it("el sitio vivo, y nada más que lo pida: ni tokens propios, ni /ws, ni kb/query", () => {
     expect(lineas).toContain("site_enabled = true");
     expect(c).not.toMatch(/self_issued_tokens_enabled|ws_enabled|kb_query_enabled/);
+  });
+  it("la portada de la KB y el título del sitio, en sus tablas, después de todo lo de [oauth]; nunca la vista vieja", () => {
+    const tablas = lineas.filter((l) => l.startsWith("["));
+    expect(tablas.slice(-3)).toEqual(["[oauth]", "[oauth.site_home]", "[oauth.site_title]"]);
+    const tras = (tabla: string) => lineas[lineas.indexOf(tabla) + 1];
+    expect(tras("[oauth.site_home]")).toBe(`"${KB_LECTOR}" = "${PAGINAS_LECTOR.portada.id}"`);
+    expect(tras("[oauth.site_title]")).toBe(`"${KB_LECTOR}" = "${TITULO_SITIO_LECTOR}"`);
+    expect(c).not.toContain("webview_enabled");
   });
   it("solo en 127.0.0.1", () => {
     expect(lineas).toContain('bind = "127.0.0.1:9478"');
