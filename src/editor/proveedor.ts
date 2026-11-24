@@ -27,10 +27,14 @@
 //   termina la sesión, uno 4401 reconecta, y uno 1009 para los nodos con un cambio en vuelo (no se
 //   reenvía); session/doc_closed vuelve a unirse a la KB y trae otra vez lo cerrado. La presencia va en
 //   la forma de y-protocols, y el nombre de quien la manda sale del principal que sella MAE.
-// - Un cierre 1011 «response_too_large» (la respuesta de kb/join de la KB pasa del tope de salida del
-//   demonio, limits.max_outbound_bytes) para esta KB sin reintentar: volver a unirse daría otra vez lo
-//   mismo. Lo arregla kb/join por páginas (mae-daemon 0.14.154). Cada KB tiene su proveedor (su
-//   SharedWorker): las demás siguen.
+// - kb/join va por páginas (ADR-022 de MAE, enmienda 1; union-paginada.ts): el demonio llena cada
+//   respuesta hasta su tope de salida (limits.max_outbound_bytes), así que una KB de cualquier tamaño
+//   se une por C. La unión solo cuenta como hecha con la última página; un fallo a medias se trata
+//   como el de una unión de una sola respuesta.
+// - Un cierre 1011 «response_too_large» (una respuesta que aun así pasa del tope de salida: MAE pone
+//   al menos un nodo en cada página, así que pasa si un nodo, o la colección con un nodo, no cabe en
+//   él) para esta KB sin reintentar: volver a unirse daría otra vez lo mismo. Cada KB tiene su
+//   proveedor (su SharedWorker): las demás siguen.
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { datosDeError, tipoDeError } from "../demonio/errores.ts";
@@ -39,6 +43,7 @@ import { idClienteKb } from "../demonio/kb.ts";
 import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
 import { SesionRechazada, TramaDemasiadoGrande } from "./conexion.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
+import { UnionImposible, unirsePorPaginas } from "./union-paginada.ts";
 import {
   estadoAwareness,
   type FilaColumna,
@@ -147,10 +152,13 @@ const esperaPorOmision = (n: number) => Math.min(500 * 2 ** (n - 1), 10_000);
 
 /**
  * Lo que se dice cuando el demonio cierra con 1011 «response_too_large» (el estado «bloqueado» de la
- * página lo enseña tal cual).
+ * página lo enseña tal cual). Con kb/join por páginas, solo pasa si una página con un solo nodo no
+ * cabe: MAE llena cada página hasta su tope menos la colección (en base64) y 4096 bytes, pero pone
+ * siempre al menos un nodo; así que un nodo más grande que el tope, o una colección que con un nodo
+ * pasa de él (ADR-022 de MAE, enmienda 1; kb_membership.rs, JoinPage).
  */
 export const KB_DEMASIADO_GRANDE =
-  "Esta KB es demasiado grande para abrirla así; hace falta la carga por páginas";
+  "Esta KB no se puede abrir: una página de MAE no cabe en su tope de salida (un nodo, o la colección con un nodo, pasa de él)";
 
 /**
  * Si el motivo de un cierre (el de Conexion.alCerrar: «<código> <motivo del WebSocket>») es
@@ -775,31 +783,10 @@ export class ProveedorMae {
         throw new Error("la sesión volvió con otra identidad");
       }
       this.huella = huella;
-      const union = (await this.pedir("kb/join", { kb_id: this.op.kb })) as {
-        status?: unknown;
-        collection_state?: unknown;
-        principal?: unknown;
-      };
-      if (typeof union.collection_state !== "string") {
-        throw new Error(
-          union.status === "pending"
-            ? "esta identidad no es miembro de la KB (solicitud pendiente)"
-            : "kb/join sin estado de la colección",
-        );
-      }
-      // Antes de usar la colección: kb/join dice con qué principal autorizó (MAE: el mismo que
-      // session/hello, desde 0.14.144); si fuera otro, el identificador de cliente no
-      // sería el que espera la valla. Si no lo dice (ausente, null o vacío), tampoco se sabe con quién
-      // autorizó: no se sigue. Una solicitud pendiente («pending») no trae ni colección ni principal, y
-      // se dice como tal.
-      if (typeof union.principal !== "string" || union.principal === "") {
-        throw new Error("kb/join no dice con qué principal autorizó");
-      }
-      if (union.principal !== huella) {
-        throw new Error("kb/join autorizó a otro principal que el de la sesión");
-      }
-      this.aplicarColeccion(union.collection_state);
-      if (this.detenido()) return;
+      // Página a página; cada una comprueba el principal antes de aplicar su colección (una solicitud
+      // pendiente, otro principal o ninguno: UnionImposible, y se termina abajo). A medias (otra
+      // conexión, o el proveedor terminado al aplicar la colección), no se sigue.
+      if (!(await this.unirse(c, huella))) return;
       // La presencia, sin perder sync_update (subscribe sustituye la lista): la de y-protocols
       // (awareness_yjs, la de los navegadores por C; MAE la da también a quien solo mira) y la de los
       // editores nativos (awareness_update).
@@ -879,6 +866,26 @@ export class ProveedorMae {
     }
   }
 
+  /**
+   * Se une a la KB por `c` con kb/join por páginas (union-paginada.ts) y aplica la colección de cada
+   * página. true solo con la última página por esta misma conexión. Lanza UnionImposible si la sesión
+   * no puede seguir (no es miembro, otro principal), y lo de pedir (SinConexion, ErrorMae) tal cual.
+   */
+  private unirse(c: Conexion, huella = this.huella): Promise<boolean> {
+    if (huella === undefined) {
+      return Promise.reject(new SinConexion("sin el principal de la sesión"));
+    }
+    return unirsePorPaginas({
+      kb: this.op.kb,
+      huella,
+      pedir: (parametros) => this.pedir("kb/join", parametros),
+      aplicar: (estado) => {
+        this.aplicarColeccion(estado);
+      },
+      sigue: () => this.conexion === c && !this.detenido(),
+    });
+  }
+
   private perdida(c: Conexion | undefined, motivo: string, codigo?: number): void {
     if (c !== undefined && this.conexion !== c) return;
     // C (B3): la renovación traía otra identidad. Nunca se sigue como otro, ni se reconecta.
@@ -888,9 +895,9 @@ export class ProveedorMae {
       );
       return;
     }
-    // La respuesta (la de kb/join, con todos los nodos) no cabe en el tope de salida del demonio:
-    // reconectar pediría lo mismo y volvería a cerrar, en bucle. Se para esta KB (este proveedor) y
-    // se dice por qué. Otro 1011 (un error del demonio) es un corte más.
+    // Una respuesta no cabe en el tope de salida del demonio (con kb/join por páginas, una página con
+    // un solo nodo: un nodo, o la colección con un nodo, pasa de él): reconectar pediría lo mismo y volvería a cerrar, en bucle. Se para esta KB (este
+    // proveedor) y se dice por qué. Otro 1011 (un error del demonio) es un corte más.
     if (codigo === 1011 && esDemasiadoGrande(motivo)) {
       this.terminar(KB_DEMASIADO_GRANDE);
       return;
@@ -1099,19 +1106,7 @@ export class ProveedorMae {
         const ids = [...this.porReunir].filter((id) => id !== "*");
         this.porReunir.clear();
         try {
-          const union = (await this.pedir("kb/join", { kb_id: this.op.kb })) as {
-            status?: unknown;
-            collection_state?: unknown;
-          };
-          if (typeof union.collection_state !== "string") {
-            this.terminar(
-              union.status === "pending"
-                ? "esta identidad no es miembro de la KB (solicitud pendiente)"
-                : "kb/join sin estado de la colección",
-            );
-            return;
-          }
-          this.aplicarColeccion(union.collection_state);
+          if (!(await this.unirse(c))) return;
           for (const id of ids) {
             if (this.conexion !== c) return;
             await this.traerOtraVez(id);
@@ -1119,6 +1114,11 @@ export class ProveedorMae {
           }
         } catch (e) {
           if (e instanceof SinConexion) return;
+          // Ya no es miembro (o la respuesta no deja seguir): la sesión termina, como al saludar.
+          if (e instanceof UnionImposible) {
+            this.terminar(e.message);
+            return;
+          }
           // No se pudo: una conexión nueva lo trae todo (el saludo).
           if (e instanceof ErrorMae && this.conexion === c) {
             this.perdida(c, e.message);
@@ -1248,13 +1248,15 @@ export class ProveedorMae {
   private async rechazado(nodoId: string, mensaje: string): Promise<void> {
     const c = this.conexion;
     try {
-      const union = (await this.pedir("kb/join", { kb_id: this.op.kb })) as {
-        collection_state?: unknown;
-      };
-      if (typeof union.collection_state === "string") this.aplicarColeccion(union.collection_state);
-      else this.terminar("esta identidad ya no es miembro de la KB");
+      // A medias (otra conexión, o la sesión terminada al aplicar la colección): nada que decidir aquí.
+      if (c === undefined || !(await this.unirse(c))) return;
     } catch (e) {
       if (e instanceof SinConexion) return;
+      // Ya no es miembro (o la respuesta no deja seguir): la sesión termina.
+      if (e instanceof UnionImposible) {
+        this.terminar(e.message);
+        return;
+      }
       // No se pudo mirar la colección (un error de MAE, quizá pasajero): se reconecta, y el saludo la
       // trae; no se para el nodo por algo que no se ha podido comprobar.
       if (e instanceof ErrorMae && c !== undefined) {
