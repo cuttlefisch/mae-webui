@@ -3,6 +3,7 @@
 // enmienda del 2026-11-21), contra el proveedor de mentira (como
 // cliente confidencial) y un demonio de prueba que apunta lo que le llega: las cookies, la entrada,
 // la fijación, los plazos, salir con su CSRF y que el token de la persona solo va al demonio.
+import { randomBytes } from "node:crypto";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -504,7 +505,8 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
           Connection: "Upgrade",
           Upgrade: "websocket",
           "Sec-WebSocket-Version": "13",
-          "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+          // Una clave cualquiera (16 bytes en base64, RFC 6455); al azar, no un literal.
+          "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
           Origin: EDITOR,
         },
       });

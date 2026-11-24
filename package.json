@@ -9,7 +9,7 @@
   "scripts": {
     "construir:editor": "MAE_WEB_IDENTIDAD=servidor vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "eslint . --ignore-pattern 'pruebas/**' --max-warnings=0 && eslint pruebas --max-warnings=0",
     "format": "prettier . --check",
     "test": "vitest run",
     "test:navegador": "playwright test",
