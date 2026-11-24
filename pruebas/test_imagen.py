@@ -85,6 +85,22 @@ class Imagen(unittest.TestCase):
         _, fuera = cierre("c.ts", lambda f: 'const m = await import("yjs");\n')
         self.assertEqual(fuera, {"yjs"})
 
+    def test_la_prueba_de_la_imagen_la_corre_como_dice_el_despliegue(self):
+        # Lo que docs/despliegue.org pide al arrancar (su docker run) es lo que prueba
+        # scripts/probar-imagen.sh, en los dos docker run de la prueba: si uno de los dos cambia, el
+        # otro también.
+        doc = leer("docs/despliegue.org")
+        ejemplo = re.search(r"^docker run (.*?)\\\n", doc, re.M)
+        self.assertIsNotNone(ejemplo)
+        banderas = ejemplo.group(1).split()
+        self.assertEqual(banderas, ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
+        prueba = leer("scripts/probar-imagen.sh")
+        corridas = re.findall(r"^(?:if )?docker run (?:-d )?--name .*?(?=\$\(configuracion\))", prueba, re.M | re.S)
+        self.assertEqual(len(corridas), 2)
+        for c in corridas:
+            for b in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--network none"):
+                self.assertIn(b, " ".join(c.split()))
+
     def test_contexto_en_lista_cerrada(self):
         lineas = [l.strip() for l in leer(".dockerignore").splitlines()]
         reglas = [l for l in lineas if l and not l.startswith("#")]
