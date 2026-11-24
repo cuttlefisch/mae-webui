@@ -2,7 +2,7 @@
 // El authentik de desarrollo (desarrollo/authentik.ts y desarrollo/authentik/mae-web.yaml): los
 // códigos TOTP (RFC 6238), los secretos (por la entrada estándar, nunca en argumentos) y las decisiones
 // del blueprint, cada una fijada aquí con su porqué. Lo que hace cada una contra authentik de verdad
-// lo prueba pruebas/navegador/entorno/oidc.spec.ts (npm run test:navegador:oidc).
+// lo prueban pruebas/navegador/entorno/oidc-*.spec.ts (npm run test:navegador:oidc).
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {

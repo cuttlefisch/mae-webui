@@ -36,9 +36,9 @@ const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import
   name: nombreTrabajador(parametros),
 });
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
-// Con una sesión (OIDC o la del servidor; la configuración, nunca la URL: identidad.ts): entrar, salir
-// y quién es, y las KB de quien entró.
-if (identidad().tipo !== "desarrollo") {
+// Con la sesión del servidor (la configuración, nunca la URL: identidad.ts): entrar, salir y quién
+// es, y las KB de quien entró.
+if (identidad().tipo === "servidor") {
   // La página de la clave (ADR-0017), con los mismos parámetros: la misma sesión.
   const aClave = document.createElement("a");
   aClave.id = "a-clave";

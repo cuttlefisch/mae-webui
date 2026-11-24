@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Lo común de las pruebas de la entrada OIDC contra el authentik de desarrollo (oidc.spec.ts y
-// oidc-vinculada.spec.ts; npm run test:navegador:oidc): entrar por la página, entrar desde la prueba
-// (el código de autorización con PKCE S256, para tener el token en Node), renovar, y la tabla de
-// vinculaciones del demonio (`mae-daemon binding`, la CLI del operador).
+// Lo común de las pruebas OIDC contra el authentik de desarrollo (npm run test:navegador:oidc): rellenar
+// la entrada de authentik (oidc-editor.spec.ts y oidc-lector.spec.ts, por el servidor), entrar desde
+// la prueba (el código de autorización con PKCE S256 del cliente público, para tener el token en Node:
+// el contrato del demonio, oidc-vinculada.spec.ts), renovar, y la tabla de vinculaciones del demonio
+// (`mae-daemon binding`, la CLI del operador).
 //
 // Los tokens y las contraseñas no salen de aquí: ni a la terminal, ni a un registro, ni a los
 // argumentos de un proceso, ni al mensaje de una aserción que falla (se compara lo que se deriva de
 // ellos, nunca el token).
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import {
   akShell,
   CLIENTE,
@@ -24,7 +25,6 @@ import { origenVite } from "../../../desarrollo/ws.ts";
 import { ALCANCES } from "../../../src/editor/oidc.ts";
 
 export const AUTHENTIK = `http://localhost:${String(puertoAuthentik())}`;
-export const INDICE = "/src/editor/indice.html?kb=demo&editor=editor-a";
 
 /** Un campo de authentik (los suyos, no las copias ocultas para los gestores de contraseñas). */
 export const campo = (p: Page, nombre: string) =>
@@ -41,38 +41,6 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
     await campo(p, "code").fill(await codigoNuevo(u));
     await campo(p, "code").press("Enter");
   }
-}
-
-/**
- * Abre la ventana de entrar desde la página (el clic en «Entrar»), cuando la página ya sabe que no hay
- * sesión (data-estado «fuera»).
- */
-export async function abrirEntrada(page: Page, ctx: BrowserContext): Promise<Page> {
-  // Se pulsa en un estado conocido: la página ya sabe que no hay sesión. Antes, la respuesta del
-  // SharedWorker a sesion/hola escribía «fuera» delante del botón y lo corría, y un clic en ese
-  // momento caía en la cabecera (medido en Firefox: el clic, en HEADER 2 ms después del estado, y
-  // window.open sin llamar). Ahora el botón no se mueve (montarSesion en src/editor/sesion.ts;
-  // pruebas/navegador/sesion.spec.ts), pero pulsar antes de saber el estado seguiría siendo una
-  // carrera con lo que conteste el SharedWorker.
-  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
-  const ventana = ctx.waitForEvent("page");
-  await page.locator("#entrar").click();
-  return ventana;
-}
-
-/** Entra como `u` desde la página `url` (la del índice, si no), con contraseña y TOTP. */
-export async function entrar(
-  page: Page,
-  ctx: BrowserContext,
-  u: Usuario,
-  url = INDICE,
-): Promise<void> {
-  await page.goto(url);
-  const v = await abrirEntrada(page, ctx);
-  await rellenarEntrada(v, u, true);
-  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro", {
-    timeout: 30_000,
-  });
 }
 
 /** Las reclamaciones de un JWT (sin verificar: solo para leer iss, sub, grupos y plazos). */
@@ -98,6 +66,10 @@ export interface CuentaProveedor {
   acceso(): Promise<string>;
 }
 
+/**
+ * La vuelta registrada para el cliente público en el blueprint (desarrollo/authentik/mae-web.yaml).
+ * La página ya no existe (el editor entra por el servidor): la prueba lee el código de la petición.
+ */
 const vuelta = () => `${origenVite()}/src/editor/vuelta.html`;
 
 /** Una petición al punto de token de authentik; lo que vuelve, sin el cuerpo si falla. */
@@ -146,8 +118,7 @@ export async function entrarDesdeLaPrueba(
   let codigo: string | undefined;
   try {
     // La vuelta llega por una redirección de authentik, que page.route no intercepta (solo ve la
-    // primera petición): se lee de los eventos de petición. vuelta.html no cambia el código por nada
-    // (eso lo hace el SharedWorker, que aquí no hay).
+    // primera petición): se lee de los eventos de petición (la página de la vuelta no hace falta).
     ctx.on("request", (r) => {
       if (!r.url().startsWith(`${vuelta()}?`)) return;
       const q = new URL(r.url()).searchParams;

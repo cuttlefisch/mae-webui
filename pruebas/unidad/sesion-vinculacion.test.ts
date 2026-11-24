@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La vinculación en el SharedWorker (src/editor/sesion.ts; ADR-0017): el reto y la prueba van al
-// demonio con el token de la sesión, por el mismo origen; con el reto, el SharedWorker dice el emisor
-// y el sujeto de SU sesión, nunca los que trae el reto; una respuesta que no es un reto (la sonda de un
-// demonio con la vinculación apagada) no lo es; las negativas llegan con su estado, su tipo y su campo,
-// nunca con su texto; y a la pestaña nunca llega el token. Y el lado de la pestaña (ClienteSesion).
+// demonio por el servidor (/_/identity/*, con la cookie y X-Mae-Web: 1, nunca con Authorization); con
+// el reto, el SharedWorker dice el emisor, el sujeto y la audiencia de SU sesión (/_/yo), nunca los que
+// trae el reto; una respuesta que no es un reto (la sonda de un demonio con la vinculación apagada) no
+// lo es; las negativas llegan con su estado, su tipo y su campo, nunca con su texto. Y el lado de la
+// pestaña (ClienteSesion).
 // Nada se cuelga: el SharedWorker espera al demonio PLAZO_IDENTIDAD_MS, la pestaña al SharedWorker
 // PLAZO_TRABAJADOR_MS, y la pestaña cancela (al olvidar la clave) o rechaza si el SharedWorker cae. Y
 // en todo eso nadie toca los almacenes del navegador.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RUTAS_IDENTIDAD } from "../../desarrollo/pasarela-c.ts";
-import type { Estado, SesionOidc } from "../../src/editor/oidc.ts";
+import type { Estado } from "../../src/editor/oidc.ts";
 import {
   leerReto,
   leerVinculacion,
@@ -22,20 +22,23 @@ import {
   PLAZO_IDENTIDAD_MS,
   PLAZO_TRABAJADOR_MS,
   type PuertoSesion,
-  RUTA_RETO,
-  RUTA_VINCULAR,
+  RUTA_RETO_SERVIDOR,
+  RUTA_VINCULAR_SERVIDOR,
+  type SesionDelTrabajador,
   SinRespuesta,
 } from "../../src/editor/sesion.ts";
 import { espiarAlmacenes } from "../comun/espia-almacenes.ts";
 import { DemonioDeVinculacion, textoDeReto } from "../comun/vinculacion-falsa.ts";
 
-const TOKEN = "token-de-la-sesion-que-no-sale";
+/** Un texto libre del demonio que no tiene que llegar a la pestaña. */
+const SECRETO = "texto-libre-del-demonio-que-no-sale";
 const ISS = "https://idp.example/application/o/mae-web/";
 const SUB = "sujeto-de-la-sesion";
 const AUD = "https://mae.example:9475";
 const HUELLA = "SHA256:" + "A".repeat(42) + "E";
 
-function sesionDentro(sub = SUB) {
+/** Una sesión del servidor de mentira, dentro: sin token, con el emisor y la audiencia de /_/yo. */
+function sesionDentro(sub = SUB): SesionDelTrabajador {
   const estado: Estado = { estado: "dentro", quien: { sub, grupos: [] } };
   return {
     get estado() {
@@ -44,9 +47,22 @@ function sesionDentro(sub = SUB) {
     get emisor() {
       return ISS;
     },
+    get audiencia() {
+      return AUD;
+    },
     alCambiar: () => undefined,
-    token: () => Promise.resolve(TOKEN),
-  } as unknown as SesionOidc;
+    iniciar: () => Promise.resolve("https://mae-web.example/_/entrar"),
+    salir: () => Promise.resolve(),
+  };
+}
+
+/** Lo que lleva toda petición al demonio: por el servidor, con la cookie; nunca un token. */
+function porElServidor(init: Parameters<PedirConsulta>[1] | undefined): void {
+  expect(init?.headers).toEqual({ "X-Mae-Web": "1", "Content-Type": "application/json" });
+  expect(init?.headers).not.toHaveProperty("Authorization");
+  expect(init?.credentials).toBe("same-origin");
+  expect(init?.redirect).toBe("error");
+  expect(init?.cache).toBe("no-store");
 }
 
 function puerto() {
@@ -74,8 +90,12 @@ interface Pedida {
 }
 
 describe("la vinculación en el SharedWorker (ControlSesion)", () => {
-  it("el reto: POST /mae/identity/challenge con la huella y el token de la sesión; a la pestaña, el texto, su id, y el emisor y el sujeto de la sesión aunque el reto diga otros", async () => {
-    const d = new DemonioDeVinculacion("https://otro-idp.example/", "otra-persona", AUD);
+  it("el reto: POST /_/identity/challenge con la huella, por el servidor sin token; a la pestaña, el texto, su id, y el emisor, el sujeto y la audiencia de la sesión aunque el reto diga otros", async () => {
+    const d = new DemonioDeVinculacion(
+      "https://otro-idp.example/",
+      "otra-persona",
+      "https://otro-demonio.example",
+    );
     const pedidas: Pedida[] = [];
     const c = new ControlSesion(sesionDentro(), "https://mae-web.example", (url, init) => {
       pedidas.push({ url, init });
@@ -85,20 +105,23 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
     const a = puerto();
     c.conectar(a.p);
     await a.mandar({ t: "sesion/reto", n: 7, huella: HUELLA });
-    expect(pedidas.map((p) => p.url)).toEqual([`https://mae-web.example${RUTA_RETO}`]);
-    expect(pedidas[0]?.init.headers["Authorization"]).toBe(`Bearer ${TOKEN}`);
+    expect(pedidas.map((p) => p.url)).toEqual([`https://mae-web.example${RUTA_RETO_SERVIDOR}`]);
+    porElServidor(pedidas[0]?.init);
     expect(JSON.parse(pedidas[0]?.init.body ?? "")).toEqual({ fingerprint: HUELLA });
     expect(a.recibido).toHaveLength(1);
     const r = a.recibido[0] as Extract<DeSesion, { t: "sesion/reto" }>;
-    expect([r.t, r.n, r.iss, r.sub]).toEqual(["sesion/reto", 7, ISS, SUB]);
+    expect([r.t, r.n, r.iss, r.sub, r.aud]).toEqual(["sesion/reto", 7, ISS, SUB, AUD]);
     const texto = JSON.parse(r.reto) as Record<string, unknown>;
     // El reto llega tal cual (es lo que se firma); lo que dice de la cuenta no es lo que se dice.
-    expect([texto["iss"], texto["sub"]]).toEqual(["https://otro-idp.example/", "otra-persona"]);
+    expect([texto["iss"], texto["sub"], texto["aud"]]).toEqual([
+      "https://otro-idp.example/",
+      "otra-persona",
+      "https://otro-demonio.example",
+    ]);
     expect(r.id).toBe(texto["nonce"]);
-    expect(JSON.stringify(a.recibido)).not.toContain(TOKEN);
   });
 
-  it("la prueba: POST /mae/identity/bind con los tres campos y el token; a la pestaña, principal, kind y bound_by", async () => {
+  it("la prueba: POST /_/identity/bind con los tres campos, por el servidor sin token; a la pestaña, principal, kind y bound_by", async () => {
     const pedidas: Pedida[] = [];
     const c = new ControlSesion(sesionDentro(), "https://mae-web.example", (url, init) => {
       pedidas.push({ url, init });
@@ -108,8 +131,8 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
     c.conectar(a.p);
     const cuerpo = { challenge_id: "id-del-reto", public_key: "QUJD", signature: "REVG" };
     await a.mandar({ t: "sesion/vincular", n: 3, cuerpo: { ...cuerpo, de_mas: "x" } });
-    expect(pedidas.map((p) => p.url)).toEqual([`https://mae-web.example${RUTA_VINCULAR}`]);
-    expect(pedidas[0]?.init.headers["Authorization"]).toBe(`Bearer ${TOKEN}`);
+    expect(pedidas.map((p) => p.url)).toEqual([`https://mae-web.example${RUTA_VINCULAR_SERVIDOR}`]);
+    porElServidor(pedidas[0]?.init);
     expect(JSON.parse(pedidas[0]?.init.body ?? "")).toEqual(cuerpo);
     expect(a.recibido).toEqual([
       { t: "sesion/vinculada", n: 3, principal: HUELLA, kind: "agent", bound_by: "proof" },
@@ -135,20 +158,25 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
     ]);
   });
 
-  it("las negativas del demonio: el estado, el tipo y el campo; nunca error_description ni el token", async () => {
+  it("las negativas del demonio: el estado, el tipo y el campo; nunca error_description ni otro texto libre", async () => {
     for (const [estado, cuerpo, esperado] of [
       [
         409,
-        { error: "conflict", kind: "binding_conflict", field: "subject", error_description: TOKEN },
+        {
+          error: "conflict",
+          kind: "binding_conflict",
+          field: "subject",
+          error_description: SECRETO,
+        },
         { estado: 409, tipo: "binding_conflict", campo: "subject" },
       ],
       [
         403,
-        { error: "access_denied", kind: "challenge_mismatch", error_description: TOKEN },
+        { error: "access_denied", kind: "challenge_mismatch", error_description: SECRETO },
         { estado: 403, tipo: "challenge_mismatch" },
       ],
       [401, { error: "invalid_token" }, { estado: 401, tipo: "invalid_token" }],
-      [403, { error: "x", kind: `no vale ${TOKEN}`, field: "Fuera!" }, { estado: 403 }],
+      [403, { error: "x", kind: `no vale ${SECRETO}`, field: "Fuera!" }, { estado: 403 }],
       [502, "sin JSON", { estado: 502 }],
     ] as const) {
       const c = new ControlSesion(sesionDentro(), "https://mae-web.example", () =>
@@ -163,7 +191,7 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
       });
       const m = a.recibido[0] as Extract<DeSesion, { t: "sesion/error" }>;
       expect(m).toMatchObject({ t: "sesion/error", que: "vincular", n: 2, ...esperado });
-      expect(JSON.stringify(a.recibido)).not.toContain(TOKEN);
+      expect(JSON.stringify(a.recibido)).not.toContain(SECRETO);
       // Un tipo o un campo que no son identificadores no se dicen.
       if (!("tipo" in esperado)) expect(m).not.toHaveProperty("tipo");
       if (!("campo" in esperado)) expect(m).not.toHaveProperty("campo");
@@ -172,12 +200,13 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
 
   it("sin sesión, o con una huella o una prueba que no tienen su forma, no se pide nada", async () => {
     const pedidas: string[] = [];
-    const fuera = {
+    const fuera: SesionDelTrabajador = {
       estado: { estado: "fuera" },
-      emisor: ISS,
+      emisor: "",
       alCambiar: () => undefined,
-      token: () => Promise.resolve(TOKEN),
-    } as unknown as SesionOidc;
+      iniciar: () => Promise.resolve("https://mae-web.example/_/entrar"),
+      salir: () => Promise.resolve(),
+    };
     for (const [s, m] of [
       [fuera, { t: "sesion/reto", n: 1, huella: HUELLA }],
       [sesionDentro(), { t: "sesion/reto", n: 1, huella: "SHA256:corta" }],
@@ -205,7 +234,7 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
 
   it("pedirIdentidad: un 200 es su cuerpo; lo demás, ErrorDelDemonio con solo identificadores", async () => {
     await expect(
-      pedirIdentidad("https://m.example/mae/identity/bind", TOKEN, {}, () =>
+      pedirIdentidad("https://m.example/_/identity/bind", {}, () =>
         respuesta(409, { kind: "binding_conflict", field: "fingerprint" }),
       ),
     ).rejects.toMatchObject({
@@ -229,9 +258,9 @@ describe("la vinculación en el SharedWorker (ControlSesion)", () => {
     }
   });
 
-  it("las rutas de la página son las que pasa la pasarela de Vite, a las del escucha", () => {
-    expect(RUTAS_IDENTIDAD.get(RUTA_RETO)).toBe("/identity/challenge");
-    expect(RUTAS_IDENTIDAD.get(RUTA_VINCULAR)).toBe("/identity/bind");
+  it("las rutas son las del servidor (src/servicio/bff/pasarela.ts), no las de la pasarela de Vite", () => {
+    expect(RUTA_RETO_SERVIDOR).toBe("/_/identity/challenge");
+    expect(RUTA_VINCULAR_SERVIDOR).toBe("/_/identity/bind");
   });
 });
 
@@ -243,7 +272,6 @@ describe("la vinculación en la pestaña (ClienteSesion)", () => {
   it("cada respuesta, a su petición (por n); una negativa del demonio, ErrorDelDemonio", async () => {
     // Lo de la ventana que usa ClienteSesion y Node no tiene.
     vi.stubGlobal("addEventListener", () => undefined);
-    vi.stubGlobal("BroadcastChannel", undefined);
     const mandados: { t: string; n?: number }[] = [];
     let oyente: ((e: MessageEvent) => void) | undefined;
     const c = new ClienteSesion({
@@ -266,7 +294,7 @@ describe("la vinculación en la pestaña (ClienteSesion)", () => {
       expires_at: 1,
     });
     llegar({ t: "sesion/reto", n: n2 ?? -1, reto: texto, id: "b", iss: ISS, sub: SUB });
-    llegar({ t: "sesion/reto", n: n1 ?? -1, reto: texto, id: "a", iss: ISS, sub: SUB });
+    llegar({ t: "sesion/reto", n: n1 ?? -1, reto: texto, id: "a", iss: ISS, sub: SUB, aud: AUD });
     llegar({
       t: "sesion/error",
       que: "vincular",
@@ -277,7 +305,10 @@ describe("la vinculación en la pestaña (ClienteSesion)", () => {
       campo: "subject",
     });
     expect((await r1).id).toBe("a");
+    // La audiencia de la sesión pasa a la pestaña si el SharedWorker la dio; si no, no se inventa.
+    expect((await r1).aud).toBe(AUD);
     expect((await r2).id).toBe("b");
+    expect(await r2).not.toHaveProperty("aud");
     const e = await v.then(
       () => undefined,
       (x: unknown) => x,
@@ -294,7 +325,6 @@ describe("la vinculación en la pestaña (ClienteSesion)", () => {
 function clienteDePrueba(op: { plazoMs?: number } = {}) {
   // Lo de la ventana que usa ClienteSesion y Node no tiene.
   vi.stubGlobal("addEventListener", () => undefined);
-  vi.stubGlobal("BroadcastChannel", undefined);
   const mandados: { t: string; n?: number }[] = [];
   let oyente: ((e: MessageEvent) => void) | undefined;
   const c = new ClienteSesion(
@@ -357,8 +387,7 @@ describe("nada se cuelga en la vinculación", () => {
       let senal: AbortSignal | undefined;
       const e = await rechazoATiempo(
         pedirIdentidad(
-          "https://m.example/mae/identity/challenge",
-          TOKEN,
+          "https://m.example/_/identity/challenge",
           {},
           (_u, init) => {
             senal = init.signal;
@@ -382,8 +411,7 @@ describe("nada se cuelga en la vinculación", () => {
     const corte = new AbortController();
     let senal: AbortSignal | undefined;
     const p = pedirIdentidad(
-      "https://m.example/mae/identity/bind",
-      TOKEN,
+      "https://m.example/_/identity/bind",
       {},
       (_u, init) => {
         senal = init.signal;
@@ -466,7 +494,8 @@ describe("nada en los almacenes del navegador (el SharedWorker y la pestaña)", 
       const d = new DemonioDeVinculacion(ISS, SUB, AUD);
       const control = new ControlSesion(sesionDentro(), "https://mae-web.example", (url, init) => {
         const cuerpo = JSON.parse(init.body) as Record<string, unknown>;
-        if (url.endsWith(RUTA_RETO)) return respuesta(200, d.reto(String(cuerpo["fingerprint"])));
+        if (url.endsWith(RUTA_RETO_SERVIDOR))
+          return respuesta(200, d.reto(String(cuerpo["fingerprint"])));
         const r = d.vincular(cuerpo);
         return respuesta(r.estado, r.cuerpo);
       });
@@ -474,7 +503,6 @@ describe("nada en los almacenes del navegador (el SharedWorker y la pestaña)", 
       control.conectar(a.p);
       // La pestaña habla con el SharedWorker por un par de puertos de mentira.
       vi.stubGlobal("addEventListener", () => undefined);
-      vi.stubGlobal("BroadcastChannel", undefined);
       let alCliente: ((e: MessageEvent) => void) | undefined;
       const cliente = new ClienteSesion({
         postMessage: (m) => void a.mandar(m),

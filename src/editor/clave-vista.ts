@@ -21,7 +21,7 @@ import {
 } from "./clave.ts";
 
 export interface OpcionesVista {
-  /** La sesión del SharedWorker para vincular; sin ella (sin OIDC), no se puede. */
+  /** La sesión del SharedWorker para vincular; sin ella (con los tokens de desarrollo), no se puede. */
   vinculador?: Vinculador;
   /** Cómo se descarga la copia (las pruebas pueden poner lo suyo). */
   descargar?: (c: Copia) => void;
@@ -171,7 +171,7 @@ export function montarClave(
       v?.vinculada !== undefined
         ? `Vinculada a tu cuenta (${v.vinculada.bound_by}, ${v.vinculada.kind}).`
         : op.vinculador === undefined
-          ? "Vincular necesita la entrada con tu cuenta (OIDC)."
+          ? "Vincular necesita la entrada con tu cuenta (la sesión del servidor)."
           : !dentro
             ? "Entra con tu cuenta para vincular."
             : "";

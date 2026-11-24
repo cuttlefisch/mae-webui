@@ -51,8 +51,9 @@
 #                           fija el arranque del demonio)
 #   MAE_WEB_DIR_LECTOR      dónde deja el almacén de lectura sus páginas (.cache/lector/demo-<puerto>)
 #   MAE_DAEMON_MEMORIA      memoria del contenedor que compila (por omisión 6g)
-#   MAE_WEB_OIDC            1: el demonio admite los tokens del authentik de desarrollo y las páginas
-#                           entran con OIDC (hace falta `scripts/entorno.sh authentik` antes)
+#   MAE_WEB_OIDC            1: el demonio admite los tokens del authentik de desarrollo (los del
+#                           servidor, desarrollo/bff.ts, y los de las pruebas del contrato del demonio;
+#                           hace falta `scripts/entorno.sh authentik` antes)
 #   MAE_WEB_PUERTO_AUTHENTIK  puerto local del authentik de desarrollo (por omisión 9476)
 #   MAE_WEB_PUERTOS_PRUEBAS "COLABORACION WS": los puertos del demonio de `pruebas` (si no, al azar)
 #   MAE_WEB_SIEMBRA_REPO    con MAE_WEB_SIEMBRA_ORG=1, el repositorio git de org que se siembra (su
@@ -129,11 +130,8 @@ if [ "${MAE_WEB_OIDC:-}" = 1 ]; then
         node "$raiz/desarrollo/authentik.ts" demonio "$puerto_authentik" "$modo_oidc"
     } > "$MAE_WEB_CONFIG_OIDC.nuevo"
     mv "$MAE_WEB_CONFIG_OIDC.nuevo" "$MAE_WEB_CONFIG_OIDC"
-    # Y para Vite (vite.config.ts, src/editor/identidad.ts): las páginas entran con OIDC.
-    MAE_WEB_OIDC_EMISOR="http://localhost:$puerto_authentik/application/o/mae-web/"
-    MAE_WEB_OIDC_CLIENTE=mae-web-desarrollo
-    MAE_WEB_OIDC_AUDIENCIA=https://127.0.0.1:9475
-    export MAE_WEB_OIDC_EMISOR MAE_WEB_OIDC_CLIENTE MAE_WEB_OIDC_AUDIENCIA
+    # A Vite no se le pone nada: el editor no tiene OIDC propio (src/editor/identidad.ts); entra por el
+    # servidor (desarrollo/bff.ts), que es el cliente OIDC.
 fi
 compose() { docker compose -p "$proyecto" -f "$raiz/desarrollo/compose.yml" "${oidc[@]}" "$@"; }
 # Que el authentik de desarrollo esté en marcha (con MAE_WEB_OIDC=1, el demonio lo necesita: su red y

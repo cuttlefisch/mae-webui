@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La fuente de tokens de verdad (ADR-0004, enmienda del 2026-11-15; ADR-0005): una sesión OIDC con el
-// proveedor de identidad (authentik), con el código de autorización y PKCE (S256), de cliente público.
-// Vive en el SharedWorker y es la FuenteDeToken del transporte C (transporte-c.ts).
+// La fuente de tokens de verdad (ADR-0004, enmienda del 2026-11-15; ADR-0005, enmienda del
+// 2026-11-21): una sesión OIDC con el proveedor de identidad (authentik), con el código de autorización
+// y PKCE (S256). Vive en el servidor, una por sesión (src/servicio/sesion/sesiones.ts, cliente
+// confidencial), y es una FuenteDeToken (transporte-c.ts). El editor no tiene OIDC propio en el
+// navegador (src/editor/identidad.ts).
 //
 // - Entrar: `iniciar` da la URL de autorización (con state, nonce y el reto PKCE, nuevos cada vez);
-//   la página la abre en una ventana; la vuelta (vuelta.html) devuelve el código y el state a la
-//   página, y esta al SharedWorker; `completar` comprueba el state (de un solo uso), cambia el código
-//   por los tokens con el verificador, y comprueba el token de identidad: emisor, audiencias, nonce,
-//   plazos y el segundo factor (amr con "mfa"). Sin segundo factor no hay sesión: se pide volver a
-//   entrar.
+//   la vuelta (la del servidor, /_/vuelta) trae el código y el state; `completar` comprueba el state
+//   (de un solo uso), cambia el código por los tokens con el verificador, y comprueba el token de
+//   identidad: emisor, audiencias, nonce, plazos y el segundo factor (amr con "mfa"). Sin segundo
+//   factor no hay sesión: se pide volver a entrar.
 // - Los tokens: solo en la memoria de este objeto. Nunca en localStorage, sessionStorage, IndexedDB,
 //   cookies, una URL ni un registro; nunca a las pestañas (ellas solo ven el estado y quién es).
 // - token(): cada token de acceso se da una sola vez. El primero, el de la entrada; después, cada
@@ -33,7 +34,7 @@ export interface ConfiguracionOidc {
   cliente: string;
   /** La audiencia del demonio: la única otra que se admite en «aud» del token de identidad. */
   audienciaDemonio: string;
-  /** La URI de vuelta, absoluta (la del servidor de la página: vuelta.html). */
+  /** La URI de vuelta, absoluta (la del servidor: <origen>/_/vuelta). */
   vuelta: string;
   /**
    * Solo en el servidor (cliente confidencial, ADR-0005, enmienda del 2026-11-21): el secreto del
@@ -392,7 +393,7 @@ export class SesionOidc implements FuenteDeToken {
   }
 
   /**
-   * La vuelta de la autorización (los parámetros de vuelta.html). Si el state no es el de la entrada
+   * La vuelta de la autorización (los parámetros de /_/vuelta). Si el state no es el de la entrada
    * en curso, no se hace nada (no se gasta la entrada: una vuelta falsa no la estropea). Si es, la
    * entrada se gasta, valga o no.
    */

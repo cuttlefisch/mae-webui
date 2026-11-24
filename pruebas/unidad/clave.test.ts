@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La clave de miembro en la página de la clave (src/editor/clave.ts; ADR-0017), con el WASM de
-// mae-crypto de verdad: la huella y la forma pública; que el reto se firma con la audiencia de la
-// configuración y el emisor y el sujeto de la sesión, diga lo que diga el reto; el suelo de la frase,
+// mae-crypto de verdad: la huella y la forma pública; que el reto se firma con la audiencia, el emisor
+// y el sujeto de la sesión (sin audiencia, no se vincula), diga lo que diga el reto; el suelo de la frase,
 // el de mae-crypto; que olvidar borra la clave y pone a cero la memoria de su instancia; que nada se
 // escribe en ningún almacén del navegador; y que los errores no llevan secretos. Y la carga del WASM
 // (src/mae-crypto/cargar.ts), con su huella.
@@ -18,7 +18,6 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { instantiate, MaeCryptoError } from "mae-crypto";
 import {
-  audienciaDe,
   caracteres,
   ClaveEnMemoria,
   type Cripto,
@@ -101,20 +100,23 @@ function criptoDePrueba(inicio = 0x21) {
 type Prueba = ReturnType<typeof criptoDePrueba>;
 
 /** Una ClaveEnMemoria cuyas instancias se apuntan. */
-function claveDePrueba(audiencia: string | undefined) {
+function claveDePrueba() {
   const instancias: Prueba[] = [];
   const clave = new ClaveEnMemoria(() => {
     const c = criptoDePrueba(0x21 + instancias.length * 3);
     instancias.push(c);
     return Promise.resolve(c.espia as Cripto);
-  }, audiencia);
+  });
   return { clave, instancias };
 }
 
-/** El vinculador de la página con el demonio de mentira detrás (el SharedWorker y MAE). */
+/**
+ * El vinculador de la página con el demonio de mentira detrás (el SharedWorker y MAE). `sesion`: lo
+ * que el SharedWorker dice de su sesión (/_/yo) con el reto.
+ */
 function vinculadorCon(
   d: DemonioDeVinculacion,
-  sesion: { iss: string; sub: string; aud?: string } = { iss: ISS, sub: SUB },
+  sesion: { iss: string; sub: string; aud?: string } = { iss: ISS, sub: SUB, aud: AUD },
 ) {
   const vistos = { retos: 0, presentadas: 0 };
   const v: Vinculador = {
@@ -160,7 +162,7 @@ const fallo = async (p: Promise<unknown>): Promise<unknown> => {
 
 describe("la clave de la página (clave.ts)", () => {
   it("la huella es SHA256: y la base64 sin relleno de la SHA-256 de la clave pública; la forma pública, «mae-ed25519 <base64> <etiqueta>», de la misma huella", async () => {
-    const { clave, instancias } = claveDePrueba(AUD);
+    const { clave, instancias } = claveDePrueba();
     const v = await clave.generar("mi-portatil");
     const info = instancias[0]?.llamadas.find((l) => l.op === "generate");
     expect(info).toBeDefined();
@@ -181,8 +183,8 @@ describe("la clave de la página (clave.ts)", () => {
     expect(instancias).toHaveLength(1);
   });
 
-  it("vincula: el reto se firma con la audiencia de la configuración y el emisor y el sujeto de la sesión; la prueba la acepta el demonio (la firma, sobre el texto exacto)", async () => {
-    const { clave, instancias } = claveDePrueba(AUD);
+  it("vincula: el reto se firma con la audiencia, el emisor y el sujeto de la sesión; la prueba la acepta el demonio (la firma, sobre el texto exacto)", async () => {
+    const { clave, instancias } = claveDePrueba();
     const d = new DemonioDeVinculacion(ISS, SUB, AUD);
     const { v } = vinculadorCon(d);
     const k = await clave.generar("a");
@@ -209,7 +211,7 @@ describe("la clave de la página (clave.ts)", () => {
     ["otra clave", { fingerprint: "SHA256:" + "A".repeat(43) }, "other-key"],
   ] as const) {
     it(`un reto malicioso (${que}) no cambia lo que se firma: no se firma, y no se presenta nada`, async () => {
-      const { clave, instancias } = claveDePrueba(AUD);
+      const { clave, instancias } = claveDePrueba();
       const d = new DemonioDeVinculacion(ISS, SUB, AUD);
       d.retoDado = dado;
       const { v, vistos } = vinculadorCon(d);
@@ -231,9 +233,9 @@ describe("la clave de la página (clave.ts)", () => {
   }
 
   it("la sesión es otra que la del reto (el SharedWorker dice otro sujeto): no se firma", async () => {
-    const { clave } = claveDePrueba(AUD);
+    const { clave } = claveDePrueba();
     const d = new DemonioDeVinculacion(ISS, SUB, AUD);
-    const { v, vistos } = vinculadorCon(d, { iss: ISS, sub: "otra-sesion" });
+    const { v, vistos } = vinculadorCon(d, { iss: ISS, sub: "otra-sesion", aud: AUD });
     await clave.generar("a");
     const e = await fallo(clave.vincular(v));
     expect((e as MaeCryptoError).code).toBe("other-subject");
@@ -241,7 +243,7 @@ describe("la clave de la página (clave.ts)", () => {
   });
 
   it("un reto caducado no se firma; la prueba de otro reto (challenge_id) no se presenta; otra huella vinculada, un error", async () => {
-    const { clave } = claveDePrueba(AUD);
+    const { clave } = claveDePrueba();
     const d = new DemonioDeVinculacion(ISS, SUB, AUD);
     d.vida = -5;
     const { v, vistos } = vinculadorCon(d);
@@ -264,59 +266,44 @@ describe("la clave de la página (clave.ts)", () => {
     expect(clave.vista?.vinculada).toBeUndefined();
   });
 
-  it("la audiencia que se firma es la del demonio de la configuración OIDC; sin OIDC, ninguna", () => {
-    expect(
-      audienciaDe({
-        tipo: "oidc",
-        emisor: ISS,
-        cliente: "mae-web",
-        audienciaDemonio: AUD,
-        vuelta: "/v",
-      }),
-    ).toBe(AUD);
-    expect(audienciaDe({ tipo: "desarrollo" })).toBeUndefined();
-  });
-
-  it("sin audiencia, ni de la configuración ni de la sesión, no se vincula: nada se presenta", async () => {
-    const { clave } = claveDePrueba(undefined);
-    const { v, vistos } = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD));
+  it("sin audiencia de la sesión (o vacía), no se vincula: no se firma y nada se presenta", async () => {
+    const { clave, instancias } = claveDePrueba();
     await clave.generar("a");
-    expect(await fallo(clave.vincular(v))).toBeInstanceOf(FalloDeClave);
-    expect(vistos.presentadas).toBe(0);
-    const vacia = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), {
-      iss: ISS,
-      sub: SUB,
-      aud: "",
-    });
-    expect(await fallo(clave.vincular(vacia.v))).toBeInstanceOf(FalloDeClave);
-    expect(vacia.vistos.presentadas).toBe(0);
-    expect(() => new ClaveEnMemoria(() => Promise.reject(new Error("x")), "")).toThrow();
+    for (const sesion of [
+      { iss: ISS, sub: SUB },
+      { iss: ISS, sub: SUB, aud: "" },
+    ]) {
+      const { v, vistos } = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), sesion);
+      expect(await fallo(clave.vincular(v))).toBeInstanceOf(FalloDeClave);
+      expect(vistos.retos).toBe(1);
+      expect(vistos.presentadas).toBe(0);
+    }
+    expect(instancias[0]?.llamadas.some((l) => l.op === "signChallenge")).toBe(false);
+    expect(clave.vista?.vinculada).toBeUndefined();
   });
 
-  it("con la sesión del servidor: la audiencia de la sesión (/_/yo); con la de la configuración, esa, aunque la sesión diga otra", async () => {
+  it("la audiencia que se firma es la de la sesión (/_/yo, con el reto), no la del reto: con otra en la sesión, se firma esa y el demonio no la acepta", async () => {
+    const buena = claveDePrueba();
+    await buena.clave.generar("a");
     const d = new DemonioDeVinculacion(ISS, SUB, AUD);
-    const sinConfig = claveDePrueba(undefined).clave;
-    await sinConfig.generar("a");
-    const conSesion = vinculadorCon(d, { iss: ISS, sub: SUB, aud: AUD });
-    expect((await sinConfig.vincular(conSesion.v)).principal).toMatch(/^SHA256:/);
-    // La de la configuración manda: con otra en la sesión, el demonio (que espera AUD) acepta igual.
-    const conConfig = claveDePrueba(AUD).clave;
-    await conConfig.generar("b");
+    expect((await buena.clave.vincular(vinculadorCon(d).v)).principal).toMatch(/^SHA256:/);
+    const firmada = buena.instancias[0]?.llamadas.find((l) => l.op === "signChallenge")?.args[0] as
+      Record<string, unknown> | undefined;
+    expect(firmada?.["audience"]).toBe(AUD);
+    // La sesión dice otra audiencia que la del demonio (y la del reto): se firma la de la sesión.
+    const mala = claveDePrueba();
+    await mala.clave.generar("b");
     const otra = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), {
       iss: ISS,
       sub: SUB,
       aud: "https://otro.example",
     });
-    expect((await conConfig.vincular(otra.v)).principal).toMatch(/^SHA256:/);
-    // Y sin configuración, una audiencia de la sesión que no es la del demonio: no la acepta.
-    const malaSesion = claveDePrueba(undefined).clave;
-    await malaSesion.generar("c");
-    const mala = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), {
-      iss: ISS,
-      sub: SUB,
-      aud: "https://otro.example",
-    });
-    expect(await fallo(malaSesion.vincular(mala.v))).toBeDefined();
+    expect(await fallo(mala.clave.vincular(otra.v))).toBeDefined();
+    const pedida = mala.instancias[0]?.llamadas.find((l) => l.op === "signChallenge")?.args[0] as
+      Record<string, unknown> | undefined;
+    expect(pedida?.["audience"]).toBe("https://otro.example");
+    expect(otra.vistos.presentadas).toBe(0);
+    expect(mala.clave.vista?.vinculada).toBeUndefined();
   });
 
   it(
@@ -343,7 +330,7 @@ describe("la clave de la página (clave.ts)", () => {
       expect(problemaDeFrase("𝄞".repeat(12), "𝄞".repeat(12))).toBeUndefined();
       expect(problemaDeFrase("x".repeat(12), "x".repeat(12))).toBeUndefined();
 
-      const { clave, instancias } = claveDePrueba(AUD);
+      const { clave, instancias } = claveDePrueba();
       await clave.generar("a");
       for (const [f, otra] of [
         ["x".repeat(11), "x".repeat(11)],
@@ -370,7 +357,7 @@ describe("la clave de la página (clave.ts)", () => {
   it(
     "olvidar: solo con la copia guardada y confirmada (o descartando una sin vincular); borra la clave del módulo y pone a cero la memoria de su instancia",
     async () => {
-      const { clave, instancias } = claveDePrueba(AUD);
+      const { clave, instancias } = claveDePrueba();
       await clave.generar("a");
       const c = instancias[0];
       if (c === undefined) throw new Error("sin instancia");
@@ -403,7 +390,7 @@ describe("la clave de la página (clave.ts)", () => {
   );
 
   it("descartar sin copia: solo una clave sin vincular; una vinculada pide su copia", async () => {
-    const { clave, instancias } = claveDePrueba(AUD);
+    const { clave, instancias } = claveDePrueba();
     await clave.generar("a");
     clave.olvidar({ sinCopia: true });
     expect(clave.vista).toBeUndefined();
@@ -421,7 +408,7 @@ describe("la clave de la página (clave.ts)", () => {
   it(
     "abrir una copia: la huella de la clave guardada; con otra frase o alterada, no (y su instancia, retirada)",
     async () => {
-      const { clave, instancias } = claveDePrueba(AUD);
+      const { clave, instancias } = claveDePrueba();
       const k = await clave.generar("a");
       const copia = await clave.guardar(FRASE, FRASE);
       clave.confirmarGuardada();
@@ -505,7 +492,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
 
   it("pagehide, también hacia la caché de ida y vuelta (persisted): la clave, olvidada (forget y dispose, la memoria a cero), tenga copia o no", async () => {
     for (const persisted of [true, false]) {
-      const { clave, instancias } = claveDePrueba(AUD);
+      const { clave, instancias } = claveDePrueba();
       const s = salidas(clave);
       await clave.generar("a");
       const c = instancias[0];
@@ -520,7 +507,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
   });
 
   it("freeze (Chromium congela las pestañas de fondo): la clave, olvidada", async () => {
-    const { clave, instancias } = claveDePrueba(AUD);
+    const { clave, instancias } = claveDePrueba();
     const s = salidas(clave);
     await clave.generar("a");
     s.documento.dispatchEvent(new Event("freeze"));
@@ -536,7 +523,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
 
   it("sin actividad durante INACTIVIDAD_MS, la clave se olvida y se dice; el teclado y el puntero lo aplazan", async () => {
     vi.useFakeTimers({ toFake: [...FALSOS] });
-    const { clave, instancias } = claveDePrueba(AUD);
+    const { clave, instancias } = claveDePrueba();
     const s = salidas(clave);
     await clave.generar("a");
     vi.advanceTimersByTime(INACTIVIDAD_MS - 60_000);
@@ -564,7 +551,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
         ["ventana", "focus"],
       ] as const) {
         const t = { monotono: 0, pared: 1_000_000 };
-        const { clave } = claveDePrueba(AUD);
+        const { clave } = claveDePrueba();
         const s = salidas(clave, { monotono: () => t.monotono, pared: () => t.pared });
         await clave.generar("a");
         s[donde].dispatchEvent(new Event(tipo));
@@ -582,7 +569,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
 
   it("la actividad de un script (dispatchEvent, sin isTrusted) no aplaza el plazo", async () => {
     vi.useFakeTimers({ toFake: [...FALSOS] });
-    const { clave } = claveDePrueba(AUD);
+    const { clave } = claveDePrueba();
     const s = salidas(clave);
     await clave.generar("a");
     vi.advanceTimersByTime(INACTIVIDAD_MS - 1_000);
@@ -596,7 +583,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
 
   it("la hora del equipo hacia atrás (Date.now) no alarga el plazo: lo mide también un reloj monótono", async () => {
     vi.useFakeTimers({ toFake: [...FALSOS] });
-    const { clave } = claveDePrueba(AUD);
+    const { clave } = claveDePrueba();
     const s = salidas(clave);
     await clave.generar("a");
     vi.advanceTimersByTime(INACTIVIDAD_MS - 1_000);
@@ -623,7 +610,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
     const consola = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       for (const salir of ["pagehide", "olvidar"] as const) {
-        const clave = new ClaveEnMemoria(() => Promise.resolve(rota as Cripto), AUD);
+        const clave = new ClaveEnMemoria(() => Promise.resolve(rota as Cripto));
         const s = salidas(clave);
         const v = await clave.generar("a");
         if (salir === "pagehide") {
@@ -650,7 +637,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
       const { v } = vinculadorCon(d);
       for (const colgado of ["reto", "vincular"] as const) {
         for (const sinCopia of [true, false]) {
-          const { clave } = claveDePrueba(AUD);
+          const { clave } = claveDePrueba();
           const presentada = diferida<undefined>();
           const vinculador: Vinculador = {
             reto: (h) => (colgado === "reto" ? new Promise(() => undefined) : v.reto(h)),
@@ -695,7 +682,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
       vincular,
     });
 
-    const { clave } = claveDePrueba(AUD);
+    const { clave } = claveDePrueba();
     await clave.generar("a");
     const plazo = await fallo(clave.vincular(con(() => Promise.reject(new SinRespuesta(TOKEN)))));
     expect(mensajeDeError(plazo)).toContain(SI_SE_VINCULO);
@@ -726,7 +713,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
 
   it("olvidar con la vinculación colgada: no espera, cancela la petición (su señal) y se puede generar otra; también si el vinculador no oye la señal", async () => {
     for (const oye of [true, false]) {
-      const { clave, instancias } = claveDePrueba(AUD);
+      const { clave, instancias } = claveDePrueba();
       const senales: AbortSignal[] = [];
       const colgado: Vinculador = {
         reto: (_h, senal) => {
@@ -757,7 +744,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
   });
 
   it("una vinculación que acaba después de olvidar no deja la clave como vinculada", async () => {
-    const { clave } = claveDePrueba(AUD);
+    const { clave } = claveDePrueba();
     const d = new DemonioDeVinculacion(ISS, SUB, AUD);
     const { v } = vinculadorCon(d);
     const tarde = diferida<undefined>();
@@ -780,7 +767,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
   it("una salida mientras se crea la instancia: no queda ninguna clave, y la instancia nueva se retira sin generar", async () => {
     const c = criptoDePrueba();
     const d = diferida<Cripto>();
-    const clave = new ClaveEnMemoria(() => d.p, AUD);
+    const clave = new ClaveEnMemoria(() => d.p);
     const s = salidas(clave);
     const g = clave.generar("a");
     s.ventana.dispatchEvent(new Event("pagehide"));
@@ -800,7 +787,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
         return Reflect.get(t, k, r) as unknown;
       },
     });
-    const clave = new ClaveEnMemoria(() => Promise.resolve(rota as Cripto), AUD);
+    const clave = new ClaveEnMemoria(() => Promise.resolve(rota as Cripto));
     expect(await fallo(clave.generar("a"))).toBeInstanceOf(Error);
     expect(clave.vista).toBeUndefined();
     expect(c.llamadas.map((l) => l.op)).toEqual(["generate", "dispose"]);
@@ -843,7 +830,7 @@ describe("nada en los almacenes del navegador", () => {
     async () => {
       const espia = espiarAlmacenes();
       restaurar = espia.restaurar;
-      const { clave } = claveDePrueba(AUD);
+      const { clave } = claveDePrueba();
       const { v } = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD));
       await clave.generar("a");
       await clave.vincular(v);
@@ -900,7 +887,7 @@ describe("los errores no llevan secretos", () => {
   it(
     "los fallos de verdad del flujo (frase, copia alterada, reto malicioso, conflicto) tampoco",
     async () => {
-      const { clave } = claveDePrueba(AUD);
+      const { clave } = claveDePrueba();
       const d = new DemonioDeVinculacion(ISS, SUB, AUD);
       const { v } = vinculadorCon(d);
       const mensajes: string[] = [];

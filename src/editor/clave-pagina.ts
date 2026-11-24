@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La página de la clave: /src/editor/clave.html?editor=…&kb=… (ADR-0017). Con los mismos parámetros que
-// el índice y el editor, comparte su SharedWorker y, con él, la sesión OIDC: se vincula con la sesión
-// con la que después se edita.
+// el índice y el editor, comparte su SharedWorker y, con él, la sesión del servidor: se vincula con la
+// sesión con la que después se edita.
 //
 // La clave vive en la memoria de esta página (ClaveEnMemoria, clave.ts), en una instancia de
 // mae-crypto propia; el SharedWorker solo ve la huella, el reto y la prueba firmada.
 import wasmUrl from "../../vendor/mae-crypto/mae_crypto_wasm.wasm?url";
 import { cargarMaeCrypto } from "../mae-crypto/cargar.ts";
-import { audienciaDe, ClaveEnMemoria } from "./clave.ts";
+import { ClaveEnMemoria } from "./clave.ts";
 import { montarClave } from "./clave-vista.ts";
 import { identidad } from "./identidad.ts";
 import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
@@ -29,11 +29,11 @@ const wasm = (): Promise<ArrayBuffer> => {
   return bytes;
 };
 
-const config = identidad();
-// La audiencia que se firma, de la configuración (audienciaDe): nunca la del reto.
-const clave = new ClaveEnMemoria(async () => cargarMaeCrypto(await wasm()), audienciaDe(config));
+// La audiencia que se firma, la de la sesión (con el reto, del SharedWorker): nunca la del reto.
+const clave = new ClaveEnMemoria(async () => cargarMaeCrypto(await wasm()));
 
-if (config.tipo !== "desarrollo") {
+// Sin la sesión del servidor (los tokens de desarrollo), la clave sin vincular.
+if (identidad().tipo === "servidor") {
   const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
     type: "module",
     name: nombreTrabajador(parametros),
