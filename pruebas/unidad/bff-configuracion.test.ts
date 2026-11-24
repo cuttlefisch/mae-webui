@@ -2,6 +2,7 @@
 // La configuración del servidor en producción (src/servicio/bff/configuracion.ts): del entorno y de
 // ficheros a las opciones de crearServidor. Lo que falta o no vale se nombra (la variable) y no arranca;
 // el secreto, solo de un fichero, y nunca en un mensaje ni en el registro.
+import { randomBytes } from "node:crypto";
 import fc from "fast-check";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +23,9 @@ import {
 } from "../../src/servicio/bff/configuracion.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
 
-const SECRETO = "s3creto-de-prueba_0123456789abcdefXYZ";
+// Al azar en cada pasada (32 caracteres de base64url, visibles): un literal con forma de secreto
+// lo marca gitleaks.
+const SECRETO = randomBytes(24).toString("base64url");
 const RUTA_SECRETO = "/run/secretos/cliente-oidc";
 const RUTA_CA = "/run/ca/demonio.pem";
 const PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
