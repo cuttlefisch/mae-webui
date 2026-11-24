@@ -263,11 +263,14 @@ async function deLaPersona(
     return;
   }
   // Una página es HTML (mae_daemon site_response): otra cosa con las cabeceras de una página (la
-  // sonda del portador, en JSON y con el principal, si un día las llevara) no se sirve como HTML.
+  // sonda del portador, en JSON y con el principal, si un día las llevara) no se sirve como HTML. El
+  // explorador (MAE #1007, site_json) es JSON, con las mismas cabeceras, y tiene que serlo de verdad.
+  const tipo = r.tipo === "explorador" ? "application/json" : "text/html";
   if (
     d.estado !== 200 ||
     !cabecerasFijadas(d.cabeceras, DE_PAGINA) ||
-    tipoDicho(d.cabeceras) !== "text/html"
+    tipoDicho(d.cabeceras) !== tipo ||
+    (tipo === "application/json" && !esJson(d.cuerpo))
   ) {
     fallo(req, res);
     return;
@@ -282,10 +285,20 @@ async function deLaPersona(
       "Referrer-Policy": "no-referrer",
       "Cache-Control": "private, no-store",
       Vary: "Cookie",
-      "Content-Type": "text/html; charset=utf-8",
+      "Content-Type": `${tipo}; charset=utf-8`,
     },
     d.cuerpo,
   );
+}
+
+/** Si `cuerpo` es un objeto JSON (UTF-8 estricto, y que se lee entero): la forma del explorador. */
+function esJson(cuerpo: Buffer): boolean {
+  try {
+    const v: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(cuerpo));
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  } catch {
+    return false;
+  }
 }
 
 export async function atenderLector(

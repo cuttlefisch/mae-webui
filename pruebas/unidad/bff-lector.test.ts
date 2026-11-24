@@ -19,7 +19,7 @@ let llegadas: Llegada[] = [];
 /** Lo que contesta el demonio de prueba a cada ruta (por omisión, su 404). */
 let respuestas = new Map<
   string,
-  { estado: number; cabeceras: Record<string, string>; cuerpo: string }
+  { estado: number; cabeceras: Record<string, string>; cuerpo: string | Buffer }
 >();
 const NEGATIVA_DEL_DEMONIO = "<!doctype html><p>not found (daemon)</p>";
 
@@ -398,6 +398,59 @@ describe("las negativas no dicen si una página existe", () => {
     expect(llegadas.at(-1)?.headers.authorization).toBe(`Bearer ${TOKEN}`);
     const referencia = huella(await pedir("/kb/k/no-existe"));
     expect(huella(await pedir("/kb/k/tags"))).toEqual(referencia);
+  });
+  it("el explorador (MAE #1007): JSON con las cabeceras de una página, con el token; como JSON, y su 404 es la fijada", async () => {
+    const lista = '{"groups":[{"pages":[{"href":"/kb/k/n","title":"N"}],"tag":"t"}],"untagged":[]}';
+    respuestas.set("/kb/k/explorer.json", {
+      estado: 200,
+      cabeceras: { ...DE_PAGINA, "Content-Type": "application/json; charset=utf-8" },
+      cuerpo: lista,
+    });
+    const r = await pedir("/kb/k/explorer.json");
+    expect(r.estado).toBe(200);
+    expect(r.cuerpo).toBe(lista);
+    expect(r.headers["content-type"]).toBe("application/json; charset=utf-8");
+    expect(r.headers["cache-control"]).toBe("private, no-store");
+    expect(r.headers["content-security-policy"]).toBe(DE_PAGINA["content-security-policy"]);
+    expect(llegadas.at(-1)?.url).toBe("/kb/k/explorer.json");
+    expect(llegadas.at(-1)?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    const referencia = huella(await pedir("/kb/k/no-existe"));
+    respuestas.delete("/kb/k/explorer.json");
+    expect(huella(await pedir("/kb/k/explorer.json"))).toEqual(referencia);
+  });
+  it("el explorador que no es un objeto JSON en UTF-8 con las cabeceras de una página: 502, sin nada de él; y una página en JSON, igual", async () => {
+    const json = "application/json; charset=utf-8";
+    const casos: [string, Record<string, string>, string | Buffer][] = [
+      ["HTML", { ...DE_PAGINA, "Content-Type": "text/html; charset=utf-8" }, "<main>no</main>"],
+      ["JSON que no se lee", { ...DE_PAGINA, "Content-Type": json }, "{no es json"],
+      ["vacío", { ...DE_PAGINA, "Content-Type": json }, ""],
+      // Un byte que no es UTF-8 dentro de una cadena: con un descodificador que no fuera estricto,
+      // pasaría como U+FFFD.
+      [
+        "UTF-8 roto",
+        { ...DE_PAGINA, "Content-Type": json },
+        Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]),
+      ],
+      ["una lista, no un objeto", { ...DE_PAGINA, "Content-Type": json }, "[]"],
+      ["null", { ...DE_PAGINA, "Content-Type": json }, "null"],
+      [
+        "sin la CSP de una página",
+        { ...DE_PAGINA, "Content-Security-Policy": "default-src *", "Content-Type": json },
+        "{}",
+      ],
+    ];
+    for (const [que, cabeceras, cuerpo] of casos) {
+      respuestas.set("/kb/k/explorer.json", { estado: 200, cabeceras, cuerpo });
+      const r = await pedir("/kb/k/explorer.json");
+      expect(r.estado, que).toBe(502);
+      if (typeof cuerpo === "string" && cuerpo !== "") expect(r.cuerpo).not.toContain(cuerpo);
+    }
+    respuestas.set("/kb/k/n", {
+      estado: 200,
+      cabeceras: { ...DE_PAGINA, "Content-Type": "application/json; charset=utf-8" },
+      cuerpo: "{}",
+    });
+    expect((await pedir("/kb/k/n")).estado).toBe(502);
   });
   it("un 401 del demonio también", async () => {
     respuestas.set("/kb/k/n", { estado: 401, cabeceras: { ...DE_PAGINA }, cuerpo: "" });

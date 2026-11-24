@@ -29,6 +29,21 @@ describe("leerRuta: solo las formas, partidas en crudo", () => {
       nombre: "base-0123456789abcdef.css",
     });
   });
+  it("el explorador (MAE #1007): kb/<kb-id>/explorer.json, tal cual; nunca una página que se llame así", () => {
+    expect(leerRuta("/kb/mi-kb/explorer.json")).toEqual({ tipo: "explorador", kb: "mi-kb" });
+    expect(al(leerRuta("/kb/mi-kb/explorer.json"))).toBe(
+      "https://demonio.example:8443/kb/mi-kb/explorer.json",
+    );
+    for (const ruta of [
+      "/kb/mi-kb/%65xplorer.json",
+      "/kb/mi-kb/explorer%2Ejson",
+      "/kb/mi-kb/explorer.json/",
+      "/kb/mi-kb/tags/explorer.json/x",
+      "/kb/MI-KB/explorer.json",
+      "/kb/explorer.json",
+    ])
+      expect(leerRuta(ruta), ruta).toBeNull();
+  });
   it("los guiones del sitio (MAE #1002): el enrutador y el de antes de pintar", () => {
     for (const nombre of ["router-0123456789abcdef.js", "prepaint-fedcba9876543210.js"]) {
       expect(leerRuta(`/site-assets/${nombre}`)).toEqual({ tipo: "hoja", nombre });

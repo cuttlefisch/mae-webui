@@ -289,10 +289,14 @@ test("usuario1, vinculada y lectora, ve las páginas: el título del sitio, los 
   await page.evaluate(() => {
     (window as unknown as { marca?: number }).marca = 1;
   });
-  await page.getByRole("link", { name: "la otra página" }).click();
+  await page.locator("#mae-main").getByRole("link", { name: "la otra página" }).click();
   await expect(page).toHaveURL(pagina(otra.id));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(otra.titulo);
-  await expect(page.getByRole("link", { name: portada.titulo })).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Enlaces a esta página" })
+      .getByRole("link", { name: portada.titulo }),
+  ).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { marca?: number }).marca)).toBe(1);
   expect(avisos).toEqual([]);
 });
@@ -312,8 +316,20 @@ test("la portada de la KB, el índice de etiquetas y la página de la etiqueta",
   await expect(etiqueta).toHaveCount(1);
   const re = await page.goto(`${ORIGEN}/kb/${KB_LECTOR}/tags/${ETIQUETA_LECTOR}`);
   expect(re?.status()).toBe(200);
-  await expect(page.getByRole("link", { name: portada.titulo })).toBeVisible();
-  await expect(page.getByRole("link", { name: otra.titulo })).toBeVisible();
+  await expect(page.locator("#mae-main").getByRole("link", { name: portada.titulo })).toBeVisible();
+  await expect(page.locator("#mae-main").getByRole("link", { name: otra.titulo })).toBeVisible();
+  // El explorador (MAE #1007): su lista, por el servidor, como JSON; y el enrutador la pinta.
+  const rx = await page.request.get(`${ORIGEN}/kb/${KB_LECTOR}/explorer.json`);
+  expect(rx.status()).toBe(200);
+  expect(rx.headers()["content-type"]).toBe("application/json; charset=utf-8");
+  const lista = (await rx.json()) as { groups: { tag: string; pages: { title: string }[] }[] };
+  expect(lista.groups.map((g) => [g.tag, g.pages.map((p) => p.title).sort()])).toEqual([
+    [ETIQUETA_LECTOR, [otra.titulo, portada.titulo].sort()],
+  ]);
+  const explorador = page.locator("#mae-explorer");
+  await expect(explorador).toBeVisible({ timeout: 15_000 });
+  // Lleno con la lista (el grupo puede estar plegado: el enlace está, aunque no se vea).
+  await expect(explorador.locator(`a[href="/kb/${KB_LECTOR}/${otra.id}"]`)).toHaveCount(1);
 });
 
 test("usuario1 sin vincular: su token vale, pero la página es la misma 404 que la de una KB que no existe", async ({
