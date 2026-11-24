@@ -41,6 +41,11 @@ key_path = "$d/tls/key.pem"
 self_issued_tokens_enabled = true
 site_enabled = true
 site_locale = "en-US"
+# La portada y el título de la fijación (site.yaml), de la configuración: nunca del contenido (MAE #1002).
+[oauth.site_home]
+"parity-fixture" = "1a000000-0000-4000-8000-000000000001"
+[oauth.site_title]
+"parity-fixture" = "Parity fixture"
 TOML
 # La fijación como un commit con etiqueta (lo que lee kb seed).
 cp -r "$bundle" "$d/repo"

@@ -146,7 +146,7 @@ describe("lo que llega al demonio", () => {
     "/kb/k/n/",
     "/kb/k/%2e%2e",
     "/kb/k/..",
-    "/kb/k/tags",
+    "/kb/k",
     "/kb/k/index.json",
     "/kb/k/a%E2%80%AEb",
     "/kb/K/n",
@@ -242,6 +242,34 @@ describe("las cabeceras: las escribe el servidor", () => {
     expect((await pedir("/kb/k/m")).estado).toBe(502);
     demonioConCabeceraRepetida = false;
   });
+  it("un guion del sitio (MAE #1002), como guion: el tipo, el de su extensión, si el demonio dice lo mismo", async () => {
+    respuestas.set("/site-assets/router-0123456789abcdef.js", {
+      estado: 200,
+      cabeceras: { ...DE_HOJA, "Content-Type": "text/javascript; charset=utf-8" },
+      cuerpo: "export {};",
+    });
+    sesion = null;
+    const r = await pedir("/site-assets/router-0123456789abcdef.js");
+    expect(r.estado).toBe(200);
+    expect(r.headers["content-type"]).toBe("text/javascript; charset=utf-8");
+    expect(r.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(r.cuerpo).toBe("export {};");
+  });
+  it.each([
+    ["/site-assets/prepaint-6666666666666666.js", "text/html; charset=utf-8"],
+    ["/site-assets/prepaint-7777777777777777.js", "text/css; charset=utf-8"],
+    ["/site-assets/prepaint-8888888888888888.js", ""],
+    ["/site-assets/palette-9999999999999999.css", "text/javascript; charset=utf-8"],
+  ])(
+    "%s con Content-Type «%s» del demonio: no se sirve con el tipo del nombre, 502",
+    async (ruta, tipo) => {
+      const cabeceras: Record<string, string> = { ...DE_HOJA };
+      if (tipo !== "") cabeceras["Content-Type"] = tipo;
+      respuestas.set(ruta, { estado: 200, cabeceras, cuerpo: "alert(1)" });
+      sesion = null;
+      expect((await pedir(ruta)).estado).toBe(502);
+    },
+  );
   it("las de la hoja: sin una de ellas, 502", async () => {
     const c: Record<string, string> = { ...DE_HOJA };
     delete c["cache-control"];
@@ -342,6 +370,34 @@ describe("las negativas no dicen si una página existe", () => {
       expect(r.estado).toBe(502);
       expect(r.cuerpo).not.toContain("403");
     }
+  });
+  it("la portada contra un demonio de antes de #988 (su sonda del portador: 200 en JSON, con el principal): 502, sin nada de ella", async () => {
+    respuestas.set("/kb/k/", {
+      estado: 200,
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: '{"principal":"SHA256:secreto","kind":"idp"}',
+    });
+    const r = await pedir("/kb/k/");
+    expect(llegadas.map((l) => l.url)).toEqual(["/kb/k/"]);
+    expect(r.estado).toBe(502);
+    expect(r.cuerpo).not.toContain("SHA256");
+    // Y aunque llevara todas las cabeceras de una página: no es HTML, no pasa.
+    respuestas.set("/kb/k/", {
+      estado: 200,
+      cabeceras: { ...DE_PAGINA, "content-type": "application/json" },
+      cuerpo: '{"principal":"SHA256:secreto","kind":"idp"}',
+    });
+    const r2 = await pedir("/kb/k/");
+    expect(r2.estado).toBe(502);
+    expect(r2.cuerpo).not.toContain("SHA256");
+  });
+  it("la portada y el índice de etiquetas, como una página: con el token, y su 404 es la fijada", async () => {
+    respuestas.set("/kb/k/", pagina());
+    const p = await pedir("/kb/k/");
+    expect(p.estado).toBe(200);
+    expect(llegadas.at(-1)?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    const referencia = huella(await pedir("/kb/k/no-existe"));
+    expect(huella(await pedir("/kb/k/tags"))).toEqual(referencia);
   });
   it("un 401 del demonio también", async () => {
     respuestas.set("/kb/k/n", { estado: 401, cabeceras: { ...DE_PAGINA }, cuerpo: "" });

@@ -19,6 +19,28 @@ describe("leerRuta: solo las formas, partidas en crudo", () => {
       nombre: "palette-0123456789abcdef.css",
     });
   });
+  it("la portada (con su barra), el índice de etiquetas y la hoja base (MAE #988)", () => {
+    expect(leerRuta("/kb/mi-kb/")).toEqual({ tipo: "portada", kb: "mi-kb" });
+    expect(al(leerRuta("/kb/mi-kb/"))).toBe("https://demonio.example:8443/kb/mi-kb/");
+    expect(leerRuta("/kb/mi-kb/tags")).toEqual({ tipo: "etiquetas", kb: "mi-kb" });
+    expect(al(leerRuta("/kb/mi-kb/tags"))).toBe("https://demonio.example:8443/kb/mi-kb/tags");
+    expect(leerRuta("/site-assets/base-0123456789abcdef.css")).toEqual({
+      tipo: "hoja",
+      nombre: "base-0123456789abcdef.css",
+    });
+  });
+  it("los guiones del sitio (MAE #1002): el enrutador y el de antes de pintar", () => {
+    for (const nombre of ["router-0123456789abcdef.js", "prepaint-fedcba9876543210.js"]) {
+      expect(leerRuta(`/site-assets/${nombre}`)).toEqual({ tipo: "hoja", nombre });
+      expect(al(leerRuta(`/site-assets/${nombre}`))).toBe(
+        `https://demonio.example:8443/site-assets/${nombre}`,
+      );
+    }
+  });
+  it("sin la barra, la portada no es una ruta: el demonio de antes de #988 contestaría su sonda", () => {
+    expect(leerRuta("/kb/mi-kb")).toBeNull();
+    expect(leerRuta("/kb/mi-kb?x=/")).toBeNull();
+  });
   it("la consulta no cuenta y no se manda", () => {
     expect(al(leerRuta("/kb/k/n?x=1"))).toBe("https://demonio.example:8443/kb/k/n");
   });
@@ -31,7 +53,6 @@ describe("leerRuta: solo las formas, partidas en crudo", () => {
     ["//kb/k/n"],
     ["/kb//k/n"],
     ["/kb/k/n/"],
-    ["/kb/k/"],
     ["/kb/k"],
     ["/kb/"],
     ["kb/k/n"],
@@ -39,7 +60,6 @@ describe("leerRuta: solo las formas, partidas en crudo", () => {
     ["/kb/-k/n"],
     ["/kb/k_b/n"],
     [`/kb/${"a".repeat(64)}/n`],
-    ["/kb/k/tags"],
     ["/kb/k/index.json"],
     ["/kb/k/tags/"],
     ["/kb/k/tags/a/b"],
@@ -62,7 +82,27 @@ describe("leerRuta: solo las formas, partidas en crudo", () => {
     ["/kb/k/%"],
     ["/kb/k/a b"],
     ["/kb/k/á"],
+    ["/kb/K/"],
+    ["/kb/-k/"],
+    ["/kb//"],
+    ["/kb/%2e/"],
+    ["/kb/%2E%2E/"],
+    ["/kb/%2e/tags"],
+    ["/kb/k/%74ags"],
+    ["/kb/k//"],
     ["/site-assets/palette-0123.css"],
+    [`/site-assets/palette-${"0".repeat(64)}.css`],
+    ["/site-assets/palette-0123456789abcdef0.css"],
+    ["/site-assets/base-0123456789abcde.css"],
+    ["/site-assets/router-0123456789abcdef.css"],
+    ["/site-assets/palette-0123456789abcdef.js"],
+    ["/site-assets/router-0123456789ABCDEF.js"],
+    ["/site-assets/router-0123456789abcde.js"],
+    ["/site-assets/prepaint-0123456789abcdef0.js"],
+    ["/site-assets/routerx-0123456789abcdef.js"],
+    ["/site-assets/router-0123456789abcdef.mjs"],
+    ["/site-assets/otro-0123456789abcdef.js"],
+    ["/site-assets/otro-0123456789abcdef.css"],
     ["/site-assets/palette-0123456789ABCDEF.css"],
     ["/site-assets/otra.css"],
     ["/site-assets/x/palette-0123456789abcdef.css"],

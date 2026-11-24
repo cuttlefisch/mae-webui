@@ -39,6 +39,8 @@ export const PAGINAS_LECTOR = {
   otra: { id: "5e1ec70a-0000-4000-8000-000000000002", titulo: "La otra página" },
 } as const;
 export const ETIQUETA_LECTOR = "pruebas";
+/** El título del sitio de KB_LECTOR ([oauth.site_title]). */
+export const TITULO_SITIO_LECTOR = "Sitio del lector";
 
 /** Los ficheros org de la KB del lector (ruta → texto). */
 export function fijacionLector(): Record<string, string> {
@@ -74,7 +76,8 @@ export function configuracionLector(o: {
 }): string {
   const puerto = puertoValido(o.puerto);
   const pa = puertoValido(o.puertoAuthentik);
-  if (/["\\\n]/.test(o.dir)) throw new Error("el directorio no cabe en una cadena de TOML");
+  for (const v of [o.dir, KB_LECTOR, PAGINAS_LECTOR.portada.id, TITULO_SITIO_LECTOR])
+    if (/["\\\n]/.test(v)) throw new Error(`no cabe en una cadena de TOML: ${v}`);
   return [
     "[collab]",
     "enabled = true",
@@ -96,6 +99,11 @@ export function configuracionLector(o: {
     `allowed_groups = ["${GRUPO_DEMONIO}"]`,
     "site_enabled = true",
     'site_locale = "es-ES"',
+    // La portada de la KB y el título del sitio, de la configuración (MAE #1002).
+    "[oauth.site_home]",
+    `"${KB_LECTOR}" = "${PAGINAS_LECTOR.portada.id}"`,
+    "[oauth.site_title]",
+    `"${KB_LECTOR}" = "${TITULO_SITIO_LECTOR}"`,
     "",
   ].join("\n");
 }

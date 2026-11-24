@@ -2,8 +2,12 @@
 // Qué rutas del lector llegan al demonio, y cómo. El servidor
 // presenta al demonio el token de la persona: una ruta hecha a mano no puede llevar ese token a otra
 // ruta del demonio, ni a otro sitio. Por eso:
-// - la ruta en crudo se parte por «/» antes de descodificar nada, y solo valen dos formas,
-//   kb/<kb-id>/<id> y kb/<kb-id>/tags/<etiqueta>, y la hoja de estilo, site-assets/palette-<hex>.css;
+// - la ruta en crudo se parte por «/» antes de descodificar nada, y solo valen estas formas:
+//   kb/<kb-id>/ (la portada), kb/<kb-id>/<id>, kb/<kb-id>/tags (el índice de etiquetas),
+//   kb/<kb-id>/tags/<etiqueta>, las hojas de estilo, site-assets/palette-<hex>.css y
+//   site-assets/base-<hex>.css (16 cifras: FNV-1a de 64 bits, MAE #988), y los guiones,
+//   site-assets/router-<hex>.js y site-assets/prepaint-<hex>.js (MAE #1002). kb/<kb-id> sin la barra no
+//   es ninguna: en un demonio de antes de #988 es su sonda del portador, con el principal dentro;
 // - cada tramo se descodifica una vez (UTF-8 estricto) y tiene que caber en lo que acepta el demonio
 //   (las mismas reglas que mae_site::address, MAE PR #978);
 // - la petición al demonio se arma de nuevo, cada tramo codificado entero como uno solo, sobre el
@@ -11,6 +15,8 @@
 // Todo es puro: sin red, sin estado.
 
 export type Ruta =
+  | { readonly tipo: "portada"; readonly kb: string }
+  | { readonly tipo: "etiquetas"; readonly kb: string }
   | { readonly tipo: "pagina"; readonly kb: string; readonly id: string }
   | { readonly tipo: "etiqueta"; readonly kb: string; readonly etiqueta: string }
   | { readonly tipo: "hoja"; readonly nombre: string };
@@ -24,8 +30,15 @@ const RESERVADOS: ReadonlySet<string> = new Set(["tags", "index.json"]);
 const ID_MAX_BYTES = 512;
 /** La clase de las etiquetas de org, con las marcas que combinan; sin normalizar. */
 const ETIQUETA = /^[\p{L}\p{M}\p{N}_@#%]{1,64}$/u;
-/** La hoja de estilo del demonio, por su huella. */
-const HOJA = /^palette-[0-9a-f]{16,64}\.css$/;
+/**
+ * Los recursos del sitio del demonio, por su huella (16 cifras hexadecimales): las hojas de estilo
+ * (palette y base, MAE #988) y los guiones (router, un módulo, y prepaint, el que pone el modo y la
+ * paleta antes de pintar; MAE #1002). Ninguno más: el nombre dice qué es, y lector.ts lo sirve con el
+ * tipo de su extensión solo si el demonio dice lo mismo. Las 16 cifras, en minúscula, son las de
+ * FNV-1a de 64 bits (MAE shared/site/src/assets.rs, hex16): si MAE cambia la huella, avisa, y esto
+ * cambia con la subida del demonio; hasta entonces, otro nombre es la 404.
+ */
+const HOJA = /^(?:(?:palette|base)-[0-9a-f]{16}\.css|(?:router|prepaint)-[0-9a-f]{16}\.js)$/;
 /** Un tramo en crudo: ASCII visible, sin «/» (el navegador codifica todo lo demás). */
 const CRUDO = /^[\x21-\x2e\x30-\x7e]+$/;
 
@@ -71,6 +84,11 @@ export function leerRuta(url: string): Ruta | null {
     return HOJA.test(nombre) ? { tipo: "hoja", nombre } : null;
   }
   if (partes[1] !== "kb") return null;
+  if (partes.length === 4 && (partes[3] === "" || partes[3] === "tags")) {
+    const kb = descodificar(partes[2] ?? "");
+    if (kb === null || !esKbId(kb)) return null;
+    return partes[3] === "" ? { tipo: "portada", kb } : { tipo: "etiquetas", kb };
+  }
   if (partes.length === 4) {
     const kb = descodificar(partes[2] ?? "");
     const id = descodificar(partes[3] ?? "");
@@ -89,6 +107,10 @@ export function leerRuta(url: string): Ruta | null {
 /** Los tramos de la ruta en el demonio, sin codificar. */
 function tramos(r: Ruta): string[] {
   switch (r.tipo) {
+    case "portada":
+      return ["kb", r.kb];
+    case "etiquetas":
+      return ["kb", r.kb, "tags"];
     case "pagina":
       return ["kb", r.kb, r.id];
     case "etiqueta":
@@ -106,11 +128,15 @@ function tramos(r: Ruta): string[] {
 export function urlAlDemonio(origen: URL, r: Ruta): URL {
   if (origen.protocol !== "http:" && origen.protocol !== "https:")
     throw new Error("el origen del demonio no es http ni https");
-  const ruta = "/" + tramos(r).map(encodeURIComponent).join("/");
+  // La portada lleva la barra del final: /kb/<kb-id>/ (sin ella, no es una ruta del sitio).
+  const ruta =
+    "/" + tramos(r).map(encodeURIComponent).join("/") + (r.tipo === "portada" ? "/" : "");
   const u = new URL(ruta, origen.origin);
   if (u.origin !== origen.origin || u.pathname !== ruta || u.search !== "" || u.hash !== "")
     throw new Error("la ruta al demonio no es la que se armó");
-  for (const t of u.pathname.split("/").slice(1))
+  const partes = u.pathname.split("/").slice(1);
+  if (r.tipo === "portada" && partes.pop() !== "") throw new Error("la portada sin su barra");
+  for (const t of partes)
     if (t === "." || t === ".." || t === "") throw new Error("un tramo vacío o de puntos");
   return u;
 }

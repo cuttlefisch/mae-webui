@@ -8,8 +8,9 @@
 // otro sitio (la página que se refresca); que salir revoca de verdad; y las puertas de authentik.
 //
 // Y el lector (/kb/…), contra el demonio propio del lector (desarrollo/demonio-lector.ts: el sitio vivo
-// de MAE, ADR-119 L1a, con su KB pequeña): usuario1, vinculada y lectora, ve las páginas, sus enlaces, la
-// de la etiqueta y la hoja; sin vincular, o fuera del grupo del demonio (usuario3), la misma 404 nuestra.
+// de MAE, ADR-119 L1a, con su KB pequeña): usuario1, vinculada y lectora, ve las páginas, sus enlaces (por
+// el enrutador del sitio, con Trusted Types), la portada, las etiquetas, las hojas y los guiones; sin
+// vincular, o fuera del grupo del demonio (usuario3), la misma 404 nuestra.
 // El servidor corre aparte (node desarrollo/bff.ts), con NODE_EXTRA_CA_CERTS: fetch solo lo lee al
 // arrancar, y el certificado del demonio es nuevo en cada arranque.
 import { spawn, type ChildProcess } from "node:child_process";
@@ -24,11 +25,13 @@ import {
   ETIQUETA_LECTOR,
   KB_LECTOR,
   PAGINAS_LECTOR,
+  TITULO_SITIO_LECTOR,
   vincular,
   type DemonioLector,
 } from "../../../desarrollo/demonio-lector.ts";
 import { RAIZ } from "../../../desarrollo/entorno.ts";
 import { MENSAJE_SIN_SEGUNDO_FACTOR } from "../../../src/editor/oidc.ts";
+import { CSP_DEMONIO } from "../../../src/servicio/bff/cabeceras.ts";
 import { COOKIE_ENTRADA, COOKIE_SESION } from "../../../src/servicio/sesion/rutas.ts";
 import { AUTHENTIK, campo, rellenarEntrada } from "./oidc-comun.ts";
 
@@ -235,49 +238,82 @@ async function noExiste(ctx: BrowserContext): Promise<string> {
   return r.text();
 }
 
-test("usuario1, vinculada y lectora, ve las páginas: el título, el enlace, la vuelta y la hoja", async ({
+/** Entra con la cuenta vinculada y lectora (la página queda en /_/). */
+async function lectoraDentro(page: Page): Promise<void> {
+  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
+  await entrar(page, "usuario1");
+  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+}
+
+test("usuario1, vinculada y lectora, ve las páginas: el título del sitio, los recursos, y el enlace sin recargar", async ({
   page,
   context,
 }) => {
   const { portada, otra } = PAGINAS_LECTOR;
-  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
-  await entrar(page, "usuario1");
-  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
+  await lectoraDentro(page);
+  // Lo que el navegador diga de la CSP y de Trusted Types: con la CSP del demonio, nada.
+  const avisos: string[] = [];
+  page.on("console", (m) => {
+    if (/Content Security Policy|TrustedHTML|Trusted Type/i.test(m.text())) avisos.push(m.text());
+  });
 
   const r = await page.goto(pagina(portada.id));
   expect(r?.status()).toBe(200);
   expect(r?.headers()["cache-control"]).toBe("private, no-store");
+  expect(r?.headers()["content-security-policy"]).toBe(CSP_DEMONIO);
+  await expect(page).toHaveTitle(`${portada.titulo} \u2014 ${TITULO_SITIO_LECTOR}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(portada.titulo);
-  // La hoja de la paleta, por el servidor y sin sesión (inmutable).
-  const hoja = await page.locator('link[rel="stylesheet"]').first().getAttribute("href");
-  expect(hoja).toMatch(/^\/site-assets\/palette-[0-9a-f]+\.css$/);
-  const rh = await context.request.get(`${ORIGEN}${hoja ?? ""}`);
-  expect(rh.status()).toBe(200);
-  expect(rh.headers()["content-type"]).toBe("text/css; charset=utf-8");
+  await expect(page.locator("#mae-header > a")).toHaveAttribute("href", `/kb/${KB_LECTOR}/`);
+  await expect(page.locator("#mae-header > a")).toHaveText(TITULO_SITIO_LECTOR);
 
-  // El enlace lleva a la otra página, que tiene la portada entre las que la enlazan.
+  // Los cuatro recursos del sitio, por el servidor (inmutables), cada uno con su tipo.
+  const recursos = await page
+    .locator("head link[rel=stylesheet], head script[src]")
+    .evaluateAll((es) => es.map((e) => e.getAttribute("href") ?? e.getAttribute("src") ?? ""));
+  expect(recursos.map((u) => u.replace(/-[0-9a-f]{16}\./, "-<h>."))).toEqual([
+    "/site-assets/prepaint-<h>.js",
+    "/site-assets/palette-<h>.css",
+    "/site-assets/base-<h>.css",
+    "/site-assets/router-<h>.js",
+  ]);
+  for (const u of recursos) {
+    const rr = await context.request.get(`${ORIGEN}${u}`, { maxRedirects: 0 });
+    expect(rr.status(), u).toBe(200);
+    expect(rr.headers()["content-type"], u).toBe(
+      u.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+    );
+  }
+
+  // El enlace lleva a la otra página por el enrutador del sitio: el documento no se recarga (la marca
+  // sigue), y la otra página tiene la portada entre las que la enlazan.
+  await page.evaluate(() => {
+    (window as unknown as { marca?: number }).marca = 1;
+  });
   await page.getByRole("link", { name: "la otra página" }).click();
   await expect(page).toHaveURL(pagina(otra.id));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(otra.titulo);
   await expect(page.getByRole("link", { name: portada.titulo })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { marca?: number }).marca)).toBe(1);
+  expect(avisos).toEqual([]);
 });
 
-test("la página de la etiqueta: hoy (MAE 0.14.182), la 404, como la de una KB que no existe", async ({
-  page,
-  context,
-}) => {
-  // En b122cc83 la siembra no deja etiquetas: toda /kb/<kb>/tags… es la 404 del demonio, también con
-  // la fijación de MAE (arreglado en MAE #988). Cuando se fije una versión con el arreglo, esta prueba falla: entonces
-  // pide un 200 y las dos páginas en la lista.
-  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
-  await entrar(page, "usuario1");
-  await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
-  const referencia = await noExiste(context);
-  const r = await context.request.get(`${ORIGEN}/kb/${KB_LECTOR}/tags/${ETIQUETA_LECTOR}`, {
-    maxRedirects: 0,
-  });
-  expect(r.status()).toBe(404);
-  expect(await r.text()).toBe(referencia);
+test("la portada de la KB, el índice de etiquetas y la página de la etiqueta", async ({ page }) => {
+  const { portada, otra } = PAGINAS_LECTOR;
+  await lectoraDentro(page);
+  // /kb/<kb>/: la página que dice [oauth.site_home].
+  const r = await page.goto(`${ORIGEN}/kb/${KB_LECTOR}/`);
+  expect(r?.status()).toBe(200);
+  expect(r?.headers()["content-security-policy"]).toBe(CSP_DEMONIO);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(portada.titulo);
+  // El índice de etiquetas, con la de las dos páginas; y la de la etiqueta, con las dos.
+  const ri = await page.goto(`${ORIGEN}/kb/${KB_LECTOR}/tags`);
+  expect(ri?.status()).toBe(200);
+  const etiqueta = page.locator(`#mae-main a[href="/kb/${KB_LECTOR}/tags/${ETIQUETA_LECTOR}"]`);
+  await expect(etiqueta).toHaveCount(1);
+  const re = await page.goto(`${ORIGEN}/kb/${KB_LECTOR}/tags/${ETIQUETA_LECTOR}`);
+  expect(re?.status()).toBe(200);
+  await expect(page.getByRole("link", { name: portada.titulo })).toBeVisible();
+  await expect(page.getByRole("link", { name: otra.titulo })).toBeVisible();
 });
 
 test("usuario1 sin vincular: su token vale, pero la página es la misma 404 que la de una KB que no existe", async ({

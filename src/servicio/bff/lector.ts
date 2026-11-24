@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El lector a través del servidor (RFC 10017): el navegador pide
-// /kb/<kb-id>/<id>, /kb/<kb-id>/tags/<etiqueta> o la hoja de estilo, y el servidor la pide al demonio
-// con el token de la persona (la hoja, sin nada). El navegador no ve nunca un token.
+// /kb/<kb-id>/<id>, /kb/<kb-id>/tags/<etiqueta>, una hoja de estilo o un guion del sitio, y el servidor
+// la pide al demonio con el token de la persona (la hoja y el guion, sin nada). El navegador no ve nunca
+// un token.
 //
 // Lo que se cuida aquí:
 // - solo las rutas de rutas.ts llegan al demonio, armadas de nuevo sobre el origen configurado; no se
@@ -133,6 +134,20 @@ async function pedir(
   return { estado: r.status, cabeceras: r.headers, cuerpo: Buffer.concat(partes) };
 }
 
+/**
+ * El tipo de un recurso del sitio, por su extensión (rutas.ts solo deja pasar .css y .js). El demonio
+ * tiene que decir el mismo: un guion que llegara como otra cosa, o una hoja como guion, no se sirve
+ * con el tipo que el nombre promete (sería código que el navegador ejecuta sin que el demonio lo diga).
+ */
+export function tipoDeRecurso(nombre: string): "text/css" | "text/javascript" {
+  return nombre.endsWith(".js") ? "text/javascript" : "text/css";
+}
+
+/** El tipo que dice una cabecera Content-Type, sin sus parámetros y en minúsculas. */
+function tipoDicho(cabeceras: Headers): string {
+  return (cabeceras.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
 /** Lo que dio el demonio para una hoja: su cuerpo, «no existe» o un fallo. */
 type Hoja = { tipo: "ok"; cuerpo: Buffer } | { tipo: "no" } | { tipo: "fallo" };
 /** Las hojas ya pedidas, por servidor: la hoja es inmutable y va por su huella. */
@@ -158,6 +173,7 @@ function pedirHoja(o: OpcionesLector, r: Ruta & { tipo: "hoja" }): Promise<Hoja>
       if (d === null) return { tipo: "fallo" };
       if (d.estado === 404) return { tipo: "no" };
       if (d.estado !== 200 || !cabecerasFijadas(d.cabeceras, DE_HOJA)) return { tipo: "fallo" };
+      if (tipoDicho(d.cabeceras) !== tipoDeRecurso(r.nombre)) return { tipo: "fallo" };
       return { tipo: "ok", cuerpo: d.cuerpo };
     },
   );
@@ -195,7 +211,7 @@ async function hoja(
       "Content-Security-Policy": DE_HOJA["content-security-policy"] ?? "",
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": DE_HOJA["cache-control"] ?? "",
-      "Content-Type": "text/css; charset=utf-8",
+      "Content-Type": `${tipoDeRecurso(r.nombre)}; charset=utf-8`,
     },
     h.cuerpo,
   );
@@ -246,7 +262,13 @@ async function deLaPersona(
     noExiste(req, res);
     return;
   }
-  if (d.estado !== 200 || !cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
+  // Una página es HTML (mae_daemon site_response): otra cosa con las cabeceras de una página (la
+  // sonda del portador, en JSON y con el principal, si un día las llevara) no se sirve como HTML.
+  if (
+    d.estado !== 200 ||
+    !cabecerasFijadas(d.cabeceras, DE_PAGINA) ||
+    tipoDicho(d.cabeceras) !== "text/html"
+  ) {
     fallo(req, res);
     return;
   }
