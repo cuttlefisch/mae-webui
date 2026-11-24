@@ -1,0 +1,12 @@
+# El contexto de la imagen (Dockerfile): solo lo que hace falta, en lista cerrada. Nunca .cache/ (los
+# secretos de desarrollo), node_modules/ ni dist-editor/ (se hacen dentro).
+*
+!package.json
+!package-lock.json
+!LICENSE
+!tsconfig.json
+!vite.config.ts
+!desarrollo/*.ts
+!src/
+!vendor/mae-org/
+!vendor/mae-crypto/

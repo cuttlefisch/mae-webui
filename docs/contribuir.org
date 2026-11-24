@@ -193,6 +193,22 @@ npm run test:navegador:oidc           # la entrada de punta a punta, en Chromium
 scripts/entorno.sh authentik-parar    # o authentik-borrar, que tira también su base
 #+end_src
 
+*** El editor a través del servidor
+
+Como en un despliegue, el servidor (=desarrollo/bff.ts=) sirve el editor construido y es el único
+cliente OIDC: el navegador solo lleva su cookie, y los tickets de =/ws=, mis KB y la vinculación van
+por =/_/=. Detrás, un solo demonio para el lector y el editor (=desarrollo/demonio-lector.ts --editor=).
+Una construcción del editor solo se hace con =MAE_WEB_IDENTIDAD=servidor=.
+
+#+begin_src sh
+npm run construir:editor                       # dist-editor/ (no se guarda)
+node desarrollo/demonio-lector.ts --editor     # dice la orden del servidor, con su certificado
+NODE_EXTRA_CA_CERTS=<el certificado> node desarrollo/bff.ts --editor
+#+end_src
+
+=npm run test:navegador:oidc= lo prueba de punta a punta (=oidc-editor.spec.ts=): la construye, arranca
+los dos y entra, vincula, edita y pasa del tope del demonio renovando con ticket.
+
 - Un authentik nuevo está sano (y =/-/health/ready/= da 200) antes de que su trabajador aplique los
   blueprints del sistema, que crean lo que el nuestro busca con =!Find= (los alcances de OAuth2; el
   certificado de la firma) y =akadmin=. =scripts/entorno.sh authentik= espera a que existan, mirando la
@@ -235,6 +251,10 @@ scripts/entorno.sh authentik-parar    # o authentik-borrar, que tira también su
   =oidc-clave.spec.ts=.
 - =MAE_WEB_PUERTOS_PRUEBAS="COLABORACION WS"= fija los puertos del demonio de =scripts/entorno.sh
   pruebas= (si no, dos al azar entre 9500 y 9999).
+
+* Desplegar
+La imagen del servidor (=Dockerfile=), su configuración y lo que piden el proxy, el demonio y el
+proveedor: [[file:despliegue.org][desplegar el servidor]].
 
 * Documentos vivos
 Un cambio que contradice un ADR lo actualiza en el mismo /pull request/.

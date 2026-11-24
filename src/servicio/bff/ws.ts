@@ -102,7 +102,12 @@ export function tramaDeCierre(codigo: number): Buffer {
   return b;
 }
 
-function rechazar(socket: Duplex, estado: number): void {
+/**
+ * Contesta la subida con un estado HTTP y cierra. Como con la trama de cierre, el socket se destruye
+ * pasado el plazo: el servidor HTTP de Node deja los sockets medio abiertos (allowHalfOpen), y un
+ * cliente que no cierra su lado se quedaría con él (y la parada lo esperaría).
+ */
+export function rechazarSubida(socket: Duplex, estado: number, plazoMs: number): void {
   if (!socket.writable) {
     socket.destroy();
     return;
@@ -111,6 +116,9 @@ function rechazar(socket: Duplex, estado: number): void {
     `HTTP/1.1 ${String(estado)} No\r\nConnection: close\r\n` +
       "Content-Length: 0\r\nCache-Control: private, no-store\r\n\r\n",
   );
+  setTimeout(() => {
+    socket.destroy();
+  }, plazoMs).unref();
 }
 
 export function crearWs(o: OpcionesWs): {
@@ -122,6 +130,10 @@ export function crearWs(o: OpcionesWs): {
 } {
   if (o.demonio.protocol !== "https:" && o.demonio.protocol !== "http:")
     throw new Error("el demonio tiene que ser http(s)");
+  const plazoCierre = o.plazoCierreMs ?? PLAZO_CIERRE_MS;
+  const negar = (socket: Duplex, estado: number) => {
+    rechazarSubida(socket, estado, plazoCierre);
+  };
   if (o.demonio.pathname !== "/" || o.demonio.search !== "" || o.demonio.hash !== "")
     throw new Error("el demonio es un origen, sin ruta");
   const origenes = new Set(o.origenes);
@@ -138,6 +150,12 @@ export function crearWs(o: OpcionesWs): {
     o.rafagaBytes ?? RAFAGA_BYTES,
   );
   const todos = new Set<{ cortar(codigo: number): void }>();
+  /**
+   * Al parar (cerrarTodo): las subidas que esperan al demonio se cortan (503), y ninguna nueva empieza.
+   * Si no, una que contestara después quedaría abierta, y con ella el servidor.
+   */
+  let cerrando = false;
+  const aMedias = new Set<{ destroy(e?: Error): void }>();
 
   const ticket = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.url !== "/_/ws/ticket") return false;
@@ -234,12 +252,16 @@ export function crearWs(o: OpcionesWs): {
       socket.destroy();
     });
     if (req.method !== "GET" || req.url !== "/ws") {
-      rechazar(socket, 404);
+      negar(socket, 404);
+      return;
+    }
+    if (cerrando) {
+      negar(socket, 503);
       return;
     }
     const origen = req.headers.origin;
     if (origen === undefined || !origenes.has(origen)) {
-      rechazar(socket, 403);
+      negar(socket, 403);
       return;
     }
     const protocolos = (req.headers["sec-websocket-protocol"] ?? "")
@@ -250,18 +272,18 @@ export function crearWs(o: OpcionesWs): {
       protocolos[0] !== SUBPROTOCOLO ||
       !TICKET.test(protocolos[1] ?? "")
     ) {
-      rechazar(socket, 400);
+      negar(socket, 400);
       return;
     }
     const id = o.idDeSesion(req);
     const sesion = o.sesiones.de(id);
     if (sesion === null || id === null) {
-      rechazar(socket, 401);
+      negar(socket, 401);
       return;
     }
     const sub = sesion.quien.sub;
     if ((porPersona.get(sub)?.size ?? 0) + (enCurso.get(sub) ?? 0) >= maxPorPersona) {
-      rechazar(socket, 429);
+      negar(socket, 429);
       return;
     }
     // El sitio se reserva aquí, sin esperar: dos subidas a la vez no pasan las dos del tope.
@@ -284,16 +306,23 @@ export function crearWs(o: OpcionesWs): {
       if (typeof v === "string") cabeceras[k] = v;
     }
     const arriba = pedir({ ...alDemonio(o.demonio, "/ws"), method: "GET", headers: cabeceras });
+    aMedias.add(arriba);
+    arriba.once("close", () => {
+      aMedias.delete(arriba);
+    });
     let resuelta = false;
     arriba.on("timeout", () => {
       arriba.destroy(new Error("sin respuesta"));
     });
     arriba.on("error", (e) => {
       liberar();
-      if (!resuelta) {
-        console.error(`servidor: /ws del demonio: ${e.name}`);
-        rechazar(socket, 502);
+      if (resuelta) return;
+      if (cerrando) {
+        negar(socket, 503);
+        return;
       }
+      console.error(`servidor: /ws del demonio: ${e.name}`);
+      negar(socket, 502);
     });
     socket.once("close", () => {
       liberar();
@@ -303,14 +332,16 @@ export function crearWs(o: OpcionesWs): {
     // es 401 o 403 (el editor sabe qué hacer con ellos), si no 502; nunca su cuerpo.
     arriba.on("response", (r) => {
       resuelta = true;
+      aMedias.delete(arriba);
       liberar();
       r.resume();
       // Para quien opera el servidor: solo el estado.
       console.error(`servidor: /ws del demonio: ${String(r.statusCode)}`);
-      rechazar(socket, r.statusCode === 401 || r.statusCode === 403 ? r.statusCode : 502);
+      negar(socket, r.statusCode === 401 || r.statusCode === 403 ? r.statusCode : 502);
     });
     arriba.on("upgrade", (r, otro, cabezaArriba) => {
       resuelta = true;
+      aMedias.delete(arriba);
       liberar();
       if (socket.destroyed) {
         otro.destroy();
@@ -320,7 +351,7 @@ export function crearWs(o: OpcionesWs): {
       // caducó), su aviso llegó sin nadie que lo oyera: se mira otra vez, y sin ella no hay tubería.
       if (o.sesiones.de(id) === null) {
         otro.destroy();
-        rechazar(socket, 401);
+        negar(socket, 401);
         return;
       }
       otro.setTimeout(0);
@@ -337,7 +368,7 @@ export function crearWs(o: OpcionesWs): {
           socket.end(tramaDeCierre(codigo));
           setTimeout(() => {
             socket.destroy();
-          }, o.plazoCierreMs ?? PLAZO_CIERRE_MS).unref();
+          }, plazoCierre).unref();
         } else socket.destroy();
         otro.destroy();
       };
@@ -393,6 +424,8 @@ export function crearWs(o: OpcionesWs): {
     ticket,
     subida,
     cerrarTodo() {
+      cerrando = true;
+      for (const a of [...aMedias]) a.destroy(new Error("el servidor para"));
       for (const t of [...todos]) t.cortar(1001);
     },
   };

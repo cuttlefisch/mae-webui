@@ -15,6 +15,7 @@ import { get as httpsGet } from "node:https";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import { CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
+import { PLAZO_CIERRE_MS } from "../../src/servicio/bff/ws.ts";
 import { NO_EXISTE } from "../../src/servicio/html.ts";
 import { COOKIE_ENTRADA, COOKIE_SESION } from "../../src/servicio/sesion/rutas.ts";
 import {
@@ -24,6 +25,7 @@ import {
   type Sesiones,
 } from "../../src/servicio/sesion/sesiones.ts";
 import { CONFIG, Proveedor } from "../comun/proveedor-oidc.ts";
+import { conexionesHasta, subidaMedioAbierta } from "../comun/subida-medio-abierta.ts";
 
 const SECRETO = "un-secreto-de-prueba-bastante-largo";
 const ORIGEN = "https://lector.example";
@@ -556,6 +558,17 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
     }
     expect(await subir()).toBe(404);
     expect(llegadas).toEqual([]);
+  });
+
+  it("sin la opción editor, el 404 de una subida a un cliente que no cierra su lado: pasado el plazo, el servidor suelta el socket", async () => {
+    const { respuesta, cliente } = await subidaMedioAbierta(puerto, "/ws");
+    try {
+      expect(respuesta).toMatch(/^HTTP\/1\.1 404 /);
+      // El plazo es PLAZO_CIERRE_MS (2 s); sin él, el socket seguiría abierto.
+      expect(await conexionesHasta(servidor, 0, PLAZO_CIERRE_MS + 3_000)).toBe(0);
+    } finally {
+      cliente.destroy();
+    }
   });
 
   it("con ella, cada ruta llega al demonio con el token de la sesión de la cookie (y su HTML, un 502)", async () => {

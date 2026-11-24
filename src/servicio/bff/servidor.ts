@@ -9,7 +9,7 @@ import { Sesiones, type OpcionesSesiones } from "../sesion/sesiones.ts";
 import { atenderLector, comprobarLector, type OpcionesLector } from "./lector.ts";
 import { crearEstaticos } from "./estaticos.ts";
 import { crearPasarela } from "./pasarela.ts";
-import { crearWs } from "./ws.ts";
+import { PLAZO_CIERRE_MS, crearWs, rechazarSubida } from "./ws.ts";
 
 export interface OpcionesServidor {
   /** El origen del demonio (de la configuración). */
@@ -35,7 +35,18 @@ export interface OpcionesServidor {
   editor?: { origenes: readonly string[]; construccion?: string };
 }
 
-export function crearServidor(o: OpcionesServidor): { servidor: Server; sesiones: Sesiones } {
+export function crearServidor(o: OpcionesServidor): {
+  servidor: Server;
+  sesiones: Sesiones;
+  /**
+   * Para parar: deja de aceptar, cierra las conexiones sin petición y los WebSocket del editor (1001),
+   * corta las subidas a /ws que esperan al demonio (503), y lo que está a medias acaba cerrando su
+   * conexión.
+   * Con solo servidor.close(), un WebSocket abierto lo tendría abierto para siempre: Node cuenta un
+   * socket subido como conexión del servidor, y su «close» no llega hasta que se cierra.
+   */
+  cerrar: () => void;
+} {
   const origen = new URL(o.origen);
   if (origen.origin !== o.origen) throw new Error("origen tiene que ser un origen exacto");
   // Con TLS aquí, el origen es https (y sin TLS, lo pone el proxy de delante: cualquiera de los dos).
@@ -77,7 +88,13 @@ export function crearServidor(o: OpcionesServidor): { servidor: Server; sesiones
         });
   const estaticos =
     o.editor?.construccion === undefined ? null : crearEstaticos(o.editor.construccion);
+  /** Las respuestas a medias: al parar, cierran su conexión (una keep-alive esperaría a su plazo, 5 s). */
+  const enCurso = new Set<ServerResponse>();
   const atender = (req: IncomingMessage, res: ServerResponse) => {
+    enCurso.add(res);
+    res.once("close", () => {
+      enCurso.delete(res);
+    });
     void (async () => {
       if (ws?.ticket(req, res) === true) return;
       if (pasarela?.atender(req, res) === true) return;
@@ -100,7 +117,7 @@ export function crearServidor(o: OpcionesServidor): { servidor: Server; sesiones
       ws.subida(req, socket, cabeza);
       return;
     }
-    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    rechazarSubida(socket, 404, PLAZO_CIERRE_MS);
   });
   const barrido = setInterval(() => {
     sesiones.barrer();
@@ -110,5 +127,12 @@ export function crearServidor(o: OpcionesServidor): { servidor: Server; sesiones
     clearInterval(barrido);
     ws?.cerrarTodo();
   });
-  return { servidor, sesiones };
+  const cerrar = () => {
+    // Las que están a medias acaban, pero con «Connection: close» (writeHead mezcla lo de setHeader).
+    for (const r of enCurso) if (!r.headersSent) r.setHeader("Connection", "close");
+    servidor.close();
+    servidor.closeIdleConnections();
+    ws?.cerrarTodo();
+  };
+  return { servidor, sesiones, cerrar };
 }
