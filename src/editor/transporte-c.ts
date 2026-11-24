@@ -2,12 +2,16 @@
 // El transporte C de MAE (ADR-099, enmienda 1; MAE 0.14.151) en el SharedWorker: la conexión del
 // proveedor sobre el WebSocket del demonio, sin puente (ADR-0004, enmienda del 2026-11-14).
 //
-// Cada conexión: un token de la fuente (FuenteDeToken: en desarrollo, el servidor de Vite; en la Fase
-// 2, la de verdad), POST /ws/ticket con «Authorization: Bearer», y el WebSocket con los subprotocolos
-// ["mae.v1", "mae.ticket.<ticket>"]. La primera trama es session/hello: el principal (la huella de la
-// identidad, el mismo que da kb/join) y los límites de la sesión. Lo de la sesión se queda aquí:
-// session/renew_needed se contesta con session/renew y un token nuevo de la fuente; el resto del sobre
-// pasa tal cual al proveedor. Un mensaje que no cabe en una trama (limits.max_frame_bytes) no sale:
+// Cada conexión: un ticket de la fuente (FuenteDeTicket) y el WebSocket con los subprotocolos
+// ["mae.v1", "mae.ticket.<ticket>"]. El ticket sale:
+// - del servidor (ticketsDelServidor; ADR-0005, enmienda del 2026-11-21): POST /_/ws/ticket con la
+//   cookie de la sesión; el token de la persona no llega nunca al navegador;
+// - o, en desarrollo, de un token del servidor de Vite (ticketsConToken): POST /ws/ticket con
+//   «Authorization: Bearer».
+// La primera trama es session/hello: el principal (la huella de la identidad, el mismo que da kb/join) y
+// los límites de la sesión. Lo de la sesión se queda aquí: session/renew_needed se contesta con
+// session/renew y lo que dé la fuente (un ticket nuevo del servidor, o un token nuevo); el resto del
+// sobre pasa tal cual al proveedor. Un mensaje que no cabe en una trama (limits.max_frame_bytes) no sale:
 // falla esa petición (TramaDemasiadoGrande), no el socket.
 //
 // Los tokens y los tickets no salen de aquí: ni en una URL, ni en un registro, ni a las pestañas (el
@@ -31,6 +35,24 @@ export interface FuenteDeToken {
   /** Un token nuevo. No se guarda: uno por conexión y otro por cada renovación. */
   token(): Promise<string>;
 }
+
+/**
+ * De dónde salen los tickets de /ws y con qué se renueva la sesión. Cada ticket, de un solo uso: uno
+ * por conexión y otro por renovación.
+ */
+export interface FuenteDeTicket {
+  ticket(): Promise<string>;
+  /** Los params de session/renew: un ticket nuevo (MAE, renovar con ticket) o un token nuevo. */
+  renovacion(): Promise<{ ticket: string } | { token: string }>;
+}
+
+/** La ruta de /ws en el servidor (src/servicio/bff/ws.ts): exacta, sin consulta. */
+export const RUTA_WS_SERVIDOR = "/ws";
+/** La ruta del ticket en el servidor (src/servicio/bff/ws.ts). */
+export const RUTA_TICKET_SERVIDOR = "/_/ws/ticket";
+
+/** Sin sesión en el servidor (o su token ya no vale): lo que se dice a quien edita. */
+export const MENSAJE_SIN_SESION = "No has entrado. Entra para conectar.";
 
 /** Lo que se usa de fetch (en Node, las pruebas ponen el suyo). */
 export type PedirHttp = (
@@ -90,6 +112,31 @@ export function urlTicket(urlWs: string): string {
   return u.href;
 }
 
+/** Los tickets del servidor (POST /_/ws/ticket en `origen`); se renueva con un ticket nuevo. */
+export function ticketsDelServidor(
+  origen: string,
+  pedir: PedirHttp = (u, i) => fetch(u, i),
+): FuenteDeTicket {
+  const url = new URL(RUTA_TICKET_SERVIDOR, origen).href;
+  const ticket = () => pedirTicket(url, null, pedir);
+  return { ticket, renovacion: async () => ({ ticket: await ticket() }) };
+}
+
+/**
+ * Los tickets de /ws/ticket (`urlDelTicket`, en el mismo origen: urlTicket) con un token de `fuente`
+ * cada vez (en desarrollo, el servidor de Vite); se renueva con un token nuevo.
+ */
+export function ticketsConToken(
+  fuente: FuenteDeToken,
+  urlDelTicket: string,
+  pedir: PedirHttp = (u, i) => fetch(u, i),
+): FuenteDeTicket {
+  return {
+    ticket: async () => pedirTicket(urlDelTicket, await fuente.token(), pedir),
+    renovacion: async () => ({ token: await fuente.token() }),
+  };
+}
+
 export interface SaludoC {
   principal: string;
   /** El plazo de la autorización (auth_deadline), en milisegundos desde 1970. */
@@ -118,10 +165,9 @@ export function leerSaludo(m: Mensaje): SaludoC | undefined {
 }
 
 export interface OpcionesC {
-  /** La URL de /ws (ws: o wss:). La de /ws/ticket sale de ella (urlTicket). */
+  /** La URL de /ws (ws: o wss:). */
   url: string;
-  fuente: FuenteDeToken;
-  pedir?: PedirHttp;
+  tickets: FuenteDeTicket;
   crearWebSocket?: (url: string, protocolos: string[]) => WebSocketMinimo;
   /** Cuánto se espera a session/hello tras abrir, en milisegundos (15 s si no). */
   plazoSaludoMs?: number;
@@ -149,13 +195,17 @@ export const NEGATIVAS_TERMINALES: Readonly<Record<string, string>> = {
     "Este demonio de MAE todavía no admite entrar con la cuenta del proveedor para editar.",
 };
 
-/** El ticket de /ws/ticket, o un error que no lleva ni el token ni el ticket. */
-async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promise<string> {
+/**
+ * El ticket de `url`, o un error que no lleva ni el token ni el ticket. Con `token`, al demonio con
+ * «Authorization: Bearer» y sin cookies; sin él, al servidor, con la cookie de la sesión y la cabecera
+ * propia (X-Mae-Web: 1, que obliga a la comprobación previa de CORS desde otro origen).
+ */
+async function pedirTicket(url: string, token: string | null, pedir: PedirHttp): Promise<string> {
   const r = await pedir(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
+    headers: token === null ? { "X-Mae-Web": "1" } : { Authorization: `Bearer ${token}` },
     cache: "no-store",
-    credentials: "omit",
+    credentials: token === null ? "same-origin" : "omit",
     redirect: "error",
   });
   const cuerpo = await r.text();
@@ -181,6 +231,8 @@ async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promis
         `${terminal} (/ws/ticket: ${String(r.status)}${que})`,
       );
     }
+    // Del servidor, un 401 es que no hay sesión (o su token ya no vale): se reconecta, y entrará.
+    if (token === null && r.status === 401) throw new Error(MENSAJE_SIN_SESION);
     throw new Error(`/ws/ticket: ${String(r.status)}${que}`);
   }
   const ticket = o["ticket"];
@@ -195,9 +247,8 @@ async function pedirTicket(url: string, token: string, pedir: PedirHttp): Promis
  * llegado el saludo; rechaza (y cierra) si algo falla antes.
  */
 export async function conexionC(op: OpcionesC): Promise<ConexionC> {
-  const pedir = op.pedir ?? ((u, i) => fetch(u, i));
   const crear = op.crearWebSocket ?? ((u, p) => new WebSocket(u, p));
-  const ticket = await pedirTicket(urlTicket(op.url), await op.fuente.token(), pedir);
+  const ticket = await op.tickets.ticket();
   let ws: WebSocketMinimo | undefined;
   const base = await conexionWebSocket(
     () => (ws = crear(op.url, [PROTOCOLO_C, `${PREFIJO_TICKET}${ticket}`])),
@@ -246,21 +297,19 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
     });
 
     const renovar = async () => {
-      let t: string;
+      let params: { ticket: string } | { token: string };
       try {
-        t = await op.fuente.token();
+        params = await op.tickets.renovacion();
       } catch (e) {
-        // Sin token no hay renovación: el demonio cierra al vencer el plazo (4401), y el proveedor
-        // reconecta con uno nuevo.
+        // Sin ticket o token no hay renovación: el demonio cierra al vencer el plazo (4401), y el
+        // proveedor reconecta con uno nuevo.
         console.warn(`C: no se pudo renovar: ${e instanceof Error ? e.message : String(e)}`);
         return;
       }
       const id = `r-${String(++renovaciones)}`;
       pendientes.add(id);
       if (socket.readyState === 1) {
-        socket.send(
-          JSON.stringify({ jsonrpc: "2.0", id, method: "session/renew", params: { token: t } }),
-        );
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "session/renew", params }));
       }
     };
 

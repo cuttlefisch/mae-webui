@@ -10,9 +10,12 @@ import type { WebSocketMinimo } from "./conexion.ts";
 import type { Conexion } from "./proveedor.ts";
 import {
   conexionC,
+  type FuenteDeTicket,
   type FuenteDeToken,
   fuenteDeTokenDesarrollo,
-  type OpcionesC,
+  type PedirHttp,
+  ticketsConToken,
+  urlTicket,
 } from "./transporte-c.ts";
 
 export interface ConfiguracionConexion {
@@ -23,9 +26,14 @@ export interface ConfiguracionConexion {
 
 export interface Dependencias {
   crearWebSocket?: (url: string, protocolos?: string[]) => WebSocketMinimo;
-  /** La fuente de tokens (si no, la de desarrollo: el servidor de Vite del mismo origen). */
+  /**
+   * De dónde salen los tickets (`urlWs`: la de /ws). Si no, los de desarrollo: un token del servidor de
+   * Vite del mismo origen y /ws/ticket junto a /ws.
+   */
+  tickets?: (editor: string, origen: string, urlWs: string) => FuenteDeTicket;
+  /** Sin `tickets`: la fuente de tokens (si no, la de desarrollo: el servidor de Vite). */
   fuente?: (editor: string, origen: string) => FuenteDeToken;
-  pedir?: OpcionesC["pedir"];
+  pedir?: PedirHttp;
 }
 
 /**
@@ -51,12 +59,13 @@ export function conectorPara(
     d.crearWebSocket ?? ((url: string, protocolos?: string[]) => new WebSocket(url, protocolos));
   return async () => {
     const url = urlC(c.url, origen);
-    const fuente = (d.fuente ?? fuenteDeTokenDesarrollo)(c.editor, origen);
-    return conexionC({
-      url,
-      fuente,
-      crearWebSocket: (u, p) => crear(u, p),
-      ...(d.pedir ? { pedir: d.pedir } : {}),
-    });
+    const tickets =
+      d.tickets?.(c.editor, origen, url) ??
+      ticketsConToken(
+        d.fuente?.(c.editor, origen) ?? fuenteDeTokenDesarrollo(c.editor, origen, d.pedir),
+        urlTicket(url),
+        d.pedir,
+      );
+    return conexionC({ url, tickets, crearWebSocket: (u, p) => crear(u, p) });
   };
 }

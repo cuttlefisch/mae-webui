@@ -112,13 +112,21 @@ function claveDePrueba(audiencia: string | undefined) {
 }
 
 /** El vinculador de la página con el demonio de mentira detrás (el SharedWorker y MAE). */
-function vinculadorCon(d: DemonioDeVinculacion, sesion = { iss: ISS, sub: SUB }) {
+function vinculadorCon(
+  d: DemonioDeVinculacion,
+  sesion: { iss: string; sub: string; aud?: string } = { iss: ISS, sub: SUB },
+) {
   const vistos = { retos: 0, presentadas: 0 };
   const v: Vinculador = {
     reto(huella) {
       vistos.retos++;
       const r = leerReto(d.reto(huella));
-      return Promise.resolve({ ...r, iss: sesion.iss, sub: sesion.sub });
+      return Promise.resolve({
+        ...r,
+        iss: sesion.iss,
+        sub: sesion.sub,
+        ...(sesion.aud === undefined ? {} : { aud: sesion.aud }),
+      });
     },
     vincular(cuerpo) {
       vistos.presentadas++;
@@ -269,13 +277,46 @@ describe("la clave de la página (clave.ts)", () => {
     expect(audienciaDe({ tipo: "desarrollo" })).toBeUndefined();
   });
 
-  it("sin audiencia (sin OIDC) no se vincula ni se pide reto", async () => {
+  it("sin audiencia, ni de la configuración ni de la sesión, no se vincula: nada se presenta", async () => {
     const { clave } = claveDePrueba(undefined);
     const { v, vistos } = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD));
     await clave.generar("a");
     expect(await fallo(clave.vincular(v))).toBeInstanceOf(FalloDeClave);
-    expect(vistos.retos).toBe(0);
+    expect(vistos.presentadas).toBe(0);
+    const vacia = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), {
+      iss: ISS,
+      sub: SUB,
+      aud: "",
+    });
+    expect(await fallo(clave.vincular(vacia.v))).toBeInstanceOf(FalloDeClave);
+    expect(vacia.vistos.presentadas).toBe(0);
     expect(() => new ClaveEnMemoria(() => Promise.reject(new Error("x")), "")).toThrow();
+  });
+
+  it("con la sesión del servidor: la audiencia de la sesión (/_/yo); con la de la configuración, esa, aunque la sesión diga otra", async () => {
+    const d = new DemonioDeVinculacion(ISS, SUB, AUD);
+    const sinConfig = claveDePrueba(undefined).clave;
+    await sinConfig.generar("a");
+    const conSesion = vinculadorCon(d, { iss: ISS, sub: SUB, aud: AUD });
+    expect((await sinConfig.vincular(conSesion.v)).principal).toMatch(/^SHA256:/);
+    // La de la configuración manda: con otra en la sesión, el demonio (que espera AUD) acepta igual.
+    const conConfig = claveDePrueba(AUD).clave;
+    await conConfig.generar("b");
+    const otra = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), {
+      iss: ISS,
+      sub: SUB,
+      aud: "https://otro.example",
+    });
+    expect((await conConfig.vincular(otra.v)).principal).toMatch(/^SHA256:/);
+    // Y sin configuración, una audiencia de la sesión que no es la del demonio: no la acepta.
+    const malaSesion = claveDePrueba(undefined).clave;
+    await malaSesion.generar("c");
+    const mala = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD), {
+      iss: ISS,
+      sub: SUB,
+      aud: "https://otro.example",
+    });
+    expect(await fallo(malaSesion.vincular(mala.v))).toBeDefined();
   });
 
   it(

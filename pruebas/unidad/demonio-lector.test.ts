@@ -40,6 +40,42 @@ describe("la configuración del demonio del lector", () => {
     expect(tras("[oauth.site_title]")).toBe(`"${KB_LECTOR}" = "${TITULO_SITIO_LECTOR}"`);
     expect(c).not.toContain("webview_enabled");
   });
+  it("con el editor a través del servidor: /ws, mis KB y la vinculación, solo desde el origen del servidor, dentro de [oauth]", () => {
+    const e = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      editor: { origen: "https://127.0.0.1:9477", topeSesionS: 75 },
+    }).split("\n");
+    const claves = [
+      "kb_query_enabled = true",
+      "identity_binding_enabled = true",
+      "ws_enabled = true",
+      "self_issued_tokens_enabled = true",
+      'ws_allowed_origins = ["https://127.0.0.1:9477"]',
+      "ws_accept_bound_idp = true",
+      "ws_max_idp_session_secs = 75",
+      "ws_renew_lead_secs = 60",
+    ];
+    for (const k of claves) {
+      expect(e).toContain(k);
+      // En [oauth]: después de su cabecera y antes de la primera tabla de dentro.
+      expect(e.indexOf(k)).toBeGreaterThan(e.indexOf("[oauth]"));
+      expect(e.indexOf(k)).toBeLessThan(e.indexOf("[oauth.site_home]"));
+    }
+    // Sin la opción, nada de eso (el test de arriba: ni ws_enabled ni kb_query_enabled).
+    for (const k of claves) expect(lineas).not.toContain(k);
+    for (const editor of [
+      { origen: "https://127.0.0.1:9477/", topeSesionS: 75 },
+      { origen: 'https://a"b', topeSesionS: 75 },
+      { origen: "https://127.0.0.1:9477", topeSesionS: 0 },
+      { origen: "https://127.0.0.1:9477", topeSesionS: 1.5 },
+    ])
+      expect(
+        () => configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476, editor }),
+        JSON.stringify(editor),
+      ).toThrow();
+  });
   it("solo en 127.0.0.1", () => {
     expect(lineas).toContain('bind = "127.0.0.1:9478"');
     expect(lineas).toContain('bind = "127.0.0.1:0"');

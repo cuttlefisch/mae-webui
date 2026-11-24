@@ -79,6 +79,8 @@ export class Sesiones {
   private readonly ahora: () => number;
   /** El descubrimiento, uno para todas: cada entrada no lo vuelve a pedir al proveedor. */
   private readonly cache = new CacheOidc();
+  /** A quién se avisa cuando se borra una sesión (los WebSocket del editor que la usan, ws.ts). */
+  private readonly oyentes = new Set<(id: string) => void>();
 
   constructor(o: OpcionesSesiones) {
     this.o = o;
@@ -172,7 +174,7 @@ export class Sesiones {
         } catch (e) {
           // La renovación ya no vale (caducó, se revocó, otro sujeto…): como sin sesión.
           if (e instanceof SinSesion || this.sesiones.get(id) !== r) {
-            this.sesiones.delete(id);
+            if (this.sesiones.get(id) === r) this.borrar(id);
             return null;
           }
           throw e;
@@ -220,14 +222,38 @@ export class Sesiones {
   /** Sale: borra la sesión y revoca su renovación. Devuelve la URL para salir del proveedor, si la hay. */
   async salir(id: string): Promise<string | undefined> {
     const r = this.sesiones.get(id);
-    this.sesiones.delete(id);
+    this.borrar(id);
     return r === undefined ? undefined : r.oidc.salir();
   }
 
   private terminar(id: string): void {
     const r = this.sesiones.get(id);
-    this.sesiones.delete(id);
+    this.borrar(id);
     if (r !== undefined) void r.oidc.salir().catch(() => undefined);
+  }
+
+  /** Borra la sesión `id`, si está, y lo dice a quien escucha (alTerminar). */
+  private borrar(id: string): void {
+    if (!this.sesiones.delete(id)) return;
+    for (const f of this.oyentes) {
+      try {
+        f(id);
+      } catch {
+        // Un oyente que falla no deja la sesión a medio borrar ni calla a los demás.
+      }
+    }
+  }
+
+  /**
+   * Avisa a `f` cada vez que se borra una sesión: al salir, al caducar (lo ve el barrido de cada
+   * minuto, o la primera petición después) o cuando su renovación ya no vale. Devuelve cómo dejar de
+   * avisar.
+   */
+  alTerminar(f: (id: string) => void): () => void {
+    this.oyentes.add(f);
+    return () => {
+      this.oyentes.delete(f);
+    };
   }
 
   /** Borra las sesiones y las entradas caducadas (cada minuto, desde el servidor). */

@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La sesión del servidor en el SharedWorker del editor (src/editor/sesion-servidor.ts; ADR-0005,
+// enmienda del 2026-11-21) y ControlSesion con ella (src/editor/sesion.ts): lo que se sabe de /_/yo, y
+// que lo del demonio va por /_/ con la cookie, sin un token, con el emisor y el sujeto de la sesión en el
+// reto. Y la configuración «servidor» (src/editor/identidad.ts).
+import { describe, expect, it } from "vitest";
+import { desdeEntorno, leerIdentidad } from "../../src/editor/identidad.ts";
+import {
+  ControlSesion,
+  type DeSesion,
+  type PedirConsulta,
+  type PuertoSesion,
+} from "../../src/editor/sesion.ts";
+import {
+  leerYo,
+  MENSAJE_FUERA,
+  MENSAJE_SIN_SERVIDOR,
+  type PedirYo,
+  SesionDelServidor,
+} from "../../src/editor/sesion-servidor.ts";
+
+const ORIGEN = "https://editor.example";
+const YO = {
+  iss: "https://idp.example/application/o/mae-web/",
+  aud: "https://demonio.example:9475",
+  sub: "persona-1",
+  nombre: "Persona Uno",
+  csrf: "c".repeat(43),
+};
+const HUELLA = `SHA256:${"A".repeat(43)}`;
+
+/** Un servidor de mentira para /_/yo: contesta lo que diga `contestar` y apunta lo que le piden. */
+function servidor(contestar: () => { status: number; cuerpo: string } | Error) {
+  const pedidos: { url: string; init: Parameters<PedirYo>[1] }[] = [];
+  const pedir: PedirYo = (url, init) => {
+    pedidos.push({ url, init });
+    const r = contestar();
+    if (r instanceof Error) return Promise.reject(r);
+    return Promise.resolve({ status: r.status, text: () => Promise.resolve(r.cuerpo) });
+  };
+  return { pedidos, sesion: new SesionDelServidor(ORIGEN, pedir) };
+}
+const dentro = () => ({ status: 200, cuerpo: JSON.stringify(YO) });
+
+function puerto() {
+  const recibido: DeSesion[] = [];
+  let oyente: ((e: MessageEvent) => void) | undefined;
+  const p: PuertoSesion = {
+    postMessage: (m) => recibido.push(m as DeSesion),
+    addEventListener: (_t, f) => {
+      oyente = f;
+    },
+  };
+  const mandar = async (m: unknown) => {
+    oyente?.({ data: m } as MessageEvent);
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  return { p, recibido, mandar };
+}
+
+describe("SesionDelServidor", () => {
+  it("GET /_/yo del mismo origen, con la cookie y la cabecera propia; dentro: quién es, el emisor y el token anti-CSRF", async () => {
+    const { pedidos, sesion } = servidor(dentro);
+    const cambios: unknown[] = [];
+    sesion.alCambiar((e) => cambios.push(e));
+    await sesion.refrescar();
+    expect(pedidos).toEqual([
+      {
+        url: `${ORIGEN}/_/yo`,
+        init: {
+          method: "GET",
+          headers: { "X-Mae-Web": "1" },
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "error",
+        },
+      },
+    ]);
+    const esperado = {
+      estado: "dentro",
+      quien: { sub: "persona-1", nombre: "Persona Uno", grupos: [] },
+    };
+    expect(sesion.estado).toEqual(esperado);
+    expect(sesion.emisor).toBe(YO.iss);
+    expect(sesion.csrf).toBe(YO.csrf);
+    expect(await sesion.token()).toBeNull();
+    // Otra vez lo mismo: no se avisa.
+    await sesion.refrescar();
+    expect(cambios).toEqual([esperado]);
+  });
+
+  it("401: fuera, sin emisor ni token anti-CSRF; el servidor caído o una respuesta sin forma: error, igual", async () => {
+    let r: { status: number; cuerpo: string } | Error = dentro();
+    const { sesion } = servidor(() => r);
+    for (const [otra, estado, mensaje] of [
+      [{ status: 401, cuerpo: "" }, "fuera", MENSAJE_FUERA],
+      [new TypeError("Failed to fetch"), "error", MENSAJE_SIN_SERVIDOR],
+      [{ status: 502, cuerpo: JSON.stringify(YO) }, "error", MENSAJE_SIN_SERVIDOR],
+      [
+        { status: 200, cuerpo: JSON.stringify({ ...YO, csrf: "corto" }) },
+        "error",
+        MENSAJE_SIN_SERVIDOR,
+      ],
+    ] as const) {
+      r = dentro();
+      await sesion.refrescar();
+      expect(sesion.csrf).toBe(YO.csrf);
+      r = otra;
+      await sesion.refrescar();
+      expect(sesion.estado).toEqual({ estado, mensaje });
+      expect(sesion.csrf).toBeUndefined();
+      expect(sesion.emisor).toBe("");
+    }
+  });
+
+  it("varias pestañas que saludan a la vez: una sola petición", async () => {
+    const { pedidos, sesion } = servidor(dentro);
+    await Promise.all([sesion.refrescar(), sesion.refrescar(), sesion.refrescar()]);
+    expect(pedidos).toHaveLength(1);
+    await sesion.refrescar();
+    expect(pedidos).toHaveLength(2);
+  });
+
+  it("leerYo: solo con su forma (un emisor https, un sujeto, un token anti-CSRF; el nombre, si está, texto corto)", () => {
+    expect(leerYo(JSON.stringify(YO)).quien.sub).toBe("persona-1");
+    expect(leerYo(JSON.stringify(YO)).aud).toBe(YO.aud);
+    // En el puesto, http solo a localhost o 127.0.0.1 (el authentik y el demonio de desarrollo).
+    for (const local of [
+      "http://localhost:9476/application/o/x/",
+      "http://127.0.0.1:9478/",
+      "http://127.0.0.1:9478",
+    ])
+      expect(leerYo(JSON.stringify({ ...YO, iss: local, aud: local })).iss).toBe(local);
+    for (const malo of [
+      "",
+      "null",
+      "[]",
+      JSON.stringify({ ...YO, iss: "http://idp.example/" }),
+      JSON.stringify({ ...YO, iss: "http://localhost.example/" }),
+      JSON.stringify({ ...YO, iss: "http://127.0.0.1.example/" }),
+      JSON.stringify({ ...YO, aud: undefined }),
+      JSON.stringify({ ...YO, aud: "" }),
+      JSON.stringify({ ...YO, aud: "https://" }),
+      JSON.stringify({ ...YO, aud: "https:///x" }),
+      JSON.stringify({ ...YO, aud: "http://demonio.example/" }),
+      JSON.stringify({ ...YO, aud: "https://demonio.example/ con espacio" }),
+      JSON.stringify({ ...YO, iss: "https://idp.example/ con espacio" }),
+      JSON.stringify({ ...YO, sub: "" }),
+      JSON.stringify({ ...YO, sub: 7 }),
+      JSON.stringify({ ...YO, csrf: "con espacio y más de dieciséis" }),
+      JSON.stringify({ ...YO, nombre: "x".repeat(257) }),
+      JSON.stringify({ ...YO, usuario: 1 }),
+    ])
+      expect(() => leerYo(malo), malo).toThrow(/forma/);
+  });
+
+  it("entrar es /_/entrar del mismo origen", async () => {
+    const { sesion } = servidor(dentro);
+    expect(await sesion.iniciar()).toBe(`${ORIGEN}/_/entrar`);
+  });
+});
+
+describe("ControlSesion con la sesión del servidor", () => {
+  function montar() {
+    const { pedidos: yo, sesion } = servidor(dentro);
+    const pedidas: { url: string; init: Parameters<PedirConsulta>[1] }[] = [];
+    const c = new ControlSesion(sesion, ORIGEN, (url, init) => {
+      pedidas.push({ url, init });
+      const cuerpo = url.endsWith("/_/kb/query")
+        ? { jsonrpc: "2.0", id: 1, result: { kbs: [] } }
+        : url.endsWith("/_/identity/challenge")
+          ? {
+              challenge_id: "reto-0001",
+              challenge: "texto del reto",
+              expires_in: 60,
+              iss: "otro",
+              sub: "otro",
+            }
+          : { principal: `SHA256:${"B".repeat(43)}`, kind: "member", bound_by: "self" };
+      return Promise.resolve({ status: 200, text: () => Promise.resolve(JSON.stringify(cuerpo)) });
+    });
+    const { p, recibido, mandar } = puerto();
+    c.conectar(p);
+    return { yo, pedidas, recibido, mandar };
+  }
+
+  it("cada saludo mira /_/yo otra vez, y el estado llega a la pestaña sin el token anti-CSRF", async () => {
+    const { yo, recibido, mandar } = montar();
+    await mandar({ t: "sesion/hola" });
+    await mandar({ t: "sesion/hola" });
+    expect(yo).toHaveLength(2);
+    expect(recibido.filter((m) => m.t === "sesion/estado").at(-1)).toEqual({
+      t: "sesion/estado",
+      estado: { estado: "dentro", quien: { sub: "persona-1", nombre: "Persona Uno", grupos: [] } },
+    });
+    expect(JSON.stringify(recibido)).not.toContain(YO.csrf);
+  });
+
+  it("mis KB, el reto y la vinculación: por /_/, con la cookie y la cabecera propia, sin Authorization; el reto, con el emisor, el sujeto y la audiencia de /_/yo", async () => {
+    const { pedidas, recibido, mandar } = montar();
+    await mandar({ t: "sesion/hola" });
+    await mandar({ t: "sesion/mis-kbs" });
+    await mandar({ t: "sesion/reto", n: 1, huella: HUELLA });
+    await mandar({
+      t: "sesion/vincular",
+      n: 2,
+      cuerpo: { challenge_id: "reto-0001", public_key: "QUJD", signature: "REVG" },
+    });
+    expect(pedidas.map((x) => x.url)).toEqual([
+      `${ORIGEN}/_/kb/query`,
+      `${ORIGEN}/_/identity/challenge`,
+      `${ORIGEN}/_/identity/bind`,
+    ]);
+    for (const { init } of pedidas) {
+      expect(init.headers).toEqual({ "X-Mae-Web": "1", "Content-Type": "application/json" });
+      expect(init.credentials).toBe("same-origin");
+    }
+    expect(recibido).toContainEqual({ t: "sesion/mis-kbs", kbs: [] });
+    expect(recibido).toContainEqual({
+      t: "sesion/reto",
+      n: 1,
+      reto: "texto del reto",
+      id: "reto-0001",
+      iss: YO.iss,
+      sub: "persona-1",
+      aud: YO.aud,
+    });
+    expect(recibido.some((m) => m.t === "sesion/vinculada")).toBe(true);
+  });
+
+  it("salir: la pestaña recibe el token anti-CSRF para el formulario de /_/salir, y nada más", async () => {
+    const { recibido, mandar } = montar();
+    await mandar({ t: "sesion/hola" });
+    await mandar({ t: "sesion/salir" });
+    expect(recibido.at(-1)).toEqual({ t: "sesion/salida", csrf: YO.csrf });
+  });
+
+  it("sin sesión, el reto no sale", async () => {
+    const { sesion } = servidor(() => ({ status: 401, cuerpo: "" }));
+    const pedidas: string[] = [];
+    const c = new ControlSesion(sesion, ORIGEN, (url) => {
+      pedidas.push(url);
+      return Promise.reject(new Error("no"));
+    });
+    const { p, recibido, mandar } = puerto();
+    c.conectar(p);
+    await mandar({ t: "sesion/hola" });
+    await mandar({ t: "sesion/reto", n: 1, huella: HUELLA });
+    expect(pedidas).toEqual([]);
+    expect(recibido.at(-1)).toMatchObject({ t: "sesion/error", que: "reto", n: 1 });
+  });
+});
+
+describe("la configuración «servidor»", () => {
+  it("con MAE_WEB_IDENTIDAD=servidor; con OIDC a la vez, o con otro valor, un error", () => {
+    expect(desdeEntorno({ MAE_WEB_IDENTIDAD: "servidor" })).toEqual({ tipo: "servidor" });
+    expect(() =>
+      desdeEntorno({ MAE_WEB_IDENTIDAD: "servidor", MAE_WEB_OIDC_EMISOR: "https://idp.example/" }),
+    ).toThrow(/servidor/);
+    expect(() => desdeEntorno({ MAE_WEB_IDENTIDAD: "oidc" })).toThrow(/no conocida/);
+  });
+
+  it("en producción vale «servidor» y nunca «desarrollo» ni el OIDC del editor", () => {
+    expect(leerIdentidad({ tipo: "servidor" }, true)).toEqual({ tipo: "servidor" });
+    expect(() => leerIdentidad({ tipo: "desarrollo" }, true)).toThrow(/desarrollo/);
+    expect(() =>
+      leerIdentidad(
+        {
+          tipo: "oidc",
+          emisor: "https://idp.example/",
+          cliente: "c",
+          audienciaDemonio: "https://mae.example",
+          vuelta: "/v",
+        },
+        true,
+      ),
+    ).toThrow(/oidc/);
+  });
+});

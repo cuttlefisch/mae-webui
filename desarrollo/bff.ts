@@ -6,6 +6,8 @@
 // desarrollo/demonio-lector.ts lo arranca): el del entorno solo admite el emisor del editor.
 //
 //   node desarrollo/bff.ts            # https://127.0.0.1:<MAE_WEB_PUERTO_LECTOR> (9477 por omisión)
+//   node desarrollo/bff.ts --editor   # y el editor construido (npm run construir:editor), con su
+//                                     # demonio con /ws (node desarrollo/demonio-lector.ts --editor)
 //
 // Hace falta `scripts/entorno.sh authentik` antes (el secreto del cliente, en
 // .cache/authentik/secretos/cliente-lector, y la aplicación en authentik). El certificado TLS es nuevo
@@ -21,13 +23,19 @@ import {
   puertoLector,
   secretoLector,
 } from "./authentik.ts";
+import { join } from "node:path";
+import { RAIZ } from "./entorno.ts";
 import { crearCertificadoTls } from "./tls-ws.ts";
 
 /** El origen del servidor del lector: el de su vuelta en el blueprint. */
 export const origenLector = () => `https://127.0.0.1:${String(puertoLector())}`;
 
-/** Las opciones del servidor del lector de desarrollo (sin el secreto en ningún otro sitio). */
-export function opcionesDesarrollo(): OpcionesServidor {
+/**
+ * Las opciones del servidor del lector de desarrollo (sin el secreto en ningún otro sitio). Con
+ * `construccion` (la carpeta de npm run construir:editor), también el editor a través del servidor:
+ * sus páginas, /ws y las rutas del editor bajo /_/, solo desde su propio origen.
+ */
+export function opcionesDesarrollo(o: { construccion?: string } = {}): OpcionesServidor {
   const origen = origenLector();
   const demonio = `https://127.0.0.1:${String(puertoDemonioLector())}`;
   const { clave, certificado } = crearCertificadoTls();
@@ -47,12 +55,20 @@ export function opcionesDesarrollo(): OpcionesServidor {
       },
     },
     tls: { key: clave, cert: certificado },
+    ...(o.construccion === undefined
+      ? {}
+      : { editor: { origenes: [origen], construccion: o.construccion } }),
   };
 }
 
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
-  const { servidor } = crearServidor(opcionesDesarrollo());
+  // Con --editor, el editor construido (npm run construir:editor, en dist-editor/).
+  const conEditor = process.argv.includes("--editor");
+  const { servidor } = crearServidor(
+    opcionesDesarrollo(conEditor ? { construccion: join(RAIZ, "dist-editor") } : {}),
+  );
   servidor.listen(puertoLector(), "127.0.0.1", () => {
     console.log(`lector: ${origenLector()}/_/`);
+    if (conEditor) console.log(`editor: ${origenLector()}/src/editor/indice.html`);
   });
 }

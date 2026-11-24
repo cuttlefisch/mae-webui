@@ -5,10 +5,14 @@
 // la fijación, los plazos, salir con su CSRF y que el token de la persona solo va al demonio.
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
 import { get as httpsGet } from "node:https";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
+import { CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
 import { NO_EXISTE } from "../../src/servicio/html.ts";
 import { COOKIE_ENTRADA, COOKIE_SESION } from "../../src/servicio/sesion/rutas.ts";
@@ -35,7 +39,10 @@ let p: Proveedor;
 let puerto = 0;
 
 /** Monta el demonio de prueba y el servidor (con otros topes, si se dan). */
-async function montar(topes: { maxSesiones?: number; maxEntradas?: number } = {}): Promise<void> {
+async function montar(
+  topes: { maxSesiones?: number; maxEntradas?: number } = {},
+  editor?: { origenes: readonly string[]; construccion?: string },
+): Promise<void> {
   llegadas = [];
   p = new Proveedor();
   p.secreto = SECRETO;
@@ -55,6 +62,7 @@ async function montar(topes: { maxSesiones?: number; maxEntradas?: number } = {}
       dependencias: { pedir: p.pedir, ahora: () => p.ahora },
       ...topes,
     },
+    ...(editor === undefined ? {} : { editor }),
   });
   servidor = s.servidor;
   sesiones = s.sesiones;
@@ -455,5 +463,125 @@ describe("una ruta de /_/ que no existe", () => {
     expect(r.estado).toBe(404);
     expect(r.cuerpo).toBe(NO_EXISTE);
     expect(r.cuerpo).not.toContain(marca);
+  });
+});
+
+describe("quien escucha el fin de una sesión (alTerminar, el WebSocket del editor)", () => {
+  it("se le avisa al salir y al caducar, con el id de esa sesión; y ya no, después de dejarlo", async () => {
+    const avisos: string[] = [];
+    const dejar = sesiones.alTerminar((id) => avisos.push(id));
+    const id1 = (await entrar()).split("=")[1] ?? "";
+    await sesiones.salir(id1);
+    expect(avisos).toEqual([id1]);
+    const id2 = (await entrar()).split("=")[1] ?? "";
+    p.ahora += INACTIVA_MS + 1;
+    sesiones.barrer();
+    expect(avisos).toEqual([id1, id2]);
+    dejar();
+    const id3 = (await entrar()).split("=")[1] ?? "";
+    await sesiones.salir(id3);
+    expect(avisos).toEqual([id1, id2]);
+  });
+});
+
+describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
+  const EDITOR = "https://editor.example";
+  const delEditor = (sesion: string) => ({
+    Origin: EDITOR,
+    "X-Mae-Web": "1",
+    "Content-Type": "application/json",
+    Cookie: sesion,
+  });
+  const consulta = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs" });
+  /** Una subida a /ws: el estado con que contesta (sin el editor, 404). */
+  function subir(): Promise<number> {
+    return new Promise((ok, mal) => {
+      const q = request({
+        host: "127.0.0.1",
+        port: puerto,
+        path: "/ws",
+        headers: {
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+          Origin: EDITOR,
+        },
+      });
+      q.on("response", (r) => {
+        r.resume();
+        ok(r.statusCode ?? 0);
+      });
+      q.on("upgrade", (_r, s) => {
+        s.destroy();
+        ok(101);
+      });
+      q.on("error", mal);
+      q.end();
+    });
+  }
+
+  it("con la construcción del editor, sus páginas, del propio servidor y sin preguntar al demonio; sin ella, no", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mae-web-construccion-"));
+    try {
+      mkdirSync(join(dir, "src", "editor"), { recursive: true });
+      writeFileSync(join(dir, "src", "editor", "indice.html"), "<!doctype html><p>editor</p>");
+      const r0 = await pedir("/src/editor/indice.html");
+      expect(r0.cuerpo).not.toContain("editor</p>");
+      await desmontar();
+      await montar({}, { origenes: [ORIGEN], construccion: dir });
+      llegadas = [];
+      const r = await pedir("/src/editor/indice.html?kb=demo");
+      expect(r.estado).toBe(200);
+      expect(r.cuerpo).toBe("<!doctype html><p>editor</p>");
+      expect(r.headers["content-security-policy"]).toBe(CSP_EDITOR);
+      expect(llegadas).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sin la opción editor, ni el ticket, ni la consulta, ni la identidad, ni /ws: 404, y nada al demonio", async () => {
+    const c = await entrar();
+    for (const ruta of [
+      "/_/ws/ticket",
+      "/_/kb/query",
+      "/_/identity/challenge",
+      "/_/identity/bind",
+    ]) {
+      const r = await pedir(ruta, { metodo: "POST", headers: delEditor(c), cuerpo: consulta });
+      expect(r.estado).toBe(404);
+    }
+    expect(await subir()).toBe(404);
+    expect(llegadas).toEqual([]);
+  });
+
+  it("con ella, cada ruta llega al demonio con el token de la sesión de la cookie (y su HTML, un 502)", async () => {
+    await desmontar();
+    await montar({}, { origenes: [EDITOR] });
+    const c = await entrar();
+    for (const [ruta, demonio] of [
+      ["/_/ws/ticket", "/ws/ticket"],
+      ["/_/kb/query", "/"],
+      ["/_/identity/challenge", "/identity/challenge"],
+      ["/_/identity/bind", "/identity/bind"],
+    ] as const) {
+      llegadas = [];
+      const r = await pedir(ruta, { metodo: "POST", headers: delEditor(c), cuerpo: consulta });
+      // El demonio de prueba contesta HTML a todo: ni un ticket ni un objeto JSON.
+      expect(r.estado).toBe(502);
+      expect(llegadas.map((l) => l.url)).toEqual([demonio]);
+      expect(llegadas[0]?.headers.authorization).toMatch(/^Bearer \S+$/);
+      expect(llegadas[0]?.headers.cookie).toBeUndefined();
+    }
+    // Sin sesión, el servidor no pregunta al demonio.
+    llegadas = [];
+    const sin = await pedir("/_/kb/query", {
+      metodo: "POST",
+      headers: delEditor(""),
+      cuerpo: consulta,
+    });
+    expect(sin.estado).toBe(401);
+    expect(llegadas).toEqual([]);
   });
 });

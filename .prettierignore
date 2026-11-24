@@ -1,6 +1,7 @@
 vendor/
 node_modules/
 .cache/
+dist-editor/
 test-results/
 playwright-report/
 package-lock.json

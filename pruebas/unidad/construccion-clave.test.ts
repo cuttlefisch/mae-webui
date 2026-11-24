@@ -36,12 +36,8 @@ const PROHIBIDO = [
   "caches",
 ] as const;
 
-/** Una configuración OIDC sintética (una construcción sin OIDC no se hace: vite.config.ts). */
-const OIDC = {
-  MAE_WEB_OIDC_EMISOR: "https://idp.example/application/o/mae-web/",
-  MAE_WEB_OIDC_CLIENTE: "mae-web",
-  MAE_WEB_OIDC_AUDIENCIA: "https://mae.example:9475",
-};
+/** La configuración de una construcción: la sesión del servidor (la única que se construye: vite.config.ts). */
+const OIDC = { MAE_WEB_IDENTIDAD: "servidor" };
 
 /** Lo construido: el texto de cada .js, los módulos del grafo y lo que cada uno importa de mae-crypto. */
 interface Construido {
