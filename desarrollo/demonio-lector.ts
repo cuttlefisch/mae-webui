@@ -27,6 +27,7 @@ import {
   GRUPO_DEMONIO,
   puertoAuthentik,
   puertoDemonioLector,
+  puertoLector,
   type Usuario,
 } from "./authentik.ts";
 import { crearCertificadoTls } from "./tls-ws.ts";
@@ -73,11 +74,41 @@ export function configuracionLector(o: {
   dir: string;
   puerto: number;
   puertoAuthentik: number;
+  /**
+   * El editor a través del servidor (desarrollo/bff.ts --editor), como al desplegarlo: el mismo
+   * demonio da también /ws, kb/query.my_kbs y la vinculación, solo al origen del servidor.
+   */
+  editor?: { origen: string; topeSesionS: number };
 }): string {
   const puerto = puertoValido(o.puerto);
   const pa = puertoValido(o.puertoAuthentik);
-  for (const v of [o.dir, KB_LECTOR, PAGINAS_LECTOR.portada.id, TITULO_SITIO_LECTOR])
+  const extra = o.editor === undefined ? [] : [o.editor.origen];
+  for (const v of [o.dir, KB_LECTOR, PAGINAS_LECTOR.portada.id, TITULO_SITIO_LECTOR, ...extra])
     if (/["\\\n]/.test(v)) throw new Error(`no cabe en una cadena de TOML: ${v}`);
+  if (o.editor !== undefined) {
+    if (new URL(o.editor.origen).origin !== o.editor.origen)
+      throw new Error(`no es un origen: ${o.editor.origen}`);
+    if (!Number.isInteger(o.editor.topeSesionS) || o.editor.topeSesionS < 1)
+      throw new Error(`no es un tope: ${String(o.editor.topeSesionS)}`);
+  }
+  const delEditor =
+    o.editor === undefined
+      ? []
+      : [
+          // El editor a través del servidor: mis KB, la vinculación de la página de la clave, y /ws con
+          // un token del proveedor vinculado, solo desde las páginas que sirve el servidor.
+          "kb_query_enabled = true",
+          "identity_binding_enabled = true",
+          "ws_enabled = true",
+          // MAE solo abre /ws con los tokens propios disponibles (collab en modo key y esto),
+          // aunque aquí entren tokens del proveedor vinculados; sin esto, /ws/ticket no existe
+          // y la ruta es la sonda del portador.
+          "self_issued_tokens_enabled = true",
+          `ws_allowed_origins = ["${o.editor.origen}"]`,
+          "ws_accept_bound_idp = true",
+          `ws_max_idp_session_secs = ${String(o.editor.topeSesionS)}`,
+          "ws_renew_lead_secs = 60",
+        ];
   return [
     "[collab]",
     "enabled = true",
@@ -99,6 +130,7 @@ export function configuracionLector(o: {
     `allowed_groups = ["${GRUPO_DEMONIO}"]`,
     "site_enabled = true",
     'site_locale = "es-ES"',
+    ...delEditor,
     // La portada de la KB y el título del sitio, de la configuración (MAE #1002).
     "[oauth.site_home]",
     `"${KB_LECTOR}" = "${PAGINAS_LECTOR.portada.id}"`,
@@ -152,6 +184,11 @@ export interface DemonioLector {
   ca: string;
   /** La huella lectora de KB_LECTOR, la que se vincula a una cuenta. */
   lectora: string;
+  /**
+   * Con el editor: una huella editora de KB_LECTOR (dada de alta antes de arrancar: con el demonio en
+   * marcha, la CLI no puede tocar las KB), para vincularla a una cuenta y editar por /ws.
+   */
+  editora?: string;
   /** La CLI del demonio, con sus datos. */
   cli(args: string[]): Promise<string>;
   cerrar(): Promise<void>;
@@ -187,7 +224,12 @@ async function esperarEscucha(origen: string, ca: string, hijo: ChildProcess): P
  * datos, certificado y registro), con la KB sembrada y una huella lectora. `cerrar` lo para y lo borra.
  */
 export async function arrancarDemonioLector(
-  o: { puerto?: number; puertoAuthentik?: number } = {},
+  o: {
+    puerto?: number;
+    puertoAuthentik?: number;
+    /** Con el editor a través del servidor (configuracionLector). */
+    editor?: { origen: string; topeSesionS: number };
+  } = {},
 ): Promise<DemonioLector> {
   const puerto = o.puerto ?? puertoDemonioLector();
   const base = join(RAIZ, ".cache", "demonio-lector");
@@ -222,7 +264,12 @@ export async function arrancarDemonioLector(
     writeFileSync(join(dir, "tls", "key.pem"), clave, { mode: 0o600 });
     writeFileSync(
       join(dir, "config", "mae", "daemon.toml"),
-      configuracionLector({ dir, puerto, puertoAuthentik: o.puertoAuthentik ?? puertoAuthentik() }),
+      configuracionLector({
+        dir,
+        puerto,
+        puertoAuthentik: o.puertoAuthentik ?? puertoAuthentik(),
+        ...(o.editor === undefined ? {} : { editor: o.editor }),
+      }),
       { mode: 0o600 },
     );
     const bin = join(dir, "mae-daemon");
@@ -289,10 +336,26 @@ export async function arrancarDemonioLector(
       "viewer",
     ]);
 
+    let editora: string | undefined;
+    if (o.editor !== undefined) {
+      editora = huellaNueva();
+      await cli([
+        "kb",
+        "member",
+        "add",
+        "--kb-id",
+        KB_LECTOR,
+        "--member",
+        editora,
+        "--role",
+        "editor",
+      ]);
+    }
+
     hijo = spawn(bin, [], { env, cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
     const origen = `https://127.0.0.1:${String(puerto)}`;
     await esperarEscucha(origen, readFileSync(ca, "utf-8"), hijo);
-    return { origen, ca, lectora, cli, cerrar };
+    return { origen, ca, lectora, ...(editora === undefined ? {} : { editora }), cli, cerrar };
   } catch (e) {
     await cerrar();
     throw e;
@@ -332,15 +395,16 @@ export async function vincular(
 }
 
 /** Las vinculaciones del demonio (`binding list`, con su cabecera). */
-async function filas(
+/** La tabla de vinculaciones del demonio (binding list), fila a fila. */
+export async function filas(
   d: DemonioLector,
-): Promise<{ issuer: string; subject: string; fingerprint: string }[]> {
+): Promise<{ issuer: string; subject: string; fingerprint: string; bound_by: string }[]> {
   const lineas = (await d.cli(["binding", "list"])).trim().split("\n");
   if (lineas[0] !== "issuer\tsubject\tfingerprint\tkind\tbound_by\tbound_at")
     throw new Error("binding list no empieza por su cabecera");
   return lineas.slice(1).map((l) => {
-    const [issuer = "", subject = "", fingerprint = ""] = l.split("\t");
-    return { issuer, subject, fingerprint };
+    const [issuer = "", subject = "", fingerprint = "", , bound_by = ""] = l.split("\t");
+    return { issuer, subject, fingerprint, bound_by };
   });
 }
 
@@ -356,10 +420,18 @@ export async function desvincular(
 }
 
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
-  const d = await arrancarDemonioLector();
+  // Con --editor, también para el editor a través del servidor (node desarrollo/bff.ts --editor).
+  const conEditor = process.argv.includes("--editor");
+  const d = await arrancarDemonioLector(
+    conEditor
+      ? { editor: { origen: `https://127.0.0.1:${String(puertoLector())}`, topeSesionS: 900 } }
+      : {},
+  );
   await vincular(d, await cuentaLector("usuario1"), d.lectora);
   console.log(`demonio del lector: ${d.origen} (KB ${KB_LECTOR}; usuario1 vinculada)`);
-  console.log(`el servidor: NODE_EXTRA_CA_CERTS=${d.ca} node desarrollo/bff.ts`);
+  console.log(
+    `el servidor: NODE_EXTRA_CA_CERTS=${d.ca} node desarrollo/bff.ts${conEditor ? " --editor" : ""}`,
+  );
   const parar = () => {
     void d.cerrar().then(() => process.exit(0));
   };

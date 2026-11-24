@@ -303,11 +303,14 @@ export class ClaveEnMemoria {
   vincular(v: Vinculador): Promise<Vinculacion> {
     return this.turno(async (senal) => {
       const t = this.tiene();
-      const audiencia = this.audiencia;
-      if (audiencia === undefined) {
+      const r0 = await v.reto(t.info.fingerprint, senal);
+      // La de la configuración (OIDC) o la de la sesión del servidor (/_/yo, por el SharedWorker): la
+      // de la aplicación, nunca la del reto del demonio.
+      const audiencia = this.audiencia ?? r0.aud;
+      if (audiencia === undefined || audiencia === "") {
         throw new FalloDeClave("Vincular necesita la entrada con tu cuenta (OIDC).");
       }
-      const r = await v.reto(t.info.fingerprint, senal);
+      const r = r0;
       if (this.tenida !== t) throw new FalloDeClave("La clave cambió mientras se vinculaba.");
       const firmado = t.cripto.signChallenge({
         key: t.info.key,

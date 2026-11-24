@@ -28,15 +28,18 @@ if (process.env["MAE_WEB_ENTORNO"] === "1" && process.env["MAE_WEB_DEMONIO_EFIME
   );
 }
 
-// De dónde saca el SharedWorker los tokens (src/editor/identidad.ts): OIDC con MAE_WEB_OIDC_EMISOR,
+// De dónde saca el SharedWorker los tokens (src/editor/identidad.ts): del servidor con
+// MAE_WEB_IDENTIDAD=servidor (el token no llega al navegador); OIDC con MAE_WEB_OIDC_EMISOR,
 // MAE_WEB_OIDC_CLIENTE y MAE_WEB_OIDC_AUDIENCIA (scripts/entorno.sh las pone con MAE_WEB_OIDC=1); sin
 // ellas, los tokens de desarrollo del propio Vite. Una construcción, solo con OIDC: nunca sale una
 // aplicación que entre con los tokens de desarrollo, ni que lo elija por la URL.
 const identidad = desdeEntorno(process.env);
 
 export default defineConfig(({ command }) => {
-  if (command === "build" && identidad.tipo !== "oidc") {
-    throw new Error("construir sin OIDC no se puede: MAE_WEB_OIDC_EMISOR, _CLIENTE y _AUDIENCIA");
+  // Una construcción, solo para el servidor (el servidor la sirve: estaticos.ts): ni los tokens de
+  // desarrollo ni el OIDC del propio editor.
+  if (command === "build" && identidad.tipo !== "servidor") {
+    throw new Error(`construir solo con MAE_WEB_IDENTIDAD=servidor (no «${identidad.tipo}»)`);
   }
   return configuracion;
 });
@@ -51,6 +54,20 @@ const configuracion = {
   resolve: { alias: { "mae-org": maeOrg, "mae-crypto": maeCrypto } },
   plugins: [pasarelaC()],
   worker: { format: "es" },
+  // La construcción del editor (npm run construir:editor), que sirve el servidor (src/servicio/bff/
+  // estaticos.ts): sus páginas, en las mismas rutas que con Vite (/src/editor/…; se enlazan entre ellas
+  // por rutas relativas), y lo demás en /assets/ con su huella en el nombre.
+  build: {
+    outDir: "dist-editor",
+    emptyOutDir: true,
+    rolldownOptions: {
+      input: {
+        indice: fileURLToPath(new URL("./src/editor/indice.html", import.meta.url)),
+        editor: fileURLToPath(new URL("./src/editor/editor.html", import.meta.url)),
+        clave: fileURLToPath(new URL("./src/editor/clave.html", import.meta.url)),
+      },
+    },
+  },
   // Lo de .cache (el almacén de lectura reescribe su estado cada segundo; la fuente de MAE) no se vigila.
   server: {
     host: "127.0.0.1",

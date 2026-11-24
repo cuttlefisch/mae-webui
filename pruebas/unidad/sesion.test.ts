@@ -2,7 +2,7 @@
 // La sesión OIDC en el SharedWorker (src/editor/sesion.ts, ControlSesion): lo que se dice a las
 // pestañas (el estado y quién es; nunca un token), kb/query.my_kbs con el token de la sesión por el
 // mismo origen, y la vuelta (solo texto). Y la configuración de la identidad (src/editor/identidad.ts):
-// de dónde salen los tokens, nunca de la URL. De punta a punta: pruebas/navegador/entorno/oidc.spec.ts.
+// de dónde salen los tokens, nunca de la URL (la del servidor, en sesion-servidor.test.ts). De punta a punta: pruebas/navegador/entorno/oidc.spec.ts.
 import { describe, expect, it } from "vitest";
 import { desdeEntorno, leerIdentidad, RUTA_VUELTA } from "../../src/editor/identidad.ts";
 import type { Estado, SesionOidc } from "../../src/editor/oidc.ts";
@@ -219,15 +219,17 @@ describe("la configuración de la identidad", () => {
     }
   });
 
-  it("en una construcción para producción, solo OIDC; y una configuración que no es ninguna de las dos, un error", () => {
+  it("en una construcción para producción, solo la sesión del servidor; y una configuración que no es ninguna de las conocidas, un error", () => {
     expect(() => leerIdentidad({ tipo: "desarrollo" }, true)).toThrow(/producción/);
+    expect(leerIdentidad({ tipo: "servidor" }, true)).toEqual({ tipo: "servidor" });
     expect(leerIdentidad({ tipo: "desarrollo" }, false)).toEqual({ tipo: "desarrollo" });
     const oidc = desdeEntorno({
       MAE_WEB_OIDC_EMISOR: "https://idp.example/a/",
       MAE_WEB_OIDC_CLIENTE: "c",
       MAE_WEB_OIDC_AUDIENCIA: "https://mae.example",
     });
-    expect(leerIdentidad(oidc, true)).toEqual(oidc);
+    expect(() => leerIdentidad(oidc, true)).toThrow(/producción/);
+    expect(leerIdentidad(oidc, false)).toEqual(oidc);
     expect(() => leerIdentidad(undefined, false)).toThrow(/falta/);
     expect(() => leerIdentidad({ tipo: "otro" }, false)).toThrow(/falta/);
     expect(() => leerIdentidad({ ...oidc, vuelta: "https://otro.example/v" }, false)).toThrow(

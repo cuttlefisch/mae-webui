@@ -13,6 +13,8 @@ import {
   type ConexionC,
   type FuenteDeToken,
   type PedirHttp,
+  ticketsConToken,
+  urlTicket,
 } from "../../src/editor/transporte-c.ts";
 
 /** Un POST con el Origin de `origen`, como lo manda el navegador (fetch de Node no deja ponerlo igual). */
@@ -61,10 +63,11 @@ export interface OpcionesCNode {
 /** Una conexión de C por la pasarela, como la abre el SharedWorker. */
 export function conectarPorC(op: OpcionesCNode): Promise<ConexionC> {
   const origen = op.origen ?? origenVite();
+  const url = `ws://127.0.0.1:${String(op.puerto)}/mae/ws${op.consulta ?? ""}`;
   return conexionC({
-    url: `ws://127.0.0.1:${String(op.puerto)}/mae/ws${op.consulta ?? ""}`,
-    fuente: op.fuente,
-    pedir: pedirCon(origen),
+    url,
+    // La de /ws/ticket, de la de /ws (como conector.ts): urlTicket pide la URL ws:.
+    tickets: ticketsConToken(op.fuente, urlTicket(url), pedirCon(origen)),
     crearWebSocket: (url, protocolos) => {
       const ws = new WebSocket(url, protocolos, { origin: origen, perMessageDeflate: false });
       op.alAbrir?.(ws);

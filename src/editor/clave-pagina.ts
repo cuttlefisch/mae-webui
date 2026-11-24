@@ -33,7 +33,7 @@ const config = identidad();
 // La audiencia que se firma, de la configuración (audienciaDe): nunca la del reto.
 const clave = new ClaveEnMemoria(async () => cargarMaeCrypto(await wasm()), audienciaDe(config));
 
-if (config.tipo === "oidc") {
+if (config.tipo !== "desarrollo") {
   const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
     type: "module",
     name: nombreTrabajador(parametros),

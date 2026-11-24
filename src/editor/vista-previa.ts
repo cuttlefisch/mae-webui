@@ -164,14 +164,14 @@ td, th { border: 1px solid #ccc; padding: 0.2em 0.5em; }
 
 /**
  * El documento del marco de la vista previa, vacío: el HTML de cada composición va a su cuerpo. Los
- * clics en enlaces los lleva la página (pintorDeMarco); si no, un enlace iría a otra pestaña, y el
- * sandbox no deja abrirla: no pasa nada.
+ * clics en enlaces los lleva la página (pintorDeMarco). Sin <base>: el marco srcdoc hereda la CSP de
+ * la página que sirve el servidor (base-uri 'none').
  */
 export function documentoVistaPrevia(): string {
   return (
     `<!doctype html><html lang="es"><head><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${CSP_MARCO}">` +
-    `<base target="_blank"><style>${ESTILO_MARCO}</style></head><body></body></html>`
+    `<style>${ESTILO_MARCO}</style></head><body></body></html>`
   );
 }
 

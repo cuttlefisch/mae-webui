@@ -7,3 +7,5 @@ __pycache__/
 node_modules/
 test-results/
 playwright-report/
+# La construcción del editor (npm run construir:editor): la hace quien la sirve, no se guarda.
+dist-editor/

@@ -87,7 +87,7 @@ const fallo = (req: IncomingMessage, res: ServerResponse) => {
  * antes de cambiarla.
  */
 export function esPuertaDeGrupo(cabeceras: Headers, cuerpo: Buffer): boolean {
-  if (!/^application\/json\b/i.test(cabeceras.get("content-type") ?? "")) return false;
+  if (!/^application\/json\s*(?:;|$)/i.test(cabeceras.get("content-type") ?? "")) return false;
   try {
     const j = JSON.parse(cuerpo.toString("utf-8")) as unknown;
     if (typeof j !== "object" || j === null) return false;

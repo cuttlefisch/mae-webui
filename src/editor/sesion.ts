@@ -13,7 +13,11 @@
 // pestaña firma el reto con la clave, que nunca llega aquí. Con el reto, el SharedWorker dice el emisor
 // y el sujeto de SU sesión (la configuración y su token de identidad), nunca los que trae el reto: son
 // los que la pestaña firma como suyos.
-import type { Estado, SesionOidc } from "./oidc.ts";
+//
+// La sesión del SharedWorker (SesionDelTrabajador) es una de dos: la del servidor (sesion-servidor.ts;
+// ADR-0005, enmienda del 2026-11-21), en la que el token no llega nunca al navegador y todo va por las
+// rutas /_/ del servidor con la cookie, o la OIDC de este SharedWorker (oidc.ts), con su token.
+import type { Estado } from "./oidc.ts";
 import type { PedirHttp } from "./transporte-c.ts";
 
 /** Una KB de kb/query.my_kbs (MAE 0.14.152). */
@@ -36,7 +40,8 @@ export type ASesion =
 export type DeSesion =
   | { t: "sesion/estado"; estado: Estado }
   | { t: "sesion/autorizar"; url: string }
-  | { t: "sesion/salida"; url?: string }
+  /** `url`: la salida del proveedor; `csrf`: salir por el servidor (POST /_/salir) con ese token. */
+  | { t: "sesion/salida"; url?: string; csrf?: string }
   | { t: "sesion/mis-kbs"; kbs: KbDeLaLista[] }
   | ({ t: "sesion/reto"; n: number } & RetoDeLaSesion)
   | ({ t: "sesion/vinculada"; n: number } & Vinculacion)
@@ -76,6 +81,8 @@ export interface RetoDeLaSesion {
   id: string;
   iss: string;
   sub: string;
+  /** La audiencia del demonio, de la sesión (la del servidor: /_/yo), si la da: tampoco del reto. */
+  aud?: string;
 }
 
 /** Lo que dice el demonio de una vinculación hecha. */
@@ -91,11 +98,54 @@ export interface PuertoSesion {
   addEventListener(tipo: "message", f: (e: MessageEvent) => void): void;
 }
 
-/** La ruta de kb/query.* en el mismo origen (desarrollo/pasarela-c.ts; en producción, el proxy). */
+/** La ruta de kb/query.* en el mismo origen, con un token (desarrollo/pasarela-c.ts). */
 export const RUTA_CONSULTA = "/mae/kb/query";
 /** Las de la vinculación (POST /identity/challenge e /identity/bind del escucha), igual. */
 export const RUTA_RETO = "/mae/identity/challenge";
 export const RUTA_VINCULAR = "/mae/identity/bind";
+/** Las mismas por el servidor, con la cookie de la sesión (src/servicio/bff/pasarela.ts). */
+export const RUTA_CONSULTA_SERVIDOR = "/_/kb/query";
+export const RUTA_RETO_SERVIDOR = "/_/identity/challenge";
+export const RUTA_VINCULAR_SERVIDOR = "/_/identity/bind";
+/** Salir por el servidor: un formulario con el token anti-CSRF (src/servicio/sesion/rutas.ts). */
+export const RUTA_SALIR_SERVIDOR = "/_/salir";
+
+/**
+ * Lo que ControlSesion necesita de la sesión del SharedWorker. La de oidc.ts lo cumple tal cual; la del
+ * servidor (sesion-servidor.ts) no tiene token (null): sus peticiones van por /_/ con la cookie.
+ */
+export interface SesionDelTrabajador {
+  readonly estado: Estado;
+  /** El emisor de la sesión: el iss que la pestaña firma con el reto. */
+  readonly emisor: string;
+  /** La audiencia del demonio, si la sesión la sabe (la del servidor): la que se firma con el reto. */
+  readonly audiencia?: string | undefined;
+  alCambiar(f: (e: Estado) => void): void;
+  /** La URL que abre la pestaña para entrar. */
+  iniciar(): Promise<string>;
+  completar(vuelta: { code?: string; state?: string; error?: string }): Promise<unknown>;
+  /** Sale; la URL de salida del proveedor, si la hay. */
+  salir(): Promise<string | undefined>;
+  /** El token para el demonio; null si las peticiones van por el servidor. */
+  token(): Promise<string | null>;
+  /** Vuelve a mirar la sesión (cada vez que una pestaña saluda). */
+  refrescar?(): Promise<void>;
+  /** Con el servidor: el token anti-CSRF de la sesión, para salir. */
+  readonly csrf?: string | undefined;
+}
+
+/**
+ * Cómo va una petición al demonio: con `token`, «Authorization: Bearer» y sin cookies; sin él (null),
+ * por el servidor, con la cookie y la cabecera propia (X-Mae-Web: 1).
+ */
+function autorizacion(token: string | null): {
+  headers: Record<string, string>;
+  credentials: "omit" | "same-origin";
+} {
+  return token === null
+    ? { headers: { "X-Mae-Web": "1" }, credentials: "same-origin" }
+    : { headers: { Authorization: `Bearer ${token}` }, credentials: "omit" };
+}
 
 const texto = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 && v.length <= 4096 ? v : undefined;
@@ -106,17 +156,18 @@ const texto = (v: unknown): string | undefined =>
  */
 export async function consultarKb(
   url: string,
-  token: string,
+  token: string | null,
   metodo: string,
   params: Record<string, unknown>,
   pedir: PedirConsulta = (u, i) => fetch(u, i),
 ): Promise<unknown> {
+  const a = autorizacion(token);
   const r = await pedir(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { ...a.headers, "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: metodo, params }),
     cache: "no-store",
-    credentials: "omit",
+    credentials: a.credentials,
     redirect: "error",
   });
   let v: unknown;
@@ -200,12 +251,12 @@ export class ErrorDelDemonio extends Error {
  */
 export async function pedirIdentidad(
   url: string,
-  token: string,
+  token: string | null,
   cuerpo: Record<string, unknown>,
   pedir: PedirConsulta = (u, i) => fetch(u, i),
   op: { plazoMs?: number | undefined; senal?: AbortSignal | undefined } = {},
 ): Promise<Record<string, unknown>> {
-  const que = new URL(url).pathname.replace(/^\/mae/, "");
+  const que = new URL(url).pathname.replace(/^\/(?:mae|_)\//, "/");
   if (op.senal?.aborted === true) throw motivoDe(op.senal);
   // La petición se aborta al pasar el plazo o al cancelarla `senal`; y se rechaza en ese momento,
   // la oiga `pedir` o no.
@@ -224,12 +275,13 @@ export async function pedirIdentidad(
     op.senal?.addEventListener("abort", cancelar, { once: true });
   });
   const leer = (async () => {
+    const a = autorizacion(token);
     const r = await pedir(url, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: { ...a.headers, "Content-Type": "application/json" },
       body: JSON.stringify(cuerpo),
       cache: "no-store",
-      credentials: "omit",
+      credentials: a.credentials,
       redirect: "error",
       signal: corte.signal,
     });
@@ -309,7 +361,7 @@ export type PedirConsulta = (
     headers: Record<string, string>;
     body: string;
     cache: "no-store";
-    credentials: "omit";
+    credentials: "omit" | "same-origin";
     redirect: "error";
     signal?: AbortSignal;
   },
@@ -335,18 +387,14 @@ export function leerMisKbs(r: unknown): KbDeLaLista[] {
 
 /** El lado del SharedWorker: atiende los mensajes «sesion/…» de cada pestaña. */
 export class ControlSesion {
-  private readonly sesion: SesionOidc;
-  private readonly urlConsulta: string;
-  private readonly urlReto: string;
-  private readonly urlVincular: string;
+  private readonly sesion: SesionDelTrabajador;
+  private readonly origen: string;
   private readonly pedir: PedirConsulta | undefined;
   private readonly puertos = new Set<PuertoSesion>();
 
-  constructor(sesion: SesionOidc, origen: string, pedir?: PedirConsulta) {
+  constructor(sesion: SesionDelTrabajador, origen: string, pedir?: PedirConsulta) {
     this.sesion = sesion;
-    this.urlConsulta = new URL(RUTA_CONSULTA, origen).href;
-    this.urlReto = new URL(RUTA_RETO, origen).href;
-    this.urlVincular = new URL(RUTA_VINCULAR, origen).href;
+    this.origen = origen;
     this.pedir = pedir;
     sesion.alCambiar((estado) => {
       for (const p of this.puertos) this.enviar(p, { t: "sesion/estado", estado });
@@ -364,6 +412,19 @@ export class ControlSesion {
       if (!m.t.startsWith("sesion/")) return;
       void this.atender(p, m as ASesion);
     });
+  }
+
+  /** La URL de una petición al demonio: por el servidor sin token, por /mae/… con él. */
+  private url(token: string | null, que: "consulta" | "reto" | "vincular"): string {
+    const ruta =
+      token === null
+        ? {
+            consulta: RUTA_CONSULTA_SERVIDOR,
+            reto: RUTA_RETO_SERVIDOR,
+            vincular: RUTA_VINCULAR_SERVIDOR,
+          }
+        : { consulta: RUTA_CONSULTA, reto: RUTA_RETO, vincular: RUTA_VINCULAR };
+    return new URL(ruta[que], this.origen).href;
   }
 
   private enviar(p: PuertoSesion, m: DeSesion): void {
@@ -384,6 +445,8 @@ export class ControlSesion {
       switch (m.t) {
         case "sesion/hola":
           this.puertos.add(p);
+          // Con el servidor, la sesión pudo empezar o acabar en otra ventana: se mira otra vez.
+          await this.sesion.refrescar?.();
           this.enviar(p, { t: "sesion/estado", estado: this.sesion.estado });
           return;
         case "sesion/entrar":
@@ -402,13 +465,20 @@ export class ControlSesion {
           return;
         }
         case "sesion/salir": {
+          // Con el servidor, sale la pestaña (un formulario a /_/salir con el token anti-CSRF).
+          const csrf = this.sesion.csrf;
           const url = await this.sesion.salir();
-          this.enviar(p, { t: "sesion/salida", ...(url === undefined ? {} : { url }) });
+          this.enviar(p, {
+            t: "sesion/salida",
+            ...(url === undefined ? {} : { url }),
+            ...(csrf === undefined ? {} : { csrf }),
+          });
           return;
         }
         case "sesion/mis-kbs": {
           const token = await this.sesion.token();
-          const r = await consultarKb(this.urlConsulta, token, "kb/query.my_kbs", {}, this.pedir);
+          const url = this.url(token, "consulta");
+          const r = await consultarKb(url, token, "kb/query.my_kbs", {}, this.pedir);
           this.enviar(p, { t: "sesion/mis-kbs", kbs: leerMisKbs(r) });
           return;
         }
@@ -443,7 +513,12 @@ export class ControlSesion {
           throw new Error("no hay sesión");
         }
         const r = leerReto(
-          await pedirIdentidad(this.urlReto, token, { fingerprint: m.huella }, this.pedir),
+          await pedirIdentidad(
+            this.url(token, "reto"),
+            token,
+            { fingerprint: m.huella },
+            this.pedir,
+          ),
         );
         this.enviar(p, {
           t: "sesion/reto",
@@ -452,6 +527,7 @@ export class ControlSesion {
           id: r.id,
           iss: this.sesion.emisor,
           sub: quien.sub,
+          ...(this.sesion.audiencia === undefined ? {} : { aud: this.sesion.audiencia }),
         });
         return;
       }
@@ -468,7 +544,7 @@ export class ControlSesion {
       }
       const token = await this.sesion.token();
       const r = await pedirIdentidad(
-        this.urlVincular,
+        this.url(token, "vincular"),
         token,
         { challenge_id: c.challenge_id, public_key: c.public_key, signature: c.signature },
         this.pedir,
@@ -497,6 +573,8 @@ export class ControlSesion {
 export const TIPO_VUELTA = "mae-web-oidc-vuelta";
 /** El canal por el que llega si la ventana perdió a quien la abrió (Cross-Origin-Opener-Policy). */
 export const CANAL_VUELTA = "mae-web-oidc-vuelta";
+
+const NOMBRE_VENTANA_SALIR = "mae-web-salir";
 
 /** El lado de la pestaña. */
 export class ClienteSesion {
@@ -534,6 +612,35 @@ export class ClienteSesion {
       };
     }
     puerto.postMessage({ t: "sesion/hola" } satisfies ASesion);
+    // Al volver a esta pestaña (de la ventana de entrar o salir, o de otra), se saluda otra vez: con la
+    // sesión del servidor, el SharedWorker mira si cambió.
+    const otraVez = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      puerto.postMessage({ t: "sesion/hola" } satisfies ASesion);
+    };
+    addEventListener("focus", otraVez);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", otraVez);
+  }
+
+  /**
+   * Sale por el servidor: el formulario de /_/salir con el token anti-CSRF, en la ventana de salir (o
+   * en esta pestaña, si el navegador no la dejó abrir). El servidor cierra la sesión y lleva a la salida
+   * del proveedor.
+   */
+  private salirPorElServidor(csrf: string): void {
+    const f = document.createElement("form");
+    f.method = "post";
+    f.action = RUTA_SALIR_SERVIDOR;
+    f.target = this.ventana !== null && !this.ventana.closed ? NOMBRE_VENTANA_SALIR : "_self";
+    const campo = document.createElement("input");
+    campo.type = "hidden";
+    campo.name = "csrf";
+    campo.value = csrf;
+    f.append(campo);
+    document.body.append(f);
+    f.submit();
+    f.remove();
+    this.ventana = null;
   }
 
   private vuelta(d: unknown): void {
@@ -564,6 +671,10 @@ export class ClienteSesion {
         if (this.ventana && !this.ventana.closed) this.ventana.location.href = m.url;
         return;
       case "sesion/salida":
+        if (m.csrf !== undefined) {
+          this.salirPorElServidor(m.csrf);
+          return;
+        }
         if (this.ventana && !this.ventana.closed) {
           if (m.url !== undefined) this.ventana.location.href = m.url;
           else this.ventana.close();
@@ -577,7 +688,13 @@ export class ClienteSesion {
         const w = this.esperando.get(m.n);
         this.esperando.delete(m.n);
         if (m.t === "sesion/reto") {
-          w?.ok({ reto: m.reto, id: m.id, iss: m.iss, sub: m.sub });
+          w?.ok({
+            reto: m.reto,
+            id: m.id,
+            iss: m.iss,
+            sub: m.sub,
+            ...(typeof m.aud === "string" ? { aud: m.aud } : {}),
+          });
         } else {
           w?.ok({ principal: m.principal, kind: m.kind, bound_by: m.bound_by });
         }
@@ -674,7 +791,7 @@ export class ClienteSesion {
 
   /** Sale: el SharedWorker olvida los tokens y revoca la renovación; la ventana cierra la del proveedor. */
   salir(): void {
-    this.ventana = open("about:blank", "mae-web-salir", "popup,width=520,height=520");
+    this.ventana = open("about:blank", NOMBRE_VENTANA_SALIR, "popup,width=520,height=520");
     this.puerto.postMessage({ t: "sesion/salir" } satisfies ASesion);
   }
 

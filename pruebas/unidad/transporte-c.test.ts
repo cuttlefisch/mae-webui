@@ -18,6 +18,9 @@ import {
   leerSaludo,
   NEGATIVAS_TERMINALES,
   type PedirHttp,
+  MENSAJE_SIN_SESION,
+  ticketsConToken,
+  ticketsDelServidor,
   urlTicket,
 } from "../../src/editor/transporte-c.ts";
 import { Proveedor } from "../comun/proveedor-oidc.ts";
@@ -115,7 +118,16 @@ function montar(
     m.sockets.push(ws);
     return ws;
   };
-  return { m, op: { url: URL_WS, fuente: m.fuente, pedir, crearWebSocket, plazoSaludoMs: 200 } };
+  return {
+    m,
+    pedir,
+    op: {
+      url: URL_WS,
+      tickets: ticketsConToken(m.fuente, urlTicket(URL_WS), pedir),
+      crearWebSocket,
+      plazoSaludoMs: 200,
+    },
+  };
 }
 
 /** Espera a que haya socket, lo abre y le manda el saludo. */
@@ -541,8 +553,8 @@ describe("C con la sesión OIDC", () => {
     const p = new Proveedor();
     const s = p.sesion();
     await s.completar(p.autorizar(await s.iniciar()));
-    const { m, op } = montar();
-    const abriendo = conexionC({ ...op, fuente: s });
+    const { m, op, pedir } = montar();
+    const abriendo = conexionC({ ...op, tickets: ticketsConToken(s, urlTicket(URL_WS), pedir) });
     const ws = await abrirConSaludo(m);
     await abriendo;
     const conexion = m.peticiones[0]?.init.headers?.["Authorization"];
@@ -591,5 +603,90 @@ describe("C con la sesión OIDC", () => {
     expect(intentos).toBe(1);
     expect(estados.at(-1)?.detalle).toMatch(/Tu cuenta no está vinculada a una clave de MAE/);
     prov.cerrar();
+  });
+});
+
+describe("C con la sesión del servidor (ticketsDelServidor)", () => {
+  const ORIGEN = "https://editor.example";
+  /** Un servidor de mentira: cada POST /_/ws/ticket, un ticket nuevo (o lo que diga `respuesta`). */
+  function servidor(respuesta?: { status: number; cuerpo: string }) {
+    const pedidos: { url: string; init: Parameters<PedirHttp>[1] }[] = [];
+    const pedir: PedirHttp = (url, init) => {
+      pedidos.push({ url, init });
+      const r = respuesta ?? {
+        status: 200,
+        cuerpo: JSON.stringify({ ticket: String(pedidos.length).repeat(43), expires_in: 30 }),
+      };
+      return Promise.resolve({ status: r.status, text: () => Promise.resolve(r.cuerpo) });
+    };
+    return { pedidos, tickets: ticketsDelServidor(ORIGEN, pedir) };
+  }
+
+  it("el ticket: POST /_/ws/ticket del mismo origen, con la cookie y la cabecera propia, sin token", async () => {
+    const { pedidos, tickets } = servidor();
+    expect(await tickets.ticket()).toBe("1".repeat(43));
+    expect(pedidos).toEqual([
+      {
+        url: `${ORIGEN}/_/ws/ticket`,
+        init: {
+          method: "POST",
+          headers: { "X-Mae-Web": "1" },
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "error",
+        },
+      },
+    ]);
+  });
+
+  it("sin sesión (401): un error que se reconecta, con el mensaje para entrar; con una negativa terminal, SesionRechazada", async () => {
+    const sin = servidor({ status: 401, cuerpo: "" });
+    const e = await sin.tickets.ticket().catch((x: unknown) => x);
+    expect(e).not.toBeInstanceOf(SesionRechazada);
+    expect((e as Error).message).toBe(MENSAJE_SIN_SESION);
+    const atada = servidor({ status: 403, cuerpo: '{"kind":"identity_not_bound"}' });
+    const t = await atada.tickets.ticket().catch((x: unknown) => x);
+    expect(t).toBeInstanceOf(SesionRechazada);
+    expect((t as SesionRechazada).tipo).toBe("identity_not_bound");
+    // Otro estado del servidor (502: el demonio no contestó), un error que se reconecta.
+    const caido = servidor({ status: 502, cuerpo: "" });
+    const c = await caido.tickets.ticket().catch((x: unknown) => x);
+    expect(c).not.toBeInstanceOf(SesionRechazada);
+    expect((c as Error).message).toBe("/ws/ticket: 502");
+  });
+
+  it("session/renew_needed: session/renew con un ticket nuevo del servidor, nunca un token", async () => {
+    const { pedidos, tickets } = servidor();
+    const sockets: WsFalso[] = [];
+    const abriendo = conexionC({
+      url: "wss://editor.example/ws",
+      tickets,
+      crearWebSocket: (u, p) => {
+        const ws = new WsFalso(u, p);
+        sockets.push(ws);
+        return ws;
+      },
+      plazoSaludoMs: 200,
+    });
+    await vi.waitFor(() => {
+      expect(sockets).toHaveLength(1);
+    });
+    const ws = sockets[0] as WsFalso;
+    expect(ws.url).toBe("wss://editor.example/ws");
+    expect(ws.protocolos).toEqual(["mae.v1", `mae.ticket.${"1".repeat(43)}`]);
+    ws.abrir();
+    ws.llega(SALUDO);
+    await abriendo;
+    ws.llega({ jsonrpc: "2.0", method: "session/renew_needed", params: {} });
+    await vi.waitFor(() => {
+      expect(ws.enviados).toHaveLength(1);
+    });
+    expect(JSON.parse(ws.enviados[0] ?? "")).toEqual({
+      jsonrpc: "2.0",
+      id: "r-1",
+      method: "session/renew",
+      params: { ticket: "2".repeat(43) },
+    });
+    expect(pedidos).toHaveLength(2);
   });
 });

@@ -46,8 +46,9 @@ const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import
   name: nombreTrabajador(parametros),
 });
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
-// Con OIDC (la configuración, nunca la URL: identidad.ts), la sesión: entrar, salir y quién es.
-if (identidad().tipo === "oidc") {
+// Con una sesión (OIDC o la del servidor; la configuración, nunca la URL: identidad.ts): entrar, salir
+// y quién es.
+if (identidad().tipo !== "desarrollo") {
   montarSesion(
     document.querySelector("header") as HTMLElement,
     new ClienteSesion(trabajador.port),
