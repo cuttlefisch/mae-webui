@@ -31,6 +31,18 @@ docker build -t mae-web-servidor .
   dirección que no sea la de todas (=0.0.0.0= o =::=), no llega. Un orquestador con sus propias sondas
   puede usar la misma petición.
 
+** La imagen publicada
+La integración continua del proyecto la construye y la prueba en cada canalización de =main=, y la
+publica en el registro del proyecto como =servidor:<commit>=. Se fija por
+digest, nunca por la etiqueta: el digest, releído en el registro después de subirla, queda en el
+artefacto =digest.env= del trabajo (=MAE_WEB_REGISTRO=, =MAE_WEB_COMMIT= y =MAE_WEB_DIGEST_SERVIDOR=).
+
+Antes de publicarla, =scripts/probar-imagen.sh= la corre como aquí: de solo lectura, sin capacidades,
+con =no-new-privileges=, sin red y con el secreto en un volumen de solo lectura. Comprueba que una
+variable =MAE_WEB_= desconocida no la deja arrancar (2), que corre como =node=, que su comprobación de
+salud la da por sana, que lo que escribe no lleva el secreto y que con =SIGTERM= sale con 0. Se puede
+correr en local con cualquier imagen construida (=sh scripts/probar-imagen.sh mae-web-servidor=).
+
 * La configuración
 Solo variables de entorno y ficheros. Al arrancar se comprueba todo; si algo falta o no vale, no
 arranca (sale con 2) y dice cada problema con el nombre de su variable, sin repetir ningún valor.
