@@ -135,7 +135,7 @@ M = {
     # El explorador (MAE #1007): su ruta, reservada como id, y servido solo como JSON de verdad. Matan
     # bff-rutas.test.ts y bff-lector.test.ts.
     "bff: explorer.json, también un id de página": ("src/servicio/bff/rutas.ts",
-        'new Set(["tags", "index.json", "explorer.json"])', 'new Set(["tags", "index.json"])'),
+        'new Set(["tags", "index.json", "explorer.json", "site"])', 'new Set(["tags", "index.json", "site"])'),
     "bff: el explorador, como el índice de etiquetas": ("src/servicio/bff/rutas.ts",
         '    if (partes[3] === "explorer.json") return { tipo: "explorador", kb };',
         '    if (partes[3] === "explorer.json") return { tipo: "etiquetas", kb };'),
@@ -163,6 +163,50 @@ M = {
     "bff: los tramos no se vuelven a codificar": ("src/servicio/bff/rutas.ts",
         'tramos(r).map(encodeURIComponent).join("/")',
         'tramos(r).join("/")'),
+    # Los componentes del operador (MAE #1013): sus recursos, c-<32 cifras>.js|css, exactos y sin token;
+    # sus páginas, kb/<kb-id>/site/<nombre>, como una página; «site», reservado como MAE compara los
+    # reservados (en minúsculas ASCII y sin los puntos del final). Matan bff-rutas.test.ts y
+    # bff-lector.test.ts.
+    "bff: site, también un id de página": ("src/servicio/bff/rutas.ts",
+        'new Set(["tags", "index.json", "explorer.json", "site"])', 'new Set(["tags", "index.json", "explorer.json"])'),
+    "bff: los reservados, con mayúsculas": ("src/servicio/bff/rutas.ts",
+        '.replace(/[A-Z]/g, (c) => c.toLowerCase())', ''),
+    "bff: los reservados, con sus puntos del final": ("src/servicio/bff/rutas.ts",
+        '  while (fin > 0 && id[fin - 1] === ".") fin--;\n', ''),
+    "bff: el recurso de un componente, de 16 a 32 cifras": ("src/servicio/bff/rutas.ts",
+        "c-[0-9a-f]{32}", "c-[0-9a-f]{16,32}"),
+    "bff: el recurso de un componente, con mayúsculas": ("src/servicio/bff/rutas.ts",
+        "c-[0-9a-f]{32}", "c-[0-9a-fA-F]{32}"),
+    "bff: el recurso de un componente, de cualquier extensión": ("src/servicio/bff/rutas.ts",
+        "c-[0-9a-f]{32}\\.(?:js|css)$/", "c-[0-9a-f]{32}\\.[a-z]+$/"),
+    "bff: los recursos de los componentes, la 404": ("src/servicio/bff/lector.ts",
+        '  if (r?.tipo === "hoja" || r?.tipo === "componente") {', '  if (r?.tipo === "hoja") {'),
+    "bff: el nombre de una página de componente, con «%»": ("src/servicio/bff/rutas.ts",
+        "[A-Za-z0-9._~-]{1,512}", "[A-Za-z0-9._~%-]{1,512}"),
+    "bff: el nombre de una página de componente, de 513 bytes": ("src/servicio/bff/rutas.ts",
+        "[A-Za-z0-9._~-]{1,512}", "[A-Za-z0-9._~-]{1,513}"),
+    "bff: el nombre de una página de componente, todo puntos": ("src/servicio/bff/rutas.ts",
+        "  return NOMBRE_SITIO.test(nombre) && !/^\\.+$/.test(nombre);", "  return NOMBRE_SITIO.test(nombre);"),
+    "rutas: un componente sin anclar al principio": ("src/servicio/bff/rutas.ts",
+        "const COMPONENTE = /^c-[0-9a-f]{32}\\.(?:js|css)$/;", "const COMPONENTE = /c-[0-9a-f]{32}\\.(?:js|css)$/;"),
+    "rutas: el nombre de una página de componente con A-z": ("src/servicio/bff/rutas.ts",
+        "const NOMBRE_SITIO = /^[A-Za-z0-9._~-]{1,512}$/;", "const NOMBRE_SITIO = /^[A-z0-9._~-]{1,512}$/;"),
+    "bff: la página de un componente, con cualquier kb-id": ("src/servicio/bff/rutas.ts",
+        "    if (kb === null || !esKbId(kb) || !esNombreDeSitio(nombre)) return null;",
+        "    if (kb === null || !esNombreDeSitio(nombre)) return null;"),
+    "bff: el tramo site, sin mirar mayúsculas": ("src/servicio/bff/rutas.ts",
+        '  if (partes.length === 5 && partes[3] === "site") {',
+        '  if (partes.length === 5 && partes[3]?.toLowerCase() === "site") {'),
+    "bff: la página de un componente, sin su tramo site": ("src/servicio/bff/rutas.ts",
+        '      return ["kb", r.kb, "site", r.nombre];', '      return ["kb", r.kb, r.nombre];'),
+    # Los componentes del demonio del lector (desarrollo/demonio-lector.ts), solo con su opción: sin
+    # ella, un componente que no carga pararía el demonio de todas las pruebas del lector. Matan
+    # pruebas/unidad/demonio-lector.test.ts.
+    "lector: los componentes, también sin la opción": ("desarrollo/demonio-lector.ts",
+        '    ...(o.componentes === true\n      ? ["[oauth.site_components]"',
+        '    ...(true\n      ? ["[oauth.site_components]"'),
+    "lector: los componentes, en el directorio del demonio": ("desarrollo/demonio-lector.ts",
+        '`"${KB_LECTOR}" = "${o.dir}/${DIR_COMPONENTES}"`', '`"${KB_LECTOR}" = "${o.dir}"`'),
     # El editor a través del servidor (ws.ts; ADR-0005, enmienda del 2026-11-21): el ticket y la
     # subida, cada guarda. Matan pruebas/unidad/bff-ws.test.ts (y
     # bff-sesion.test.ts, el aviso de alTerminar).
@@ -279,13 +323,13 @@ M = {
         "const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;",
         "const KB_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;"),
     "bff: tags e index.json como id": ("src/servicio/bff/rutas.ts",
-        "    !RESERVADOS.has(id) &&\n", ""),
+        "    !esReservado(id) &&\n", ""),
     "bff: un id de 513 bytes": ("src/servicio/bff/rutas.ts",
         'Buffer.byteLength(id, "utf8") <= ID_MAX_BYTES &&',
         'Buffer.byteLength(id, "utf8") <= ID_MAX_BYTES + 1 &&'),
     "bff: un id con espacios o de dirección": ("src/servicio/bff/rutas.ts",
-        "    !RESERVADOS.has(id) &&\n    Buffer.byteLength(id, \"utf8\") <= ID_MAX_BYTES &&\n    !FUERA_DE_ID.test(id)\n",
-        "    !RESERVADOS.has(id) &&\n    Buffer.byteLength(id, \"utf8\") <= ID_MAX_BYTES\n"),
+        "    !esReservado(id) &&\n    !FUERA_DE_ID.test(id)\n",
+        "    !esReservado(id)\n"),
     "bff: la etiqueta se normaliza": ("src/servicio/bff/rutas.ts",
         '    const etiqueta = descodificar(partes[4] ?? "");\n',
         '    const etiqueta = descodificar(partes[4] ?? "")?.normalize("NFC") ?? null;\n'),

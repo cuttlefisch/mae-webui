@@ -185,6 +185,78 @@ describe("lo que llega al demonio", () => {
     expect(llegadas[0]?.headers.authorization).toBeUndefined();
     expect(llegadas[0]?.headers.cookie).toBeUndefined();
   });
+  it("un recurso de un componente (MAE #1013): sin token ni cookie, con las cabeceras de un recurso", async () => {
+    const hex = "0123456789abcdef0123456789abcdef";
+    respuestas.set(`/site-assets/c-${hex}.js`, {
+      estado: 200,
+      cabeceras: { ...DE_HOJA, "Content-Type": "text/javascript; charset=utf-8" },
+      cuerpo: "mae.site.register({id: 'x', init() {}});",
+    });
+    respuestas.set(`/site-assets/c-${hex}.css`, {
+      estado: 200,
+      cabeceras: { ...DE_HOJA, "Content-Type": "text/css; charset=utf-8" },
+      cuerpo: ".x{}",
+    });
+    for (const [ext, tipo, cuerpo] of [
+      ["js", "text/javascript; charset=utf-8", "mae.site.register({id: 'x', init() {}});"],
+      ["css", "text/css; charset=utf-8", ".x{}"],
+    ] as const) {
+      // Con sesión también: el token no va nunca a un recurso.
+      const r = await pedir(`/site-assets/c-${hex}.${ext}`, "GET", { Cookie: "__Host-s=abc" });
+      expect(r.estado, ext).toBe(200);
+      expect(r.cuerpo).toBe(cuerpo);
+      expect(r.headers["content-type"]).toBe(tipo);
+      expect(r.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+      expect(r.headers["content-security-policy"]).toBe(CSP_DEMONIO);
+      expect(r.headers["x-content-type-options"]).toBe("nosniff");
+      expect(r.headers.vary).toBeUndefined();
+      expect(r.headers["referrer-policy"]).toBeUndefined();
+      expect(llegadas.at(-1)?.url).toBe(`/site-assets/c-${hex}.${ext}`);
+      expect(llegadas.at(-1)?.headers.authorization).toBeUndefined();
+      expect(llegadas.at(-1)?.headers.cookie).toBeUndefined();
+    }
+    expect(llegadas).toHaveLength(2);
+  });
+  it("un recurso de un componente, solo con GET: HEAD no llega al demonio", async () => {
+    const r = await pedir("/site-assets/c-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.css", "HEAD");
+    expect(r.estado).toBe(405);
+    expect(llegadas).toEqual([]);
+  });
+  it("la página de un componente (MAE #1013): como una página, con el token y sus cabeceras, solo HTML", async () => {
+    respuestas.set("/kb/k/site/changes", pagina("<!doctype html><main>cambios</main>"));
+    const r = await pedir("/kb/k/site/changes?x=1", "GET", { Cookie: "__Host-s=abc" });
+    expect(r.estado).toBe(200);
+    expect(r.cuerpo).toBe("<!doctype html><main>cambios</main>");
+    expect(r.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(r.headers["cache-control"]).toBe("private, no-store");
+    expect(r.headers["content-security-policy"]).toBe(CSP_DEMONIO);
+    expect(r.headers["referrer-policy"]).toBe("no-referrer");
+    expect(r.headers["x-content-type-options"]).toBe("nosniff");
+    expect(r.headers.vary).toBe("Cookie");
+    expect(llegadas.map((l) => l.url)).toEqual(["/kb/k/site/changes"]);
+    expect(llegadas[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(llegadas[0]?.headers.cookie).toBeUndefined();
+  });
+  it.each([
+    "/kb/k/site/..",
+    "/kb/k/site/%2e%2e",
+    "/kb/k/site/",
+    "/kb/k/site/changes/",
+    "/kb/k/site/a/b",
+    "/kb/k/site/%63hanges",
+    `/kb/k/site/${"a".repeat(513)}`,
+    "/kb/k/site",
+    "/kb/k/Site",
+    "/kb/k/Site/changes",
+    "/site-assets/c-0123456789abcdef.js",
+    "/site-assets/c-0123456789ABCDEF0123456789abcdef.js",
+    "/site-assets/c-0123456789abcdef0123456789abcdef.mjs",
+  ])("%s no llega al demonio, y es la 404", async (ruta) => {
+    const r = await pedir(ruta);
+    expect(llegadas).toEqual([]);
+    expect(r.estado).toBe(404);
+    expect(r.cuerpo).toBe(NO_EXISTE);
+  });
   it("lo que no es GET ni HEAD no llega", async () => {
     const r = await pedir("/kb/k/n", "POST");
     expect(r.estado).toBe(405);
@@ -270,6 +342,49 @@ describe("las cabeceras: las escribe el servidor", () => {
       expect((await pedir(ruta)).estado).toBe(502);
     },
   );
+  it.each([
+    ["/site-assets/c-11111111111111111111111111111111.js", "text/css; charset=utf-8"],
+    ["/site-assets/c-22222222222222222222222222222222.js", "text/html; charset=utf-8"],
+    ["/site-assets/c-33333333333333333333333333333333.js", ""],
+    ["/site-assets/c-44444444444444444444444444444444.css", "text/javascript; charset=utf-8"],
+  ])(
+    "el recurso de un componente %s con Content-Type «%s» del demonio: 502",
+    async (ruta, tipo) => {
+      const cabeceras: Record<string, string> = { ...DE_HOJA };
+      if (tipo !== "") cabeceras["Content-Type"] = tipo;
+      respuestas.set(ruta, { estado: 200, cabeceras, cuerpo: "alert(1)" });
+      sesion = null;
+      const r = await pedir(ruta);
+      expect(r.estado).toBe(502);
+      expect(r.cuerpo).not.toContain("alert");
+    },
+  );
+  it("el recurso de un componente sin las cabeceras de un recurso: 502", async () => {
+    for (const [i, k] of Object.keys(DE_HOJA).entries()) {
+      const c: Record<string, string> = Object.fromEntries(
+        Object.entries({ ...DE_HOJA, "Content-Type": "text/css; charset=utf-8" }).filter(
+          ([n]) => n !== k,
+        ),
+      );
+      const ruta = `/site-assets/c-${String(i).repeat(32)}.css`;
+      respuestas.set(ruta, { estado: 200, cabeceras: c, cuerpo: ".x{}" });
+      expect((await pedir(ruta)).estado, k).toBe(502);
+    }
+  });
+  it("la página de un componente que no es HTML, o sin las cabeceras de una página: 502, sin nada de ella", async () => {
+    const casos: [string, Record<string, string>][] = [
+      ["JSON", { ...DE_PAGINA, "Content-Type": "application/json; charset=utf-8" }],
+      ["guion", { ...DE_PAGINA, "Content-Type": "text/javascript; charset=utf-8" }],
+      ["sin tipo", { ...DE_PAGINA }],
+      ["las de un recurso", { ...DE_HOJA, "Content-Type": "text/html; charset=utf-8" }],
+    ];
+    for (const [que, cabeceras] of casos) {
+      respuestas.set("/kb/k/site/changes", { estado: 200, cabeceras, cuerpo: '{"secreto":1}' });
+      const r = await pedir("/kb/k/site/changes");
+      expect(r.estado, que).toBe(502);
+      expect(r.cuerpo).not.toContain("secreto");
+    }
+  });
   it("las de la hoja: sin una de ellas, 502", async () => {
     const c: Record<string, string> = { ...DE_HOJA };
     delete c["cache-control"];
@@ -316,6 +431,29 @@ describe("las negativas no dicen si una página existe", () => {
     expect(delDemonio.h.vary).toBe("Cookie");
     expect(delDemonio.h["cache-control"]).toBe("private, no-store");
     expect(delDemonio.h["set-cookie"]).toBeUndefined();
+  });
+  it("la página de un componente: la 404 del demonio (otro nombre, o una KB sin componentes) es la fijada", async () => {
+    const referencia = huella(await pedir("/kb/k/no-existe"));
+    expect(huella(await pedir("/kb/k/site/no-existe"))).toEqual(referencia);
+    expect(llegadas.at(-1)?.url).toBe("/kb/k/site/no-existe");
+    expect(llegadas.at(-1)?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    // Y la de un nombre que no cabe, sin preguntar.
+    const antes = llegadas.length;
+    expect(huella(await pedir("/kb/k/site/%2e%2e"))).toEqual(referencia);
+    expect(llegadas).toHaveLength(antes);
+    // Y la de un recurso de componente que el demonio no tiene.
+    sesion = null;
+    expect(huella(await pedir("/site-assets/c-55555555555555555555555555555555.js"))).toEqual(
+      referencia,
+    );
+  });
+  it("sin sesión, la página de un componente es la misma redirección, sin preguntar", async () => {
+    respuestas.set("/kb/k/site/changes", pagina());
+    sesion = null;
+    const a = huella(await pedir("/kb/k/site/changes"));
+    expect(a.estado).toBe(302);
+    expect(a).toEqual(huella(await pedir("/kb/k/n")));
+    expect(llegadas).toEqual([]);
   });
   it("sin sesión: la misma redirección para una página que existe y otra que no, sin preguntar", async () => {
     respuestas.set("/kb/k/existe", pagina());

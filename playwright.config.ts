@@ -15,12 +15,13 @@ if (entorno && process.env["MAE_WEB_DEMONIO_EFIMERO"] !== "1") {
 const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
 // Con MAE_WEB_OIDC=1 (npm run test:navegador:oidc), solo las pruebas OIDC contra el authentik de
 // desarrollo (pruebas/navegador/entorno/oidc-editor.spec.ts y oidc-lector.spec.ts, la sesión del
-// servidor del editor y del lector; oidc-vinculada.spec.ts, el contrato del demonio sin navegador),
-// de una en una: los dos navegadores entran con los mismos usuarios, authentik no acepta dos veces el
-// mismo código TOTP, y la tabla de vinculaciones del demonio es una. Sin ella, todo lo demás, sin
-// esas pruebas (las páginas entran con los tokens de desarrollo).
+// servidor del editor y del lector; oidc-componentes.spec.ts, los componentes de MAE por el lector;
+// oidc-vinculada.spec.ts, el contrato del demonio sin navegador), de una en una: los dos navegadores
+// entran con los mismos usuarios, authentik no acepta dos veces el mismo código TOTP, y la tabla de
+// vinculaciones del demonio es una. Sin ella, todo lo demás, sin esas pruebas (las páginas entran con
+// los tokens de desarrollo).
 const oidc = process.env["MAE_WEB_OIDC"] === "1";
-const PRUEBAS_OIDC = /\/oidc-(vinculada|lector|editor)\.spec\.ts$/;
+const PRUEBAS_OIDC = /\/oidc-(vinculada|lector|componentes|editor)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: entorno ? "pruebas/navegador/entorno" : "pruebas/navegador",

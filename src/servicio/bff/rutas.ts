@@ -5,10 +5,12 @@
 // - la ruta en crudo se parte por «/» antes de descodificar nada, y solo valen estas formas:
 //   kb/<kb-id>/ (la portada), kb/<kb-id>/<id>, kb/<kb-id>/tags (el índice de etiquetas),
 //   kb/<kb-id>/explorer.json (el explorador, MAE #1007: JSON, no HTML),
-//   kb/<kb-id>/tags/<etiqueta>, las hojas de estilo, site-assets/palette-<hex>.css y
-//   site-assets/base-<hex>.css (16 cifras: FNV-1a de 64 bits, MAE #988), y los guiones,
-//   site-assets/router-<hex>.js y site-assets/prepaint-<hex>.js (MAE #1002). kb/<kb-id> sin la barra no
-//   es ninguna: en un demonio de antes de #988 es su sonda del portador, con el principal dentro;
+//   kb/<kb-id>/tags/<etiqueta>, kb/<kb-id>/site/<nombre> (una página que emite un componente del
+//   operador, MAE #1013), las hojas de estilo, site-assets/palette-<hex>.css y
+//   site-assets/base-<hex>.css (16 cifras: FNV-1a de 64 bits, MAE #988), los guiones,
+//   site-assets/router-<hex>.js y site-assets/prepaint-<hex>.js (MAE #1002), y los recursos de los
+//   componentes, site-assets/c-<hex>.js y .css (32 cifras, MAE #1013). kb/<kb-id> sin la barra no es
+//   ninguna: en un demonio de antes de #988 es su sonda del portador, con el principal dentro;
 // - cada tramo se descodifica una vez (UTF-8 estricto) y tiene que caber en lo que acepta el demonio
 //   (las mismas reglas que mae_site::address, MAE PR #978);
 // - la petición al demonio se arma de nuevo, cada tramo codificado entero como uno solo, sobre el
@@ -21,14 +23,19 @@ export type Ruta =
   | { readonly tipo: "explorador"; readonly kb: string }
   | { readonly tipo: "pagina"; readonly kb: string; readonly id: string }
   | { readonly tipo: "etiqueta"; readonly kb: string; readonly etiqueta: string }
-  | { readonly tipo: "hoja"; readonly nombre: string };
+  | { readonly tipo: "sitio"; readonly kb: string; readonly nombre: string }
+  | { readonly tipo: "hoja"; readonly nombre: string }
+  | { readonly tipo: "componente"; readonly nombre: string };
 
 /** El kb-id que acepta el demonio. */
 const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Lo que no puede llevar un id: controles, espacios de Unicode, los de dirección y U+FEFF. */
 const FUERA_DE_ID = /[\p{Cc}\p{White_Space}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
-/** Los id que son rutas del demonio, no páginas. */
-const RESERVADOS: ReadonlySet<string> = new Set(["tags", "index.json", "explorer.json"]);
+/**
+ * Los id que son rutas del demonio, no páginas (MAE shared/site/src/address.rs, RESERVED_IDS; «site»,
+ * desde #1013, el tramo de las páginas de los componentes).
+ */
+const RESERVADOS: ReadonlySet<string> = new Set(["tags", "index.json", "explorer.json", "site"]);
 const ID_MAX_BYTES = 512;
 /** La clase de las etiquetas de org, con las marcas que combinan; sin normalizar. */
 const ETIQUETA = /^[\p{L}\p{M}\p{N}_@#%]{1,64}$/u;
@@ -41,6 +48,18 @@ const ETIQUETA = /^[\p{L}\p{M}\p{N}_@#%]{1,64}$/u;
  * cambia con la subida del demonio; hasta entonces, otro nombre es la 404.
  */
 const HOJA = /^(?:(?:palette|base)-[0-9a-f]{16}\.css|(?:router|prepaint)-[0-9a-f]{16}\.js)$/;
+/**
+ * Los recursos de los componentes del operador (MAE #1013, daemon/src/site_components.rs, asset_name):
+ * c-<las 32 primeras cifras hexadecimales, en minúscula, de su SHA-256>.js o .css. Aparte de HOJA, que
+ * son 16: cada forma, exacta.
+ */
+const COMPONENTE = /^c-[0-9a-f]{32}\.(?:js|css)$/;
+/**
+ * El nombre de una página de un componente (MAE #1013, manifest.rs: valid_id y segment(n) == n): un
+ * tramo de letras y cifras ASCII, «-», «_», «.» o «~», que no sea todo puntos; hasta 512 bytes, como un
+ * id. Son todos caracteres sin reservar: el tramo en crudo es ya el nombre, y uno con «%» no es ninguno.
+ */
+const NOMBRE_SITIO = /^[A-Za-z0-9._~-]{1,512}$/;
 /** Un tramo en crudo: ASCII visible, sin «/» (el navegador codifica todo lo demás). */
 const CRUDO = /^[\x21-\x2e\x30-\x7e]+$/;
 
@@ -58,14 +77,31 @@ export function esKbId(kb: string): boolean {
   return KB_ID.test(kb);
 }
 
+/**
+ * Si `id` es uno de los reservados como lo compara MAE (address.rs, is_reserved con
+ * export_collision_key): en minúsculas ASCII y sin los puntos del final, así que «Site», «TAGS» o
+ * «site.» también lo son. Sin expresiones regulares para los puntos: un id largo no cuesta más que su
+ * largo.
+ */
+function esReservado(id: string): boolean {
+  let fin = id.length;
+  while (fin > 0 && id[fin - 1] === ".") fin--;
+  return RESERVADOS.has(id.slice(0, fin).replace(/[A-Z]/g, (c) => c.toLowerCase()));
+}
+
 export function esId(id: string): boolean {
   return (
     id !== "" &&
     !/^\.+$/.test(id) &&
-    !RESERVADOS.has(id) &&
     Buffer.byteLength(id, "utf8") <= ID_MAX_BYTES &&
+    !esReservado(id) &&
     !FUERA_DE_ID.test(id)
   );
+}
+
+/** El nombre de una página de un componente (NOMBRE_SITIO), que no sea todo puntos. */
+export function esNombreDeSitio(nombre: string): boolean {
+  return NOMBRE_SITIO.test(nombre) && !/^\.+$/.test(nombre);
 }
 
 export function esEtiqueta(t: string): boolean {
@@ -83,7 +119,8 @@ export function leerRuta(url: string): Ruta | null {
   if (partes[0] !== "") return null;
   if (partes.length === 3 && partes[1] === "site-assets") {
     const nombre = partes[2] ?? "";
-    return HOJA.test(nombre) ? { tipo: "hoja", nombre } : null;
+    if (HOJA.test(nombre)) return { tipo: "hoja", nombre };
+    return COMPONENTE.test(nombre) ? { tipo: "componente", nombre } : null;
   }
   if (partes[1] !== "kb") return null;
   if (
@@ -100,6 +137,13 @@ export function leerRuta(url: string): Ruta | null {
     const id = descodificar(partes[3] ?? "");
     if (kb === null || id === null || !esKbId(kb) || !esId(id)) return null;
     return { tipo: "pagina", kb, id };
+  }
+  if (partes.length === 5 && partes[3] === "site") {
+    const kb = descodificar(partes[2] ?? "");
+    // Sin descodificar: NOMBRE_SITIO no deja pasar «%», así que descodificarlo no cambiaría nada.
+    const nombre = partes[4] ?? "";
+    if (kb === null || !esKbId(kb) || !esNombreDeSitio(nombre)) return null;
+    return { tipo: "sitio", kb, nombre };
   }
   if (partes.length === 5 && partes[3] === "tags") {
     const kb = descodificar(partes[2] ?? "");
@@ -123,7 +167,10 @@ function tramos(r: Ruta): string[] {
       return ["kb", r.kb, r.id];
     case "etiqueta":
       return ["kb", r.kb, "tags", r.etiqueta];
+    case "sitio":
+      return ["kb", r.kb, "site", r.nombre];
     case "hoja":
+    case "componente":
       return ["site-assets", r.nombre];
   }
 }
