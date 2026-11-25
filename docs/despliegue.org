@@ -319,6 +319,21 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
   (=src/editor/revisiones.ts=). Cada acto y cada subida van al registro de actividad
   ([[*Los actos][los actos]]).
 
+** La página de la revisión
+=src/editor/revision.html?kb=<kb_id>= (desde el índice, «Revisión» junto al nombre de la KB): las
+solicitudes pendientes de la KB (=kb/review.pending=, página a página con «Más») y, en cada una, los
+actos: aprobar, rechazar y retirar (estos dos, con un motivo obligatorio) y «Revisado» solo si la
+política de la KB pide ese acto (hoy no se puede leer la política, así que no sale). Lo que se ofrece
+es una pista: decide el demonio, y su negativa se muestra con su texto y su kind. Tras cada acto, la
+lista se vuelve a pedir. Lo que muestra sale de =src/editor/almacen.ts=.
+
+Debajo, dos vistas de solo lectura. La lista maestra (=kb/review.in_force=, con «Más»): código,
+título, revisión, estado, en vigor desde, quién aprobó (una importada, marcada), registro de la
+aprobación y huella del PDF firmado; «Descargar CSV» e «Imprimir» completan antes la lista (hasta 50
+páginas; más, y no se hace). La historia de una solicitud: los eventos de =kb/review.events= (solo
+el propietario y el auditor) que la nombran o actúan sobre sus revisiones, con «Descargar CSV». Los
+CSV van en UTF-8 con BOM y CRLF, y un campo que empieza como una fórmula lleva «'» delante.
+
 ** Lo siguiente: un segundo factor reciente antes de un acto
 Los actos controlados son =kb/review.approve=, =.enter_into_force= y =.attach_signed_pdf=
 (=ACTOS_CONTROLADOS=). Antes de uno de ellos, el demonio puede pedir que la persona haya entrado con un segundo factor

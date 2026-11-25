@@ -26,7 +26,10 @@ export function ficherosRevision(): Map<string, Obj> {
   return m;
 }
 
-/** Los ejemplos JSON-RPC de kb/review.* (examples y refusals), de todos los ficheros que los tienen. */
+/**
+ * Los ejemplos JSON-RPC (examples y refusals) de todos los ficheros que los tienen: los de kb/review.*
+ * y el de kb/query.get con `revision` (query_get_revision.json).
+ */
 export function ejemplosRpc(): Ejemplo[] {
   const r: Ejemplo[] = [];
   for (const [fichero, f] of ficherosRevision()) {

@@ -7,6 +7,7 @@ import {
   enlaceClave,
   enlaceEditor,
   enlaceLector,
+  enlaceRevision,
   leerParametros,
   nombreTrabajador,
 } from "./parametros.ts";
@@ -50,6 +51,14 @@ if (identidad().tipo === "servidor") {
     new ClienteSesion(trabajador.port),
     { conKbs: true },
   );
+}
+// «Revisión»: la revisión de documentos de la KB, junto a su nombre, solo con una KB en la URL.
+if (new URLSearchParams(location.search).has("kb")) {
+  const aRevision = document.createElement("a");
+  aRevision.id = "a-revision";
+  aRevision.href = enlaceRevision(parametros);
+  aRevision.textContent = "Revisión";
+  (document.getElementById("kb") as HTMLElement).after(aRevision);
 }
 cliente.alCambiarEstado = (e) => {
   elEstado.dataset["estado"] = e.estado;

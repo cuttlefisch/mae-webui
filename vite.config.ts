@@ -65,6 +65,7 @@ const configuracion = {
         indice: fileURLToPath(new URL("./src/editor/indice.html", import.meta.url)),
         editor: fileURLToPath(new URL("./src/editor/editor.html", import.meta.url)),
         clave: fileURLToPath(new URL("./src/editor/clave.html", import.meta.url)),
+        revision: fileURLToPath(new URL("./src/editor/revision.html", import.meta.url)),
       },
     },
   },

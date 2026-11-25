@@ -423,3 +423,92 @@ header {
 .cm-presencia-seleccion {
   background: color-mix(in srgb, var(--presencia) 20%, transparent);
 }
+/* La revisión de documentos de una KB (revision.html). */
+#revision {
+  padding: 0 1em 1em;
+  overflow: auto;
+}
+.solicitud {
+  border: 1px solid #ccc;
+  padding: 0.5em 1em;
+  margin-bottom: 1em;
+}
+.solicitud dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2em 1em;
+}
+.solicitud dd {
+  margin: 0;
+}
+.solicitud table {
+  border-collapse: collapse;
+}
+.solicitud th,
+.solicitud td {
+  border: 1px solid #ddd;
+  padding: 0.2em 0.5em;
+  text-align: left;
+}
+.solicitud-acto {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3em;
+}
+.solicitud-acto textarea {
+  width: min(40em, 100%);
+}
+.solicitud-error:empty,
+#revision-error:empty,
+#revision-estado:empty {
+  display: none;
+}
+#revision-error,
+.solicitud-error {
+  color: #a00;
+}
+/* La lista maestra y la historia de una solicitud (revision.html). */
+.tabla-lista {
+  border-collapse: collapse;
+}
+.tabla-lista th,
+.tabla-lista td {
+  border: 1px solid #ddd;
+  padding: 0.2em 0.5em;
+  text-align: left;
+  vertical-align: top;
+}
+#en-vigor td:last-child {
+  font-family: monospace;
+  word-break: break-all;
+}
+.error-lista:empty,
+#en-vigor-aviso:empty,
+#historia-aviso:empty {
+  display: none;
+}
+.error-lista {
+  color: #a00;
+}
+/* Al imprimir la página de la revisión (y solo esa), nada de la cabecera ni de los botones o
+   formularios, y la página entera (no solo lo que cabe en la ventana). Con «Imprimir» de la lista
+   maestra (la clase imprimir-lista-maestra en <body>), solo su título y su tabla. */
+@media print {
+  body:has(> #revision) {
+    display: block;
+    height: auto;
+  }
+  #revision {
+    overflow: visible;
+  }
+  body:has(> #revision) > header,
+  #revision button,
+  #revision form {
+    display: none;
+  }
+  body.imprimir-lista-maestra #revision > :not(#seccion-en-vigor),
+  body.imprimir-lista-maestra #seccion-en-vigor > :not(h2, table) {
+    display: none;
+  }
+}

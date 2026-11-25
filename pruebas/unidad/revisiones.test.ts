@@ -9,6 +9,7 @@ import {
   ErrorRevision,
   FormaInvalida,
   METODOS_REVISION,
+  RUTA_CONSULTA_REVISION,
   RUTA_REVISION_SERVIDOR,
   TIPOS_ERROR,
   TIPO_DESCONOCIDO,
@@ -16,8 +17,10 @@ import {
   condicionDelDocumento,
   contentDigest,
   errorDe,
+  leerConsultaRevision,
   leerRespuesta,
   leerSubida,
+  llamarConsultaRevision,
   llamarRevision,
   peticionRevision,
   rutaBlobs,
@@ -77,7 +80,12 @@ describe("los métodos", () => {
     expect(new Set(NUESTROS.map((e) => e.method))).toEqual(new Set(METODOS_REVISION));
     const fuera = new Set(EJEMPLOS.filter((e) => !esMetodo(e.method)).map((e) => e.method));
     expect(fuera).toEqual(
-      new Set(["kb/review.attach_controlled_copy", "kb/review.delete_attachment"]),
+      new Set([
+        "kb/review.attach_controlled_copy",
+        "kb/review.delete_attachment",
+        // La lectura de una revisión: va por /_/kb/query (llamarConsultaRevision), no por aquí.
+        "kb/query.get",
+      ]),
     );
   });
 });
@@ -495,5 +503,188 @@ describe("la condición que se muestra", () => {
     expect(
       condicionDelDocumento(con({ working_version: vieja.version, revisions: [rechazada, nueva] })),
     ).toBe("en_revision");
+  });
+});
+
+describe("la lectura de una revisión (kb/query.get con revision)", () => {
+  const CONSULTAS = EJEMPLOS.filter((e) => e.method === "kb/query.get");
+  const LEIDAS = CONSULTAS.filter((e) => "result" in e.response);
+  /** Los campos de la revisión que se leen; el resto (approved_at, in_force_at…) se ignora. */
+  const CAMPOS = [
+    "revision_id",
+    "doc_code",
+    "rev",
+    "state",
+    "approval_record",
+    "acts",
+    "attachments",
+  ];
+  const revisionDe = (e: (typeof CONSULTAS)[number]): Obj =>
+    (e.response["result"] as Obj)["revision"] as Obj;
+  const soloCampos = (r: Obj): Obj => Object.fromEntries(CAMPOS.map((k) => [k, r[k]]));
+
+  it("el ejemplo de MAE trae dos lecturas y una negativa", () => {
+    expect(LEIDAS).toHaveLength(2);
+    expect(CONSULTAS.filter((e) => "error" in e.response)).toHaveLength(1);
+  });
+
+  for (const e of LEIDAS)
+    it(`${e.nombre}: se lee entera (sus actos y sus adjuntos, anulados incluidos)`, () => {
+      expect(leerConsultaRevision(e.response)).toEqual(soloCampos(revisionDe(e)));
+    });
+
+  it("su negativa, con su kind y sin el texto del demonio", () => {
+    const n = CONSULTAS.find((e) => "error" in e.response);
+    const err = lanza(() => leerConsultaRevision(n?.response)) as ErrorRevision;
+    expect(err).toBeInstanceOf(ErrorRevision);
+    expect(err.kind).toBe("unknown_revision");
+    expect(err.message).toBe("kb/query.get: unknown_revision");
+  });
+
+  for (const e of LEIDAS)
+    it(`${e.nombre}: sin un campo de la revisión, o con otro tipo, no se lee`, () => {
+      const resultado = e.response["result"];
+      const leer = (r: unknown) => () => leerConsultaRevision({ ...e.response, result: r });
+      const leidas = rutas(resultado).filter(
+        (r) => r[0] === "revision" && r.length > 1 && CAMPOS.includes(String(r[1])),
+      );
+      expect(leidas.length).toBeGreaterThan(20);
+      for (const ruta of leidas) {
+        const texto = ruta.join(".");
+        if (typeof ruta[ruta.length - 1] !== "number")
+          expect(
+            lanza(leer(cambiar(resultado, ruta, () => QUITAR))),
+            `sin ${texto}`,
+          ).toBeInstanceOf(FormaInvalida);
+        expect(
+          lanza(leer(cambiar(resultado, ruta, otroTipo))),
+          `${texto} de otro tipo`,
+        ).toBeInstanceOf(FormaInvalida);
+      }
+      for (const r of [["revision"]])
+        expect(lanza(leer(cambiar(resultado, r, () => QUITAR)))).toBeInstanceOf(FormaInvalida);
+      expect(lanza(leer([resultado]))).toBeInstanceOf(FormaInvalida);
+      expect(lanza(() => leerConsultaRevision({ jsonrpc: "2.0", id: 1 }))).toBeInstanceOf(
+        FormaInvalida,
+      );
+      expect(lanza(() => leerConsultaRevision({ ...e.response, jsonrpc: "1.0" }))).toBeInstanceOf(
+        FormaInvalida,
+      );
+    });
+
+  it("lo que sobra se ignora, en cualquier objeto (y los campos de la revisión que no se leen)", () => {
+    for (const e of LEIDAS) {
+      const resultado = e.response["result"];
+      const esperado = soloCampos(revisionDe(e));
+      for (const ruta of [[], ...rutas(resultado)]) {
+        let v: unknown = resultado;
+        for (const k of ruta) v = (v as Record<string | number, unknown>)[k];
+        if (typeof v !== "object" || v === null || Array.isArray(v)) continue;
+        const con =
+          ruta.length === 0
+            ? { ...(resultado as Obj), otro: 1 }
+            : cambiar(resultado, ruta, (x) => ({ ...(x as Obj), otro: [1] }));
+        expect(leerConsultaRevision({ ...e.response, result: con }), ruta.join(".")).toEqual(
+          esperado,
+        );
+      }
+      for (const k of ["approved_at", "in_force_at", "superseded_at"])
+        expect(
+          leerConsultaRevision({
+            ...e.response,
+            result: cambiar(resultado, ["revision", k], () => QUITAR),
+          }),
+        ).toEqual(esperado);
+    }
+  });
+
+  it("huellas, horas, tipos y estados con su forma", () => {
+    const e = LEIDAS[0];
+    const resultado = e?.response["result"];
+    const leer = (ruta: (string | number)[], valor: unknown) => () =>
+      leerConsultaRevision({ ...e?.response, result: cambiar(resultado, ruta, () => valor) });
+    const malos: [(string | number)[], unknown][] = [
+      [["revision", "attachments", 0, "sha256"], "C3A1".repeat(16)],
+      [["revision", "attachments", 0, "sha256"], "c3a1"],
+      [["revision", "attachments", 0, "kind"], "Rendered PDF"],
+      [["revision", "attachments", 0, "size"], -1],
+      [["revision", "attachments", 0, "size"], 1.5],
+      [["revision", "attachments", 0, "annulled", "at"], "2000-01-05T10:20:00Z"],
+      [["revision", "acts", 0, "at"], "ayer"],
+      [["revision", "state"], "historical"],
+      [["revision", "approval_record"], "pdf"],
+      [["revision", "revision_id"], ""],
+    ];
+    for (const [ruta, valor] of malos)
+      expect(lanza(leer(ruta, valor)), ruta.join(".")).toBeInstanceOf(FormaInvalida);
+    // doc_code y rev pueden ser null (una revisión aún sin código o sin aprobar).
+    const r = leerConsultaRevision({
+      ...e?.response,
+      result: cambiar(
+        cambiar(resultado, ["revision", "doc_code"], () => null),
+        ["revision", "rev"],
+        () => null,
+      ),
+    });
+    expect([r.doc_code, r.rev]).toEqual([null, null]);
+  });
+
+  it("llamarConsultaRevision: a /_/kb/query, con la cabecera propia y sin token; la revisión, leída", async () => {
+    const e = LEIDAS[0];
+    const p = e?.request["params"] as { kb_id: string; node_id: string; revision: string };
+    const vistas: [string, RequestInit][] = [];
+    const pedir: Pedir = (u, i) => {
+      vistas.push([u, i]);
+      return Promise.resolve(Response.json(e?.response));
+    };
+    expect(await llamarConsultaRevision(p.kb_id, p.node_id, p.revision, pedir)).toEqual(
+      soloCampos(revisionDe(e as (typeof CONSULTAS)[number])),
+    );
+    const [url, init] = vistas[0] ?? ["", {}];
+    expect(url).toBe(RUTA_CONSULTA_REVISION);
+    expect(url).toBe("/_/kb/query");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({ "X-Mae-Web": "1", "Content-Type": "application/json" });
+    expect(init.credentials).toBe("same-origin");
+    expect(JSON.parse(init.body as string)).toEqual({ ...e?.request, id: 1 });
+  });
+
+  it("llamarConsultaRevision: otra revisión que la pedida no vale; las negativas, con su kind", async () => {
+    const e = LEIDAS[0];
+    const p = e?.request["params"] as { kb_id: string; node_id: string; revision: string };
+    const con =
+      (r: Response): Pedir =>
+      () =>
+        Promise.resolve(r);
+    const otra = await llamarConsultaRevision(
+      p.kb_id,
+      p.node_id,
+      "rv-otra-1",
+      con(Response.json(e?.response)),
+    ).catch((x: unknown) => x);
+    expect(otra).toBeInstanceOf(FormaInvalida);
+    expect((otra as FormaInvalida).ruta).toBe("kb/query.get.result.revision.revision_id");
+
+    const n = CONSULTAS.find((x) => "error" in x.response);
+    const casos: [Response, string, number | null][] = [
+      [Response.json(n?.response), "unknown_revision", null],
+      [new Response(null, { status: 403 }), "http_403", 403],
+      [new Response("<html>", { status: 502 }), "http_502", 502],
+    ];
+    for (const [r, kind, estado] of casos) {
+      const err = await llamarConsultaRevision(p.kb_id, p.node_id, p.revision, con(r)).catch(
+        (x: unknown) => x,
+      );
+      expect(err).toBeInstanceOf(ErrorRevision);
+      expect((err as ErrorRevision).kind).toBe(kind);
+      expect((err as ErrorRevision).estado).toBe(estado);
+    }
+    const nunca: Pedir = () => Promise.reject(new Error("no se pide"));
+    for (const [kb, nodo, rev] of [
+      ["A/B", "n", "r"],
+      ["kb", "", "r"],
+      ["kb", "n", ""],
+    ] as const)
+      await expect(llamarConsultaRevision(kb, nodo, rev, nunca)).rejects.toThrow(TypeError);
   });
 });

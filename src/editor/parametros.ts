@@ -75,6 +75,11 @@ export function baseLector(): string {
   return typeof __MAE_WEB_LECTOR__ === "string" ? __MAE_WEB_LECTOR__ : "";
 }
 
+/** El enlace a la página de la revisión de documentos de la KB (revision.html). */
+export function enlaceRevision(p: Parametros): string {
+  return `./revision.html?${consulta(p)}`;
+}
+
 /** El enlace a la página de la clave (ADR-0017): con el mismo SharedWorker, la misma sesión. */
 export function enlaceClave(p: Parametros): string {
   return `./clave.html?${consulta(p)}`;
