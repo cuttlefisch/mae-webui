@@ -65,6 +65,17 @@ class Imagen(unittest.TestCase):
         froms = re.findall(r"^FROM\s+(\S+)", leer("Dockerfile"), re.M)
         self.assertEqual(froms, ["${NODE_IMAGE}", "${NODE_IMAGE}"])
 
+    def test_la_integracion_continua_pone_el_commit_en_la_imagen(self):
+        # Cada línea del registro de actividad lleva la versión (MAE_WEB_VERSION): la imagen de main la
+        # tiene que llevar, la de su commit. Una copia sin CI no tiene trabajo que mirar.
+        self.assertRegex(leer("Dockerfile"), r"(?m)^ARG MAE_WEB_VERSION=")
+        if not os.path.exists(os.path.join(RAIZ, ".gitlab-ci.yml")):
+            return
+        ci = leer(".gitlab-ci.yml")
+        construir = re.search(r"^\s*- docker build .*$", ci, re.M)
+        self.assertIsNotNone(construir)
+        self.assertIn('--build-arg "MAE_WEB_VERSION=$CI_COMMIT_SHA"', construir.group(0))
+
     def test_el_servidor_solo_usa_modulos_de_node(self):
         ficheros, fuera = cierre(ENTRADA)
         self.assertIn("src/servicio/bff/servidor.ts", ficheros)
