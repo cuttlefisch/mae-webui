@@ -10,6 +10,10 @@ Ruta: docs/verification/fixtures/review-api/
 Copiados: 2026-11-25. Los 21 son los de este commit; frente al anterior (abb9d17a) cambiaron
 in_force, request y status.
 
+Uno más, de otro commit: query_get_revision.json (kb/query.get con `revision`: la revisión con sus
+actos y sus adjuntos), copiado el 2026-11-25 de
+Commit: e2b5f4f2ab94f0a5afba7e3df7ce741e45b6abc8 (cuttlefisch/mae#1023), la misma ruta.
+
 SHA-256 de cada fichero (el formato de sha256sum: «sha256sum -c» lo comprueba desde esta carpeta,
 con las líneas que siguen):
 
@@ -33,4 +37,5 @@ b32acb7e69886a7f8092ac9c43db8e3dc8a09d4ec94450384d512620fdee8d18  request.json
 2d5ce7b43f1e709cd2ca5a644353ba7c5a3615c118ea198e5f4da5d13aa50453  set_code.json
 7b5345c53361407570727fa83217be4ab5c289173ba3313fe60bde09202f582e  set_policy.json
 862db12bb65cab2f1fcbb88f92663bb66b1c676f6ee4d5c3aaf789547601b421  status.json
+231f9e17b095a9a8850cebd69942c5e0d31531b22a5cf6b887f0286246acd2d2  query_get_revision.json
 bd89c0f5d956a0c6eab7606e371e0725c8073308d89996ff9bec2057c0cb322a  withdraw.json

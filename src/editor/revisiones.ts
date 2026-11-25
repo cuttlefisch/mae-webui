@@ -13,6 +13,8 @@
 export const RUTA_REVISION_SERVIDOR = "/_/kb/review";
 /** Por dónde suben los bytes de un PDF de la KB `kb`. */
 export const rutaBlobs = (kb: string): string => `/_/kb/${encodeURIComponent(kb)}/blobs`;
+/** Por dónde va kb/query.get (la lectura de una revisión): la ruta de kb/query.* del servidor. */
+export const RUTA_CONSULTA_REVISION = "/_/kb/query";
 
 /** Los siete estados de una revisión (ADR-113). */
 export const ESTADOS = [
@@ -349,6 +351,48 @@ export interface Subida {
   media_type: string;
 }
 
+/** Un acto sobre una revisión, en kb/query.get con `revision`. */
+export interface ActoDeRevision {
+  act: string;
+  principal: string;
+  at: string;
+}
+
+/** Cómo se anuló un adjunto puesto por error: queda legible, marcado. */
+export interface Anulacion {
+  at: string;
+  by: string;
+  reason: string;
+}
+
+/**
+ * Un adjunto de una revisión (rendered_pdf, signed_pdf…), en el orden en que se subieron. `annulled`
+ * es null mientras vale.
+ */
+export interface Adjunto {
+  kind: string;
+  sha256: string;
+  size: number;
+  content_type: string;
+  url: string;
+  annulled: Anulacion | null;
+}
+
+/**
+ * Una revisión congelada leída con kb/query.get {kb_id, node_id, revision} (ADR-113 D5): sus actos y
+ * sus adjuntos, anulados incluidos (query_get_revision.json).
+ */
+export interface RevisionConsultada {
+  revision_id: string;
+  /** null mientras no tiene código o no está aprobada (como en kb/review.status). */
+  doc_code: string | null;
+  rev: number | null;
+  state: EstadoRevision;
+  approval_record: RegistroAprobacion;
+  acts: ActoDeRevision[];
+  attachments: Adjunto[];
+}
+
 // --- Los errores --------------------------------------------------------------------------------
 
 /** Una respuesta con otra forma de la esperada: `ruta` dice dónde (nunca el valor). */
@@ -682,6 +726,46 @@ function eventos(v: unknown, ruta: string): ResultadosRevision["kb/review.events
   };
 }
 
+function revisionConsultada(v: unknown, ruta: string): RevisionConsultada {
+  const o = obj(v, ruta);
+  return {
+    revision_id: texto(o, "revision_id", ruta),
+    doc_code: textoONulo(o, "doc_code", ruta),
+    rev: enteroONulo(o, "rev", ruta),
+    state: estado(o, "state", ruta),
+    approval_record: registroAprobacion(o, "approval_record", ruta),
+    acts: lista(o, "acts", ruta, (x, r) => {
+      const a = obj(x, r);
+      return {
+        act: texto(a, "act", r),
+        principal: texto(a, "principal", r),
+        at: hora(a, "at", r),
+      };
+    }),
+    attachments: lista(o, "attachments", ruta, (x, r) => {
+      const a = obj(x, r);
+      let annulled: Anulacion | null = null;
+      if (a["annulled"] !== null) {
+        const ra = `${r}.annulled`;
+        const n = obj(a["annulled"], ra);
+        annulled = {
+          at: hora(n, "at", ra),
+          by: texto(n, "by", ra),
+          reason: texto(n, "reason", ra),
+        };
+      }
+      return {
+        kind: forma(a, "kind", r, TIPO),
+        sha256: hex(a, "sha256", r),
+        size: entero(a, "size", r),
+        content_type: texto(a, "content_type", r),
+        url: texto(a, "url", r),
+        annulled,
+      };
+    }),
+  };
+}
+
 /** Cómo se lee el resultado de cada método. */
 const LECTORES: {
   readonly [M in MetodoRevision]: (v: unknown, ruta: string) => ResultadosRevision[M];
@@ -813,6 +897,23 @@ export function leerRespuesta<M extends MetodoRevision>(
   return LECTORES[metodo](o["result"], `${metodo}.result`);
 }
 
+/** El método de la lectura de una revisión (no es de kb/review.*: va por RUTA_CONSULTA_REVISION). */
+const CONSULTA_GET = "kb/query.get";
+
+/**
+ * La revisión de una respuesta JSON-RPC de kb/query.get con `revision` (su result.revision): lanza
+ * ErrorRevision si es una negativa (unknown_revision, not_member…) y FormaInvalida si no tiene su
+ * forma.
+ */
+export function leerConsultaRevision(respuesta: unknown): RevisionConsultada {
+  const o = obj(respuesta, CONSULTA_GET);
+  if (o["jsonrpc"] !== "2.0") throw new FormaInvalida(`${CONSULTA_GET}.jsonrpc`);
+  if ("error" in o) throw errorDe(CONSULTA_GET, o["error"]);
+  if (!("result" in o)) throw new FormaInvalida(`${CONSULTA_GET}.result`);
+  const ruta = `${CONSULTA_GET}.result`;
+  return revisionConsultada(obj(o["result"], ruta)["revision"], `${ruta}.revision`);
+}
+
 /**
  * Lo que contestó la ruta de blobs (`estado` HTTP y su cuerpo): la subida, o ErrorRevision con su
  * kind (blob_hash_mismatch, quota_exceeded… con sus datos, sin error_description).
@@ -862,25 +963,73 @@ export async function llamarRevision<M extends MetodoRevision>(
   params: ParametrosRevision[M],
   pedir: Pedir = (u, i) => fetch(u, i),
 ): Promise<ResultadosRevision[M]> {
-  const r = await pedir(RUTA_REVISION_SERVIDOR, {
+  const cuerpo = await postRpc(
+    RUTA_REVISION_SERVIDOR,
+    metodo,
+    peticionRevision(metodo, params),
+    pedir,
+  );
+  return leerRespuesta(metodo, cuerpo);
+}
+
+/**
+ * Manda `peticion` (JSON-RPC) a `ruta` por el servidor y devuelve el cuerpo de la respuesta si es de
+ * JSON-RPC (un 200, o una negativa con su `error`). Una negativa que no es de JSON-RPC (401 sin
+ * sesión, 403, 429, 502…) es un ErrorRevision con kind http_<estado> y su `estado`.
+ */
+async function postRpc(
+  ruta: string,
+  contexto: string,
+  peticion: unknown,
+  pedir: Pedir,
+): Promise<unknown> {
+  const r = await pedir(ruta, {
     method: "POST",
     headers: { ...CABECERAS, "Content-Type": "application/json" },
-    body: JSON.stringify(peticionRevision(metodo, params)),
+    body: JSON.stringify(peticion),
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
   });
   const cuerpo = await json(r);
   const rpc = esObjeto(cuerpo) && cuerpo["jsonrpc"] === "2.0";
-  if (r.status === 200 || (rpc && "error" in cuerpo)) return leerRespuesta(metodo, cuerpo);
+  if (r.status === 200 || (rpc && "error" in cuerpo)) return cuerpo;
   // Una negativa que no es de JSON-RPC: la del servidor (sin cuerpo) o la del escucha del demonio
   // (un 401 con su kind, si lo trae).
   const k = esObjeto(cuerpo) ? cuerpo["kind"] : undefined;
   throw new ErrorRevision(
-    metodo,
+    contexto,
     typeof k === "string" && TIPO.test(k) ? k : `http_${String(r.status)}`,
     { estado: r.status },
   );
+}
+
+/**
+ * Lee la revisión `revision_id` del nodo `node_id` (kb/query.get con `revision`) por el servidor,
+ * con sus adjuntos: de ahí sale la huella del PDF que se aprueba (huellaParaAprobar). Si el demonio
+ * contesta otra revisión que la pedida, FormaInvalida: nunca se usa la huella de otra.
+ */
+export async function llamarConsultaRevision(
+  kb_id: string,
+  node_id: string,
+  revision_id: string,
+  pedir: Pedir = (u, i) => fetch(u, i),
+): Promise<RevisionConsultada> {
+  if (!KB_ID.test(kb_id)) throw new TypeError(`${CONSULTA_GET}: kb_id no vale`);
+  if (node_id === "") throw new TypeError(`${CONSULTA_GET}: falta node_id`);
+  if (revision_id === "") throw new TypeError(`${CONSULTA_GET}: falta revision`);
+  const peticion = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: CONSULTA_GET,
+    params: { kb_id, node_id, revision: revision_id },
+  };
+  const r = leerConsultaRevision(
+    await postRpc(RUTA_CONSULTA_REVISION, CONSULTA_GET, peticion, pedir),
+  );
+  if (r.revision_id !== revision_id)
+    throw new FormaInvalida(`${CONSULTA_GET}.result.revision.revision_id`);
+  return r;
 }
 
 /** Content-Digest de `bytes` (RFC 9530, sha-256): lo que el demonio comprueba al recibirlos. */
@@ -893,7 +1042,7 @@ export async function contentDigest(bytes: Uint8Array<ArrayBuffer>): Promise<str
 
 /**
  * Sube un PDF a la KB `kb` por el servidor; lo que devuelve (su sha256) es lo que se une después a
- * la revisión con kb/review.attach_signed_pdf.
+ * la revisión con kb/review.attach_rendered_pdf o kb/review.attach_signed_pdf.
  */
 export async function subirPdf(
   kb: string,

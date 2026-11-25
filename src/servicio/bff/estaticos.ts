@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El editor, servido por el servidor (npm run construir:editor deja dist-editor/): las páginas en las
-// mismas rutas que con Vite (/src/editor/indice.html, editor.html, clave.html; se enlazan entre ellas
-// por rutas relativas) y lo demás en /assets/, con su huella en el nombre. Así el SharedWorker, /ws y
-// /_/ son del mismo origen que las páginas, y la cookie de la sesión no sale de él.
+// mismas rutas que con Vite (/src/editor/indice.html, editor.html, clave.html, revision.html; se
+// enlazan entre ellas por rutas relativas) y lo demás en /assets/, con su huella en el nombre. Así el
+// SharedWorker, /ws y /_/ son del mismo origen que las páginas, y la cookie de la sesión no sale de él.
 //
 // Lo que se cuida aquí:
 // - todo se lee al arrancar, a memoria: lo que se sirve es exactamente lo que había entonces, y una

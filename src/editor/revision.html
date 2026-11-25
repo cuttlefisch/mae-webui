@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>mae-web: revisión de documentos</title>
+    <link rel="stylesheet" href="./estilos.css" />
+  </head>
+  <body>
+    <header>
+      <a id="al-indice" href="./indice.html">← índice</a>
+      <span id="kb"></span>
+      <span>Revisión</span>
+    </header>
+    <main id="revision">
+      <h1>Revisión de documentos</h1>
+      <p id="revision-estado" role="status" aria-live="polite"></p>
+      <p id="revision-error" role="alert"></p>
+      <section aria-labelledby="h-pendientes">
+        <h2 id="h-pendientes">Pendientes</h2>
+        <p id="pendientes-aviso"></p>
+        <div id="pendientes"></div>
+        <button id="pendientes-mas" type="button" hidden>Más</button>
+      </section>
+      <section id="seccion-en-vigor" aria-labelledby="h-en-vigor">
+        <h2 id="h-en-vigor">En vigor (lista maestra)</h2>
+        <p class="botones-lista">
+          <button id="en-vigor-csv" type="button" aria-label="Descargar CSV de la lista maestra">
+            Descargar CSV
+          </button>
+          <button id="en-vigor-imprimir" type="button" aria-label="Imprimir la lista maestra">
+            Imprimir
+          </button>
+        </p>
+        <p id="en-vigor-error" class="error-lista" role="alert"></p>
+        <p id="en-vigor-aviso"></p>
+        <table id="en-vigor" class="tabla-lista">
+          <thead>
+            <tr></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <button id="en-vigor-mas" type="button" aria-label="Más documentos en vigor" hidden>
+          Más
+        </button>
+      </section>
+      <section id="seccion-historia" aria-labelledby="h-historia">
+        <h2 id="h-historia">Historia de una solicitud</h2>
+        <form id="historia-form">
+          <label for="historia-solicitud">Solicitud</label>
+          <input id="historia-solicitud" type="text" required autocomplete="off" />
+          <button type="submit">Ver la historia</button>
+        </form>
+        <p id="historia-error" class="error-lista" role="alert"></p>
+        <p id="historia-aviso"></p>
+        <table id="historia" class="tabla-lista" hidden>
+          <thead>
+            <tr></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <button id="historia-csv" type="button" aria-label="Descargar CSV de la historia" hidden>
+          Descargar CSV
+        </button>
+      </section>
+    </main>
+    <script type="module" src="./revision.ts"></script>
+  </body>
+</html>
