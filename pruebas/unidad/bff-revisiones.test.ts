@@ -55,6 +55,8 @@ interface Contestacion {
   estado: number;
   cabeceras: Record<string, string>;
   cuerpo: string;
+  /** Manda las cabeceras y el cuerpo, y se queda ahí: la respuesta no acaba. */
+  sinFin?: boolean;
 }
 
 let pedidos: Pedido[];
@@ -94,7 +96,12 @@ function hastaLineas(n: number): Promise<void> {
   return new Promise((ok) => esperando.push({ n, ok }));
 }
 
-async function montar(peticionesPorMinuto?: number, plazoSubidaMs?: number): Promise<void> {
+async function montar(
+  peticionesPorMinuto?: number,
+  plazoSubidaMs?: number,
+  maxDescarga?: number,
+  plazoDescargaMs?: number,
+): Promise<void> {
   const registro = crearRegistro({
     version: "v",
     proxies: 0,
@@ -117,6 +124,8 @@ async function montar(peticionesPorMinuto?: number, plazoSubidaMs?: number): Pro
     registro,
     ...(peticionesPorMinuto === undefined ? {} : { peticionesPorMinuto }),
     ...(plazoSubidaMs === undefined ? {} : { plazoSubidaMs }),
+    ...(maxDescarga === undefined ? {} : { maxDescarga }),
+    ...(plazoDescargaMs === undefined ? {} : { plazoDescargaMs }),
   });
   bff = createServer((req, res) => {
     if (!p.atender(req, res)) res.writeHead(404).end();
@@ -170,7 +179,8 @@ beforeEach(async () => {
       p.cuerpo = Buffer.concat(trozos);
       const c = contestar(p);
       if (c.estado === 0) return; // no contesta
-      res.writeHead(c.estado, c.cabeceras).end(c.cuerpo);
+      if (c.sinFin === true) res.writeHead(c.estado, c.cabeceras).write(c.cuerpo);
+      else res.writeHead(c.estado, c.cabeceras).end(c.cuerpo);
     });
   });
   await new Promise<void>((ok) => demonio.listen(0, "127.0.0.1", ok));
@@ -919,5 +929,287 @@ describe("el registro de actividad", () => {
         },
       ),
     );
+  });
+});
+
+describe("la descarga de un adjunto (GET y HEAD /_/kb/<kb>/blobs/<sha256>)", () => {
+  const HUELLA_PDF = createHash("sha256").update(PDF).digest("hex");
+  const RUTA = `/_/kb/${KB}/blobs/${HUELLA_PDF}`;
+  /** Lo que manda la página: fetch del mismo origen (sin Origin, sin Content-Type). */
+  const bajar = (o: Parameters<typeof pedir>[2] = {}) =>
+    pedir(RUTA, "", {
+      metodo: "GET",
+      ...o,
+      cabeceras: { Origin: null, "Content-Type": null, ...o.cabeceras },
+    });
+  /** El PDF del demonio, con cabeceras suyas que no tienen que pasar. */
+  const pdfDelDemonio = (mas: Record<string, string> = {}): Contestacion => ({
+    estado: 200,
+    cabeceras: {
+      "Content-Type": "application/pdf",
+      "Content-Length": String(PDF.length),
+      ETag: '"e1"',
+      "Content-Disposition": "inline",
+      "Set-Cookie": "x=y",
+      "Access-Control-Allow-Origin": "*",
+      ...mas,
+    },
+    cuerpo: PDF.toString("utf8"),
+  });
+  const descargas = () => lineas.filter((l) => l["pagina"] === "adjunto");
+  /** Una descarga a mano: su estado y si acabó entera (una cortada a medias no acaba). */
+  const bajarCruda = () =>
+    new Promise<{ estado: number; entera: boolean }>((ok) => {
+      const q = request(
+        {
+          host: "127.0.0.1",
+          port: puertoBff,
+          path: RUTA,
+          method: "GET",
+          headers: { Cookie: "s=s1", "X-Mae-Web": "1", "Sec-Fetch-Site": "same-origin" },
+        },
+        (r) => {
+          let entera = false;
+          r.on("data", () => undefined);
+          r.on("end", () => {
+            entera = true;
+          });
+          r.on("error", () => undefined);
+          r.on("close", () => {
+            ok({ estado: r.statusCode ?? 0, entera });
+          });
+        },
+      );
+      q.on("error", () => {
+        ok({ estado: 0, entera: false });
+      });
+      q.end();
+    });
+
+  it("200: el PDF tal cual, con las cabeceras de aquí (una descarga, en un sandbox, que no se guarda); al demonio, con el token y sin la cookie", async () => {
+    contestar = (p) => (p.ruta.includes("/blobs/") ? pdfDelDemonio() : respuestaDe(p));
+    const r = await bajar();
+    expect(r.estado).toBe(200);
+    expect(r.cuerpo).toBe(PDF.toString("utf8"));
+    expect(r.cabeceras["content-type"]).toBe("application/pdf");
+    expect(r.cabeceras["content-length"]).toBe(String(PDF.length));
+    expect(r.cabeceras["content-disposition"]).toBe(`attachment; filename="${HUELLA_PDF}.pdf"`);
+    expect(r.cabeceras["x-content-type-options"]).toBe("nosniff");
+    expect(r.cabeceras["content-security-policy"]).toBe("sandbox; default-src 'none'");
+    expect(r.cabeceras["cache-control"]).toBe("private, no-store");
+    expect(r.cabeceras["etag"]).toBeUndefined();
+    expect(r.cabeceras["set-cookie"]).toBeUndefined();
+    expect(r.cabeceras["access-control-allow-origin"]).toBeUndefined();
+    const p = pedidos.at(-1);
+    expect(p?.metodo).toBe("GET");
+    expect(p?.ruta).toBe(`/kb/${KB}/blobs/${HUELLA_PDF}`);
+    expect(p?.cabeceras["authorization"]).toBe("Bearer token-1");
+    expect(p?.cabeceras["cookie"]).toBeUndefined();
+  });
+
+  it("HEAD: las cabeceras, sin cuerpo; If-None-Match no pasa (no hay 304: no se guarda)", async () => {
+    contestar = () => pdfDelDemonio();
+    const h = await bajar({ metodo: "HEAD" });
+    expect(h.estado).toBe(200);
+    expect(h.cuerpo).toBe("");
+    expect(h.cabeceras["content-length"]).toBe(String(PDF.length));
+    expect(pedidos.at(-1)?.metodo).toBe("HEAD");
+    const n = await bajar({ cabeceras: { "If-None-Match": '"e1"' } });
+    expect(n.estado).toBe(200);
+    expect(pedidos.at(-1)?.cabeceras["if-none-match"]).toBeUndefined();
+  });
+
+  it("lo que no empieza como un PDF, o es más corto que su firma: 502, sin su cuerpo", async () => {
+    for (const cuerpo of ["<html><script>x</script>", "%PD", ""]) {
+      contestar = () => {
+        const c = pdfDelDemonio();
+        delete c.cabeceras["Content-Length"];
+        return { ...c, cuerpo };
+      };
+      const r = await bajar();
+      expect(r.estado, JSON.stringify(cuerpo)).toBe(502);
+      expect(r.cuerpo).not.toContain("script");
+    }
+  });
+
+  it("como mucho MAX_DESCARGAS_POR_PERSONA a la vez: la siguiente, 429 sin preguntar al demonio", async () => {
+    contestar = () => ({ estado: 0, cabeceras: {}, cuerpo: "" });
+    const abiertas: ReturnType<typeof request>[] = [];
+    for (let i = 0; i < 4; i++) {
+      const llego = new Promise<void>((ok) => {
+        demonio.once("request", () => {
+          ok();
+        });
+      });
+      const q = request({
+        host: "127.0.0.1",
+        port: puertoBff,
+        path: RUTA,
+        method: "GET",
+        headers: { Cookie: "s=s1", "X-Mae-Web": "1", "Sec-Fetch-Site": "same-origin" },
+      });
+      q.on("error", () => undefined);
+      q.end();
+      abiertas.push(q);
+      await llego;
+    }
+    const antes = pedidos.length;
+    expect((await bajar()).estado).toBe(429);
+    expect(pedidos.length).toBe(antes);
+    // Otra persona, no.
+    contestar = () => pdfDelDemonio();
+    expect((await bajar({ cabeceras: { Cookie: "s=s2" } })).estado).toBe(200);
+    for (const q of abiertas) q.destroy();
+    // Al irse, deja sitio.
+    await hastaLineas(lineas.length + 4);
+    expect((await bajar()).estado).toBe(200);
+  });
+
+  it("una descarga que no acaba en su plazo: se corta, y la lectura es un error", async () => {
+    await cerrar(bff);
+    await montar(undefined, undefined, undefined, 50);
+    contestar = () => {
+      const c = pdfDelDemonio();
+      delete c.cabeceras["Content-Length"];
+      return { ...c, sinFin: true };
+    };
+    expect(await bajarCruda()).toEqual({ estado: 200, entera: false });
+    await hastaLineas(1);
+    expect(descargas().at(-1)).toMatchObject({ resultado: "error", estado: 200 });
+  });
+
+  it("lo que no dice ser un PDF, o pasa del tope que declara: 502, sin su cuerpo", async () => {
+    for (const mas of [
+      { "Content-Type": "text/html" },
+      { "Content-Type": "application/pdfx" },
+      { "Content-Length": String(32 * 1024 * 1024 + 1) },
+    ]) {
+      // Con la firma de un PDF: lo que lo para es el tipo, o el tamaño que declara.
+      contestar = () => ({ ...pdfDelDemonio(mas), cuerpo: "%PDF-1.7 <script>x</script>" });
+      const r = await bajar();
+      expect(r.estado, JSON.stringify(mas)).toBe(502);
+      expect(r.cuerpo).not.toContain("script");
+    }
+  });
+
+  it("pasado el tope antes de mandar nada (sin Content-Length): 502, y la lectura es un error", async () => {
+    await cerrar(bff);
+    await montar(undefined, undefined, 8);
+    contestar = () => {
+      const c = pdfDelDemonio();
+      delete c.cabeceras["Content-Length"];
+      return { ...c, cuerpo: "%PDF-1.7 y mucho más" };
+    };
+    expect(await bajarCruda()).toEqual({ estado: 502, entera: true });
+    await hastaLineas(1);
+    expect(descargas().at(-1)).toMatchObject({ resultado: "error", estado: 502 });
+  });
+
+  it("las negativas del demonio: 401, 403 not_member y 404 blob_missing con su objeto; 405 y lo demás", async () => {
+    for (const [del, estado, kind] of [
+      [401, 401, undefined],
+      [403, 403, "not_member"],
+      [404, 404, "blob_missing"],
+      [405, 405, undefined],
+      [500, 502, undefined],
+      [302, 502, undefined],
+    ] as const) {
+      const cuerpo = kind === undefined ? { error: "x" } : { error: { data: { kind } } };
+      contestar = () => json(del, cuerpo);
+      const r = await bajar();
+      expect(r.estado, String(del)).toBe(estado);
+      if (estado === 502) expect(r.cuerpo).toBe("");
+      else expect(JSON.parse(r.cuerpo)).toEqual(cuerpo);
+    }
+  });
+
+  it("las guardas: sin X-Mae-Web, de otro origen o de otro sitio, 403; sin sesión, 401; otro método, 405; sin preguntar al demonio", async () => {
+    contestar = () => pdfDelDemonio();
+    const antes = pedidos.length;
+    expect((await bajar({ cabeceras: { "X-Mae-Web": null } })).estado).toBe(403);
+    expect((await bajar({ cabeceras: { Origin: "https://otro.example" } })).estado).toBe(403);
+    expect((await bajar({ cabeceras: { "Sec-Fetch-Site": "cross-site" } })).estado).toBe(403);
+    expect((await bajar({ cabeceras: { "Sec-Fetch-Site": "same-site" } })).estado).toBe(403);
+    expect((await bajar({ cabeceras: { Cookie: null } })).estado).toBe(401);
+    expect((await bajar({ metodo: "DELETE" })).estado).toBe(405);
+    expect((await bajar({ metodo: "POST" })).estado).toBe(405);
+    expect(pedidos.length).toBe(antes);
+    // Con el Origin del editor (un navegador que lo manda), pasa.
+    expect((await bajar({ cabeceras: { Origin: ORIGEN } })).estado).toBe(200);
+  });
+
+  it("con el tope de peticiones de la persona: 429, sin preguntar al demonio", async () => {
+    await cerrar(bff);
+    await montar(1);
+    contestar = () => pdfDelDemonio();
+    expect((await bajar()).estado).toBe(200);
+    const antes = pedidos.length;
+    expect((await bajar()).estado).toBe(429);
+    expect(pedidos.length).toBe(antes);
+  });
+
+  it("el demonio que no contesta y el navegador que se va: un error, sin estado, «sin_respuesta»", async () => {
+    contestar = () => ({ estado: 0, cabeceras: {}, cuerpo: "" });
+    const q = request({
+      host: "127.0.0.1",
+      port: puertoBff,
+      path: RUTA,
+      method: "GET",
+      headers: { Cookie: "s=s1", "X-Mae-Web": "1", "Sec-Fetch-Site": "same-origin" },
+    });
+    q.on("error", () => undefined);
+    const llego = new Promise<void>((ok) => {
+      demonio.once("request", () => {
+        ok();
+      });
+    });
+    q.end();
+    await llego;
+    q.destroy();
+    await hastaLineas(1);
+    expect(descargas().at(-1)).toMatchObject({
+      resultado: "error",
+      estado: null,
+      demonio: "sin_respuesta",
+    });
+  });
+
+  it("una huella o una KB sin su forma: no es esta ruta", async () => {
+    for (const ruta of [
+      `/_/kb/${KB}/blobs/${HUELLA_PDF.toUpperCase()}`,
+      `/_/kb/${KB}/blobs/${HUELLA_PDF.slice(1)}`,
+      `/_/kb/${KB}/blobs/${HUELLA_PDF}/x`,
+      `/_/kb/${KB}/blobs/${HUELLA_PDF}?a=1`,
+      `/_/kb/No-Vale/blobs/${HUELLA_PDF}`,
+      `/_/kb/..%2f/blobs/${HUELLA_PDF}`,
+    ]) {
+      const r = await pedir(ruta, "", { metodo: "GET" });
+      expect(r.estado, ruta).toBe(404);
+    }
+  });
+
+  it("al registro: una lectura «adjunto» con la huella, lo que se mandó y lo que dijo el demonio", async () => {
+    contestar = () => pdfDelDemonio({ "Mae-Activity-Session": "abcdefghijklmnopqrstuvwx23" });
+    await bajar();
+    contestar = () => json(403, { error: { data: { kind: "not_member" } } });
+    await bajar();
+    await bajar({ cabeceras: { Cookie: null } });
+    await hastaLineas(3);
+    expect(
+      descargas().map((l) => [
+        l["evento"],
+        l["kb"],
+        l["objeto"],
+        l["sub"],
+        l["resultado"],
+        l["estado"],
+        l["demonio"],
+        l["sesion_demonio"],
+      ]),
+    ).toEqual([
+      ["lectura", KB, HUELLA_PDF, "persona-1", "ok", 200, "contesto", "abcdefghijklmnopqrstuvwx23"],
+      ["lectura", KB, HUELLA_PDF, "persona-1", "denegado", 403, "contesto", null],
+      ["lectura", KB, HUELLA_PDF, null, "denegado", 401, null, null],
+    ]);
   });
 });
