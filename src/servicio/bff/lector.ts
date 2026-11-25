@@ -19,7 +19,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { NO_EXISTE, paginaPropia } from "../html.ts";
 import type { Quien } from "../../editor/oidc.ts";
 import { cabecerasFijadas, DE_HOJA, DE_PAGINA } from "./cabeceras.ts";
-import type { PaginaLeida, Registro, Resultado } from "./registro.ts";
+import {
+  dichoDemonio,
+  SIN_RESPUESTA,
+  type DichoDemonio,
+  type PaginaLeida,
+  type Registro,
+  type Resultado,
+} from "./registro.ts";
 import { leerRuta, urlAlDemonio, type Ruta } from "./rutas.ts";
 
 /** La sesión de una persona, para el lector. */
@@ -144,6 +151,8 @@ async function pedir(
   o: OpcionesLector,
   url: URL,
   token: string | null,
+  /** Con las cabeceras, en cuanto el demonio contesta (aunque luego el cuerpo no llegue entero). */
+  alContestar?: (cabeceras: Headers) => void,
 ): Promise<{ estado: number; cabeceras: Headers; cuerpo: Buffer } | null> {
   let r: Response;
   try {
@@ -156,6 +165,7 @@ async function pedir(
   } catch {
     return null;
   }
+  alContestar?.(r.headers);
   const max = o.maxBytes ?? 8 * 1024 * 1024;
   const partes: Buffer[] = [];
   let total = 0;
@@ -289,6 +299,8 @@ async function deLaPersona(
     noExiste(req, res);
     return;
   }
+  /** Lo que contestó el demonio (su id de sesión): hasta que conteste, que no contestó. */
+  let dicho: DichoDemonio = SIN_RESPUESTA;
   /** Al registro: lo que se pidió con el token de la persona, y cómo acabó. */
   const anotar = (resultado: Resultado, estado: number) => {
     o.registro?.anotar({
@@ -300,9 +312,12 @@ async function deLaPersona(
       ...leida(r),
       resultado,
       estado,
+      demonio: dicho,
     });
   };
-  const d = await pedir(o, urlAlDemonio(o.demonio, r), token);
+  const d = await pedir(o, urlAlDemonio(o.demonio, r), token, (c) => {
+    dicho = dichoDemonio(c);
+  });
   if (d === null) {
     fallo(req, res);
     anotar("error", 502);

@@ -33,7 +33,14 @@ import {
   type FuenteDeSesiones,
 } from "./guardas.ts";
 import { objeto, PETICIONES_POR_MINUTO, resultadoDe } from "./pasarela.ts";
-import type { Acto, Registro, Resultado } from "./registro.ts";
+import {
+  dichoDemonio,
+  SIN_RESPUESTA,
+  type Acto,
+  type DichoDemonio,
+  type Registro,
+  type Resultado,
+} from "./registro.ts";
 import { esKbId } from "./rutas.ts";
 import type { Quien } from "../../editor/oidc.ts";
 
@@ -219,6 +226,8 @@ interface Vista {
   objeto?: string | null;
   /** La respuesta del demonio que pasó al navegador. */
   respuesta?: Objeto;
+  /** Lo que contestó el demonio, desde que se le pidió algo. */
+  demonio?: DichoDemonio;
 }
 
 export function crearRevisiones(o: OpcionesRevisiones): {
@@ -261,6 +270,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         quien: vista.de?.quien ?? null,
         resultado,
         estado,
+        demonio: vista.demonio ?? null,
       });
     });
     return () => cerrada;
@@ -302,6 +312,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
 
   /** Lo que contesta el demonio a `arriba`, al navegador: solo un objeto JSON con un estado final. */
   const contestar = (arriba: ClientRequest, res: ServerResponse, vista: Vista): void => {
+    vista.demonio = SIN_RESPUESTA;
     // Si el navegador se va, no se espera al demonio.
     res.on("close", () => {
       if (!res.writableFinished) arriba.destroy();
@@ -313,6 +324,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
       if (!res.headersSent) responderJson(res, 502);
     });
     arriba.on("response", (r) => {
+      vista.demonio = dichoDemonio(r.headers);
       const trozos: Buffer[] = [];
       let largo = 0;
       r.on("data", (t: Buffer) => {

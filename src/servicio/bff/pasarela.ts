@@ -28,7 +28,13 @@ import {
   type FuenteDeSesiones,
 } from "./guardas.ts";
 import type { Quien } from "../../editor/oidc.ts";
-import type { Registro, Resultado } from "./registro.ts";
+import {
+  dichoDemonio,
+  SIN_RESPUESTA,
+  type DichoDemonio,
+  type Registro,
+  type Resultado,
+} from "./registro.ts";
 
 /** Los métodos de kb/query.* que el editor puede pedir. */
 export const METODOS_CONSULTA: ReadonlySet<string> = new Set(["kb/query.my_kbs"]);
@@ -137,7 +143,7 @@ export function crearPasarela(o: OpcionesPasarela): {
     // Cada /_/identity/bind va al registro (registro.ts), con lo que se le conteste, al cerrarse la
     // respuesta: también las negativas de antes de ver la sesión (405, 403, 415, 401), sin persona, y
     // si el navegador se fue antes (el demonio puede haberla hecho igual), como un error sin estado.
-    const vista: { de?: { id: string | null; quien: Quien } } = {};
+    const vista: { de?: { id: string | null; quien: Quien }; demonio?: DichoDemonio } = {};
     if (req.url === "/_/identity/bind" && o.registro !== undefined) {
       const registro = o.registro;
       res.once("close", () => {
@@ -149,6 +155,7 @@ export function crearPasarela(o: OpcionesPasarela): {
           quien: vista.de?.quien ?? null,
           resultado: enviado ? resultadoDe(res.statusCode) : "error",
           estado: enviado ? res.statusCode : null,
+          demonio: vista.demonio ?? null,
         });
       });
     }
@@ -210,6 +217,7 @@ export function crearPasarela(o: OpcionesPasarela): {
           "Content-Length": String(salida.length),
         },
       });
+      vista.demonio = SIN_RESPUESTA;
       // Si el navegador se va, no se espera al demonio.
       res.on("close", () => {
         if (!res.writableFinished) arriba.destroy();
@@ -221,6 +229,7 @@ export function crearPasarela(o: OpcionesPasarela): {
         if (!res.headersSent) responderJson(res, 502);
       });
       arriba.on("response", (r) => {
+        vista.demonio = dichoDemonio(r.headers);
         const trozos: Buffer[] = [];
         let largo = 0;
         r.on("data", (t: Buffer) => {

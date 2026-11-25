@@ -23,13 +23,16 @@ import { DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
 import {
   ANONIMAS_POR_VENTANA,
   crearRegistro,
+  dichoDemonio,
   huellaSesion,
   ipDe,
   MAX_DIRECCIONES,
   MAX_NOMBRE,
   salidaAcotada,
+  SIN_RESPUESTA,
   TOPE_COLA_BYTES,
   VENTANA_ANONIMAS_MS,
+  type DichoDemonio,
   type Evento,
 } from "../../src/servicio/bff/registro.ts";
 import { MAX_POR_PERSONA as MAX_WS_POR_PERSONA } from "../../src/servicio/bff/ws.ts";
@@ -64,7 +67,15 @@ const CAMPOS = [
   "resultado",
   "estado",
   "ip",
+  "demonio",
+  "sesion_demonio",
 ];
+
+/** El id de sesión que dice el demonio de prueba (ADR-120 de MAE), y el de una conexión /ws. */
+const ID_DEMONIO = "abcdefghijklmnopqrstuvwx23";
+const ID_CONEXION = "zyxwvutsrqponmlkjihgfedc76";
+/** Lo que dice una línea de algo que el demonio contestó con su id. */
+const CONTESTO = { demonio: "contesto", sesion_demonio: ID_DEMONIO };
 
 /** Una petición de mentira: solo lo que mira ipDe. */
 const peticion = (remota: string, xff?: string | string[]): IncomingMessage =>
@@ -118,6 +129,8 @@ describe("el registro (registro.ts)", () => {
       resultado: "ok",
       estado: 200,
       ip: "10.0.0.9",
+      demonio: null,
+      sesion_demonio: null,
     });
   });
 
@@ -414,6 +427,8 @@ describe("las líneas sin persona, con tope por dirección", () => {
       resultado: null,
       estado: null,
       ip: A,
+      demonio: null,
+      sesion_demonio: null,
       omitidas: 11,
       // Cuáles: aquí, todas intentos de entrar.
       eventos: { entrada_fallida: 11 },
@@ -452,6 +467,77 @@ describe("las líneas sin persona, con tope por dirección", () => {
     expect(escritas).toHaveLength(MAX_DIRECCIONES + ANONIMAS_POR_VENTANA);
     r.repasar(true);
     expect(omitidas().map((o) => [o["ip"], o["omitidas"]])).toEqual([[null, 3]]);
+  });
+});
+
+describe("el id de sesión del demonio (dichoDemonio; ADR-120 de MAE)", () => {
+  it("con su forma (26 de base32 en minúsculas), tal cual; de node:http y de fetch", () => {
+    expect(dichoDemonio({ "mae-activity-session": ID_DEMONIO })).toEqual({
+      contesto: true,
+      sesion: ID_DEMONIO,
+    });
+    expect(dichoDemonio(new Headers({ "Mae-Activity-Session": ID_DEMONIO }))).toEqual({
+      contesto: true,
+      sesion: ID_DEMONIO,
+    });
+  });
+
+  it("sin ella, repetida o con otra forma: contestó, sin id (nunca un valor que no la tenga)", () => {
+    for (const v of [
+      undefined,
+      "",
+      ID_DEMONIO.slice(1),
+      `${ID_DEMONIO}a`,
+      ID_DEMONIO.toUpperCase(),
+      `${ID_DEMONIO.slice(2)}====`,
+      `${ID_DEMONIO.slice(1)}0`,
+      `${ID_DEMONIO.slice(1)}8`,
+      `${ID_DEMONIO}, ${ID_DEMONIO}`,
+      ` ${ID_DEMONIO.slice(1)}`,
+      `${ID_DEMONIO.slice(1)}\n`,
+    ]) {
+      const c: IncomingHttpHeaders = v === undefined ? {} : { "mae-activity-session": v };
+      expect(dichoDemonio(c), String(v)).toEqual({ contesto: true, sesion: null });
+    }
+    const h = new Headers();
+    h.append("Mae-Activity-Session", ID_DEMONIO);
+    h.append("Mae-Activity-Session", ID_CONEXION);
+    expect(dichoDemonio(h)).toEqual({ contesto: true, sesion: null });
+  });
+
+  it("en la línea: null si no se le pasó nada; sin_respuesta; contesto, con su id o null", () => {
+    const escritas: string[] = [];
+    const r = crearRegistro({
+      version: VERSION,
+      proxies: 0,
+      emisor: "https://idp.example/",
+      escribir: (l) => escritas.push(l),
+    });
+    const dichos: (DichoDemonio | null | undefined)[] = [
+      undefined,
+      null,
+      SIN_RESPUESTA,
+      { contesto: true, sesion: null },
+      { contesto: true, sesion: ID_DEMONIO },
+    ];
+    for (const demonio of dichos)
+      r.anotar(
+        demonio === undefined
+          ? { evento: "vinculacion", quien: PERSONA }
+          : { evento: "vinculacion", quien: PERSONA, demonio },
+      );
+    expect(
+      escritas.map((l) => {
+        const o = JSON.parse(l) as Record<string, unknown>;
+        return [o["demonio"], o["sesion_demonio"]];
+      }),
+    ).toEqual([
+      [null, null],
+      [null, null],
+      ["sin_respuesta", null],
+      ["contesto", null],
+      ["contesto", ID_DEMONIO],
+    ]);
   });
 });
 
@@ -516,6 +602,8 @@ interface Montado {
   avisos: string[];
   /** Todo lo que no puede salir nunca en una línea. */
   secretos: Set<string>;
+  /** El id que dice el demonio de prueba en sus respuestas (null: ninguno). */
+  idDemonio: { valor: string | null };
   esperar: (evento: string, n?: number) => Promise<void>;
 }
 let montados: Montado[] = [];
@@ -537,7 +625,20 @@ async function montar(
   const subidaDemonio: Montado["subidaDemonio"] = { modo: "ok" };
   const avisos: string[] = [];
   const secretos = new Set<string>([SECRETO]);
+  const idDemonio: Montado["idDemonio"] = { valor: ID_DEMONIO };
   const demonio = createServer((req, res) => {
+    // Como el demonio: su id en toda respuesta a un token que validó, nunca en un 401.
+    const escribir = res.writeHead.bind(res);
+    res.writeHead = (estado: number, ...resto: unknown[]) => {
+      if (estado !== 401 && idDemonio.valor !== null)
+        res.setHeader("Mae-Activity-Session", idDemonio.valor);
+      return (escribir as (...a: unknown[]) => typeof res)(estado, ...resto);
+    };
+    // 0: el demonio no contesta (corta la conexión).
+    if (req.method === "POST" && req.url === "/ws/ticket" && ticketDemonio.estado === 0) {
+      req.socket.destroy();
+      return;
+    }
     if (req.method === "POST" && req.url === "/ws/ticket" && ticketDemonio.estado !== 200) {
       res.writeHead(ticketDemonio.estado, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ kind: "identity_not_bound" }));
@@ -586,13 +687,20 @@ async function montar(
     noServer: true,
     handleProtocols: (ps) => (ps.has("mae.v1") ? "mae.v1" : false),
   });
+  // La subida lleva el id de la conexión (el de sus eventos), no el del ticket.
+  wss.on("headers", (h) => {
+    h.push(`Mae-Activity-Session: ${ID_CONEXION}`);
+  });
   demonio.on("upgrade", (req: IncomingMessage, socket: Duplex, cabeza: Buffer) => {
     if (subidaDemonio.modo === "cortar") {
       socket.destroy();
       return;
     }
     if (typeof subidaDemonio.modo === "number") {
-      socket.end(`HTTP/1.1 ${String(subidaDemonio.modo)} No\r\nContent-Length: 0\r\n\r\n`);
+      socket.end(
+        `HTTP/1.1 ${String(subidaDemonio.modo)} No\r\nMae-Activity-Session: ${ID_DEMONIO}\r\n` +
+          "Content-Length: 0\r\n\r\n",
+      );
       return;
     }
     const t = (req.headers["sec-websocket-protocol"] ?? "")
@@ -650,6 +758,7 @@ async function montar(
     subidaDemonio,
     avisos,
     secretos,
+    idDemonio,
     esperar: (evento, n = 1) =>
       new Promise((ok) => {
         if (cuenta(evento) >= n) ok();
@@ -770,6 +879,8 @@ function linea(m: Montado, evento: string, campos: Record<string, unknown>) {
     resultado: null,
     estado: null,
     ip: null,
+    demonio: null,
+    sesion_demonio: null,
     ...campos,
   };
 }
@@ -1010,6 +1121,7 @@ describe("lectura: cada página pedida al demonio con el token de la persona", (
           estado: 200,
           ip: "127.0.0.1",
           pagina,
+          ...CONTESTO,
         }),
       ]);
       expect(m.lineas[0]).not.toContain("consulta-secreta");
@@ -1032,11 +1144,13 @@ describe("lectura: cada página pedida al demonio con el token de la persona", (
   it("el resultado: lo que dijo el demonio; el estado, lo que se mandó", async () => {
     const m = await montar();
     const id = await entrar(m);
-    for (const [modo, resultado, estado] of [
-      ["no", "no_existe", 404],
-      ["grupo", "denegado", 404],
-      ["mal", "error", 502],
-      ["401", "denegado", 302],
+    // El 401, sin id: el demonio no lo dice sin un token que valide.
+    const SIN_ID = { demonio: "contesto", sesion_demonio: null };
+    for (const [modo, resultado, estado, dicho] of [
+      ["no", "no_existe", 404, CONTESTO],
+      ["grupo", "denegado", 404, CONTESTO],
+      ["mal", "error", 502, CONTESTO],
+      ["401", "denegado", 302, SIN_ID],
     ] as const) {
       m.pagina.modo = modo;
       m.lineas.length = 0;
@@ -1050,6 +1164,7 @@ describe("lectura: cada página pedida al demonio con el token de la persona", (
           estado,
           ip: "127.0.0.1",
           pagina: "nodo",
+          ...dicho,
         }),
       ]);
     }
@@ -1090,6 +1205,7 @@ describe("el editor: vinculacion y edicion_conexion", () => {
           resultado,
           estado: estadoDemonio,
           ip: "127.0.0.1",
+          ...CONTESTO,
         }),
       ]);
       expect(m.lineas[0]).not.toContain("huella-de-prueba");
@@ -1108,6 +1224,9 @@ describe("el editor: vinculacion y edicion_conexion", () => {
       estado: 401,
       sub: null,
       sesion: null,
+      // No se le pasó nada al demonio.
+      demonio: null,
+      sesion_demonio: null,
     });
     m.lineas.length = 0;
     await pedir(m, "/_/identity/bind", {
@@ -1137,6 +1256,7 @@ describe("el editor: vinculacion y edicion_conexion", () => {
     const r = await pedir(m, "/_/ws/ticket", { metodo: "POST", headers: delEditor(id) });
     const ticket = (JSON.parse(r.cuerpo) as { ticket: string }).ticket;
     expect(leidas(m).map((o) => o["evento"])).toEqual(["edicion_ticket"]);
+    expect(leidas(m)[0]).toMatchObject(CONTESTO);
     m.lineas.length = 0;
     const ws = new WebSocket(
       `ws://127.0.0.1:${String(m.puerto)}/ws`,
@@ -1160,6 +1280,9 @@ describe("el editor: vinculacion y edicion_conexion", () => {
         estado: 101,
         ip: "127.0.0.1",
         fase: "abierta",
+        // El de la conexión, el de sus eventos: no el del ticket.
+        demonio: "contesto",
+        sesion_demonio: ID_CONEXION,
       }),
     ]);
     ws.close();
@@ -1174,6 +1297,8 @@ describe("el editor: vinculacion y edicion_conexion", () => {
         ip: "127.0.0.1",
         fase: "cerrada",
         duracion_ms: cerrada["duracion_ms"],
+        demonio: "contesto",
+        sesion_demonio: ID_CONEXION,
       }),
     );
     expect(m.lineas.join("")).not.toContain(ticket);
@@ -1192,19 +1317,22 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
     m.lineas.length = 0;
     expect((await pedirTicket(m, delEditor(id))).estado).toBe(200);
     expect(leidas(m)).toStrictEqual([
-      linea(m, "edicion_ticket", { ...persona(id), resultado: "ok", estado: 200, ip }),
+      linea(m, "edicion_ticket", { ...persona(id), resultado: "ok", estado: 200, ip, ...CONTESTO }),
     ]);
-    // Lo que dice el demonio: su 401 y su 403, tal cual; lo demás, 502.
-    for (const [delDemonio, estado, resultado] of [
-      [401, 401, "denegado"],
-      [403, 403, "denegado"],
-      [500, 502, "error"],
+    // Lo que dice el demonio: su 401 y su 403, tal cual; lo demás, 502. Su id, salvo en el 401.
+    const SIN_ID = { demonio: "contesto", sesion_demonio: null };
+    const NO_CONTESTO = { demonio: "sin_respuesta", sesion_demonio: null };
+    for (const [delDemonio, estado, resultado, dicho] of [
+      [401, 401, "denegado", SIN_ID],
+      [403, 403, "denegado", CONTESTO],
+      [500, 502, "error", CONTESTO],
+      [0, 502, "error", NO_CONTESTO],
     ] as const) {
       m.ticketDemonio.estado = delDemonio;
       m.lineas.length = 0;
       expect((await pedirTicket(m, delEditor(id))).estado).toBe(estado);
       expect(leidas(m)).toStrictEqual([
-        linea(m, "edicion_ticket", { ...persona(id), resultado, estado, ip }),
+        linea(m, "edicion_ticket", { ...persona(id), resultado, estado, ip, ...dicho }),
       ]);
     }
     m.ticketDemonio.estado = 200;
@@ -1268,13 +1396,19 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
   it("edicion_conexion rechazada: cada subida que no se abre, con el estado que se mandó; con quién solo con la sesión vista", async () => {
     const m = await montar();
     const id = await entrar(m);
-    const rechazada = (estado: number, resultado: string, conQuien: boolean) =>
+    /** Lo que dijo el demonio: nada (no se le pasó), que no contestó, o que sí (con su id o sin él). */
+    const NADA = { demonio: null, sesion_demonio: null };
+    const SIN_RESPUESTA = { demonio: "sin_respuesta", sesion_demonio: null };
+    const SIN_ID = { demonio: "contesto", sesion_demonio: null };
+    type Dicho = typeof NADA | typeof SIN_RESPUESTA | typeof SIN_ID | typeof CONTESTO;
+    const rechazada = (estado: number, resultado: string, conQuien: boolean, dicho: Dicho) =>
       linea(m, "edicion_conexion", {
         ...(conQuien ? persona(id) : {}),
         resultado,
         estado,
         ip,
         fase: "rechazada",
+        ...dicho,
       });
     const casos: [
       Parameters<typeof subir>[1],
@@ -1282,22 +1416,23 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
       number,
       string,
       boolean,
+      Dicho,
     ][] = [
-      [{ ruta: "/otra", origen: ORIGEN, id }, "ok", 404, "denegado", false],
-      [{ origen: "https://otro.example", id }, "ok", 403, "denegado", false],
-      [{ origen: ORIGEN, id, protocolos: "mae.v1" }, "ok", 400, "denegado", false],
-      [{ origen: ORIGEN, id: sinSesion }, "ok", 401, "denegado", false],
-      // Lo que dice el demonio (un ticket que no conoce: 401), o que no contesta.
-      [{ origen: ORIGEN, id }, "ok", 401, "denegado", true],
-      [{ origen: ORIGEN, id }, 403, 403, "denegado", true],
-      [{ origen: ORIGEN, id }, 500, 502, "error", true],
-      [{ origen: ORIGEN, id }, "cortar", 502, "error", true],
+      [{ ruta: "/otra", origen: ORIGEN, id }, "ok", 404, "denegado", false, NADA],
+      [{ origen: "https://otro.example", id }, "ok", 403, "denegado", false, NADA],
+      [{ origen: ORIGEN, id, protocolos: "mae.v1" }, "ok", 400, "denegado", false, NADA],
+      [{ origen: ORIGEN, id: sinSesion }, "ok", 401, "denegado", false, NADA],
+      // Lo que dice el demonio (un ticket que no conoce: 401, sin id), o que no contesta.
+      [{ origen: ORIGEN, id }, "ok", 401, "denegado", true, SIN_ID],
+      [{ origen: ORIGEN, id }, 403, 403, "denegado", true, CONTESTO],
+      [{ origen: ORIGEN, id }, 500, 502, "error", true, CONTESTO],
+      [{ origen: ORIGEN, id }, "cortar", 502, "error", true, SIN_RESPUESTA],
     ];
-    for (const [o, modo, estado, resultado, conQuien] of casos) {
+    for (const [o, modo, estado, resultado, conQuien, dicho] of casos) {
       m.subidaDemonio.modo = modo;
       m.lineas.length = 0;
       expect(await subir(m, o)).toBe(estado);
-      expect(leidas(m)).toStrictEqual([rechazada(estado, resultado, conQuien)]);
+      expect(leidas(m)).toStrictEqual([rechazada(estado, resultado, conQuien, dicho)]);
     }
     // El tope de sockets por persona: 429, con quién.
     m.subidaDemonio.modo = "ok";
@@ -1323,7 +1458,7 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
     }
     m.lineas.length = 0;
     expect(await subir(m, { origen: ORIGEN, id })).toBe(429);
-    expect(leidas(m)).toStrictEqual([rechazada(429, "denegado", true)]);
+    expect(leidas(m)).toStrictEqual([rechazada(429, "denegado", true, NADA)]);
     for (const ws of abiertos) ws.terminate();
   });
 
