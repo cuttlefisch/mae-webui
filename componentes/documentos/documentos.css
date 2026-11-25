@@ -1,0 +1,44 @@
+/* Los componentes de los documentos: solo los tokens de la paleta del sitio (ADR-119 de MAE). */
+
+.site-aviso-copia {
+  display: inline-block;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  border: 2px solid var(--ui-accent);
+  border-radius: 0.25rem;
+  color: var(--ui-foreground);
+  background: var(--ui-panel);
+  font-weight: 600;
+}
+
+.site-identificacion {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.1rem 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--ui-muted);
+  border-radius: 0.25rem;
+  background: var(--ui-panel);
+}
+
+.site-identificacion dt {
+  color: var(--ui-muted);
+}
+
+.site-identificacion dd {
+  margin: 0;
+  color: var(--ui-foreground);
+}
+
+.site-identificacion[data-vigencia="borrador"] dd:nth-of-type(3),
+.site-identificacion[data-vigencia="desconocida"] dd:nth-of-type(3) {
+  font-weight: 600;
+}
+
+@media print {
+  .site-aviso-copia,
+  .site-identificacion {
+    border-color: currentColor;
+  }
+}

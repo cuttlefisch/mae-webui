@@ -1,0 +1,13 @@
+{# La identificación de un documento: solo en una página con VIGENCIA, CODIGO o REVISION. Lo que
+   falta, «—». La vigencia con el vocabulario de hoy (el de quartz-org); otra, «no reconocido». #}
+{% set p = page.properties %}
+{% set estados = {"borrador": "Borrador", "pendiente": "Pendiente", "aprobada": "Aprobada", "en-vigor": "En vigor", "sustituida": "Sustituida", "derogada": "Derogada"} %}
+{% if "VIGENCIA" in p or "CODIGO" in p or "REVISION" in p %}
+{% set vigencia = (p.VIGENCIA | lower) if "VIGENCIA" in p else "" %}
+<dl class="site-identificacion" data-vigencia="{{ vigencia if vigencia in estados else 'desconocida' }}">
+<dt>Código</dt><dd>{{ p.CODIGO if "CODIGO" in p else "—" }}</dd>
+<dt>Revisión</dt><dd>{{ p.REVISION if "REVISION" in p else "—" }}</dd>
+<dt>Estado</dt><dd>{{ estados[vigencia] if vigencia in estados else ("Estado no reconocido" if vigencia else "—") }}</dd>
+<dt>En vigor desde</dt><dd>{{ p.VIGENTE_DESDE if "VIGENTE_DESDE" in p else "—" }}</dd>
+</dl>
+{% endif %}

@@ -1,0 +1,32 @@
+# Los componentes de una copia que aún no es la oficial (de prueba, o de lectura y edición) (ADR-119 de MAE, enmienda 4: configuración del
+# operador, sin cambiar el motor). Van en el directorio de componentes de esa KB
+# ([oauth.site_components] del demonio; docs/despliegue.org, «Los componentes de los documentos»).
+#
+# - aviso-copia: en cada página, en la fila de la cabecera, que esta copia no es la oficial y
+#   dónde está la vigente. El texto, de aviso-copia.json, lo pone el despliegue: el de aquí es un
+#   ejemplo.
+# - identificacion: encima del cuerpo de un documento, su código, su revisión, su estado y desde
+#   cuándo está en vigor, de sus propiedades (CODIGO, REVISION, VIGENCIA, VIGENTE_DESDE). Lo que falta
+#   sale como «—»: el hueco se ve. Solo se enseña; los estados no se aplican hasta las revisiones de
+#   MAE (ADR-113 de MAE).
+#
+# Las clases empiezan por «site-»: el saneado de los componentes quita cualquier otra (las «mae-» son
+# del cromo; shared/site/src/components/clean.rs de MAE).
+
+[[component]]
+name = "aviso-copia"
+slot = "header-row"
+template = "aviso-copia.html"
+stylesheet = "documentos.css"
+attributes = ["role"]
+
+[component.data]
+file = "aviso-copia.json"
+fields = { texto = "string" }
+
+[[component]]
+name = "identificacion"
+slot = "before-body"
+template = "identificacion.html"
+stylesheet = "documentos.css"
+attributes = ["data-vigencia", "role"]

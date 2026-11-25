@@ -16,7 +16,7 @@
 // (404), como en un despliegue real.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +56,32 @@ export function fijacionLector(): Record<string, string> {
       `Esta página enlaza con [[id:${otra.id}][la otra página]].`,
     ),
     "otra.org": pagina(otra.id, otra.titulo, "Una página a la que se llega desde la portada."),
+  };
+}
+
+/** Los ficheros de un directorio de componentes del repositorio (nombre → texto), p. ej. «componentes/documentos». */
+export function componentesDe(ruta: string): Record<string, string> {
+  const dir = join(RAIZ, ruta);
+  return Object.fromEntries(readdirSync(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+}
+
+/** Documentos de ejemplo para los componentes de los documentos (componentes/documentos/identificacion.html). */
+export const DOCUMENTOS_EJEMPLO = {
+  vigente: {
+    id: "5e1ec70a-0000-4000-8000-0000000000a1",
+    titulo: "Procedimiento de prueba",
+    codigo: "PRU-PR-01",
+    revision: "2",
+  },
+  raro: { id: "5e1ec70a-0000-4000-8000-0000000000a2", titulo: "Documento con un estado raro" },
+} as const;
+
+/** Las páginas org de DOCUMENTOS_EJEMPLO (ruta → texto), para paginasExtra. */
+export function paginasDocumentos(): Record<string, string> {
+  const { vigente, raro } = DOCUMENTOS_EJEMPLO;
+  return {
+    "vigente.org": `:PROPERTIES:\n:ID: ${vigente.id}\n:CODIGO: ${vigente.codigo}\n:REVISION: ${vigente.revision}\n:VIGENCIA: en-vigor\n:END:\n#+title: ${vigente.titulo}\n#+filetags: :${ETIQUETA_LECTOR}:\n\nEl cuerpo del procedimiento.\n`,
+    "raro.org": `:PROPERTIES:\n:ID: ${raro.id}\n:VIGENCIA: a-medias\n:END:\n#+title: ${raro.titulo}\n\nOtro cuerpo.\n`,
   };
 }
 
@@ -428,8 +454,13 @@ export async function arrancarDemonioLector(
     puertoAuthentik?: number;
     /** Con el editor a través del servidor (configuracionLector). */
     editor?: { origen: string; topeSesionS: number };
-    /** Con los componentes del lector (componentesLector; configuracionLector). */
-    componentes?: boolean;
+    /**
+     * Con componentes del lector: true, los del ejemplo de MAE (componentesLector); o los ficheros que
+     * se den (nombre → texto), como los de los documentos (componentesDe("componentes/documentos")).
+     */
+    componentes?: true | Record<string, string>;
+    /** Páginas org de más en la KB del lector (ruta → texto), además de fijacionLector(). */
+    paginasExtra?: Record<string, string>;
   } = {},
 ): Promise<DemonioLector> {
   const puerto = o.puerto ?? puertoDemonioLector();
@@ -470,15 +501,19 @@ export async function arrancarDemonioLector(
         puerto,
         puertoAuthentik: o.puertoAuthentik ?? puertoAuthentik(),
         ...(o.editor === undefined ? {} : { editor: o.editor }),
-        componentes: o.componentes === true,
+        componentes: o.componentes !== undefined,
       }),
       { mode: 0o600 },
     );
-    if (o.componentes === true) {
+    if (o.componentes !== undefined) {
       const dc = join(dir, DIR_COMPONENTES);
       mkdirSync(dc, { mode: 0o700 });
-      for (const [f, texto] of Object.entries(componentesLector()))
+      const ficheros = o.componentes === true ? componentesLector() : o.componentes;
+      for (const [f, texto] of Object.entries(ficheros)) {
+        if (!/^[a-z0-9][a-z0-9.-]*$/.test(f))
+          throw new Error(`no es un nombre de fichero de componente: ${f}`);
         writeFileSync(join(dc, f), texto, { mode: 0o600 });
+      }
     }
     const bin = join(dir, "mae-daemon");
     await binarioDelDemonio(bin);
@@ -493,7 +528,7 @@ export async function arrancarDemonioLector(
 
     // La KB: los ficheros, en un commit con etiqueta (lo que lee kb seed).
     const repo = join(dir, "repo");
-    for (const [ruta, texto] of Object.entries(fijacionLector()))
+    for (const [ruta, texto] of Object.entries({ ...fijacionLector(), ...o.paginasExtra }))
       writeFileSync(join(repo, ruta), texto);
     const git = (args: string[]) =>
       ejecutar("git", [
@@ -630,10 +665,17 @@ export async function desvincular(
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
   // Con --editor, también para el editor a través del servidor (node desarrollo/bff.ts --editor).
   const conEditor = process.argv.includes("--editor");
-  // Con --componentes, los del lector (componentesLector).
-  const componentes = process.argv.includes("--componentes");
+  // Con --componentes, los del lector (componentesLector); con --documentos, los de los documentos
+  // (componentes/documentos) y las páginas de ejemplo de la identificación (paginasDocumentos).
+  const documentos = process.argv.includes("--documentos");
+  const componentes = documentos
+    ? componentesDe("componentes/documentos")
+    : process.argv.includes("--componentes")
+      ? true
+      : undefined;
   const d = await arrancarDemonioLector({
-    componentes,
+    ...(componentes === undefined ? {} : { componentes }),
+    ...(documentos ? { paginasExtra: paginasDocumentos() } : {}),
     ...(conEditor
       ? { editor: { origen: `https://127.0.0.1:${String(puertoLector())}`, topeSesionS: 900 } }
       : {}),

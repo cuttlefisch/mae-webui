@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { GRUPO_DEMONIO } from "../../desarrollo/authentik.ts";
 import {
+  componentesDe,
   componentesLector,
   configuracionLector,
   DIR_COMPONENTES,
@@ -161,5 +162,43 @@ describe("los componentes del lector (MAE #1013)", () => {
       kb: KB_LECTOR,
       nombre: PAGINA_COMPONENTE.nombre,
     });
+  });
+});
+
+describe("los componentes de los documentos (componentes/documentos)", () => {
+  const f = componentesDe("componentes/documentos");
+  const manifiesto = f["components.toml"] ?? "";
+  it("el manifiesto nombra exactamente los ficheros del directorio", () => {
+    const nombrados = [
+      ...manifiesto.matchAll(/^(?:template|script|stylesheet|file) = "([^"]+)"$/gm),
+    ].map((m) => m[1]);
+    expect([...new Set(nombrados), "components.toml"].sort()).toEqual(Object.keys(f).sort());
+  });
+  it("toda clase de sus plantillas y de su hoja empieza por «site-» (el saneado de MAE quita las demás)", () => {
+    const clases = Object.entries(f).flatMap(([nombre, texto]) =>
+      nombre.endsWith(".html")
+        ? [...texto.matchAll(/class="([^"{}]*)"/g)].flatMap((m) => (m[1] ?? "").split(/\s+/))
+        : nombre.endsWith(".css")
+          ? [...texto.matchAll(/\.([A-Za-z_][\w-]*)/g)].map((m) => m[1] ?? "")
+          : [],
+    );
+    expect(clases.length).toBeGreaterThan(0);
+    for (const c of clases) expect(c, c).toMatch(/^site-/);
+  });
+  it("los atributos data- y role que usan sus plantillas están declarados en el manifiesto", () => {
+    const declarados = new Set(
+      [...manifiesto.matchAll(/^attributes = \[(.*)\]$/gm)].flatMap((m) =>
+        [...(m[1] ?? "").matchAll(/"([^"]+)"/g)].map((x) => x[1]),
+      ),
+    );
+    for (const [nombre, texto] of Object.entries(f))
+      if (nombre.endsWith(".html"))
+        for (const m of texto.matchAll(/\s((?:data-[a-z-]+)|role)="/g))
+          expect(declarados.has(m[1] ?? ""), `${nombre}: ${m[1] ?? ""}`).toBe(true);
+  });
+  it("el texto del aviso del repositorio es un ejemplo: sin direcciones ni nombres de un despliegue", () => {
+    const datos = JSON.parse(f["aviso-copia.json"] ?? "") as Record<string, unknown>;
+    expect(Object.keys(datos)).toEqual(["texto"]);
+    expect(String(datos["texto"])).not.toMatch(/https?:|\.[a-z]{2,}\/|@/);
   });
 });

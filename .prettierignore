@@ -12,3 +12,5 @@ package-lock.json
 # Las páginas de la autoprueba de la auditoría de contraste: cada una, con su veredicto conocido; el
 # formato es parte de lo que prueban (cajas, espacios, superposiciones).
 pruebas/paridad/contraste-autoprueba/
+# Las plantillas de los componentes de MAE (componentes/): son Jinja, no HTML; Prettier las rompería.
+componentes/**/*.html
