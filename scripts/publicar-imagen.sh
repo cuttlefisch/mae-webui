@@ -5,7 +5,7 @@
 #
 #   sh scripts/publicar-imagen.sh <imagen-local>
 #
-# digest.env (un artefacto del trabajo): MAE_WEB_REGISTRO, MAE_WEB_COMMIT y MAE_WEB_DIGEST_SERVIDOR, para
+# digest.env (un artefacto del trabajo): MAE_WEB_IMAGEN, MAE_WEB_COMMIT y MAE_WEB_DIGEST_SERVIDOR, para
 # fijar la imagen por digest en la configuración de despliegue.
 #
 # Necesita CI_REGISTRY, CI_REGISTRY_USER, CI_REGISTRY_PASSWORD (por la entrada estándar de docker login,
@@ -26,7 +26,7 @@ if [ -z "$remoto" ] || [ "$remoto" != "$digest" ]; then
   exit 1
 fi
 {
-  printf 'MAE_WEB_REGISTRO=%s\n' "$CI_REGISTRY_IMAGE/servidor"
+  printf 'MAE_WEB_IMAGEN=%s\n' "$CI_REGISTRY_IMAGE/servidor"
   printf 'MAE_WEB_COMMIT=%s\n' "$CI_COMMIT_SHA"
   printf 'MAE_WEB_DIGEST_SERVIDOR=%s\n' "$digest"
 } >digest.env
