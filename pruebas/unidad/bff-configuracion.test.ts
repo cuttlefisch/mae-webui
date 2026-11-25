@@ -88,6 +88,8 @@ describe("con todo en orden", () => {
       MAE_WEB_PLAZO_DEMONIO_MS: "15000",
       MAE_WEB_MAX_SESIONES: "500",
       MAE_WEB_MAX_ENTRADAS: "50",
+      MAE_WEB_PROXY_DE_CONFIANZA: "2",
+      MAE_WEB_VERSION: "0123abc",
     });
     expect(c.opciones.demonio).toBeInstanceOf(URL);
     expect(c.opciones.demonio.href).toBe("https://mae.example:8443/");
@@ -108,6 +110,7 @@ describe("con todo en orden", () => {
       },
       plazoMs: 15000,
       editor: { origenes: ["https://servidor.example"], construccion: "/app/dist-editor" },
+      registro: { version: "0123abc", proxies: 2 },
     });
     expect(c.escucha).toStrictEqual({ direccion: "0.0.0.0", puerto: 8080 });
     // Sin la construcción (no hay carpeta en la prueba), crearServidor acepta el resto tal cual.
@@ -132,6 +135,21 @@ describe("con todo en orden", () => {
     expect(c.opciones.editor).toBeUndefined();
     expect(c.opciones.plazoMs).toBeUndefined();
     expect(Object.keys(c.opciones.sesiones)).toEqual(["oidc"]);
+  });
+
+  it("el registro de actividad, encendido sin pedirlo: sin proxy de confianza y versión «desarrollo»", () => {
+    expect(leer().opciones.registro).toStrictEqual({ version: "desarrollo", proxies: 0 });
+    expect(leer({ MAE_WEB_REGISTRO: "1" }).opciones.registro).toStrictEqual({
+      version: "desarrollo",
+      proxies: 0,
+    });
+    expect(resumen(leer())).toMatch(/; registro de actividad sí$/);
+  });
+
+  it("MAE_WEB_REGISTRO=0 lo apaga, y la línea del arranque lo dice", () => {
+    const c = leer({ MAE_WEB_REGISTRO: "0" });
+    expect(c.opciones.registro).toBeUndefined();
+    expect(resumen(c)).toMatch(/; registro de actividad no$/);
   });
 
   it("el secreto, sin un salto de línea final (\\n o \\r\\n), y nada más quitado", () => {
@@ -288,7 +306,18 @@ describe("lo que no vale", () => {
     [CA_EXTRA, RUTA_SECRETO, "certificado en PEM"],
     [CA_EXTRA, "ca.pem", "ruta absoluta"],
     [CA_EXTRA, "", "ruta absoluta"],
-    ["MAE_WEB_OIDC_SECRETO", SECRETO, "no es una variable del servidor"],
+    [VARIABLES.registro, "no", "tiene que ser 1"],
+    [VARIABLES.registro, "true", "tiene que ser 1"],
+    [VARIABLES.registro, "", "está vacía"],
+    [VARIABLES.proxies, "0", "entre 1 y 10"],
+    [VARIABLES.proxies, "11", "entre 1 y 10"],
+    [VARIABLES.proxies, "sí", "entre 1 y 10"],
+    [VARIABLES.version, "a b", "de 1 a 64"],
+    [VARIABLES.version, "x".repeat(65), "de 1 a 64"],
+    [VARIABLES.version, "v1\n", "de 1 a 64"],
+    // El valor da igual (lo que no vale es la variable), y va en el nombre de la prueba: uno fijo, sin
+    // forma de secreto (SECRETO cambia en cada pasada, y el corredor de mutantes compara los nombres).
+    ["MAE_WEB_OIDC_SECRETO", "un-valor-que-no-se-usa", "no es una variable del servidor"],
     ["MAE_WEB_PUERTOS", "8080", "no es una variable del servidor"],
   ];
   it.each(casos)("%s = %j: no arranca, la nombra y dice «%s»", (k, v, dice) => {
@@ -444,7 +473,7 @@ describe("el secreto no sale", () => {
     expect(l).not.toContain(RUTA_SECRETO);
     expect(l).toBe(
       "servidor: http://0.0.0.0:8080 para https://servidor.example; demonio https://mae.example:8443; " +
-        "emisor https://idp.example/application/o/mae-web/; editor sí",
+        "emisor https://idp.example/application/o/mae-web/; editor sí; registro de actividad sí",
     );
   });
 });

@@ -10,7 +10,7 @@ Los nombres de aquí son de ejemplo (=*.example=); los de verdad van en la confi
 cerrada: nunca =.cache/=).
 
 #+begin_src sh
-docker build -t mae-web-servidor .
+docker build --build-arg MAE_WEB_VERSION="$(git rev-parse HEAD)" -t mae-web-servidor .
 #+end_src
 
 - Node: la misma imagen que la integración continua (=NODE_IMAGE= en =.gitlab-ci.yml=), por digest.
@@ -22,6 +22,10 @@ docker build -t mae-web-servidor .
   TypeScript tal cual.
 - =MAE_WEB_LECTOR_URL= (argumento de construcción, opcional): el origen del lector para el enlace «Ver»
   del editor. Sin él, no hay enlace.
+- =MAE_WEB_VERSION= (argumento de construcción): el commit que se construye. La imagen lo deja en su
+  entorno y va en cada línea del [[*El registro de actividad][registro de actividad]]. Sin él,
+  =desarrollo=. Hoy ningún trabajo de la integración continua construye la imagen: quien la construya
+  lo pasa.
 - Corre como =node= (uid 1000); los ficheros son de root. No escribe nada: vale con el sistema de
   ficheros raíz de solo lectura (=--read-only=), sin capacidades (=--cap-drop ALL=) y con
   =no-new-privileges=.
@@ -65,6 +69,9 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 | =MAE_WEB_PLAZO_DEMONIO_MS=     | Opcional: cuánto espera el lector al demonio (1000 a 120000).       | =10000= (el de omisión)                      |
 | =MAE_WEB_MAX_SESIONES=         | Opcional: sesiones a la vez (1 a 100000).                           | =10000= (el de omisión)                      |
 | =MAE_WEB_MAX_ENTRADAS=         | Opcional: entradas a medias a la vez (1 a 100000).                  | =1000= (el de omisión)                       |
+| =MAE_WEB_REGISTRO=             | Opcional: el registro de actividad, =1= (encendido) o =0=.          | =1= (el de omisión)                          |
+| =MAE_WEB_PROXY_DE_CONFIANZA=   | Opcional: cuántos proxies de confianza hay delante (1 a 10).        | =1= (sin ella, ninguno)                      |
+| =MAE_WEB_VERSION=              | Opcional: la construcción, para el registro. La imagen la pone.     | el commit (sin ella, =desarrollo=)           |
 | =NODE_EXTRA_CA_CERTS=          | Opcional: la autoridad del certificado del demonio, en PEM.         | =/run/ca/demonio.pem=                        |
 
 - *Exactos*: los orígenes, el emisor y la audiencia se comparan como cadenas, así que se escriben como
@@ -90,7 +97,8 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
     -p 8080:8080 mae-web-servidor
 #+end_src
 
-- Al arrancar escribe una línea: dónde escucha, el origen, el demonio, el emisor y si sirve el editor.
+- Al arrancar escribe una línea: dónde escucha, el origen, el demonio, el emisor, si sirve el editor
+  y si lleva el registro de actividad.
 - Con =SIGTERM= (o =SIGINT=; una segunda señal no hace nada): deja de aceptar conexiones, cierra los
   WebSocket del editor (1001) y las conexiones sin petición, rechaza (503) las subidas a =/ws= que
   esperaban al demonio, y deja acabar las peticiones a medias, que cierran su conexión al contestar.
@@ -100,7 +108,9 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
   =terminationGracePeriodSeconds= de 20 o más.
 - Sale con 2 si la configuración no vale, y con 1 si no puede escuchar (el puerto, ocupado).
 - Al registro, solo líneas de estado: el estado de una respuesta del demonio, la clase de un error. Ni
-  rutas, ni cookies, ni tokens, ni nada de una petición.
+  rutas, ni cookies, ni tokens, ni nada de una petición. Aparte, y también en la salida estándar, el
+  [[*El registro de actividad][registro de actividad]]: sus líneas son objetos JSON (empiezan por «{»);
+  las de estado, nunca.
 
 * El proxy
 TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al servidor:
@@ -120,8 +130,107 @@ TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al
 - Sin búfer de respuestas en =/ws= y sin caché propia en ninguna: las respuestas dicen la suya
   (=private, no-store=; lo de =/assets/=, inmutable).
 - Las cabeceras =Origin=, =Sec-Fetch-Site=, =Cookie= y =X-Mae-Web= llegan sin tocar: el servidor decide
-  con ellas. No mira =X-Forwarded-For= ni =Host=: el origen es el de la configuración.
+  con ellas. No mira =Host=: el origen es el de la configuración. =X-Forwarded-For=, solo con
+  =MAE_WEB_PROXY_DE_CONFIANZA=, y solo para la dirección del registro de actividad (nunca para decidir
+  nada).
+- Con =MAE_WEB_PROXY_DE_CONFIANZA= (N, los proxies de delante): cada uno añade a =X-Forwarded-For= la
+  dirección que ve (en nginx, =proxy_add_x_forwarded_for=), y el servidor toma la que escribió el más
+  lejano, la N-ésima por la derecha; las de su izquierda las manda el cliente y no valen.
+- *Con =MAE_WEB_PROXY_DE_CONFIANZA= de 1 o más, solo el proxy puede llegar al puerto del servidor* (una
+  red solo entre los dos, o un cortafuegos que deje pasar solo al proxy). Si cualquiera llega al puerto,
+  =X-Forwarded-For= lo escribe quien llama: la dirección del registro es la que quiera, y también el
+  tope de líneas sin persona (que va por dirección) se puede eludir. Sin proxy delante, déjala sin
+  poner (0): la dirección es la del socket.
 - Un cuerpo de hasta 64 KiB (=/_/kb/query=).
+
+* El registro de actividad
+Quién hizo qué, cuándo y desde dónde: =src/servicio/bff/registro.ts=. Un
+objeto JSON por línea, UTF-8, en la salida estándar, junto a las líneas de estado (que no empiezan por
+«{»). Cada línea, de una sola escritura: dos no se mezclan. Quien recoge la salida del contenedor
+separa las dos por eso y guarda las de actividad (el plazo y quién las lee, en la documentación de
+seguridad).
+
+- *Encendido* siempre en producción (=principal.ts=); =MAE_WEB_REGISTRO=0= lo apaga, y la línea del
+  arranque lo dice (=registro de actividad no=). En el servidor de desarrollo (=desarrollo/bff.ts=),
+  apagado salvo con =--registro=: la salida de la máquina, solo con las líneas de estado.
+- *De mejor esfuerzo en el proceso*: el registro no para ni tumba al servidor. Si la salida falla
+  (=EPIPE=: quien leía se fue), la salida de errores lo dice una vez (=registro: la salida falló (EPIPE)=,
+  o =registro: no se pudo escribir: <clase>=, sin nada del evento) y desde entonces las líneas se
+  pierden. Si quien recoge la salida no lee, lo que espera en memoria tiene un tope (=TOPE_COLA_BYTES=,
+  1 MiB: unas 2500 líneas, un golpe mientras se retrasa); con más, no se retrasa, está parado, y las
+  líneas nuevas se pierden en vez de crecer sin fin (y dejar al servidor sin memoria).
+- Lo perdido se cuenta: cada minuto (si se perdió algo desde la vez anterior) y al parar, una línea de
+  estado en la salida de errores, =registro: líneas perdidas: N (M desde el arranque)=. *Quien recoge el
+  registro tiene que avisar* de esa línea y de los huecos (un servidor que atiende y no escribe): el
+  registro completo es responsabilidad del recogedor, no del proceso.
+- *Las líneas sin persona* (sin =sub=: las que cualquiera provoca sin entrar, como una =/_/vuelta= sin
+  cookie o una subida a =/ws= sin sesión) tienen un tope por dirección: =ANONIMAS_POR_VENTANA= (30) por
+  minuto. Las de más no se escriben: se cuentan, y al acabar el minuto (o al parar) va una sola línea
+  =lineas_omitidas= con =ip= y =omitidas= (la cuenta). Con más de 4096 direcciones a la vez, las nuevas
+  cuentan juntas, con =ip= =null=. Las líneas con persona no tienen tope.
+
+** Los campos
+Todos, en este orden, en cada línea; =null= si no vienen al caso.
+
+| Campo       | Qué es                                                                                     | Ejemplo                    |
+|-------------+--------------------------------------------------------------------------------------------+----------------------------|
+| =ts=        | La hora del servidor (UTC, RFC 3339, en milisegundos).                                     | =2026-12-03T10:15:02.123Z= |
+| =servicio=  | Siempre =mae-web=.                                                                         | =mae-web=                  |
+| =version=   | La construcción que la escribió (=MAE_WEB_VERSION=).                                       | el commit                  |
+| =evento=    | Ver abajo.                                                                                 | =lectura=                  |
+| =iss=       | El emisor de la sesión (=MAE_WEB_OIDC_EMISOR=); =null= sin persona.                        |                            |
+| =sub=       | El sujeto de la persona en el proveedor: el que vale.                                      |                            |
+| =nombre=    | Su =preferred_username=, para quien lee (como mucho 128 caracteres).                       | =usuario1=                      |
+| =sesion=    | Las 16 primeras cifras hexadecimales de SHA-256 del id de la sesión: relaciona los eventos de una sesión sin ser la cookie. | =3f9a0c…= |
+| =kb=        | La KB.                                                                                     | =documentos=               |
+| =objeto=    | El id del nodo (=lectura= de un nodo; la revisión en =acto=).                              |                            |
+| =resultado= | =ok=, =denegado=, =no_existe= o =error=.                                                   | =ok=                       |
+| =estado=    | El estado HTTP que se mandó.                                                               | =200=                      |
+| =ip=        | La dirección del cliente: la del socket; con N en =MAE_WEB_PROXY_DE_CONFIANZA=, la N-ésima de =X-Forwarded-For= por la derecha (la que escribió el proxy). =null= si no hay tantas o no es una IP. | =203.0.113.7= |
+
+** Los eventos
+| Evento               | Cuándo                                                                                  | Campos de más                                |
+|----------------------+-----------------------------------------------------------------------------------------+----------------------------------------------|
+| =entrada=            | La vuelta del proveedor da una sesión (=/_/vuelta=, 200).                               |                                              |
+| =entrada_fallida=    | La vuelta no la da (400). Sin persona, salvo =sin_segundo_factor= (ver abajo).          | =motivo=                                     |
+| =salida=             | =POST /_/salir= con todo en orden (=ok=, 200); o negada (=denegado=, sin persona): sin el token anti-CSRF, de otro origen o sin sesión (403), o sin POST (405). |  |
+| =sesion_caducada=    | La sesión se acaba sin salir; lo ve una petición o el barrido (sin =ip=).               | =motivo=                                     |
+| =renovacion_fallida= | No se pudo renovar el token (sin =ip=): =rechazada= (=denegado=: el proveedor ya no renueva, la sesión se acaba) o =error= (=error=: no contesta o contesta mal; la sesión sigue y la petición es un 502). | =motivo= |
+| =lectura=            | Una página del lector pedida al demonio con el token de la persona, con su resultado.   | =pagina=                                     |
+| =edicion_ticket=     | Cada =POST /_/ws/ticket=, con el estado que se mandó: =ok= (200), =denegado= (401 sin sesión o si el demonio no acepta el token, 403 de otro origen o si el demonio niega a la persona, 405, 429 el tope de tickets) o =error= (502). Nunca el ticket. |  |
+| =edicion_conexion=   | Se abre la tubería de =/ws= al demonio (=101=) y se cierra: por conexión, no por cambio; cada escritura la apunta el demonio. O una subida que no se abre (=rechazada=): =denegado= (400, 401, 403, 404, 429 el tope de sockets) o =error= (502, 503; sin =estado= si el navegador se fue antes). | =fase= (=abierta=, =cerrada=, =rechazada=), =duracion_ms= al cerrar |
+| =vinculacion=        | =POST /_/identity/bind= de una sesión viva: lo que contestó (o =error= sin =estado= si el navegador se fue antes). |                   |
+| =acto=               | Aún no: los actos de ADR-113 que pase el servidor (el tipo ya está en =registro.ts=).    | =acto=, =id_acto=                            |
+| =lineas_omitidas=    | Las líneas sin persona de una dirección que pasaron del tope en un minuto (ver arriba).  | =omitidas=                                   |
+
+- =edicion_ticket= y =edicion_conexion=: con persona y =sesion= solo cuando la sesión ya se vio; lo que
+  se niega antes (el método, el origen, la ruta, los subprotocolos) va sin persona.
+
+- =motivo= de =entrada_fallida=, una palabra fija (nunca el texto del proveedor): =sin_entrada= (sin
+  la cookie de entrada, o una que no se conoce), =otra_vuelta= (otro =state=), =caducada= (más de
+  10 min), =proveedor= (el proveedor dijo que no), =token= (el canje o la comprobación de los tokens:
+  firma, =nonce=, audiencia…) y =sin_segundo_factor=. Con =sin_segundo_factor=, =iss=, =sub= y =nombre=:
+  el token de identidad se comprobó como el de una entrada buena (del punto de token del emisor, con su
+  =nonce=, su audiencia y sus plazos), solo le falta =mfa=; sin =sesion=, que no la hay. Con
+  =proveedor=, sin persona: no hubo canje, y lo que trae la vuelta lo escribe cualquiera.
+- =motivo= de =sesion_caducada=: =inactividad= (15 min), =maximo= (12 h) o =tope= (sale para hacer
+  sitio: la persona o el servidor llegaron a su tope de sesiones).
+- =lectura=: =pagina= es =nodo= (con =objeto=, el id), =portada=, =etiquetas=, =etiqueta= o
+  =explorador=. El =resultado=: =ok=; =no_existe= (la 404 del demonio, que también es la de lo que no se
+  puede leer); =denegado= (la puerta de grupo, que se manda como 404, o un 401 del demonio, que lleva a
+  entrar: 302); =error= (502). Sin sesión, una ruta que no es de una página o una hoja de estilo: ninguna
+  línea.
+- La =lectura= de una etiqueta no dice cuál: el nombre es texto de quien escribe, y los nodos que se
+  abren desde ella se apuntan cada uno con su id.
+
+** Lo que nunca va a una línea
+Tokens (de acceso, de renovación, de identidad), cookies, el id de una sesión (solo su huella), el
+token anti-CSRF, tickets de =/ws=, el código y el =state= de una entrada, el secreto del cliente, el
+texto de un documento, el destino de un enlace, el nombre de una etiqueta, una consulta (=?…=), el
+cuerpo de una petición (tampoco la huella de la clave al vincular) y ninguna otra cabecera que
+=X-Forwarded-For= (y esa, solo con la opción). Cada línea se arma campo a campo, con nombre: lo que
+traiga el evento además no pasa. =pruebas/unidad/bff-registro.test.ts= lo comprueba con peticiones al
+azar, y los mutantes =registro: …= de =pruebas/mutar_mae_org.py=, que caen si deja de ser así.
 
 * El demonio
 Lo que el servidor necesita en la configuración de =mae-daemon= (la de desarrollo, con el porqué de

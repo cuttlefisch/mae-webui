@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El registro de actividad del servidor (docs/despliegue.org): quién hizo
+// qué, cuándo y desde dónde. Un objeto JSON por línea en la salida estándar, aparte de las líneas de
+// estado del servidor (que siguen sin rutas ni personas, y nunca empiezan por «{»).
+//
+// Lo que nunca va a una línea: tokens, cookies, el id de una sesión (solo su huella), tickets, el texto
+// de un documento, el destino de un enlace, el nombre de una etiqueta, una consulta (?…) ni nada de una
+// cabecera salvo la dirección del cliente. Para que no se cuele nada, cada línea se arma campo a campo
+// con nombre: nada de lo que traiga el evento además pasa.
+//
+// El registro no para ni tumba al servidor (docs/despliegue.org): en el proceso, es de mejor esfuerzo.
+// Lo que no se puede escribir (la salida falla, o quien la recoge no lee y la cola llega a su tope) se
+// pierde y se cuenta, y la cuenta sale en una línea de estado (repasar); quien recoge el registro tiene
+// que avisar de los huecos. Las líneas sin persona (sin «quien»: cualquiera puede provocarlas sin
+// entrar) tienen un tope por dirección y minuto; las de más se cuentan en una sola línea.
+import { createHash } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
+import type { Quien } from "../../editor/oidc.ts";
+
+export const SERVICIO = "mae-web";
+/** La versión de una construcción sin MAE_WEB_VERSION (la de la máquina). */
+export const VERSION_DESARROLLO = "desarrollo";
+/** Lo más largo del nombre para leer (preferred_username); el sujeto, que es el que vale, va entero. */
+export const MAX_NOMBRE = 128;
+/** Cuántas cifras hexadecimales de SHA-256 del id de la sesión: 64 bits, para correlacionar. */
+export const CIFRAS_HUELLA = 16;
+/**
+ * Lo más que espera en memoria para la salida estándar (bytes): unas 2500 líneas, un golpe de
+ * peticiones mientras quien recoge la salida se retrasa. Con más, no se retrasa: está parado, y
+ * seguir guardando solo acabaría con la memoria del servidor. Lo de más se pierde y se cuenta.
+ */
+export const TOPE_COLA_BYTES = 1024 * 1024;
+/**
+ * Cuántas líneas sin persona por dirección y ventana: muchas más que las de una persona que no
+ * consigue entrar (una o dos por intento), pocas para llenar el registro desde fuera.
+ */
+export const ANONIMAS_POR_VENTANA = 30;
+export const VENTANA_ANONIMAS_MS = 60_000;
+/** Cuántas direcciones se siguen a la vez; con más, las nuevas cuentan juntas (con ip null). */
+export const MAX_DIRECCIONES = 4096;
+
+export type Resultado = "ok" | "denegado" | "no_existe" | "error";
+
+/** Por qué no se completó una entrada: una palabra fija, nunca el texto del proveedor. */
+export type MotivoEntradaFallida =
+  /** Sin la cookie de entrada, o con una que el servidor no conoce. */
+  | "sin_entrada"
+  /** La vuelta trae otro state (no es de esta entrada). */
+  | "otra_vuelta"
+  /** La entrada pasó de su plazo (10 min). */
+  | "caducada"
+  /**
+   * El proveedor dijo que no (error=… en la vuelta). Sin quién: no hubo canje, y no hay ningún token
+   * que diga quién era (lo que traiga la vuelta lo escribe cualquiera).
+   */
+  | "proveedor"
+  /** El canje del código o la comprobación de los tokens (firma, nonce, audiencia…) falló. */
+  | "token"
+  /**
+   * El token de identidad no trae mfa en amr. Con quién: el token ya se comprobó como el de una
+   * entrada buena (del punto de token del emisor, con su nonce, su audiencia y su sub; oidc.ts).
+   */
+  | "sin_segundo_factor";
+
+/** Por qué se acabó una sesión sin salir. */
+export type MotivoCaducidad =
+  /** 15 minutos sin actividad. */
+  | "inactividad"
+  /** 12 horas desde la entrada. */
+  | "maximo"
+  /** Echada para hacer sitio: la persona o el servidor llegaron a su tope de sesiones. */
+  | "tope";
+
+/** Por qué falló una renovación. */
+export type MotivoRenovacion =
+  /** El proveedor ya no renueva (caducó, se revocó…): la sesión se acaba. */
+  | "rechazada"
+  /** No se pudo renovar (el proveedor no contesta, contesta mal…): la sesión sigue, la petición falla. */
+  | "error";
+
+/** Qué página del lector se leyó. */
+export type PaginaLeida = "nodo" | "portada" | "etiquetas" | "etiqueta" | "explorador" | "sitio";
+
+/** Los actos de ADR-113 que el servidor pasará al demonio (aún sin cablear). */
+export type Acto =
+  "enviar" | "aprobar" | "rechazar" | "retirar" | "poner_en_vigor" | "derogar" | "adjuntar_pdf";
+
+/** Lo común a todo evento: de dónde salen quién, la sesión y la dirección. */
+interface Base {
+  /** La petición: de ella solo se lee la dirección del cliente (ipDe). */
+  req?: IncomingMessage | null;
+  /** El id de la sesión: a la línea va solo su huella (huellaSesion). */
+  sesion?: string | null;
+  quien?: Quien | null;
+  resultado?: Resultado | null;
+  /** El estado HTTP que se mandó. */
+  estado?: number | null;
+}
+
+export type Evento =
+  | (Base & { evento: "entrada" | "salida" | "vinculacion" | "edicion_ticket" })
+  | (Base & { evento: "renovacion_fallida"; motivo: MotivoRenovacion })
+  | (Base & { evento: "entrada_fallida"; motivo: MotivoEntradaFallida })
+  | (Base & { evento: "sesion_caducada"; motivo: MotivoCaducidad })
+  | (Base & { evento: "lectura"; kb: string; objeto: string | null; pagina: PaginaLeida })
+  | (Base & { evento: "edicion_conexion"; fase: "abierta" | "rechazada" })
+  | (Base & { evento: "edicion_conexion"; fase: "cerrada"; duracionMs: number })
+  | (Base & {
+      evento: "acto";
+      acto: Acto;
+      kb: string;
+      objeto: string | null;
+      /** El id del acto que devuelve el demonio. */
+      idActo: string | null;
+    });
+
+/** La línea que resume las líneas sin persona de una dirección que pasaron del tope (no es un Evento). */
+export const EVENTO_OMITIDAS = "lineas_omitidas";
+
+export type NombreEvento = Evento["evento"] | typeof EVENTO_OMITIDAS;
+
+/** El registro: anotar(evento) escribe una línea. Nunca lanza. */
+export interface Registro {
+  anotar(e: Evento): void;
+}
+
+/** El del servidor, que además rinde cuentas. */
+export interface RegistroServidor extends Registro {
+  /** Cuántas líneas se perdieron desde el arranque. */
+  readonly perdidas: number;
+  /**
+   * Cada minuto, y al parar (`todo`): escribe el resumen de las direcciones cuya ventana acabó (todas,
+   * con `todo`) y, si se perdieron líneas desde la vez anterior, lo dice en una línea de estado.
+   */
+  repasar(todo?: boolean): void;
+}
+
+export interface OpcionesRegistro {
+  /** La construcción que escribe (MAE_WEB_VERSION: el commit de la imagen). */
+  version: string;
+  /**
+   * Cuántos proxies de confianza hay delante (MAE_WEB_PROXY_DE_CONFIANZA). Con 0, la dirección es la del
+   * socket; con N, la N-ésima de X-Forwarded-For empezando por la derecha (ipDe).
+   */
+  proxies: number;
+  /**
+   * Escribe una línea entera (con su «\n»), de una vez; si devuelve false (o lanza), la línea se perdió.
+   * Por omisión, la salida estándar con su cola acotada (salidaAcotada).
+   */
+  escribir?: (linea: string) => unknown;
+  /** La hora (ms). Por omisión, Date.now. */
+  ahora?: () => number;
+  /** Una línea de estado, para quien opera el servidor. Por omisión, console.error. */
+  avisar?: (linea: string) => void;
+}
+
+/** Lo que salidaAcotada necesita de un flujo (process.stdout lo es). */
+export interface Destino {
+  write(linea: string): boolean;
+  readonly writableLength: number;
+  readonly destroyed: boolean;
+  on(evento: "error", f: (e: Error) => void): unknown;
+}
+
+/** La clase de un error, para una línea de estado: su código (EPIPE…) o su nombre; nada más. */
+const claseDe = (e: unknown): string =>
+  e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.name) : "error";
+
+/**
+ * Escribe en `d` sin que pueda tumbar ni parar al servidor: atiende su «error» (sin oyente, un EPIPE
+ * mataría el proceso), y desde entonces todo se pierde; y si lo que espera en la cola de `d` pasaría de
+ * `tope` bytes (quien lee no lee), la línea se pierde en vez de crecer sin fin. Devuelve si la escribió.
+ */
+export function salidaAcotada(
+  d: Destino,
+  tope = TOPE_COLA_BYTES,
+  avisar: (linea: string) => void = (l) => {
+    console.error(l);
+  },
+): (linea: string) => boolean {
+  let rota = false;
+  d.on("error", (e) => {
+    if (!rota) avisar(`registro: la salida falló (${claseDe(e)}): las líneas se pierden`);
+    rota = true;
+  });
+  return (linea) => {
+    if (rota || d.destroyed) return false;
+    if (d.writableLength + Buffer.byteLength(linea, "utf8") > tope) return false;
+    d.write(linea);
+    return true;
+  };
+}
+
+/** La de la salida estándar: una para todo el proceso (un solo oyente de «error»). */
+let salidaEstandar: ((linea: string) => boolean) | undefined;
+
+/** La huella de un id de sesión: las primeras CIFRAS_HUELLA cifras hexadecimales de su SHA-256. */
+export function huellaSesion(id: string): string {
+  return createHash("sha256").update(id, "utf8").digest("hex").slice(0, CIFRAS_HUELLA);
+}
+
+/**
+ * La dirección del cliente. Sin proxies de confianza (0), la del socket: X-Forwarded-For no se mira (lo
+ * escribe quien quiera). Con N, la N-ésima de X-Forwarded-For contando desde la derecha: la que escribió
+ * el proxy de confianza más lejano, que la vio en su socket. Las de su izquierda las mandó el cliente, y
+ * no valen (un proxy que añade, como proxy_add_x_forwarded_for de nginx, deja delante lo que trajera).
+ * Si no hay tantas, o esa no es una dirección IP, null: mejor ninguna que una inventada.
+ */
+export function ipDe(req: IncomingMessage, proxies: number): string | null {
+  if (proxies <= 0) return req.socket.remoteAddress ?? null;
+  // Node junta las cabeceras repetidas con «, »: el orden se mantiene.
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff !== "string") return null;
+  const saltos = xff.split(",").map((s) => s.trim());
+  if (saltos.length < proxies) return null;
+  const ip = saltos[saltos.length - proxies] ?? "";
+  return isIP(ip) === 0 ? null : ip;
+}
+
+/**
+ * JSON en una sola línea: JSON.stringify ya escapa \n y \r; U+2028 y U+2029 no, y hay lectores que los
+ * toman por saltos de línea.
+ */
+function enUnaLinea(o: unknown): string {
+  return JSON.stringify(o).replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+}
+
+/** La ventana de las líneas sin persona de una dirección. */
+interface Ventana {
+  desde: number;
+  escritas: number;
+  omitidas: number;
+  /** Las omitidas, por evento (el resumen lo dice: un intento de entrar no es un cierre de sesión). */
+  porEvento: Map<string, number>;
+}
+
+/** El registro que escribe las líneas, para el servidor (`emisor`: el iss de sus sesiones). */
+export function crearRegistro(o: OpcionesRegistro & { emisor: string }): RegistroServidor {
+  const avisar =
+    o.avisar ??
+    ((l: string) => {
+      console.error(l);
+    });
+  const escribir = o.escribir ?? (salidaEstandar ??= salidaAcotada(process.stdout));
+  const ahora = o.ahora ?? (() => Date.now());
+  let perdidas = 0;
+  let avisadas = 0;
+  /** Si la última escritura lanzó: se avisa al empezar a fallar, no en cada línea. */
+  let fallando = false;
+  /** Las ventanas de las líneas sin persona, por dirección ("" sin dirección, o si hay demasiadas). */
+  const ventanas = new Map<string, Ventana>();
+
+  const base = (evento: string, t: number): Record<string, unknown> => ({
+    ts: new Date(t).toISOString(),
+    servicio: SERVICIO,
+    version: o.version,
+    evento,
+  });
+
+  const escribirLinea = (linea: Record<string, unknown>) => {
+    try {
+      // Una sola escritura por línea: dos líneas no se mezclan.
+      if (escribir(`${enUnaLinea(linea)}\n`) === false) perdidas++;
+      else fallando = false;
+    } catch (err) {
+      perdidas++;
+      // Que se vea que el registro falla (sin nada del evento); la petición sigue.
+      if (!fallando) avisar(`registro: no se pudo escribir: ${claseDe(err)}`);
+      fallando = true;
+    }
+  };
+
+  /** El resumen de una ventana que acaba, si se omitió algo. */
+  const cerrarVentana = (clave: string, v: Ventana, t: number) => {
+    if (v.omitidas === 0) return;
+    escribirLinea({
+      ...base(EVENTO_OMITIDAS, t),
+      iss: null,
+      sub: null,
+      nombre: null,
+      sesion: null,
+      kb: null,
+      objeto: null,
+      resultado: null,
+      estado: null,
+      ip: clave === "" ? null : clave,
+      omitidas: v.omitidas,
+      eventos: Object.fromEntries(
+        [...v.porEvento].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+    });
+  };
+
+  const barrer = (t: number, todo: boolean) => {
+    for (const [k, v] of ventanas)
+      if (todo || t - v.desde >= VENTANA_ANONIMAS_MS) {
+        cerrarVentana(k, v, t);
+        ventanas.delete(k);
+      }
+  };
+
+  /** Si una línea sin persona de `ip` cabe en su ventana; si no, se cuenta. */
+  const admitir = (ip: string | null, t: number, evento: string): boolean => {
+    let clave = ip ?? "";
+    let v = ventanas.get(clave);
+    if (v !== undefined && t - v.desde >= VENTANA_ANONIMAS_MS) {
+      cerrarVentana(clave, v, t);
+      ventanas.delete(clave);
+      v = undefined;
+    }
+    if (v === undefined) {
+      if (ventanas.size >= MAX_DIRECCIONES) barrer(t, false);
+      if (ventanas.size >= MAX_DIRECCIONES) {
+        clave = "";
+        v = ventanas.get(clave);
+      }
+    }
+    if (v === undefined) {
+      v = { desde: t, escritas: 0, omitidas: 0, porEvento: new Map() };
+      ventanas.set(clave, v);
+    }
+    if (v.escritas >= ANONIMAS_POR_VENTANA) {
+      v.omitidas++;
+      v.porEvento.set(evento, (v.porEvento.get(evento) ?? 0) + 1);
+      return false;
+    }
+    v.escritas++;
+    return true;
+  };
+
+  return {
+    get perdidas() {
+      return perdidas;
+    },
+    anotar(e: Evento): void {
+      try {
+        const t = ahora();
+        const q = e.quien ?? null;
+        const ip = e.req === undefined || e.req === null ? null : ipDe(e.req, o.proxies);
+        if (q === null && !admitir(ip, t, e.evento)) return;
+        // Campo a campo, con nombre: lo que traiga el evento además no pasa.
+        const linea: Record<string, unknown> = {
+          ...base(e.evento, t),
+          iss: q === null ? null : o.emisor,
+          sub: q === null ? null : q.sub,
+          nombre: q?.usuario === undefined ? null : q.usuario.slice(0, MAX_NOMBRE),
+          sesion: e.sesion === undefined || e.sesion === null ? null : huellaSesion(e.sesion),
+          kb: e.evento === "lectura" || e.evento === "acto" ? e.kb : null,
+          objeto: e.evento === "lectura" || e.evento === "acto" ? e.objeto : null,
+          resultado: e.resultado ?? null,
+          estado: e.estado ?? null,
+          ip,
+        };
+        if (
+          e.evento === "entrada_fallida" ||
+          e.evento === "sesion_caducada" ||
+          e.evento === "renovacion_fallida"
+        )
+          linea["motivo"] = e.motivo;
+        if (e.evento === "lectura") linea["pagina"] = e.pagina;
+        if (e.evento === "edicion_conexion") {
+          linea["fase"] = e.fase;
+          if (e.fase === "cerrada") linea["duracion_ms"] = Math.max(0, Math.round(e.duracionMs));
+        }
+        if (e.evento === "acto") {
+          linea["acto"] = e.acto;
+          linea["id_acto"] = e.idActo;
+        }
+        escribirLinea(linea);
+      } catch (err) {
+        // Nada del registro sale de aquí: ni un evento raro tumba una petición.
+        perdidas++;
+        avisar(`registro: no se pudo anotar: ${claseDe(err)}`);
+      }
+    },
+    repasar(todo = false): void {
+      try {
+        barrer(ahora(), todo);
+        if (perdidas === avisadas) return;
+        const nuevas = perdidas - avisadas;
+        avisadas = perdidas;
+        avisar(
+          `registro: líneas perdidas: ${String(nuevas)} (${String(perdidas)} desde el arranque)`,
+        );
+      } catch {
+        // Igual que anotar: nunca lanza.
+      }
+    },
+  };
+}

@@ -30,6 +30,8 @@ import {
   responderJson,
   type FuenteDeSesiones,
 } from "./guardas.ts";
+import type { Quien } from "../../editor/oidc.ts";
+import type { Registro, Resultado } from "./registro.ts";
 
 export type { FuenteDeSesiones } from "./guardas.ts";
 
@@ -74,10 +76,21 @@ export interface OpcionesWs {
    * socket se destruye (uno que no contesta no se queda con su sitio ni con su descriptor).
    */
   plazoCierreMs?: number;
+  /**
+   * El registro de actividad (registro.ts): una «edicion_ticket» por cada POST /_/ws/ticket, se dé o
+   * no (nunca el ticket); una «edicion_conexion» al abrirse la tubería al demonio y otra al cerrarse,
+   * con lo que duró, y una («rechazada») por cada subida que no llega a abrirse. Por conexión, no por
+   * cambio: cada escritura la apunta el demonio. Con quién solo si ya se vio su sesión.
+   */
+  registro?: Registro;
 }
 
 /** PLAZO_CIERRE_MS: lo que se espera al navegador tras la trama de cierre. */
 export const PLAZO_CIERRE_MS = 2_000;
+
+/** El resultado de un estado que se manda, para el registro. */
+const resultadoDe = (estado: number): Resultado =>
+  estado < 400 ? "ok" : estado >= 500 ? "error" : "denegado";
 
 /**
  * De una negativa del demonio a /ws/ticket, solo su tipo (kind, o error), y solo si es un identificador:
@@ -159,29 +172,46 @@ export function crearWs(o: OpcionesWs): {
 
   const ticket = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.url !== "/_/ws/ticket") return false;
+    /** La sesión, cuando ya se vio: para el registro. */
+    let vista: { id: string; quien: Quien } | null = null;
+    /** Contesta (una vez) y lo anota: el estado que se manda, nunca el cuerpo (el ticket). */
+    const contestar = (estado: number, cuerpo?: unknown) => {
+      if (res.headersSent) return;
+      responderJson(res, estado, cuerpo);
+      o.registro?.anotar({
+        evento: "edicion_ticket",
+        req,
+        sesion: vista?.id ?? null,
+        quien: vista?.quien ?? null,
+        resultado: resultadoDe(estado),
+        estado,
+      });
+    };
     if (req.method !== "POST") {
-      responderJson(res, 405);
+      contestar(405);
       return true;
     }
     const origen = req.headers.origin;
     if (origen === undefined || !desdeElEditor(req, origenes)) {
-      responderJson(res, 403);
+      contestar(403);
       return true;
     }
-    const sesion = o.sesiones.de(o.idDeSesion(req));
-    if (sesion === null) {
-      responderJson(res, 401);
+    const id = o.idDeSesion(req);
+    const sesion = o.sesiones.de(id);
+    if (sesion === null || id === null) {
+      contestar(401);
       return true;
     }
+    vista = { id, quien: sesion.quien };
     const sub = sesion.quien.sub;
     if (!cubosTicket.de(sub).tomar()) {
-      responderJson(res, 429);
+      contestar(429);
       return true;
     }
     void (async () => {
       const token = await sesion.token();
       if (token === null) {
-        responderJson(res, 401);
+        contestar(401);
         return;
       }
       const arriba = pedir({
@@ -194,7 +224,7 @@ export function crearWs(o: OpcionesWs): {
       });
       arriba.on("error", (e) => {
         console.error(`servidor: /ws/ticket del demonio: ${e.name}`);
-        if (!res.headersSent) responderJson(res, 502);
+        contestar(502);
       });
       arriba.on("response", (r) => {
         const trozos: Buffer[] = [];
@@ -203,27 +233,27 @@ export function crearWs(o: OpcionesWs): {
           largo += t.length;
           if (largo > MAX_RESPUESTA_TICKET) {
             r.destroy();
-            if (!res.headersSent) responderJson(res, 502);
+            contestar(502);
             return;
           }
           trozos.push(t);
         });
         // Una respuesta cortada a medias no es una respuesta.
         r.on("error", () => {
-          if (!res.headersSent) responderJson(res, 502);
+          contestar(502);
         });
         r.on("end", () => {
           if (res.headersSent) return;
           // El demonio no aceptó el token de la persona (401: para el editor, como sin sesión) o a la
           // persona (403: sin vincular, fuera del grupo…): su estado y su tipo, que el editor dice.
           if (r.statusCode === 401 || r.statusCode === 403) {
-            responderJson(res, r.statusCode, tipoDeNegativa(Buffer.concat(trozos)));
+            contestar(r.statusCode, tipoDeNegativa(Buffer.concat(trozos)));
             return;
           }
           if (r.statusCode !== 200) {
             // Para quien opera el servidor: solo el estado (ni el cuerpo ni nada de la persona).
             console.error(`servidor: /ws/ticket del demonio: ${String(r.statusCode)}`);
-            responderJson(res, 502);
+            contestar(502);
             return;
           }
           try {
@@ -233,16 +263,17 @@ export function crearWs(o: OpcionesWs): {
             if (typeof t !== "string" || !TICKET.test(`mae.ticket.${t}`) || typeof exp !== "number")
               throw new Error("ticket");
             // Solo eso: nada más de lo que dijo el demonio llega al navegador.
-            responderJson(res, 200, { ticket: t, expires_in: exp });
+            contestar(200, { ticket: t, expires_in: exp });
           } catch {
             console.error("servidor: /ws/ticket del demonio: un 200 sin la forma de un ticket");
-            responderJson(res, 502);
+            contestar(502);
           }
         });
       });
       arriba.end();
     })().catch(() => {
-      if (!res.headersSent) responderJson(res, 502);
+      // La renovación falló (sesiones.ts ya lo anotó): un fallo, como el del demonio.
+      contestar(502);
     });
     return true;
   };
@@ -251,17 +282,38 @@ export function crearWs(o: OpcionesWs): {
     socket.on("error", () => {
       socket.destroy();
     });
+    /** La sesión, cuando ya se vio: para el registro. */
+    let vista: { id: string; quien: Quien } | null = null;
+    /**
+     * Una subida que no llega a abrirse, al registro: el estado que se mandó, o null si el navegador
+     * ya se había ido (no se mandó nada).
+     */
+    const rechazada = (estado: number | null) => {
+      o.registro?.anotar({
+        evento: "edicion_conexion",
+        fase: "rechazada",
+        req,
+        sesion: vista?.id ?? null,
+        quien: vista?.quien ?? null,
+        resultado: estado === null ? "error" : resultadoDe(estado),
+        estado,
+      });
+    };
+    const negarla = (estado: number) => {
+      negar(socket, estado);
+      rechazada(estado);
+    };
     if (req.method !== "GET" || req.url !== "/ws") {
-      negar(socket, 404);
+      negarla(404);
       return;
     }
     if (cerrando) {
-      negar(socket, 503);
+      negarla(503);
       return;
     }
     const origen = req.headers.origin;
     if (origen === undefined || !origenes.has(origen)) {
-      negar(socket, 403);
+      negarla(403);
       return;
     }
     const protocolos = (req.headers["sec-websocket-protocol"] ?? "")
@@ -272,18 +324,19 @@ export function crearWs(o: OpcionesWs): {
       protocolos[0] !== SUBPROTOCOLO ||
       !TICKET.test(protocolos[1] ?? "")
     ) {
-      negar(socket, 400);
+      negarla(400);
       return;
     }
     const id = o.idDeSesion(req);
     const sesion = o.sesiones.de(id);
     if (sesion === null || id === null) {
-      negar(socket, 401);
+      negarla(401);
       return;
     }
+    vista = { id, quien: sesion.quien };
     const sub = sesion.quien.sub;
     if ((porPersona.get(sub)?.size ?? 0) + (enCurso.get(sub) ?? 0) >= maxPorPersona) {
-      negar(socket, 429);
+      negarla(429);
       return;
     }
     // El sitio se reserva aquí, sin esperar: dos subidas a la vez no pasan las dos del tope.
@@ -317,12 +370,17 @@ export function crearWs(o: OpcionesWs): {
     arriba.on("error", (e) => {
       liberar();
       if (resuelta) return;
+      // El navegador se fue mientras se esperaba al demonio (por eso se cortó): no se manda nada.
+      if (socket.destroyed) {
+        rechazada(null);
+        return;
+      }
       if (cerrando) {
-        negar(socket, 503);
+        negarla(503);
         return;
       }
       console.error(`servidor: /ws del demonio: ${e.name}`);
-      negar(socket, 502);
+      negarla(502);
     });
     socket.once("close", () => {
       liberar();
@@ -337,7 +395,10 @@ export function crearWs(o: OpcionesWs): {
       r.resume();
       // Para quien opera el servidor: solo el estado.
       console.error(`servidor: /ws del demonio: ${String(r.statusCode)}`);
-      negar(socket, r.statusCode === 401 || r.statusCode === 403 ? r.statusCode : 502);
+      // Si el navegador se fue mientras el demonio contestaba, esto no se ve aquí (el socket de la
+      // subida no se lee antes de la tubería: sus primeras tramas son del demonio), y el registro dice
+      // la negativa del demonio con su estado, aunque ya no llegue a nadie.
+      negarla(r.statusCode === 401 || r.statusCode === 403 ? r.statusCode : 502);
     });
     arriba.on("upgrade", (r, otro, cabezaArriba) => {
       resuelta = true;
@@ -345,13 +406,14 @@ export function crearWs(o: OpcionesWs): {
       liberar();
       if (socket.destroyed) {
         otro.destroy();
+        rechazada(null);
         return;
       }
       // La sesión se miró antes de preguntar al demonio; si acabó mientras (salir en otra pestaña, o
       // caducó), su aviso llegó sin nadie que lo oyera: se mira otra vez, y sin ella no hay tubería.
       if (o.sesiones.de(id) === null) {
         otro.destroy();
-        negar(socket, 401);
+        negarla(401);
         return;
       }
       otro.setTimeout(0);
@@ -377,7 +439,18 @@ export function crearWs(o: OpcionesWs): {
       const dejar = o.sesiones.alTerminar((acabada) => {
         if (acabada === id) cortar(CIERRE_SESION);
       });
+      const abierta = Date.now();
+      const quien = sesion.quien;
       socket.once("close", () => {
+        o.registro?.anotar({
+          evento: "edicion_conexion",
+          fase: "cerrada",
+          duracionMs: Date.now() - abierta,
+          req,
+          sesion: id,
+          quien,
+          resultado: "ok",
+        });
         dejar();
         todos.delete(entrada);
         suyos.delete(socket);
@@ -400,6 +473,15 @@ export function crearWs(o: OpcionesWs): {
         if (typeof v === "string") respuesta += `${k}: ${v}\r\n`;
       }
       socket.write(`${respuesta}\r\n`);
+      o.registro?.anotar({
+        evento: "edicion_conexion",
+        fase: "abierta",
+        req,
+        sesion: id,
+        quien,
+        resultado: "ok",
+        estado: 101,
+      });
       if (cabezaArriba.length > 0) socket.write(cabezaArriba);
       // Del navegador al demonio, con el tope de bytes de la persona; del demonio al navegador, tal cual.
       const delNavegador = (t: Buffer) => {

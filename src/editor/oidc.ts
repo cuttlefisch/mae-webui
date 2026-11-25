@@ -265,6 +265,7 @@ export class SesionOidc implements FuenteDeToken {
   /** Cuántas veces se entró o se salió: lo que estaba en vuelo de una sesión anterior no cuenta. */
   private epoca = 0;
   private readonly oyentes: ((e: Estado) => void)[] = [];
+  private sinSegundoFactorDe: Quien | undefined;
 
   constructor(c: ConfiguracionOidc, d: DependenciasOidc = {}) {
     comprobarConfiguracion(c);
@@ -402,6 +403,7 @@ export class SesionOidc implements FuenteDeToken {
     if (p === undefined || typeof vuelta.state !== "string" || vuelta.state !== p.state) {
       throw new Error("la vuelta no es de la entrada en curso (state)");
     }
+    this.sinSegundoFactorDe = undefined;
     this.pendiente = undefined;
     if (this.ahora() - p.desde > PLAZO_ENTRADA_MS) {
       throw new Error("la entrada tardó demasiado: vuelve a empezar");
@@ -445,6 +447,7 @@ export class SesionOidc implements FuenteDeToken {
     if (r.sinSegundoFactor) {
       // Lo dado no sirve: fuera, y la renovación, revocada.
       if (r.renovacion !== undefined) void this.revocar(r.renovacion);
+      this.sinSegundoFactorDe = r.quien;
       this.poner({ estado: "sin-segundo-factor", mensaje: MENSAJE_SIN_SEGUNDO_FACTOR });
       return this.actual;
     }
@@ -461,6 +464,15 @@ export class SesionOidc implements FuenteDeToken {
     };
     this.poner({ estado: "dentro", quien: r.quien });
     return this.actual;
+  }
+
+  /**
+   * Quién era, si la última vuelta acabó sin segundo factor: el de su token de identidad, comprobado
+   * como el de una entrada buena (emisor, audiencia, nonce, plazos, sub). Para el registro de
+   * actividad del servidor; el estado no lo lleva (sin segundo factor, nadie ha entrado).
+   */
+  get quienSinSegundoFactor(): Quien | undefined {
+    return this.sinSegundoFactorDe;
   }
 
   /** Un token de acceso que no se ha dado nunca (FuenteDeToken). */

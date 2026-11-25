@@ -9,6 +9,7 @@ import { Sesiones, type OpcionesSesiones } from "../sesion/sesiones.ts";
 import { atenderLector, comprobarLector, type OpcionesLector } from "./lector.ts";
 import { crearEstaticos } from "./estaticos.ts";
 import { crearPasarela } from "./pasarela.ts";
+import { crearRegistro, type OpcionesRegistro } from "./registro.ts";
 import { PLAZO_CIERRE_MS, crearWs, rechazarSubida } from "./ws.ts";
 
 export interface OpcionesServidor {
@@ -33,6 +34,12 @@ export interface OpcionesServidor {
    * leídas al arrancar.
    */
   editor?: { origenes: readonly string[]; construccion?: string };
+  /**
+   * El registro de actividad (registro.ts): una línea JSON por evento en la salida
+   * estándar. Sin esto, ninguna (el servidor de desarrollo, salvo que se pida). En producción, la
+   * configuración lo pone siempre que no se apague (MAE_WEB_REGISTRO=0).
+   */
+  registro?: OpcionesRegistro;
 }
 
 export function crearServidor(o: OpcionesServidor): {
@@ -46,6 +53,8 @@ export function crearServidor(o: OpcionesServidor): {
    * socket subido como conexión del servidor, y su «close» no llega hasta que se cierra.
    */
   cerrar: () => void;
+  /** Las cuentas del registro de actividad (lo omitido, lo perdido), una sola vez: antes de salir. */
+  cuentasFinales: () => void;
 } {
   const origen = new URL(o.origen);
   if (origen.origin !== o.origen) throw new Error("origen tiene que ser un origen exacto");
@@ -58,12 +67,23 @@ export function crearServidor(o: OpcionesServidor): {
   // La vuelta registrada en el proveedor es la de este servidor, exacta.
   if (o.sesiones.oidc.vuelta !== `${o.origen}/_/vuelta`)
     throw new Error("la vuelta OIDC tiene que ser <origen>/_/vuelta");
-  const sesiones = new Sesiones(o.sesiones);
+  const registro =
+    o.registro === undefined
+      ? undefined
+      : crearRegistro({ ...o.registro, emisor: o.sesiones.oidc.emisor });
+  const conRegistro = registro === undefined ? {} : { registro };
+  const sesiones = new Sesiones({ ...o.sesiones, ...conRegistro });
   const lector: OpcionesLector = {
     demonio: o.demonio,
     entrar: "/_/entrar",
-    sesionDe: (req) => sesiones.de(cookie(req, COOKIE_SESION)),
+    sesionDe: (req) => {
+      const id = cookie(req, COOKIE_SESION);
+      const s = sesiones.de(id);
+      // El id y quién, para el registro (nunca salen de aquí: al registro va la huella del id).
+      return s === null || id === null ? null : { token: () => s.token(), quien: s.quien, id };
+    },
     ...(o.plazoMs === undefined ? {} : { plazoMs: o.plazoMs }),
+    ...conRegistro,
   };
   comprobarLector(lector);
   const ws =
@@ -74,6 +94,7 @@ export function crearServidor(o: OpcionesServidor): {
           origenes: o.editor.origenes,
           sesiones,
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
+          ...conRegistro,
         });
   const pasarela =
     o.editor === undefined
@@ -85,6 +106,7 @@ export function crearServidor(o: OpcionesServidor): {
           origenes: o.editor.origenes,
           sesiones,
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
+          ...conRegistro,
         });
   const estaticos =
     o.editor?.construccion === undefined ? null : crearEstaticos(o.editor.construccion);
@@ -99,7 +121,8 @@ export function crearServidor(o: OpcionesServidor): {
       if (ws?.ticket(req, res) === true) return;
       if (pasarela?.atender(req, res) === true) return;
       if (estaticos?.atender(req, res) === true) return;
-      if (await atenderSesion({ sesiones, origen: o.origen, inicio }, req, res)) return;
+      if (await atenderSesion({ sesiones, origen: o.origen, inicio, ...conRegistro }, req, res))
+        return;
       await atenderLector(lector, req, res);
     })().catch((e: unknown) => {
       console.error("servidor:", e instanceof Error ? e.name : "error");
@@ -118,14 +141,30 @@ export function crearServidor(o: OpcionesServidor): {
       return;
     }
     rechazarSubida(socket, 404, PLAZO_CIERRE_MS);
+    registro?.anotar({
+      evento: "edicion_conexion",
+      fase: "rechazada",
+      req,
+      resultado: "denegado",
+      estado: 404,
+    });
   });
+  // Cada minuto: las sesiones caducadas, y las cuentas del registro (lo omitido, lo perdido).
   const barrido = setInterval(() => {
     sesiones.barrer();
+    registro?.repasar();
   }, 60_000);
   barrido.unref();
+  // Las cuentas del registro al acabar: al cerrarse el servidor y, si se sale antes (el plazo de la
+  // parada), al salir (cuentasFinales, desde principal.ts). repasar(true) vacía lo que cuenta: dos
+  // veces no repiten nada.
+  const cuentasFinales = () => {
+    registro?.repasar(true);
+  };
   servidor.on("close", () => {
     clearInterval(barrido);
     ws?.cerrarTodo();
+    cuentasFinales();
   });
   const cerrar = () => {
     // Las que están a medias acaban, pero con «Connection: close» (writeHead mezcla lo de setHeader).
@@ -134,5 +173,5 @@ export function crearServidor(o: OpcionesServidor): {
     servidor.closeIdleConnections();
     ws?.cerrarTodo();
   };
-  return { servidor, sesiones, cerrar };
+  return { servidor, sesiones, cerrar, cuentasFinales };
 }

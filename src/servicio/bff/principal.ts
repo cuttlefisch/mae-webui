@@ -30,7 +30,7 @@ function arrancar(): void {
     console.error(`servidor: no arranca: ${e instanceof Error ? e.message : "error"}`);
     process.exit(2);
   }
-  const { servidor, cerrar } = creado;
+  const { servidor, cerrar, cuentasFinales } = creado;
   servidor.on("error", (e: NodeJS.ErrnoException) => {
     console.error(`servidor: no se puede escuchar: ${e.code ?? e.name}`);
     process.exit(1);
@@ -39,7 +39,10 @@ function arrancar(): void {
     console.log(resumen(c));
   });
   const parar = crearParada(servidor, cerrar, {
-    salir: (codigo) => process.exit(codigo),
+    salir: (codigo) => {
+      cuentasFinales();
+      process.exit(codigo);
+    },
     registro: (linea) => {
       console.log(linea);
     },
