@@ -80,7 +80,15 @@ export type MotivoRenovacion =
   | "error";
 
 /** Qué página del lector se leyó. */
-export type PaginaLeida = "nodo" | "portada" | "etiquetas" | "etiqueta" | "explorador" | "sitio";
+export type PaginaLeida =
+  | "nodo"
+  | "portada"
+  | "etiquetas"
+  | "etiqueta"
+  | "explorador"
+  | "sitio"
+  /** Un adjunto de una revisión (un PDF), por su huella: GET o HEAD /_/kb/<kb>/blobs/<sha256>. */
+  | "adjunto";
 
 /**
  * Los actos de ADR-113 que el servidor pasa al demonio (pasarela-revisiones.ts): el nombre del método
@@ -96,6 +104,7 @@ export type Acto =
   | "enter_into_force"
   | "derogate"
   | "attach_signed_pdf"
+  | "attach_rendered_pdf"
   | "annul_attachment"
   | "set_policy"
   | "set_code"

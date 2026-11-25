@@ -220,8 +220,10 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
   =proveedor=, sin persona: no hubo canje, y lo que trae la vuelta lo escribe cualquiera.
 - =motivo= de =sesion_caducada=: =inactividad= (15 min), =maximo= (12 h) o =tope= (sale para hacer
   sitio: la persona o el servidor llegaron a su tope de sesiones).
-- =lectura=: =pagina= es =nodo= (con =objeto=, el id), =portada=, =etiquetas=, =etiqueta= o
-  =explorador=. El =resultado=: =ok=; =no_existe= (la 404 del demonio, que también es la de lo que no se
+- =lectura=: =pagina= es =nodo= (con =objeto=, el id), =portada=, =etiquetas=, =etiqueta=,
+  =explorador=, =sitio= (con =objeto=, el nombre de la página) o =adjunto= (con =objeto=, la huella
+  del PDF). Una descarga de un adjunto va siempre, también negada antes de ver la sesión (sin persona),
+  y es =error= si se cortó a medias. El =resultado=: =ok=; =no_existe= (la 404 del demonio, que también es la de lo que no se
   puede leer); =denegado= (la puerta de grupo, que se manda como 404, o un 401 del demonio, que lleva a
   entrar: 302); =error= (502). Sin sesión, una ruta que no es de una página o una hoja de estilo: ninguna
   línea.
@@ -235,8 +237,8 @@ cuerpo, no: aún no es un acto), y por cada subida a =/_/kb/<kb>/blobs=, tambié
 ver la sesión (sin persona).
 
 - =acto=: el método sin =kb/review.= (=request=, =act=, =approve=, =reject=, =withdraw=,
-  =enter_into_force=, =derogate=, =attach_signed_pdf=, =annul_attachment=, =set_policy=,
-  =set_code=), o =subir_pdf=.
+  =enter_into_force=, =derogate=, =attach_rendered_pdf=, =attach_signed_pdf=, =annul_attachment=,
+  =set_policy=, =set_code=), o =subir_pdf=.
 - =kb=: el =kb_id= de los parámetros (o el de la ruta de la subida).
 - =objeto=: el primero que traigan los parámetros de =revision_id=, =request_id= y =node_id=; en
   =request=, que no nombra ninguno, el =request_id= que devuelve; en =set_policy=, =null=; en
@@ -278,10 +280,12 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
 - =POST /_/kb/review=: un objeto JSON-RPC, al demonio en =POST /= (como =/_/kb/query=). Solo los
   métodos de una lista cerrada (=METODOS_REVISION=): las lecturas =kb/review.status=, =.pending=,
   =.in_force= y =.events=, y los actos =kb/review.request=, =.act=, =.approve=, =.reject=,
-  =.withdraw=, =.enter_into_force=, =.derogate=, =.attach_signed_pdf=, =.annul_attachment=,
-  =.set_policy= y =.set_code=. =.annul_attachment= es la única forma de corregir un PDF adjuntado por
-  error: se anula, no se sustituye. Los demás de MAE (=.attach_rendered_pdf=,
-  =.attach_controlled_copy=, =.delete_attachment=) no pasan. Otro método, 403; sin =params= con un =kb_id= que valga, 400. Cuerpo de 64 KiB como mucho; la
+  =.withdraw=, =.enter_into_force=, =.derogate=, =.attach_rendered_pdf=, =.attach_signed_pdf=,
+  =.annul_attachment=, =.set_policy= y =.set_code=. =.attach_rendered_pdf= une a la revisión el PDF
+  que se hizo de su fuente (lo que se aprueba: =kb/review.approve= lleva su huella).
+  =.annul_attachment= es la única forma de corregir un PDF adjuntado por error: se anula, no se
+  sustituye. Los demás de MAE (=.attach_controlled_copy=, =.delete_attachment=) no pasan. Otro
+  método, 403; sin =params= con un =kb_id= que valga, 400. Cuerpo de 64 KiB como mucho; la
   respuesta, de 1 MiB (una página de =kb/review.events= lleva cada evento firmado, en base64).
 - =POST /_/kb/<kb>/blobs=: los bytes de un PDF, al demonio en =POST /kb/<kb>/blobs= (ADR-115), que los
   guarda tal cual. Solo =Content-Type: application/pdf= (si no, 415) y con =Content-Digest= de una sola
@@ -290,7 +294,20 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
   =Content-Length= mayor, 413 sin preguntar al demonio; sin él, el cuerpo se cuenta al pasar y, al
   pasarse, 413 y el demonio recibe una petición cortada (no guarda nada). La huella que devuelve es la
   que se une después a la revisión con =kb/review.attach_signed_pdf=.
-- Las dos, con las guardas de =/_/kb/query=: el =Origin= exacto, =Sec-Fetch-Site= y =X-Mae-Web=, una
+- =GET= o =HEAD /_/kb/<kb>/blobs/<sha256>=: un adjunto de una revisión (su PDF, o el firmado), del
+  demonio en =GET /kb/<kb>/blobs/<sha256>= (ADR-115), en flujo. Solo un PDF: lo dice su tipo y lo
+  dicen sus primeros bytes (=%PDF-=); si no, 502. Como mucho 32 MiB (=MAX_DESCARGA=) y 5 minutos
+  desde que el demonio contesta (=PLAZO_DESCARGA_MS=; un navegador que lee despacio no la corta, una
+  que no acaba, sí), y 4 a la vez por persona (=MAX_DESCARGAS_POR_PERSONA=; la quinta, 429). Pasado el
+  tope antes de mandar nada, 502; ya empezada, se corta. Las cabeceras son las de aquí: una descarga
+  (=Content-Disposition: attachment=), =nosniff=, =Content-Security-Policy: sandbox; default-src
+  'none'= y =Cache-Control: private, no-store= (son documentos aprobados: tras salir, o tras perder
+  el acceso, no queda una copia en la caché del navegador); del demonio solo pasa su tamaño. Sus
+  negativas pasan con su estado (401, 403 =not_member=, 404 =blob_missing=, 405) y su objeto JSON; lo
+  demás, 502. La pide la página con =fetch= y =X-Mae-Web=: una petición =GET= del mismo origen no
+  lleva =Origin=, así que aquí basta con que no traiga otro. Va al registro como =lectura=, =pagina=
+  =adjunto=, con la huella por =objeto=.
+- Las tres, con las guardas de =/_/kb/query=: el =Origin= exacto, =Sec-Fetch-Site= y =X-Mae-Web=, una
   sesión viva y el tope de peticiones por persona (120 por minuto, aparte del de =/_/kb/query=). La
   respuesta del demonio vuelve con su estado solo si es un objeto JSON; si no (su HTML, una
   redirección), 502.

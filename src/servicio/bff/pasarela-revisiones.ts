@@ -11,7 +11,11 @@
 //   con su Content-Digest (sha-256) tal cual, sin guardarlos enteros en memoria y con un tope
 //   (MAX_PDF). También va al registro (acto «subir_pdf», con la huella que declara Content-Digest).
 //
-// Las dos, con las guardas de /_/kb/query: una página del editor (el Origin exacto, Sec-Fetch-Site
+// - GET o HEAD /_/kb/<kb-id>/blobs/<sha256>: un adjunto (el PDF de una revisión), del demonio en
+//   GET /kb/<kb-id>/blobs/<sha256> (ADR-115), en flujo y solo si es un PDF; con las cabeceras de
+//   aquí (una descarga, nunca en la página). Va al registro como una lectura («adjunto»).
+//
+// Las tres, con las guardas de /_/kb/query: una página del editor (el Origin exacto, Sec-Fetch-Site
 // y X-Mae-Web), una sesión viva y un tope de peticiones por persona. Lo que vuelve del demonio pasa
 // con su estado solo si es un objeto JSON (nunca su HTML ni sus cabeceras); si no, 502. Sus
 // negativas pasan sin tocar: el editor decide con error.data.kind, también con mfa_required y
@@ -64,6 +68,7 @@ export const ACTOS: ReadonlyMap<string, Acto> = new Map<string, Acto>([
   ["kb/review.enter_into_force", "enter_into_force"],
   ["kb/review.derogate", "derogate"],
   ["kb/review.attach_signed_pdf", "attach_signed_pdf"],
+  ["kb/review.attach_rendered_pdf", "attach_rendered_pdf"],
   ["kb/review.annul_attachment", "annul_attachment"],
   ["kb/review.set_policy", "set_policy"],
   ["kb/review.set_code", "set_code"],
@@ -81,9 +86,9 @@ export const ACTOS_CONTROLADOS: ReadonlySet<string> = new Set([
 
 /**
  * Los métodos kb/review.* que el editor puede pedir: exactamente estos. Los demás de MAE
- * (attach_rendered_pdf, attach_controlled_copy, delete_attachment…) no pasan hasta que haya un caso
- * de uso que los pida. annul_attachment sí: es la única forma de corregir un PDF adjuntado por
- * error.
+ * (attach_controlled_copy, delete_attachment…) no pasan hasta que haya un caso de uso que los pida.
+ * attach_rendered_pdf sí: la aprobación va unida al PDF que se hizo de la revisión. annul_attachment
+ * también: es la única forma de corregir un PDF adjuntado por error.
  */
 export const METODOS_REVISION: ReadonlySet<string> = new Set([...LECTURAS, ...ACTOS.keys()]);
 
@@ -101,6 +106,21 @@ export const PLAZO_SUBIDA_MS = 60_000;
  * evento en base64 con su firma (unos 2 KiB cada uno).
  */
 export const MAX_RESPUESTA = 1024 * 1024;
+
+/** Lo más que pasa una descarga (un PDF de una revisión: el firmado puede pesar más que el subido). */
+export const MAX_DESCARGA = 32 * 1024 * 1024;
+
+/** La huella de un adjunto en la ruta: sha-256 en hexadecimal, en minúsculas. */
+export const HUELLA = /^[0-9a-f]{64}$/;
+
+/** Cómo empieza un PDF: lo que no empiece así no se sirve como uno, diga lo que diga su tipo. */
+export const FIRMA_PDF = Buffer.from("%PDF-", "latin1");
+
+/** Las descargas a la vez de una persona: cada una ocupa un socket con el demonio. */
+export const MAX_DESCARGAS_POR_PERSONA = 4;
+
+/** El plazo de una descarga entera, desde que el demonio contesta. */
+export const PLAZO_DESCARGA_MS = 5 * 60_000;
 
 /**
  * Un identificador para el registro (revision_id, request_id, node_id, event_id: opacos para MAE):
@@ -152,6 +172,10 @@ export interface OpcionesRevisiones {
   registro?: Registro;
   /** El plazo del cuerpo de una subida (PLAZO_SUBIDA_MS): un cuerpo que llega a gotas no la retiene más. */
   plazoSubidaMs?: number;
+  /** El tope de una descarga (MAX_DESCARGA). */
+  maxDescarga?: number;
+  /** El plazo de una descarga entera (PLAZO_DESCARGA_MS). */
+  plazoDescargaMs?: number;
 }
 
 type Objeto = Record<string, unknown>;
@@ -511,10 +535,240 @@ export function crearRevisiones(o: OpcionesRevisiones): {
     });
   };
 
+  /** Las descargas en curso de cada persona (MAX_DESCARGAS_POR_PERSONA). */
+  const enCurso = new Map<string, number>();
+
+  /**
+   * Un adjunto, del demonio al navegador: solo un PDF (lo dice su tipo y lo dicen sus primeros
+   * bytes), en flujo, con tope (MAX_DESCARGA) y plazo (PLAZO_DESCARGA_MS), con las cabeceras de aquí:
+   * una descarga, en un sandbox, y que no se guarda (son documentos aprobados: tras salir, o tras
+   * perder el acceso, no queda una copia en la caché del navegador). Del demonio pasa su tamaño; sus
+   * negativas, con su estado (401, 403, 404, 405) y su objeto JSON; lo demás, 502. La página lo pide
+   * con fetch (X-Mae-Web): un enlace suelto, de esta página o de otra, no descarga.
+   */
+  const descargar = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    kb: string,
+    huella: string,
+  ): void => {
+    const vista: { de?: { id: string | null; quien: Quien }; demonio?: DichoDemonio } = {};
+    /** El cuerpo se cortó a medias (el demonio, el tope o el plazo): la descarga no está entera. */
+    let cortada = false;
+    const max = o.maxDescarga ?? MAX_DESCARGA;
+    res.once("close", () => {
+      const registro = o.registro;
+      if (registro === undefined) return;
+      const enviado = res.headersSent;
+      registro.anotar({
+        evento: "lectura",
+        req,
+        sesion: vista.de?.id ?? null,
+        quien: vista.de?.quien ?? null,
+        kb,
+        objeto: huella,
+        pagina: "adjunto",
+        resultado:
+          !enviado || cortada || !res.writableFinished ? "error" : resultadoDe(res.statusCode),
+        estado: enviado ? res.statusCode : null,
+        demonio: vista.demonio ?? null,
+      });
+    });
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      responderJson(res, 405);
+      return;
+    }
+    // Una petición GET del mismo origen no lleva Origin: si lo lleva, tiene que ser uno de los del
+    // editor. X-Mae-Web obliga a la comprobación previa de CORS a quien pida desde otro origen.
+    const origen = req.headers.origin;
+    const sitio = req.headers["sec-fetch-site"];
+    if (
+      (origen !== undefined && !origenes.has(origen)) ||
+      (sitio !== undefined && sitio !== "same-origin") ||
+      req.headers["x-mae-web"] !== "1"
+    ) {
+      responderJson(res, 403);
+      return;
+    }
+    const id = o.idDeSesion(req);
+    const sesion = o.sesiones.de(id);
+    if (sesion === null) {
+      responderJson(res, 401);
+      return;
+    }
+    vista.de = { id, quien: sesion.quien };
+    if (!cubos.de(sesion.quien.sub).tomar()) {
+      responderJson(res, 429);
+      return;
+    }
+    const sub = sesion.quien.sub;
+    if ((enCurso.get(sub) ?? 0) >= MAX_DESCARGAS_POR_PERSONA) {
+      responderJson(res, 429);
+      return;
+    }
+    enCurso.set(sub, (enCurso.get(sub) ?? 0) + 1);
+    res.once("close", () => {
+      const n = (enCurso.get(sub) ?? 1) - 1;
+      if (n <= 0) enCurso.delete(sub);
+      else enCurso.set(sub, n);
+    });
+    void (async () => {
+      const token = await sesion.token();
+      if (token === null) {
+        responderJson(res, 401);
+        return;
+      }
+      if (res.closed) return;
+      const arriba = pedir({
+        ...alDemonio(o.demonio, `/kb/${kb}/blobs/${huella}`),
+        method: req.method,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      vista.demonio = SIN_RESPUESTA;
+      /**
+       * Cortar la descarga: antes de mandar nada, un 502; ya empezada, el navegador ve una descarga
+       * rota y el registro un error.
+       */
+      const cortar = () => {
+        arriba.destroy();
+        if (res.writableEnded) return;
+        if (!res.headersSent) {
+          responderJson(res, 502);
+          return;
+        }
+        cortada = true;
+        res.destroy();
+      };
+      // Si el navegador se va, no se espera al demonio.
+      res.on("close", () => {
+        if (!res.writableFinished) arriba.destroy();
+      });
+      arriba.on("timeout", () => {
+        arriba.destroy(new Error("sin respuesta"));
+      });
+      arriba.on("error", cortar);
+      arriba.on("response", (r) => {
+        vista.demonio = dichoDemonio(r.headers);
+        const estado = r.statusCode ?? 0;
+        if (estado === 200) {
+          const tipo = (r.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+          const largo = r.headers["content-length"];
+          if (
+            tipo !== "application/pdf" ||
+            (largo !== undefined && (!/^\d{1,15}$/.test(largo) || Number(largo) > max))
+          ) {
+            r.destroy();
+            responderJson(res, 502);
+            return;
+          }
+          const cabeceras = {
+            "Content-Type": "application/pdf",
+            ...(largo === undefined ? {} : { "Content-Length": String(Number(largo)) }),
+            "Content-Disposition": `attachment; filename="${huella}.pdf"`,
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Referrer-Policy": "no-referrer",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            Vary: "Cookie",
+          };
+          if (req.method === "HEAD") {
+            r.resume();
+            res.writeHead(200, cabeceras).end();
+            return;
+          }
+          // Desde aquí cuenta el plazo de toda la descarga, no la inactividad del socket: un navegador
+          // que lee despacio (la contrapresión para al demonio) no la corta, uno que no acaba, sí.
+          arriba.setTimeout(0);
+          const plazo = setTimeout(cortar, o.plazoDescargaMs ?? PLAZO_DESCARGA_MS);
+          plazo.unref();
+          res.once("close", () => {
+            clearTimeout(plazo);
+          });
+          /** Los primeros bytes, hasta ver si empiezan como un PDF. */
+          let principio: Buffer | null = Buffer.alloc(0);
+          let llevados = 0;
+          const pasar = (t: Buffer) => {
+            if (!res.write(t)) {
+              r.pause();
+              res.once("drain", () => r.resume());
+            }
+          };
+          r.on("data", (t: Buffer) => {
+            if (cortada) return;
+            llevados += t.length;
+            if (llevados > max) {
+              cortar();
+              return;
+            }
+            if (principio === null) {
+              pasar(t);
+              return;
+            }
+            principio = Buffer.concat([principio, t]);
+            if (principio.length < FIRMA_PDF.length) return;
+            if (!principio.subarray(0, FIRMA_PDF.length).equals(FIRMA_PDF)) {
+              r.destroy();
+              responderJson(res, 502);
+              return;
+            }
+            res.writeHead(200, cabeceras);
+            const b = principio;
+            principio = null;
+            pasar(b);
+          });
+          r.on("end", () => {
+            if (cortada) return;
+            // Menos bytes que la firma de un PDF: no es un PDF.
+            if (principio !== null) {
+              if (!res.headersSent) responderJson(res, 502);
+              return;
+            }
+            res.end();
+          });
+          r.on("error", cortar);
+          return;
+        }
+        // Una negativa: su estado si es una de las que el editor entiende, con su objeto JSON (corto).
+        const negativa =
+          estado === 401 || estado === 403 || estado === 404 || estado === 405 ? estado : 502;
+        const trozos: Buffer[] = [];
+        let largo = 0;
+        r.on("data", (t: Buffer) => {
+          largo += t.length;
+          if (largo > MAX_REVISION) {
+            r.destroy();
+            if (!res.headersSent) responderJson(res, 502);
+            return;
+          }
+          trozos.push(t);
+        });
+        r.on("error", () => {
+          if (!res.headersSent) responderJson(res, 502);
+        });
+        r.on("end", () => {
+          if (res.headersSent) return;
+          const cuerpo = negativa === 502 ? null : objeto(Buffer.concat(trozos));
+          responderJson(res, negativa, cuerpo ?? undefined);
+        });
+      });
+      arriba.end();
+    })().catch(() => {
+      if (!res.headersSent) responderJson(res, 502);
+    });
+  };
+
   const atender = (req: IncomingMessage, res: ServerResponse): boolean => {
     const url = req.url ?? "";
     if (url === RUTA_REVISION) {
       revisar(req, res);
+      return true;
+    }
+    const descarga = /^\/_\/kb\/([^/?#]+)\/blobs\/([^/?#]+)$/.exec(url);
+    if (descarga !== null) {
+      const [, kbD = "", huella = ""] = descarga;
+      if (!esKbId(kbD) || !HUELLA.test(huella)) return false;
+      descargar(req, res, kbD, huella);
       return true;
     }
     const kb = /^\/_\/kb\/([^/?#]+)\/blobs$/.exec(url)?.[1];

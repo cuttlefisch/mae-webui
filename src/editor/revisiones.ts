@@ -133,13 +133,23 @@ export interface ParametrosRevision {
   "kb/review.derogate": { kb_id: string; node_id: string; effective_at: string; reason: string };
   "kb/review.attach_signed_pdf": { kb_id: string; revision_id: string; blob_sha256: string };
   /**
+   * Une a la revisión el PDF que se hizo de su fuente congelada (lo que se aprueba): `source_sha256`
+   * es la fuente que se declara haber hecho, y tiene que ser la de la revisión (source_mismatch).
+   */
+  "kb/review.attach_rendered_pdf": {
+    kb_id: string;
+    revision_id: string;
+    blob_sha256: string;
+    source_sha256: string;
+  };
+  /**
    * Anula un adjunto puesto por error: nunca se sustituye; queda legible, marcado, y el tipo
-   * admite otro. El editor solo adjunta el PDF firmado, así que solo anula ese.
+   * admite otro. El editor adjunta el PDF de la revisión y el firmado: anula uno de esos dos.
    */
   "kb/review.annul_attachment": {
     kb_id: string;
     revision_id: string;
-    kind: "signed_pdf";
+    kind: "rendered_pdf" | "signed_pdf";
     reason: string;
   };
   "kb/review.status": { kb_id: string; node_id: string };
@@ -162,6 +172,7 @@ const REQUERIDOS: { readonly [M in MetodoRevision]: readonly string[] } = {
   "kb/review.enter_into_force": ["kb_id", "request_id", "effective_at"],
   "kb/review.derogate": ["kb_id", "node_id", "effective_at", "reason"],
   "kb/review.attach_signed_pdf": ["kb_id", "revision_id", "blob_sha256"],
+  "kb/review.attach_rendered_pdf": ["kb_id", "revision_id", "blob_sha256", "source_sha256"],
   "kb/review.annul_attachment": ["kb_id", "revision_id", "kind", "reason"],
   "kb/review.status": ["kb_id", "node_id"],
   "kb/review.pending": ["kb_id"],
@@ -315,6 +326,7 @@ export interface ResultadosRevision {
   "kb/review.enter_into_force": { event_id: string };
   "kb/review.derogate": { event_id: string };
   "kb/review.attach_signed_pdf": { event_id: string; in_force_since: string | null };
+  "kb/review.attach_rendered_pdf": { event_id: string };
   "kb/review.annul_attachment": { event_id: string };
   "kb/review.status": EstadoDocumento;
   "kb/review.pending": { kb_id: string; requests: Solicitud[]; next_cursor: string | null };
@@ -705,6 +717,7 @@ const LECTORES: {
   },
   "kb/review.reject": soloEvento,
   "kb/review.withdraw": soloEvento,
+  "kb/review.attach_rendered_pdf": soloEvento,
   "kb/review.annul_attachment": soloEvento,
   "kb/review.enter_into_force": soloEvento,
   "kb/review.derogate": soloEvento,

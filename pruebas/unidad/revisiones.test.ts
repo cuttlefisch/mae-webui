@@ -56,9 +56,9 @@ function lanza(f: () => unknown): unknown {
 }
 
 describe("los métodos", () => {
-  it("son los 15 del contrato, los mismos que deja pasar el servidor", () => {
+  it("son los 16 del contrato, los mismos que deja pasar el servidor", () => {
     expect([...METODOS_REVISION].sort()).toEqual([...DEL_SERVIDOR].sort());
-    expect(METODOS_REVISION).toHaveLength(15);
+    expect(METODOS_REVISION).toHaveLength(16);
   });
 
   it("los controlados (segundo factor) son los tres de MAE que pasan, y todos son actos", () => {
@@ -77,11 +77,7 @@ describe("los métodos", () => {
     expect(new Set(NUESTROS.map((e) => e.method))).toEqual(new Set(METODOS_REVISION));
     const fuera = new Set(EJEMPLOS.filter((e) => !esMetodo(e.method)).map((e) => e.method));
     expect(fuera).toEqual(
-      new Set([
-        "kb/review.attach_rendered_pdf",
-        "kb/review.attach_controlled_copy",
-        "kb/review.delete_attachment",
-      ]),
+      new Set(["kb/review.attach_controlled_copy", "kb/review.delete_attachment"]),
     );
   });
 });
