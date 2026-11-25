@@ -181,6 +181,10 @@ M = {
         "  if (inicio !== undefined && !RUTA_PROPIA.test(inicio))", "  if (false)"),
     "inicio: el servidor no lo mira": ("src/servicio/bff/servidor.ts",
         '  if (!RUTA_PROPIA.test(inicio)) throw new Error("inicio tiene que ser una ruta propia");', ""),
+    # La presencia: a lo más un aviso por `minimo` (pestanas.test.ts, «entre dos avisos»).
+    "presencia: sin el mínimo entre avisos": ("src/editor/despacho.ts",
+        "    const espera = Math.max(0, this.ultimoAviso + this.tiempos.minimo - Date.now());",
+        "    const espera = 0;"),
     "registro: las omitidas, sin decir de qué evento": ("src/servicio/bff/registro.ts",
         "      v.porEvento.set(evento, (v.porEvento.get(evento) ?? 0) + 1);\n", ""),
     # La vinculación en el registro de actividad: con la persona de la sesión vista, y sin ella las
