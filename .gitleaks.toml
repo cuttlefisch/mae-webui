@@ -1,0 +1,13 @@
+# gitleaks: las reglas de siempre, y una excepción.
+[extend]
+useDefault = true
+
+# Los ejemplos de la API de revisión de MAE (pruebas/datos/revisiones/, copiados byte a byte) firman
+# con una clave de PRUEBA fija (semilla 0x01..0x20; lo dice events.json), y `daemon_key` es su clave
+# pública: no es un secreto. Solo esa regla, ese fichero y ese valor exacto.
+[[allowlists]]
+description = "La clave pública de prueba de los ejemplos de MAE"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)pruebas/datos/revisiones/events\.json$''']
+regexes = ['''^ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=$''']

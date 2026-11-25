@@ -166,8 +166,8 @@ describe("el registro (registro.ts)", () => {
         { fase: "cerrada", duracion_ms: 1234 },
       ],
       [
-        { evento: "acto", acto: "aprobar", kb: "k", objeto: "r1", idActo: "a-1" },
-        { acto: "aprobar", id_acto: "a-1" },
+        { evento: "acto", acto: "approve", kb: "k", objeto: "r1", idActo: "a-1" },
+        { acto: "approve", id_acto: "a-1" },
       ],
       [{ evento: "vinculacion" }, {}],
       [{ evento: "edicion_ticket" }, {}],

@@ -235,7 +235,7 @@ export function basica(cliente: string, secreto: string): string {
 /** Un fallo del proveedor: solo su código (error) y el estado HTTP; nunca el cuerpo entero. */
 function fallo(que: string, estado: number, cuerpo: Record<string, unknown>): Error {
   const e = cuerpo["error"];
-  const codigo = typeof e === "string" && /^[a-z_]{1,64}$/.test(e) ? ` ${e}` : "";
+  const codigo = typeof e === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(e) ? ` ${e}` : "";
   return new Error(`${que}: ${String(estado)}${codigo}`);
 }
 
@@ -409,7 +409,7 @@ export class SesionOidc implements FuenteDeToken {
       throw new Error("la entrada tardó demasiado: vuelve a empezar");
     }
     if (vuelta.error !== undefined) {
-      const codigo = /^[a-z_]{1,64}$/.test(vuelta.error) ? vuelta.error : "desconocido";
+      const codigo = /^[a-z][a-z0-9_]{0,63}$/.test(vuelta.error) ? vuelta.error : "desconocido";
       this.poner({ estado: "fuera", mensaje: `El proveedor no dio acceso (${codigo}).` });
       return this.actual;
     }

@@ -14,3 +14,6 @@ package-lock.json
 pruebas/paridad/contraste-autoprueba/
 # Las plantillas de los componentes de MAE (componentes/): son Jinja, no HTML; Prettier las rompería.
 componentes/**/*.html
+# Los ejemplos de la API de revisión de MAE, copiados byte a byte (su PROCEDENCIA dice de dónde y con
+# qué huella): Prettier los cambiaría.
+pruebas/datos/revisiones/

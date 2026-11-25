@@ -9,6 +9,7 @@ import { Sesiones, type OpcionesSesiones } from "../sesion/sesiones.ts";
 import { atenderLector, comprobarLector, type OpcionesLector } from "./lector.ts";
 import { crearEstaticos } from "./estaticos.ts";
 import { crearPasarela } from "./pasarela.ts";
+import { crearRevisiones } from "./pasarela-revisiones.ts";
 import { crearRegistro, type OpcionesRegistro } from "./registro.ts";
 import { PLAZO_CIERRE_MS, crearWs, rechazarSubida } from "./ws.ts";
 
@@ -28,10 +29,10 @@ export interface OpcionesServidor {
    */
   tls?: { key: string | Buffer; cert: string | Buffer };
   /**
-   * El editor a través del servidor (ws.ts, pasarela.ts): los orígenes exactos de sus páginas. Sin
-   * esto, ninguna subida a WebSocket (un 404) y ninguna ruta del editor bajo /_/. Con `construccion`
-   * (la carpeta de npm run construir:editor), el servidor sirve también sus páginas (estaticos.ts),
-   * leídas al arrancar.
+   * El editor a través del servidor (ws.ts, pasarela.ts, pasarela-revisiones.ts): los orígenes
+   * exactos de sus páginas. Sin esto, ninguna subida a WebSocket (un 404) y ninguna ruta del editor
+   * bajo /_/. Con `construccion` (la carpeta de npm run construir:editor), el servidor sirve también
+   * sus páginas (estaticos.ts), leídas al arrancar.
    */
   editor?: { origenes: readonly string[]; construccion?: string };
   /**
@@ -108,6 +109,16 @@ export function crearServidor(o: OpcionesServidor): {
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
           ...conRegistro,
         });
+  const revisiones =
+    o.editor === undefined
+      ? null
+      : crearRevisiones({
+          demonio: o.demonio,
+          origenes: o.editor.origenes,
+          sesiones,
+          idDeSesion: (req) => cookie(req, COOKIE_SESION),
+          ...conRegistro,
+        });
   const estaticos =
     o.editor?.construccion === undefined ? null : crearEstaticos(o.editor.construccion);
   /** Las respuestas a medias: al parar, cierran su conexión (una keep-alive esperaría a su plazo, 5 s). */
@@ -120,6 +131,7 @@ export function crearServidor(o: OpcionesServidor): {
     void (async () => {
       if (ws?.ticket(req, res) === true) return;
       if (pasarela?.atender(req, res) === true) return;
+      if (revisiones?.atender(req, res) === true) return;
       if (estaticos?.atender(req, res) === true) return;
       if (await atenderSesion({ sesiones, origen: o.origen, inicio, ...conRegistro }, req, res))
         return;

@@ -164,7 +164,7 @@ export async function consultarKb(
     // El tipo de MAE (kind: group_required, identity_not_bound…) si lo hay; si no, error (un 401
     // invalid_token no lleva kind). Como /ws/ticket (transporte-c.ts). Nada más del cuerpo.
     const e = typeof o["kind"] === "string" ? o["kind"] : o["error"];
-    const codigo = typeof e === "string" && /^[a-z_]{1,64}$/.test(e) ? ` ${e}` : "";
+    const codigo = typeof e === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(e) ? ` ${e}` : "";
     throw new Error(`${metodo}: ${String(r.status)}${codigo}`);
   }
   const error = o["error"] as { code?: unknown; data?: { kind?: unknown } } | undefined;
@@ -172,7 +172,7 @@ export async function consultarKb(
     // data.kind, con la misma guarda que el código del escucha: solo un identificador, nunca texto
     // libre de la respuesta (llega a la pestaña como mensaje).
     const k = error.data?.kind;
-    const tipo = typeof k === "string" && /^[a-z_]{1,64}$/.test(k) ? ` ${k}` : "";
+    const tipo = typeof k === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(k) ? ` ${k}` : "";
     throw new Error(
       `${metodo}: ${typeof error.code === "number" ? String(error.code) : "?"}${tipo}`,
     );
@@ -208,7 +208,7 @@ function motivoDe(senal: AbortSignal | undefined): Error {
 }
 
 /** Un identificador de MAE (kind, error, field): nada de texto libre de una respuesta. */
-const IDENTIFICADOR = /^[a-z_]{1,64}$/;
+const IDENTIFICADOR = /^[a-z][a-z0-9_]{0,63}$/;
 
 /**
  * Una negativa del escucha a /identity/*: el estado HTTP, el tipo (kind de MAE o, si no, error) y,
