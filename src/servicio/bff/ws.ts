@@ -31,7 +31,13 @@ import {
   type FuenteDeSesiones,
 } from "./guardas.ts";
 import type { Quien } from "../../editor/oidc.ts";
-import type { Registro, Resultado } from "./registro.ts";
+import {
+  dichoDemonio,
+  SIN_RESPUESTA,
+  type DichoDemonio,
+  type Registro,
+  type Resultado,
+} from "./registro.ts";
 
 export type { FuenteDeSesiones } from "./guardas.ts";
 
@@ -174,6 +180,8 @@ export function crearWs(o: OpcionesWs): {
     if (req.url !== "/_/ws/ticket") return false;
     /** La sesión, cuando ya se vio: para el registro. */
     let vista: { id: string; quien: Quien } | null = null;
+    /** Lo que contestó el demonio, desde que se le pidió el ticket. */
+    let dicho: DichoDemonio | null = null;
     /** Contesta (una vez) y lo anota: el estado que se manda, nunca el cuerpo (el ticket). */
     const contestar = (estado: number, cuerpo?: unknown) => {
       if (res.headersSent) return;
@@ -185,6 +193,7 @@ export function crearWs(o: OpcionesWs): {
         quien: vista?.quien ?? null,
         resultado: resultadoDe(estado),
         estado,
+        demonio: dicho,
       });
     };
     if (req.method !== "POST") {
@@ -219,6 +228,7 @@ export function crearWs(o: OpcionesWs): {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, Origin: origen, "Content-Length": "0" },
       });
+      dicho = SIN_RESPUESTA;
       arriba.on("timeout", () => {
         arriba.destroy(new Error("sin respuesta"));
       });
@@ -227,6 +237,7 @@ export function crearWs(o: OpcionesWs): {
         contestar(502);
       });
       arriba.on("response", (r) => {
+        dicho = dichoDemonio(r.headers);
         const trozos: Buffer[] = [];
         let largo = 0;
         r.on("data", (t: Buffer) => {
@@ -284,6 +295,8 @@ export function crearWs(o: OpcionesWs): {
     });
     /** La sesión, cuando ya se vio: para el registro. */
     let vista: { id: string; quien: Quien } | null = null;
+    /** Lo que contestó el demonio, desde que se le pasó la subida: el id de la conexión. */
+    let dicho: DichoDemonio | null = null;
     /**
      * Una subida que no llega a abrirse, al registro: el estado que se mandó, o null si el navegador
      * ya se había ido (no se mandó nada).
@@ -297,6 +310,7 @@ export function crearWs(o: OpcionesWs): {
         quien: vista?.quien ?? null,
         resultado: estado === null ? "error" : resultadoDe(estado),
         estado,
+        demonio: dicho,
       });
     };
     const negarla = (estado: number) => {
@@ -359,6 +373,7 @@ export function crearWs(o: OpcionesWs): {
       if (typeof v === "string") cabeceras[k] = v;
     }
     const arriba = pedir({ ...alDemonio(o.demonio, "/ws"), method: "GET", headers: cabeceras });
+    dicho = SIN_RESPUESTA;
     aMedias.add(arriba);
     arriba.once("close", () => {
       aMedias.delete(arriba);
@@ -390,6 +405,7 @@ export function crearWs(o: OpcionesWs): {
     // es 401 o 403 (el editor sabe qué hacer con ellos), si no 502; nunca su cuerpo.
     arriba.on("response", (r) => {
       resuelta = true;
+      dicho = dichoDemonio(r.headers);
       aMedias.delete(arriba);
       liberar();
       r.resume();
@@ -402,6 +418,7 @@ export function crearWs(o: OpcionesWs): {
     });
     arriba.on("upgrade", (r, otro, cabezaArriba) => {
       resuelta = true;
+      dicho = dichoDemonio(r.headers);
       aMedias.delete(arriba);
       liberar();
       if (socket.destroyed) {
@@ -441,6 +458,7 @@ export function crearWs(o: OpcionesWs): {
       });
       const abierta = Date.now();
       const quien = sesion.quien;
+      const deLaConexion = dicho;
       socket.once("close", () => {
         o.registro?.anotar({
           evento: "edicion_conexion",
@@ -450,6 +468,7 @@ export function crearWs(o: OpcionesWs): {
           sesion: id,
           quien,
           resultado: "ok",
+          demonio: deLaConexion,
         });
         dejar();
         todos.delete(entrada);
@@ -481,6 +500,7 @@ export function crearWs(o: OpcionesWs): {
         quien,
         resultado: "ok",
         estado: 101,
+        demonio: deLaConexion,
       });
       if (cabezaArriba.length > 0) socket.write(cabezaArriba);
       // Del navegador al demonio, con el tope de bytes de la persona; del demonio al navegador, tal cual.

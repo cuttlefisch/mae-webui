@@ -190,6 +190,8 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 | =resultado= | =ok=, =denegado=, =no_existe= o =error=.                                                   | =ok=                       |
 | =estado=    | El estado HTTP que se mandó.                                                               | =200=                      |
 | =ip=        | La dirección del cliente: la del socket; con N en =MAE_WEB_PROXY_DE_CONFIANZA=, la N-ésima de =X-Forwarded-For= por la derecha (la que escribió el proxy). =null= si no hay tantas o no es una IP. | =203.0.113.7= |
+| =demonio=   | Si se le pasó algo al demonio: =contesto= o =sin_respuesta= (el plazo, la conexión). =null= si no se le pasó nada (lo que el servidor niega antes). | =contesto= |
+| =sesion_demonio= | El id de sesión que dijo el demonio (=Mae-Activity-Session=, ADR-120 de MAE), tal cual: 26 caracteres de base32 en minúsculas. Lo dice en cada respuesta a un token que validó, también en sus negativas; nunca en un 401. Cambia con cada renovación del token: el demonio ata los de una entrada por (=iss=, =sub=, =auth_time=). En =edicion_conexion=, el de la conexión (el de sus eventos de edición), no el del ticket. =null= si no lo dijo o no tiene esa forma. | =abcd…= |
 
 ** Los eventos
 | Evento               | Cuándo                                                                                  | Campos de más                                |

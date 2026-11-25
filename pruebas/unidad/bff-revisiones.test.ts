@@ -730,6 +730,74 @@ describe("el registro de actividad", () => {
     expect(lineas[0]).toMatchObject({ acto: "approve", resultado: "error", estado: null });
   });
 
+  it("el id de sesión del demonio (Mae-Activity-Session): en el acto y en la subida, también en una negativa; sin él o con otra forma, contestó sin id", async () => {
+    const ID = "abcdefghijklmnopqrstuvwx23";
+    const con = (c: Contestacion, v: string) => ({
+      ...c,
+      cabeceras: { ...c.cabeceras, "Mae-Activity-Session": v },
+    });
+    contestar = (p) => con(respuestaDe(p), ID);
+    await revisar(APROBAR.request);
+    await subir();
+    contestar = () =>
+      con(
+        json(200, {
+          jsonrpc: "2.0",
+          id: 1,
+          error: { code: -32603, message: "m", data: { kind: "not_approver" } },
+        }),
+        ID,
+      );
+    await revisar(APROBAR.request);
+    contestar = () => json(401, { error: "invalid_token" });
+    await revisar(APROBAR.request);
+    contestar = (p) => con(respuestaDe(p), ID.toUpperCase());
+    await revisar(APROBAR.request);
+    await hastaLineas(5);
+    expect(
+      actos().map((l) => [l["acto"], l["resultado"], l["demonio"], l["sesion_demonio"]]),
+    ).toEqual([
+      ["approve", "ok", "contesto", ID],
+      ["subir_pdf", "ok", "contesto", ID],
+      ["approve", "denegado", "contesto", ID],
+      ["approve", "denegado", "contesto", null],
+      ["approve", "ok", "contesto", null],
+    ]);
+  });
+
+  it("el demonio que no contesta: sin_respuesta; lo negado antes de pasárselo: null", async () => {
+    contestar = () => ({ estado: 0, cabeceras: {}, cuerpo: "" });
+    const q = request({
+      host: "127.0.0.1",
+      port: puertoBff,
+      path: "/_/kb/review",
+      method: "POST",
+      headers: {
+        Origin: ORIGEN,
+        Cookie: "s=s1",
+        "X-Mae-Web": "1",
+        "Content-Type": "application/json",
+      },
+    });
+    q.on("error", () => undefined);
+    const llego = new Promise<void>((ok) => {
+      demonio.once("request", () => {
+        ok();
+      });
+    });
+    q.end(JSON.stringify(APROBAR.request));
+    await llego;
+    q.destroy();
+    await hastaLineas(1);
+    vivas.set("s1", { sub: "persona-1", token: null });
+    await revisar(APROBAR.request);
+    await hastaLineas(2);
+    expect(actos().map((l) => [l["estado"], l["demonio"], l["sesion_demonio"]])).toEqual([
+      [null, "sin_respuesta", null],
+      [401, null, null],
+    ]);
+  });
+
   it("una negativa del escucha (no de JSON-RPC): por su estado", async () => {
     contestar = () => json(401, { error: "invalid_token" });
     await revisar(APROBAR.request);

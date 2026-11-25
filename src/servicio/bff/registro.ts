@@ -14,7 +14,7 @@
 // que avisar de los huecos. Las líneas sin persona (sin «quien»: cualquiera puede provocarlas sin
 // entrar) tienen un tope por dirección y minuto; las de más se cuentan en una sola línea.
 import { createHash } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import type { Quien } from "../../editor/oidc.ts";
 
@@ -101,6 +101,39 @@ export type Acto =
   | "set_code"
   | "subir_pdf";
 
+/**
+ * La cabecera con la que el demonio dice su id de sesión del registro (ADR-120 de MAE), en cada
+ * respuesta a un portador cuyo token validó: también en sus negativas (403, la 404 de una puerta, los
+ * errores de JSON-RPC), nunca en un 401. Es solo un identificador: no autentica nada ni se revierte al
+ * token, y va tal cual a la línea. Cambia con el token (cada renovación); el demonio ata los de una
+ * misma entrada por (iss, sub, auth_time).
+ */
+export const CABECERA_SESION_DEMONIO = "mae-activity-session";
+
+/** Su forma: 128 bits en base32 (RFC 4648), en minúsculas y sin relleno. */
+export const FORMA_SESION_DEMONIO = /^[a-z2-7]{26}$/;
+
+/**
+ * Lo que contestó el demonio a lo que se le pasó: que no contestó (el plazo, la conexión), o que sí,
+ * con su id de sesión si lo dijo con su forma (si no, null: nunca un valor que no la tenga).
+ */
+export type DichoDemonio = { contesto: false } | { contesto: true; sesion: string | null };
+
+export const SIN_RESPUESTA: DichoDemonio = { contesto: false };
+
+/** Lo que dijo el demonio, de las cabeceras de su respuesta (las de node:http o las de fetch). */
+export function dichoDemonio(cabeceras: IncomingHttpHeaders | Headers): DichoDemonio {
+  const v =
+    cabeceras instanceof Headers
+      ? cabeceras.get(CABECERA_SESION_DEMONIO)
+      : cabeceras[CABECERA_SESION_DEMONIO];
+  // Repetida, node:http y fetch la juntan con «, »: ya no tiene la forma.
+  return {
+    contesto: true,
+    sesion: typeof v === "string" && FORMA_SESION_DEMONIO.test(v) ? v : null,
+  };
+}
+
 /** Lo común a todo evento: de dónde salen quién, la sesión y la dirección. */
 interface Base {
   /** La petición: de ella solo se lee la dirección del cliente (ipDe). */
@@ -111,6 +144,8 @@ interface Base {
   resultado?: Resultado | null;
   /** El estado HTTP que se mandó. */
   estado?: number | null;
+  /** Lo que contestó el demonio, si se le pasó algo (sin él, o null: no se le pasó nada). */
+  demonio?: DichoDemonio | null;
 }
 
 export type Evento =
@@ -300,6 +335,8 @@ export function crearRegistro(o: OpcionesRegistro & { emisor: string }): Registr
       resultado: null,
       estado: null,
       ip: clave === "" ? null : clave,
+      demonio: null,
+      sesion_demonio: null,
       omitidas: v.omitidas,
       eventos: Object.fromEntries(
         [...v.porEvento].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
@@ -366,6 +403,13 @@ export function crearRegistro(o: OpcionesRegistro & { emisor: string }): Registr
           resultado: e.resultado ?? null,
           estado: e.estado ?? null,
           ip,
+          demonio:
+            e.demonio === undefined || e.demonio === null
+              ? null
+              : e.demonio.contesto
+                ? "contesto"
+                : "sin_respuesta",
+          sesion_demonio: e.demonio?.contesto === true ? e.demonio.sesion : null,
         };
         if (
           e.evento === "entrada_fallida" ||
