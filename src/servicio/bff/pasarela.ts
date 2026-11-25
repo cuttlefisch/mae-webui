@@ -36,8 +36,34 @@ import {
   type Resultado,
 } from "./registro.ts";
 
-/** Los métodos de kb/query.* que el editor puede pedir. */
-export const METODOS_CONSULTA: ReadonlySet<string> = new Set(["kb/query.my_kbs"]);
+/**
+ * Los métodos de kb/query.* que el editor puede pedir: mis KB, y para el almacén de documentos
+ * controlados las revisiones de un nodo (kb/query.revisions) y una revisión con sus actos y sus
+ * adjuntos (kb/query.get con params.revision; consultaPermitida).
+ */
+export const METODOS_CONSULTA: ReadonlySet<string> = new Set([
+  "kb/query.my_kbs",
+  "kb/query.revisions",
+  "kb/query.get",
+]);
+
+/**
+ * Si una consulta pasa: un método de METODOS_CONSULTA y, en kb/query.get, solo la de una revisión
+ * (params.revision, un texto). El texto vivo de un nodo no va por aquí: el editor lo tiene por /ws.
+ */
+export function consultaPermitida(cuerpo: Record<string, unknown>): boolean {
+  const metodo = cuerpo["method"];
+  if (typeof metodo !== "string" || !METODOS_CONSULTA.has(metodo)) return false;
+  if (metodo !== "kb/query.get") return true;
+  const params = cuerpo["params"];
+  return (
+    typeof params === "object" &&
+    params !== null &&
+    !Array.isArray(params) &&
+    typeof (params as Record<string, unknown>)["revision"] === "string" &&
+    (params as Record<string, unknown>)["revision"] !== ""
+  );
+}
 export const PETICIONES_POR_MINUTO = 120;
 export const RUTA_YO = "/_/yo";
 const MAX_CONSULTA = 64 * 1024;
@@ -195,8 +221,7 @@ export function crearPasarela(o: OpcionesPasarela): {
         return;
       }
       if (ruta.demonio === "/") {
-        const metodo = cuerpo["method"];
-        if (typeof metodo !== "string" || !METODOS_CONSULTA.has(metodo)) {
+        if (!consultaPermitida(cuerpo)) {
           responderJson(res, 403);
           return;
         }
