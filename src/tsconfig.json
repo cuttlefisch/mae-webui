@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["mae-org", "lector", "demonio", "mae-crypto", "comun"]
+}

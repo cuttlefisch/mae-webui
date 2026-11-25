@@ -43,6 +43,12 @@ export interface OpcionesServidor {
   registro?: OpcionesRegistro;
 }
 
+/**
+ * Una ruta de este mismo servidor: empieza por «/», no por «//» ni «/\\» (que un navegador lee como
+ * otro origen), y sin espacios ni controles (va en un Location y en un <meta http-equiv="refresh">).
+ */
+export const RUTA_PROPIA = /^\/(?![/\\])[\x21-\x7e]*$/;
+
 export function crearServidor(o: OpcionesServidor): {
   servidor: Server;
   sesiones: Sesiones;
@@ -63,8 +69,7 @@ export function crearServidor(o: OpcionesServidor): {
   if (o.tls !== undefined && origen.protocol !== "https:")
     throw new Error("con tls, el origen tiene que ser https");
   const inicio = o.inicio ?? "/_/";
-  if (!inicio.startsWith("/") || inicio.startsWith("//"))
-    throw new Error("inicio tiene que ser una ruta propia");
+  if (!RUTA_PROPIA.test(inicio)) throw new Error("inicio tiene que ser una ruta propia");
   // La vuelta registrada en el proveedor es la de este servidor, exacta.
   if (o.sesiones.oidc.vuelta !== `${o.origen}/_/vuelta`)
     throw new Error("la vuelta OIDC tiene que ser <origen>/_/vuelta");

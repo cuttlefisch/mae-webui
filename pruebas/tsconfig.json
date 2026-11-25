@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["navegador", "entorno", "comun", "paridad", "datos"]
+}

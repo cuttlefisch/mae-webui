@@ -71,6 +71,7 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 | =MAE_WEB_REGISTRO=             | Opcional: el registro de actividad, =1= (encendido) o =0=.          | =1= (el de omisión)                          |
 | =MAE_WEB_PROXY_DE_CONFIANZA=   | Opcional: cuántos proxies de confianza hay delante (1 a 10).        | =1= (sin ella, ninguno)                      |
 | =MAE_WEB_VERSION=              | Opcional: la construcción, para el registro. La imagen la pone.     | el commit (sin ella, =desarrollo=)           |
+| =MAE_WEB_INICIO=               | Opcional: adónde va la persona al entrar, una ruta de este servidor.  | =/kb/<kb-id>/= (sin ella, =/_/=)               |
 | =NODE_EXTRA_CA_CERTS=          | Opcional: la autoridad del certificado del demonio, en PEM.         | =/run/ca/demonio.pem=                        |
 
 - *Exactos*: los orígenes, el emisor y la audiencia se comparan como cadenas, así que se escriben como
