@@ -22,5 +22,8 @@ export default tseslint.config(
       globals: { ...globals.browser, ...globals.node },
     },
   },
-  { files: ["eslint.config.js"], ...tseslint.configs.disableTypeChecked },
+  // Los ficheros de configuración de la raíz, sin tipos: con ellos, eslint cargaría el programa
+  // entero de tsconfig.json (todo el repositorio), y no cabe en la memoria de un trabajo de CI.
+  // tsc --noEmit los comprueba igual.
+  { files: ["*.js", "*.ts"], ...tseslint.configs.disableTypeChecked },
 );

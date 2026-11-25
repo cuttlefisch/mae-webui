@@ -90,6 +90,7 @@ describe("con todo en orden", () => {
       MAE_WEB_MAX_ENTRADAS: "50",
       MAE_WEB_PROXY_DE_CONFIANZA: "2",
       MAE_WEB_VERSION: "0123abc",
+      MAE_WEB_INICIO: "/kb/documentos/",
     });
     expect(c.opciones.demonio).toBeInstanceOf(URL);
     expect(c.opciones.demonio.href).toBe("https://mae.example:8443/");
@@ -111,10 +112,27 @@ describe("con todo en orden", () => {
       plazoMs: 15000,
       editor: { origenes: ["https://servidor.example"], construccion: "/app/dist-editor" },
       registro: { version: "0123abc", proxies: 2 },
+      inicio: "/kb/documentos/",
     });
     expect(c.escucha).toStrictEqual({ direccion: "0.0.0.0", puerto: 8080 });
     // Sin la construcción (no hay carpeta en la prueba), crearServidor acepta el resto tal cual.
     const { servidor } = crearServidor({ ...c.opciones, editor: { origenes: [] } });
+    servidor.close();
+  });
+
+  it("crearServidor no acepta un inicio de otro origen («//», «/\\», un esquema), aunque no venga de aquí", () => {
+    const c = leer({});
+    for (const inicio of [
+      "//otro.example/",
+      "/\\otro.example/",
+      "https://otro.example/",
+      "kb/",
+      "/a b",
+    ])
+      expect(() => crearServidor({ ...c.opciones, inicio }), inicio).toThrow(
+        "inicio tiene que ser una ruta propia",
+      );
+    const { servidor } = crearServidor({ ...c.opciones, inicio: "/kb/documentos/" });
     servidor.close();
   });
 
@@ -253,6 +271,13 @@ describe("lo que falta", () => {
 describe("lo que no vale", () => {
   // La variable, su valor y lo que dice el problema (el de esa guarda, no el de otra).
   const casos: [string, string, string][] = [
+    [VARIABLES.inicio, "kb/documentos/", "una ruta de este servidor"],
+    [VARIABLES.inicio, "//otro.example/", "una ruta de este servidor"],
+    [VARIABLES.inicio, "/\\otro.example/", "una ruta de este servidor"],
+    [VARIABLES.inicio, "https://otro.example/", "una ruta de este servidor"],
+    [VARIABLES.inicio, "/kb/ a/", "una ruta de este servidor"],
+    [VARIABLES.inicio, "/kb/\n", "una ruta de este servidor"],
+    [VARIABLES.inicio, "/kb/\u00f1/", "una ruta de este servidor"],
     [VARIABLES.origen, "https://servidor.example/", "origen https exacto"],
     [VARIABLES.origen, "https://servidor.example/lector", "origen https exacto"],
     [VARIABLES.origen, "http://servidor.example", "origen https exacto"],

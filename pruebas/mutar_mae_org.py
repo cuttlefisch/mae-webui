@@ -173,6 +173,14 @@ M = {
     "pasarela: kb/query.get con una revisión de cualquier tipo": ("src/servicio/bff/pasarela.ts",
         "typeof (params as Record<string, unknown>)[\"revision\"] === \"string\"",
         "(params as Record<string, unknown>)[\"revision\"] !== undefined"),
+    # Adónde se va al entrar (MAE_WEB_INICIO): solo una ruta de este servidor (bff-configuracion.test.ts).
+    "inicio: «//» o «/\\» como ruta propia": ("src/servicio/bff/servidor.ts",
+        "export const RUTA_PROPIA = /^\\/(?![/\\\\])[\\x21-\\x7e]*$/;",
+        "export const RUTA_PROPIA = /^\\/[\\x21-\\x7e]*$/;"),
+    "inicio: la configuración no lo mira": ("src/servicio/bff/configuracion.ts",
+        "  if (inicio !== undefined && !RUTA_PROPIA.test(inicio))", "  if (false)"),
+    "inicio: el servidor no lo mira": ("src/servicio/bff/servidor.ts",
+        '  if (!RUTA_PROPIA.test(inicio)) throw new Error("inicio tiene que ser una ruta propia");', ""),
     "registro: las omitidas, sin decir de qué evento": ("src/servicio/bff/registro.ts",
         "      v.porEvento.set(evento, (v.porEvento.get(evento) ?? 0) + 1);\n", ""),
     # La vinculación en el registro de actividad: con la persona de la sesión vista, y sin ella las

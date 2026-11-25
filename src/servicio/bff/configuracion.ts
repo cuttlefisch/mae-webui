@@ -12,7 +12,7 @@ import { closeSync, openSync, readSync } from "node:fs";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
 import { VERSION_DESARROLLO } from "./registro.ts";
-import type { OpcionesServidor } from "./servidor.ts";
+import { RUTA_PROPIA, type OpcionesServidor } from "./servidor.ts";
 
 /** Lo que lee de un fichero: como mucho `max` + 1 bytes (para ver si pasa del tope); lanza si no puede. */
 export type LeerFichero = (ruta: string, max: number) => Buffer;
@@ -65,6 +65,7 @@ export const VARIABLES = {
   registro: "MAE_WEB_REGISTRO",
   proxies: "MAE_WEB_PROXY_DE_CONFIANZA",
   version: "MAE_WEB_VERSION",
+  inicio: "MAE_WEB_INICIO",
 } as const;
 
 /** La autoridad extra de Node (la del demonio, si no es de una pública): Node la lee al arrancar. */
@@ -289,6 +290,13 @@ export function leerConfiguracion(
     problemas.push(`${V.registro}: tiene que ser 1 (encendido, el de omisión) o 0 (apagado)`);
   const proxies = entero(V.proxies, TOPES.proxies) ?? 0;
   const version = opcional(V.version) ?? VERSION_DESARROLLO;
+  // Adónde va la persona al entrar: una ruta de este mismo servidor (la portada de una KB del lector,
+  // p. ej. /kb/<kb-id>/). Sin ella, /_/ (la sesión). Nunca otro origen: ni «//» ni «/\\».
+  const inicio = opcional(V.inicio);
+  if (inicio !== undefined && !RUTA_PROPIA.test(inicio))
+    problemas.push(
+      `${V.inicio}: una ruta de este servidor (empieza por «/», sin «//» ni espacios)`,
+    );
   if (!VERSION.test(version))
     problemas.push(`${V.version}: de 1 a 64 caracteres, solo letras, cifras, «.», «_» y «-»`);
 
@@ -365,6 +373,7 @@ export function leerConfiguracion(
     // El editor, solo desde el propio origen: sus páginas las sirve este mismo servidor.
     ...(construccion === undefined ? {} : { editor: { origenes: [origen], construccion } }),
     ...(registro === "0" ? {} : { registro: { version, proxies } }),
+    ...(inicio === undefined ? {} : { inicio }),
   };
   return { opciones, escucha: { direccion, puerto } };
 }
