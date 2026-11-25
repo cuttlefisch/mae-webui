@@ -102,6 +102,8 @@ it("con SIGTERM: deja de aceptar, cierra y sale con 0; el secreto no sale en nin
   const n = await puerto();
   const p = arrancar(entorno(n));
   await p.hasta(`servidor: http://127.0.0.1:${String(n)} para https://servidor.example`);
+  // En producción, el registro de actividad, sin pedirlo.
+  await p.hasta("; registro de actividad sí\n");
   p.senal("SIGTERM");
   expect(await p.codigo).toBe(0);
   expect(p.salida()).toContain("servidor: SIGTERM: se deja de aceptar y se cierra");

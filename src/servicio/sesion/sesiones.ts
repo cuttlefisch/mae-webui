@@ -20,6 +20,11 @@ import {
   type DependenciasOidc,
   type Quien,
 } from "../../editor/oidc.ts";
+import type {
+  MotivoCaducidad,
+  MotivoEntradaFallida,
+  Registro as RegistroActividad,
+} from "../bff/registro.ts";
 
 export const INACTIVA_MS = 15 * 60_000;
 export const MAXIMA_MS = 12 * 3600_000;
@@ -62,6 +67,12 @@ export interface OpcionesSesiones {
   dependencias?: DependenciasOidc;
   maxSesiones?: number;
   maxEntradas?: number;
+  /**
+   * El registro de actividad (bff/registro.ts): aquí, lo que el servidor ve sin una petición de la
+   * persona (sesion_caducada, renovacion_fallida). La entrada y la salida las anota rutas.ts, que
+   * tiene la petición.
+   */
+  registro?: RegistroActividad;
 }
 
 /** Lo que se sabe de una sesión viva. */
@@ -120,27 +131,42 @@ export class Sesiones {
   /**
    * La vuelta de una entrada. Una vuelta con otro state no la gasta (una vuelta falsa, desde otro
    * sitio, no estropea la entrada de nadie); con el suyo, se gasta, valga o no. Devuelve el
-   * identificador de la sesión nueva, o el mensaje de por qué no hay sesión.
+   * identificador de la sesión nueva y quién es, o el mensaje de por qué no hay sesión y su motivo
+   * para el registro (una palabra fija: nada del proveedor).
    */
   async completar(
     idEntrada: string,
     vuelta: { code?: string; state?: string; error?: string },
-  ): Promise<{ id: string } | { mensaje: string }> {
+  ): Promise<
+    { id: string; quien: Quien } | { mensaje: string; motivo: MotivoEntradaFallida; quien?: Quien }
+  > {
     const e = this.entradas.get(idEntrada);
-    if (e === undefined) return { mensaje: "La entrada caducó. Vuelve a entrar." };
-    if (vuelta.state !== e.state) return { mensaje: "Esta vuelta no es de tu entrada." };
+    if (e === undefined)
+      return { mensaje: "La entrada caducó. Vuelve a entrar.", motivo: "sin_entrada" };
+    if (vuelta.state !== e.state)
+      return { mensaje: "Esta vuelta no es de tu entrada.", motivo: "otra_vuelta" };
     this.entradas.delete(idEntrada);
     if (this.ahora() - e.desde > ENTRADA_MS)
-      return { mensaje: "La entrada caducó. Vuelve a entrar." };
+      return { mensaje: "La entrada caducó. Vuelve a entrar.", motivo: "caducada" };
     let estado;
     try {
       estado = await e.oidc.completar(vuelta);
     } catch {
       // Sin el detalle: puede llevar cualquier cosa del proveedor.
-      return { mensaje: "No se pudo entrar. Vuelve a empezar." };
+      return { mensaje: "No se pudo entrar. Vuelve a empezar.", motivo: "token" };
+    }
+    // Sin segundo factor, quién es: su token de identidad se comprobó como el de una entrada buena
+    // (oidc.ts, leerRespuesta), solo le falta mfa. Si el proveedor dijo que no, no hay token: nadie.
+    if (estado.estado === "sin-segundo-factor") {
+      const quien = e.oidc.quienSinSegundoFactor;
+      return {
+        mensaje: estado.mensaje ?? "No se pudo entrar.",
+        motivo: "sin_segundo_factor",
+        ...(quien === undefined ? {} : { quien }),
+      };
     }
     if (estado.estado !== "dentro" || estado.quien === undefined)
-      return { mensaje: estado.mensaje ?? "No se pudo entrar." };
+      return { mensaje: estado.mensaje ?? "No se pudo entrar.", motivo: "proveedor" };
     this.hacerSitio(estado.quien.sub);
     const id = nuevoId();
     const ahora = this.ahora();
@@ -151,7 +177,7 @@ export class Sesiones {
       ultima: ahora,
       csrf: nuevoId(),
     });
-    return { id };
+    return { id, quien: estado.quien };
   }
 
   /** La sesión viva de `id`, o null (no existe, o caducó: entonces se borra). Cuenta como actividad. */
@@ -160,8 +186,9 @@ export class Sesiones {
     const r = this.sesiones.get(id);
     if (r === undefined) return null;
     const ahora = this.ahora();
-    if (ahora - r.ultima > INACTIVA_MS || ahora - r.creada > MAXIMA_MS) {
-      this.terminar(id);
+    const motivo = this.caducada(r, ahora);
+    if (motivo !== null) {
+      this.terminar(id, motivo);
       return null;
     }
     r.ultima = ahora;
@@ -174,9 +201,27 @@ export class Sesiones {
         } catch (e) {
           // La renovación ya no vale (caducó, se revocó, otro sujeto…): como sin sesión.
           if (e instanceof SinSesion || this.sesiones.get(id) !== r) {
-            if (this.sesiones.get(id) === r) this.borrar(id);
+            if (this.sesiones.get(id) === r) {
+              this.o.registro?.anotar({
+                evento: "renovacion_fallida",
+                motivo: "rechazada",
+                sesion: id,
+                quien: r.quien,
+                resultado: "denegado",
+              });
+              this.borrar(id);
+            }
             return null;
           }
+          // No se pudo renovar (el proveedor no contesta, contesta mal…): la sesión sigue, y quien
+          // llama contesta 502. Al registro, que falló; nada del error (puede traer al proveedor).
+          this.o.registro?.anotar({
+            evento: "renovacion_fallida",
+            motivo: "error",
+            sesion: id,
+            quien: r.quien,
+            resultado: "error",
+          });
           throw e;
         }
       },
@@ -192,8 +237,15 @@ export class Sesiones {
     const max = this.o.maxSesiones ?? 10_000;
     if (this.sesiones.size >= max) this.barrer();
     const suyas = [...this.sesiones].filter(([, r]) => r.quien.sub === sub);
-    if (suyas.length >= MAX_POR_PERSONA) this.terminar(this.menosActiva(suyas));
-    if (this.sesiones.size >= max) this.terminar(this.menosActiva([...this.sesiones]));
+    if (suyas.length >= MAX_POR_PERSONA) this.terminar(this.menosActiva(suyas), "tope");
+    if (this.sesiones.size >= max) this.terminar(this.menosActiva([...this.sesiones]), "tope");
+  }
+
+  /** Si `r` caducó a la hora `ahora`, por qué; si no, null. */
+  private caducada(r: Registro, ahora: number): MotivoCaducidad | null {
+    if (ahora - r.ultima > INACTIVA_MS) return "inactividad";
+    if (ahora - r.creada > MAXIMA_MS) return "maximo";
+    return null;
   }
 
   private menosActiva(de: [string, Registro][]): string {
@@ -219,17 +271,25 @@ export class Sesiones {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  /** Sale: borra la sesión y revoca su renovación. Devuelve la URL para salir del proveedor, si la hay. */
-  async salir(id: string): Promise<string | undefined> {
+  /**
+   * Sale: borra la sesión y revoca su renovación. Devuelve quién era (si estaba) y la URL para salir
+   * del proveedor, si la hay.
+   */
+  async salir(id: string): Promise<{ quien?: Quien; url?: string }> {
     const r = this.sesiones.get(id);
     this.borrar(id);
-    return r === undefined ? undefined : r.oidc.salir();
+    if (r === undefined) return {};
+    const url = await r.oidc.salir();
+    return url === undefined ? { quien: r.quien } : { quien: r.quien, url };
   }
 
-  private terminar(id: string): void {
+  /** Termina una sesión sin que la persona salga (caducó, o sale para hacer sitio): al registro. */
+  private terminar(id: string, motivo: MotivoCaducidad): void {
     const r = this.sesiones.get(id);
+    if (r === undefined) return;
+    this.o.registro?.anotar({ evento: "sesion_caducada", sesion: id, quien: r.quien, motivo });
     this.borrar(id);
-    if (r !== undefined) void r.oidc.salir().catch(() => undefined);
+    void r.oidc.salir().catch(() => undefined);
   }
 
   /** Borra la sesión `id`, si está, y lo dice a quien escucha (alTerminar). */
@@ -259,8 +319,10 @@ export class Sesiones {
   /** Borra las sesiones y las entradas caducadas (cada minuto, desde el servidor). */
   barrer(): void {
     const ahora = this.ahora();
-    for (const [id, r] of this.sesiones)
-      if (ahora - r.ultima > INACTIVA_MS || ahora - r.creada > MAXIMA_MS) this.terminar(id);
+    for (const [id, r] of this.sesiones) {
+      const motivo = this.caducada(r, ahora);
+      if (motivo !== null) this.terminar(id, motivo);
+    }
     for (const [id, e] of this.entradas) if (ahora - e.desde > ENTRADA_MS) this.entradas.delete(id);
   }
 

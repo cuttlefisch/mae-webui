@@ -27,6 +27,8 @@ import {
   responderJson,
   type FuenteDeSesiones,
 } from "./guardas.ts";
+import type { Quien } from "../../editor/oidc.ts";
+import type { Registro, Resultado } from "./registro.ts";
 
 /** Los métodos de kb/query.* que el editor puede pedir. */
 export const METODOS_CONSULTA: ReadonlySet<string> = new Set(["kb/query.my_kbs"]);
@@ -56,6 +58,19 @@ export interface OpcionesPasarela {
   sesiones: FuenteDeSesiones;
   idDeSesion(req: IncomingMessage): string | null;
   peticionesPorMinuto?: number;
+  /**
+   * El registro de actividad (registro.ts): una «vinculacion» por cada /_/identity/bind de una sesión
+   * viva, con el estado que se mandó. Nada del cuerpo (ni la huella de la clave ni la firma).
+   */
+  registro?: Registro;
+}
+
+/** El resultado de un estado, para el registro. */
+function resultadoDe(estado: number): Resultado {
+  if (estado >= 200 && estado < 300) return "ok";
+  if (estado === 401 || estado === 403) return "denegado";
+  if (estado === 404) return "no_existe";
+  return "error";
 }
 
 /** Un objeto JSON, o null si el texto no lo es. */
@@ -119,6 +134,24 @@ export function crearPasarela(o: OpcionesPasarela): {
     }
     const ruta = RUTAS.get(req.url ?? "");
     if (ruta === undefined) return false;
+    // Cada /_/identity/bind va al registro (registro.ts), con lo que se le conteste, al cerrarse la
+    // respuesta: también las negativas de antes de ver la sesión (405, 403, 415, 401), sin persona, y
+    // si el navegador se fue antes (el demonio puede haberla hecho igual), como un error sin estado.
+    const vista: { de?: { id: string | null; quien: Quien } } = {};
+    if (req.url === "/_/identity/bind" && o.registro !== undefined) {
+      const registro = o.registro;
+      res.once("close", () => {
+        const enviado = res.headersSent;
+        registro.anotar({
+          evento: "vinculacion",
+          req,
+          sesion: vista.de?.id ?? null,
+          quien: vista.de?.quien ?? null,
+          resultado: enviado ? resultadoDe(res.statusCode) : "error",
+          estado: enviado ? res.statusCode : null,
+        });
+      });
+    }
     if (req.method !== "POST") {
       responderJson(res, 405);
       return true;
@@ -132,11 +165,13 @@ export function crearPasarela(o: OpcionesPasarela): {
       responderJson(res, 415);
       return true;
     }
-    const sesion = o.sesiones.de(o.idDeSesion(req));
+    const id = o.idDeSesion(req);
+    const sesion = o.sesiones.de(id);
     if (sesion === null) {
       responderJson(res, 401);
       return true;
     }
+    vista.de = { id, quien: sesion.quien };
     if (!cubos.de(sesion.quien.sub).tomar()) {
       responderJson(res, 429);
       return true;

@@ -8,11 +8,14 @@
 //   node desarrollo/bff.ts            # https://127.0.0.1:<MAE_WEB_PUERTO_LECTOR> (9477 por omisión)
 //   node desarrollo/bff.ts --editor   # y el editor construido (npm run construir:editor), con su
 //                                     # demonio con /ws (node desarrollo/demonio-lector.ts --editor)
+//   node desarrollo/bff.ts --registro # con el registro de actividad (por omisión, no: la salida,
+//                                     # solo las líneas de estado)
 //
 // Hace falta `scripts/entorno.sh authentik` antes (el secreto del cliente, en
 // .cache/authentik/secretos/cliente-lector, y la aplicación en authentik). El certificado TLS es nuevo
 // en cada arranque, en memoria (desarrollo/tls-ws.ts): las cookies __Host- piden un origen https. Al
 // demonio se le habla con NODE_EXTRA_CA_CERTS=<su certificado>, si es autofirmado.
+import { VERSION_DESARROLLO } from "../src/servicio/bff/registro.ts";
 import { crearServidor, type OpcionesServidor } from "../src/servicio/bff/servidor.ts";
 import {
   APLICACION_LECTOR,
@@ -33,9 +36,12 @@ export const origenLector = () => `https://127.0.0.1:${String(puertoLector())}`;
 /**
  * Las opciones del servidor del lector de desarrollo (sin el secreto en ningún otro sitio). Con
  * `construccion` (la carpeta de npm run construir:editor), también el editor a través del servidor:
- * sus páginas, /ws y las rutas del editor bajo /_/, solo desde su propio origen.
+ * sus páginas, /ws y las rutas del editor bajo /_/, solo desde su propio origen. Con `registro`, el
+ * registro de actividad en la salida (sin proxy delante: la dirección, la del socket).
  */
-export function opcionesDesarrollo(o: { construccion?: string } = {}): OpcionesServidor {
+export function opcionesDesarrollo(
+  o: { construccion?: string; registro?: boolean } = {},
+): OpcionesServidor {
   const origen = origenLector();
   const demonio = `https://127.0.0.1:${String(puertoDemonioLector())}`;
   const { clave, certificado } = crearCertificadoTls();
@@ -58,6 +64,7 @@ export function opcionesDesarrollo(o: { construccion?: string } = {}): OpcionesS
     ...(o.construccion === undefined
       ? {}
       : { editor: { origenes: [origen], construccion: o.construccion } }),
+    ...(o.registro === true ? { registro: { version: VERSION_DESARROLLO, proxies: 0 } } : {}),
   };
 }
 
@@ -65,7 +72,10 @@ if (process.argv[1] && import.meta.filename === process.argv[1]) {
   // Con --editor, el editor construido (npm run construir:editor, en dist-editor/).
   const conEditor = process.argv.includes("--editor");
   const { servidor } = crearServidor(
-    opcionesDesarrollo(conEditor ? { construccion: join(RAIZ, "dist-editor") } : {}),
+    opcionesDesarrollo({
+      ...(conEditor ? { construccion: join(RAIZ, "dist-editor") } : {}),
+      registro: process.argv.includes("--registro"),
+    }),
   );
   servidor.listen(puertoLector(), "127.0.0.1", () => {
     console.log(`lector: ${origenLector()}/_/`);

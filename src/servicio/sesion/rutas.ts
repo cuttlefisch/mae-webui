@@ -10,6 +10,7 @@
 //   anti-CSRF de la sesión. Borra la sesión, revoca su renovación y lleva a salir del proveedor (con
 //   un refresco, no una redirección: form-action).
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Registro } from "../bff/registro.ts";
 import { escapar, NO_EXISTE, paginaPropia } from "../html.ts";
 import { Lleno, type Sesiones } from "./sesiones.ts";
 
@@ -40,6 +41,8 @@ export interface OpcionesRutasSesion {
   origen: string;
   /** Adónde se va al entrar: una ruta propia. */
   inicio: string;
+  /** El registro de actividad (bff/registro.ts): entrada, entrada_fallida y salida. */
+  registro?: Registro;
 }
 
 const BASE: Readonly<Record<string, string>> = {
@@ -133,9 +136,18 @@ export async function atenderSesion(
     const entrada = cookie(req, COOKIE_ENTRADA);
     const r =
       entrada === null
-        ? { mensaje: "La entrada caducó. Vuelve a entrar." }
+        ? { mensaje: "La entrada caducó. Vuelve a entrar.", motivo: "sin_entrada" as const }
         : await o.sesiones.completar(entrada, vuelta);
     if ("mensaje" in r) {
+      o.registro?.anotar({
+        evento: "entrada_fallida",
+        req,
+        // Solo si se sabe por un token comprobado (sin segundo factor): nunca por lo que diga la vuelta.
+        quien: r.quien ?? null,
+        motivo: r.motivo,
+        resultado: "denegado",
+        estado: 400,
+      });
       enviar(
         res,
         400,
@@ -147,6 +159,14 @@ export async function atenderSesion(
       );
       return true;
     }
+    o.registro?.anotar({
+      evento: "entrada",
+      req,
+      sesion: r.id,
+      quien: r.quien,
+      resultado: "ok",
+      estado: 200,
+    });
     // Un refresco desde esta página: la navegación siguiente ya es de este sitio, y lleva la cookie.
     enviar(
       res,
@@ -187,8 +207,14 @@ export async function atenderSesion(
   }
 
   if (ruta === "/_/salir") {
+    // Una salida que no se hace (sin sesión, sin el token anti-CSRF, de otro origen): al registro,
+    // sin quién (lo que trae la petición no dice de quién es).
+    const negada = (estado: number) => {
+      o.registro?.anotar({ evento: "salida", req, resultado: "denegado", estado });
+    };
     if (metodo !== "POST") {
       enviar(res, 405, { Allow: "POST" });
+      negada(405);
       return true;
     }
     const id = cookie(req, COOKIE_SESION);
@@ -196,9 +222,18 @@ export async function atenderSesion(
     const csrf = campos?.get("csrf") ?? "";
     if (campos === null || !o.sesiones.csrfValido(id, csrf) || id === null) {
       enviar(res, 403, {}, pagina("No permitido", ""));
+      negada(403);
       return true;
     }
-    const salida = await o.sesiones.salir(id);
+    const { quien, url: salida } = await o.sesiones.salir(id);
+    o.registro?.anotar({
+      evento: "salida",
+      req,
+      sesion: id,
+      quien: quien ?? null,
+      resultado: "ok",
+      estado: 200,
+    });
     // A salir del proveedor, con una página que se refresca y no con una redirección: Chromium aplica
     // form-action ('self', la de /_/) también a la redirección de un formulario, y la de otro origen
     // la corta (lo vio pruebas/navegador/entorno/oidc-lector.spec.ts, 2026-11-23). Un refresco no es

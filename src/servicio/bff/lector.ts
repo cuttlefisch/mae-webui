@@ -17,13 +17,18 @@
 // SesionesLector.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { NO_EXISTE, paginaPropia } from "../html.ts";
+import type { Quien } from "../../editor/oidc.ts";
 import { cabecerasFijadas, DE_HOJA, DE_PAGINA } from "./cabeceras.ts";
+import type { PaginaLeida, Registro, Resultado } from "./registro.ts";
 import { leerRuta, urlAlDemonio, type Ruta } from "./rutas.ts";
 
 /** La sesión de una persona, para el lector. */
 export interface SesionLector {
   /** Su token para el demonio, renovado si hace falta; null si no se puede (es como no tener sesión). */
   token(): Promise<string | null>;
+  /** Para el registro de actividad: el id de la sesión (a la línea va su huella) y quién es. */
+  id?: string;
+  quien?: Quien;
 }
 
 export interface OpcionesLector {
@@ -37,6 +42,38 @@ export interface OpcionesLector {
   plazoMs?: number;
   /** El cuerpo más grande que se acepta del demonio (bytes). */
   maxBytes?: number;
+  /**
+   * El registro de actividad (registro.ts): una «lectura» por cada página pedida al demonio con el
+   * token de la persona, con su KB, el id del nodo (solo en una página de nodo) y el resultado. Nunca
+   * la consulta ni el nombre de una etiqueta (es texto de quien escribe).
+   */
+  registro?: Registro;
+}
+
+/** Qué página es `r`, para el registro, y su objeto (el id del nodo, solo en la de un nodo). */
+/**
+ * Las páginas de un componente (sitio) se leen con el token de la persona: su nombre, que pone el
+ * operador y tiene una forma exacta (rutas.ts), es su objeto. Los recursos (hoja, componente) van sin
+ * token y no se anotan.
+ */
+function leida(r: Exclude<Ruta, { tipo: "hoja" | "componente" }>): {
+  pagina: PaginaLeida;
+  objeto: string | null;
+} {
+  switch (r.tipo) {
+    case "pagina":
+      return { pagina: "nodo", objeto: r.id };
+    case "portada":
+      return { pagina: "portada", objeto: null };
+    case "etiquetas":
+      return { pagina: "etiquetas", objeto: null };
+    case "etiqueta":
+      return { pagina: "etiqueta", objeto: null };
+    case "explorador":
+      return { pagina: "explorador", objeto: null };
+    case "sitio":
+      return { pagina: "sitio", objeto: r.nombre };
+  }
 }
 
 /** Cuánto se espera al demonio, por omisión (OpcionesLector.plazoMs). */
@@ -235,7 +272,15 @@ async function deLaPersona(
 ) {
   // Sin sesión, la misma redirección para toda ruta /kb/…, bien formada o no, sin preguntar al demonio.
   const sesion = o.sesionDe(req);
-  const token = sesion === null ? null : await sesion.token();
+  let token;
+  try {
+    token = sesion === null ? null : await sesion.token();
+  } catch {
+    // No se pudo renovar (el proveedor no contesta…): un fallo, como el del demonio. La sesión sigue,
+    // y la renovación fallida ya está en el registro (sesiones.ts). No se pidió nada: ninguna lectura.
+    fallo(req, res);
+    return;
+  }
   if (token === null) {
     aEntrar(o, req, res);
     return;
@@ -244,19 +289,35 @@ async function deLaPersona(
     noExiste(req, res);
     return;
   }
+  /** Al registro: lo que se pidió con el token de la persona, y cómo acabó. */
+  const anotar = (resultado: Resultado, estado: number) => {
+    o.registro?.anotar({
+      evento: "lectura",
+      req,
+      sesion: sesion?.id ?? null,
+      quien: sesion?.quien ?? null,
+      kb: r.kb,
+      ...leida(r),
+      resultado,
+      estado,
+    });
+  };
   const d = await pedir(o, urlAlDemonio(o.demonio, r), token);
   if (d === null) {
     fallo(req, res);
+    anotar("error", 502);
     return;
   }
   // El token ya no vale para el demonio: como sin sesión.
   if (d.estado === 401) {
     aEntrar(o, req, res);
+    anotar("denegado", 302);
     return;
   }
   // Toda negativa del demonio es una 404, y la nuestra: su cuerpo no pasa.
   if (d.estado === 404 && cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
     noExiste(req, res);
+    anotar("no_existe", 404);
     return;
   }
   // La puerta de grupo del demonio (oauth.allowed_groups) contesta antes de la ruta, con un 403
@@ -265,6 +326,7 @@ async function deLaPersona(
   // puesto delante del demonio, por ejemplo) sigue siendo un 502, que se ve como fallo.
   if (d.estado === 403 && esPuertaDeGrupo(d.cabeceras, d.cuerpo)) {
     noExiste(req, res);
+    anotar("denegado", 404);
     return;
   }
   // Una página es HTML (mae_daemon site_response): otra cosa con las cabeceras de una página (la
@@ -279,6 +341,7 @@ async function deLaPersona(
     (tipo === "application/json" && !esJson(d.cuerpo))
   ) {
     fallo(req, res);
+    anotar("error", 502);
     return;
   }
   enviar(
@@ -295,6 +358,7 @@ async function deLaPersona(
     },
     d.cuerpo,
   );
+  anotar("ok", 200);
 }
 
 /** Si `cuerpo` es un objeto JSON (UTF-8 estricto, y que se lee entero): la forma del explorador. */

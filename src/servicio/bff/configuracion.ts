@@ -11,6 +11,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
+import { VERSION_DESARROLLO } from "./registro.ts";
 import type { OpcionesServidor } from "./servidor.ts";
 
 /** Lo que lee de un fichero: como mucho `max` + 1 bytes (para ver si pasa del tope); lanza si no puede. */
@@ -61,6 +62,9 @@ export const VARIABLES = {
   plazo: "MAE_WEB_PLAZO_DEMONIO_MS",
   maxSesiones: "MAE_WEB_MAX_SESIONES",
   maxEntradas: "MAE_WEB_MAX_ENTRADAS",
+  registro: "MAE_WEB_REGISTRO",
+  proxies: "MAE_WEB_PROXY_DE_CONFIANZA",
+  version: "MAE_WEB_VERSION",
 } as const;
 
 /** La autoridad extra de Node (la del demonio, si no es de una pública): Node la lee al arrancar. */
@@ -84,12 +88,17 @@ export const CA_MAX = 1024 * 1024;
  *   tardó 4,7 s (vite.config.ts), así que menos de 1 s es una errata, y más de 2 minutos, también.
  * - Las sesiones: 10 000 por omisión (sesiones.ts), cada una con sus tokens en memoria.
  * - Las entradas a medias: 1000 por omisión; cualquiera sin sesión puede empezar una.
+ * - Los proxies de confianza delante (MAE_WEB_PROXY_DE_CONFIANZA): más de 10 saltos es una errata.
  */
 export const TOPES = {
   plazo: { min: 1_000, max: 120_000 },
   maxSesiones: { min: 1, max: 100_000 },
   maxEntradas: { min: 1, max: 100_000 },
+  proxies: { min: 1, max: 10 },
 } as const;
+
+/** La versión que se admite (un commit, una etiqueta): lo que va a cada línea del registro. */
+const VERSION = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** La configuración no vale: la lista de lo que falla (sin ningún valor). */
 export class ConfiguracionInvalida extends Error {
@@ -274,6 +283,15 @@ export function leerConfiguracion(
   const maxSesiones = entero(V.maxSesiones, TOPES.maxSesiones);
   const maxEntradas = entero(V.maxEntradas, TOPES.maxEntradas);
 
+  // El registro de actividad (registro.ts): encendido salvo que se apague con 0.
+  const registro = opcional(V.registro);
+  if (registro !== undefined && registro !== "0" && registro !== "1")
+    problemas.push(`${V.registro}: tiene que ser 1 (encendido, el de omisión) o 0 (apagado)`);
+  const proxies = entero(V.proxies, TOPES.proxies) ?? 0;
+  const version = opcional(V.version) ?? VERSION_DESARROLLO;
+  if (!VERSION.test(version))
+    problemas.push(`${V.version}: de 1 a 64 caracteres, solo letras, cifras, «.», «_» y «-»`);
+
   // El secreto: el contenido del fichero, sin el salto de línea final (el de un editor de texto o de
   // `echo`); nada más se quita. Ningún mensaje dice nada de él.
   let secreto: string | null = null;
@@ -346,6 +364,7 @@ export function leerConfiguracion(
     ...(plazoMs === undefined ? {} : { plazoMs }),
     // El editor, solo desde el propio origen: sus páginas las sirve este mismo servidor.
     ...(construccion === undefined ? {} : { editor: { origenes: [origen], construccion } }),
+    ...(registro === "0" ? {} : { registro: { version, proxies } }),
   };
   return { opciones, escucha: { direccion, puerto } };
 }
@@ -357,6 +376,7 @@ export function resumen(c: Configuracion): string {
   return (
     `servidor: http://${dir}:${String(c.escucha.puerto)} para ${o.origen}; ` +
     `demonio ${o.demonio.origin}; emisor ${o.sesiones.oidc.emisor}; ` +
-    `editor ${o.editor === undefined ? "no" : "sí"}`
+    `editor ${o.editor === undefined ? "no" : "sí"}; ` +
+    `registro de actividad ${o.registro === undefined ? "no" : "sí"}`
   );
 }

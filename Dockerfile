@@ -38,9 +38,13 @@ COPY src/ src/
 COPY --from=construccion /src/dist-editor/ dist-editor/
 # Todo es de root (644/755): node (uid 1000), con quien corre, no puede cambiar nada de esto.
 USER node
+# La construcción que escribe cada línea del registro de actividad (docs/despliegue.org): el commit,
+# --build-arg MAE_WEB_VERSION=<commit>. Sin él, «desarrollo».
+ARG MAE_WEB_VERSION=desarrollo
 ENV NODE_ENV=production \
     MAE_WEB_ESCUCHA=0.0.0.0 \
-    MAE_WEB_PUERTO=8080
+    MAE_WEB_PUERTO=8080 \
+    MAE_WEB_VERSION=${MAE_WEB_VERSION}
 EXPOSE 8080
 # GET /_/ sin sesión: una redirección a /_/entrar (302), del propio servidor, sin preguntar al
 # proveedor ni al demonio. Si se cambia MAE_WEB_ESCUCHA a una dirección que no es la de todas, esto no
