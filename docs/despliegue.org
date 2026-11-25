@@ -267,6 +267,28 @@ ws_renew_lead_secs = 60
 - =allowed_groups=: el grupo de quien puede usar el demonio, en la reclamación =groups= del token.
 - El certificado del demonio, de una autoridad pública o de la que diga =NODE_EXTRA_CA_CERTS=.
 
+** Los componentes de los documentos
+Para una copia que aún no es la oficial (de prueba, o de lectura y edición), =componentes/documentos/= lleva dos
+componentes del sitio de MAE (ADR-119 de MAE, enmienda 4: configuración del operador, sin cambiar el
+motor), probados de punta a punta en =pruebas/navegador/entorno/oidc-documentos.spec.ts=:
+- =aviso-copia=, en la fila de la cabecera de cada página: que esta copia no es la oficial y
+  dónde está la vigente. El texto va en =aviso-copia.json= (={ "texto": "…" }=): el del repositorio
+  es un ejemplo, y el despliegue pone el suyo.
+- =identificacion=, encima del cuerpo de un documento: su código, su revisión, su estado y desde
+  cuándo está en vigor, de sus propiedades (=CODIGO=, =REVISION=, =VIGENCIA=, =VIGENTE_DESDE=), con «—»
+  lo que falta y «Estado no reconocido» una =VIGENCIA= fuera del vocabulario. Solo se enseña: los estados
+  no se aplican hasta las revisiones de MAE (ADR-113 de MAE).
+
+En el demonio, el directorio de esa KB:
+
+#+begin_src toml
+[oauth.site_components]
+"kb-de-documentos" = "/ruta/de/componentes/documentos"
+#+end_src
+
+Un componente que no carga para el arranque del demonio. Sus clases empiezan por =site-=: el saneado
+de los componentes de MAE quita cualquier otra.
+
 * El proveedor
 Un cliente por despliegue. Lo que usa el de desarrollo, la aplicación =mae-web-lector= de
 =desarrollo/authentik/mae-web.yaml=:

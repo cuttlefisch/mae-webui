@@ -21,7 +21,7 @@ const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
 // vinculaciones del demonio es una. Sin ella, todo lo demás, sin esas pruebas (las páginas entran con
 // los tokens de desarrollo).
 const oidc = process.env["MAE_WEB_OIDC"] === "1";
-const PRUEBAS_OIDC = /\/oidc-(vinculada|lector|componentes|editor)\.spec\.ts$/;
+const PRUEBAS_OIDC = /\/oidc-(vinculada|lector|componentes|documentos|editor)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: entorno ? "pruebas/navegador/entorno" : "pruebas/navegador",
