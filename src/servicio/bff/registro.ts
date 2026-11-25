@@ -82,9 +82,24 @@ export type MotivoRenovacion =
 /** Qué página del lector se leyó. */
 export type PaginaLeida = "nodo" | "portada" | "etiquetas" | "etiqueta" | "explorador" | "sitio";
 
-/** Los actos de ADR-113 que el servidor pasará al demonio (aún sin cablear). */
+/**
+ * Los actos de ADR-113 que el servidor pasa al demonio (pasarela-revisiones.ts): el nombre del método
+ * kb/review.* sin el prefijo, tal como lo dice MAE, y «subir_pdf», la subida de los bytes de un PDF
+ * (POST /_/kb/<kb>/blobs).
+ */
 export type Acto =
-  "enviar" | "aprobar" | "rechazar" | "retirar" | "poner_en_vigor" | "derogar" | "adjuntar_pdf";
+  | "request"
+  | "act"
+  | "approve"
+  | "reject"
+  | "withdraw"
+  | "enter_into_force"
+  | "derogate"
+  | "attach_signed_pdf"
+  | "annul_attachment"
+  | "set_policy"
+  | "set_code"
+  | "subir_pdf";
 
 /** Lo común a todo evento: de dónde salen quién, la sesión y la dirección. */
 interface Base {

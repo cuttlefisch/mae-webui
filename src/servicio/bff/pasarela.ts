@@ -66,7 +66,7 @@ export interface OpcionesPasarela {
 }
 
 /** El resultado de un estado, para el registro. */
-function resultadoDe(estado: number): Resultado {
+export function resultadoDe(estado: number): Resultado {
   if (estado >= 200 && estado < 300) return "ok";
   if (estado === 401 || estado === 403) return "denegado";
   if (estado === 404) return "no_existe";
@@ -74,7 +74,7 @@ function resultadoDe(estado: number): Resultado {
 }
 
 /** Un objeto JSON, o null si el texto no lo es. */
-function objeto(b: Buffer): Record<string, unknown> | null {
+export function objeto(b: Buffer): Record<string, unknown> | null {
   try {
     const v = JSON.parse(b.toString("utf8")) as unknown;
     return typeof v === "object" && v !== null && !Array.isArray(v)

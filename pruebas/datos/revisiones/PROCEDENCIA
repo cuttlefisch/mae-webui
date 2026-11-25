@@ -1,0 +1,36 @@
+Procedencia de los ficheros de esta carpeta: los ejemplos de la API de revisión de MAE (ADR-113,
+enmienda 4, E12), copiados byte a byte, sin tocar. No se editan aquí: si MAE los cambia, se vuelven a
+copiar de su commit y se cambian juntos esta nota y sus huellas. La prueba
+pruebas/unidad/revisiones-datos.test.ts comprueba que cada fichero tiene su huella y que no hay otro.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Rama: docs/adr-113-amendment-4 (fusionada en main: cuttlefisch/mae#1021)
+Commit: 03d4087ab4564d96c3cf67161145d7332e57a777
+Ruta: docs/verification/fixtures/review-api/
+Copiados: 2026-11-25. Los 21 son los de este commit; frente al anterior (abb9d17a) cambiaron
+in_force, request y status.
+
+SHA-256 de cada fichero (el formato de sha256sum: «sha256sum -c» lo comprueba desde esta carpeta,
+con las líneas que siguen):
+
+81910a635246be435c0d3bc048d5d3cbe82b878f548a1d78ff50afbedba8f24d  act.json
+dce5b57c57d2e213e7d306724627454f2c6adff2f932c94aebb94d6d738484c5  annul_attachment.json
+fda352dfab6accddaca6e4d3aa573384748bf54278da7b99872f4464389d9891  approve.json
+f391c83b778146ad3a58863bce7b50052b320a4e3a938f884363ebfb74aacf06  attach_controlled_copy.json
+baa65253291810eaf4b837ec304b8ce046e8b0b67a534e1b25677b4e80fa8309  attach_rendered_pdf.json
+67507e0ae6ed2fe738fa5aa908cbf8ca15ffdb8605765ad0a8dcdfca9b94d7f6  attach_signed_pdf.json
+e6bb96e9cf71256e14cadd491b7ea39fa7c9c9f658f15af727d46f3e882569c7  blob_upload.json
+3b8408adcd7f8fda8383881a0dde0bae4965675a5a3a1e622b8b5021ae8a1ede  cli_import.json
+3443c5d29e0144d39e69c35a6e3877d07305697699f9bc8544abaa76ca6234d6  delete_attachment.json
+7b4fedbc29184273ed1a95b9bd1cab36247fd783b4b608a6c00dba511ccd79e9  derogate.json
+068e01509426e7376972800564c1d9a930a5603e185d2480b3695385f2defe72  enter_into_force.json
+04d6e1b7dbf30be0848595352e473a1daaac9908be38fb1926d2d252c756e4ea  events.json
+2a15bef13c59e4c3f9777a14bdc48cd99a81044cf4fe48bb68032168f36e0046  in_force.json
+482df5679fe65a1b769c8179eed8cfca832e546bf4093e00bc01bcc4d82415de  other_surface_refusals.json
+0769e7288d2913848712f24e00e2eefa34415748292502d346dafb89dcc81176  pending.json
+e4a876cfa176780176506bdb90e7bd58898d003ab51c51fa3e61e1380607062c  reject.json
+b32acb7e69886a7f8092ac9c43db8e3dc8a09d4ec94450384d512620fdee8d18  request.json
+2d5ce7b43f1e709cd2ca5a644353ba7c5a3615c118ea198e5f4da5d13aa50453  set_code.json
+7b5345c53361407570727fa83217be4ab5c289173ba3313fe60bde09202f582e  set_policy.json
+862db12bb65cab2f1fcbb88f92663bb66b1c676f6ee4d5c3aaf789547601b421  status.json
+bd89c0f5d956a0c6eab7606e371e0725c8073308d89996ff9bec2057c0cb322a  withdraw.json

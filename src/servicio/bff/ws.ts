@@ -100,7 +100,7 @@ export function tipoDeNegativa(cuerpo: Buffer): { kind: string } | undefined {
   try {
     const o = JSON.parse(cuerpo.toString("utf8")) as Record<string, unknown> | null;
     const k = typeof o?.["kind"] === "string" ? o["kind"] : o?.["error"];
-    return typeof k === "string" && /^[a-z_]{1,64}$/.test(k) ? { kind: k } : undefined;
+    return typeof k === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(k) ? { kind: k } : undefined;
   } catch {
     return undefined;
   }

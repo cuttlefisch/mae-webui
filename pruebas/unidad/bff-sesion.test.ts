@@ -3,7 +3,7 @@
 // enmienda del 2026-11-21), contra el proveedor de mentira (como
 // cliente confidencial) y un demonio de prueba que apunta lo que le llega: las cookies, la entrada,
 // la fijación, los plazos, salir con su CSRF y que el token de la persona solo va al demonio.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -496,6 +496,20 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
     Cookie: sesion,
   });
   const consulta = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs" });
+  /** La revisión (pasarela-revisiones.ts): un método de su lista, con su kb_id. */
+  const revision = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "kb/review.status",
+    params: { kb_id: "demo", node_id: "n01" },
+  });
+  /** Una subida de un PDF: sus bytes y su Content-Digest. */
+  const pdf = "%PDF-1.7\n%%EOF\n";
+  const conPdf = (sesion: string) => ({
+    ...delEditor(sesion),
+    "Content-Type": "application/pdf",
+    "Content-Digest": `sha-256=:${createHash("sha256").update(pdf).digest("base64")}:`,
+  });
   /** Una subida a /ws: el estado con que contesta (sin el editor, 404). */
   function subir(): Promise<number> {
     return new Promise((ok, mal) => {
@@ -556,6 +570,13 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
       const r = await pedir(ruta, { metodo: "POST", headers: delEditor(c), cuerpo: consulta });
       expect(r.estado).toBe(404);
     }
+    expect(
+      (await pedir("/_/kb/review", { metodo: "POST", headers: delEditor(c), cuerpo: revision }))
+        .estado,
+    ).toBe(404);
+    expect(
+      (await pedir("/_/kb/demo/blobs", { metodo: "POST", headers: conPdf(c), cuerpo: pdf })).estado,
+    ).toBe(404);
     expect(await subir()).toBe(404);
     expect(llegadas).toEqual([]);
   });
@@ -580,9 +601,15 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
       ["/_/kb/query", "/"],
       ["/_/identity/challenge", "/identity/challenge"],
       ["/_/identity/bind", "/identity/bind"],
+      ["/_/kb/review", "/"],
+      ["/_/kb/demo/blobs", "/kb/demo/blobs"],
     ] as const) {
       llegadas = [];
-      const r = await pedir(ruta, { metodo: "POST", headers: delEditor(c), cuerpo: consulta });
+      const r = await pedir(ruta, {
+        metodo: "POST",
+        headers: ruta.endsWith("/blobs") ? conPdf(c) : delEditor(c),
+        cuerpo: ruta === "/_/kb/review" ? revision : ruta.endsWith("/blobs") ? pdf : consulta,
+      });
       // El demonio de prueba contesta HTML a todo: ni un ticket ni un objeto JSON.
       expect(r.estado).toBe(502);
       expect(llegadas.map((l) => l.url)).toEqual([demonio]);

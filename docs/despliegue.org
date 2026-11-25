@@ -82,7 +82,8 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
   caracteres ASCII visibles: con menos de 32, un secreto en hexadecimal no llega a 128 bits (RFC 6749
   §10.10). Ningún mensaje ni línea del registro dice nada de él.
 - *Con =MAE_WEB_EDITOR=*, el servidor sirve el editor y abre sus rutas (=/ws=, =/_/ws/ticket=,
-  =/_/kb/query=, =/_/identity/…=), solo para páginas de =MAE_WEB_ORIGEN=. Sin ella, esas rutas dan 404.
+  =/_/kb/query=, =/_/kb/review=, =/_/kb/<kb>/blobs=, =/_/identity/…=), solo para páginas de
+  =MAE_WEB_ORIGEN=. Sin ella, esas rutas dan 404.
   En la imagen, el editor está en =/app/dist-editor=, pero no se sirve si no se pide.
 - *=NODE_EXTRA_CA_CERTS=*: Node la lee al arrancar y la añade a las autoridades de siempre, también para
   hablar con el proveedor. Si no se puede leer, Node solo avisa; el servidor, en cambio, no arranca si
@@ -116,7 +117,7 @@ TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al
 
 | Ruta            | Qué es                                                                 |
 |-----------------+------------------------------------------------------------------------|
-| =/_/=           | La sesión (entrar, vuelta, salir) y las rutas del editor (=/_/ws/ticket=, =/_/kb/query=, =/_/identity/…=) |
+| =/_/=           | La sesión (entrar, vuelta, salir) y las rutas del editor (=/_/ws/ticket=, =/_/kb/query=, =/_/kb/review=, =/_/kb/<kb>/blobs=, =/_/identity/…=) |
 | =/ws=           | El WebSocket del editor                                                |
 | =/kb/=          | Las páginas del lector                                                 |
 | =/site-assets/= | Las hojas de estilo y los guiones del sitio                            |
@@ -140,7 +141,10 @@ TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al
   =X-Forwarded-For= lo escribe quien llama: la dirección del registro es la que quiera, y también el
   tope de líneas sin persona (que va por dirección) se puede eludir. Sin proxy delante, déjala sin
   poner (0): la dirección es la del socket.
-- Un cuerpo de hasta 64 KiB (=/_/kb/query=).
+- Un cuerpo de hasta 64 KiB (=/_/kb/query=, =/_/kb/review=), y de hasta 10 MiB en
+  =/_/kb/<kb>/blobs= (los PDF; en nginx, =client_max_body_size 10m= en esa ruta). El servidor pasa
+  los bytes al demonio a medida que llegan: sin búfer de peticiones en esa ruta
+  (=proxy_request_buffering off=), el proxy no los guarda enteros antes.
 
 * El registro de actividad
 Quién hizo qué, cuándo y desde dónde: =src/servicio/bff/registro.ts=. Un
@@ -182,7 +186,7 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 | =nombre=    | Su =preferred_username=, para quien lee (como mucho 128 caracteres).                       | =usuario1=                      |
 | =sesion=    | Las 16 primeras cifras hexadecimales de SHA-256 del id de la sesión: relaciona los eventos de una sesión sin ser la cookie. | =3f9a0c…= |
 | =kb=        | La KB.                                                                                     | =documentos=               |
-| =objeto=    | El id del nodo (=lectura= de un nodo; la revisión en =acto=).                              |                            |
+| =objeto=    | El id del nodo (=lectura= de un nodo); en =acto=, lo que nombra el acto (ver abajo).       |                            |
 | =resultado= | =ok=, =denegado=, =no_existe= o =error=.                                                   | =ok=                       |
 | =estado=    | El estado HTTP que se mandó.                                                               | =200=                      |
 | =ip=        | La dirección del cliente: la del socket; con N en =MAE_WEB_PROXY_DE_CONFIANZA=, la N-ésima de =X-Forwarded-For= por la derecha (la que escribió el proxy). =null= si no hay tantas o no es una IP. | =203.0.113.7= |
@@ -199,7 +203,7 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 | =edicion_ticket=     | Cada =POST /_/ws/ticket=, con el estado que se mandó: =ok= (200), =denegado= (401 sin sesión o si el demonio no acepta el token, 403 de otro origen o si el demonio niega a la persona, 405, 429 el tope de tickets) o =error= (502). Nunca el ticket. |  |
 | =edicion_conexion=   | Se abre la tubería de =/ws= al demonio (=101=) y se cierra: por conexión, no por cambio; cada escritura la apunta el demonio. O una subida que no se abre (=rechazada=): =denegado= (400, 401, 403, 404, 429 el tope de sockets) o =error= (502, 503; sin =estado= si el navegador se fue antes). | =fase= (=abierta=, =cerrada=, =rechazada=), =duracion_ms= al cerrar |
 | =vinculacion=        | =POST /_/identity/bind= de una sesión viva: lo que contestó (o =error= sin =estado= si el navegador se fue antes). |                   |
-| =acto=               | Aún no: los actos de ADR-113 que pase el servidor (el tipo ya está en =registro.ts=).    | =acto=, =id_acto=                            |
+| =acto=               | Cada acto de la revisión de documentos que pasa el servidor (=/_/kb/review=) y cada subida de un PDF (=/_/kb/<kb>/blobs=), con lo que contestó (ver [[*Los actos][los actos]]). Las lecturas, no. | =acto=, =id_acto=                            |
 | =lineas_omitidas=    | Las líneas sin persona de una dirección que pasaron del tope en un minuto (ver arriba).  | =omitidas=                                   |
 
 - =edicion_ticket= y =edicion_conexion=: con persona y =sesion= solo cuando la sesión ya se vio; lo que
@@ -222,14 +226,84 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 - La =lectura= de una etiqueta no dice cuál: el nombre es texto de quien escribe, y los nodos que se
   abren desde ella se apuntan cada uno con su id.
 
+** Los actos
+La revisión de documentos ([[*La revisión de documentos][abajo]]): una línea =acto= por cada método
+de la lista que no es una lectura, una vez el servidor sabe cuál es (lo que se niega antes de leer el
+cuerpo, no: aún no es un acto), y por cada subida a =/_/kb/<kb>/blobs=, también las negadas antes de
+ver la sesión (sin persona).
+
+- =acto=: el método sin =kb/review.= (=request=, =act=, =approve=, =reject=, =withdraw=,
+  =enter_into_force=, =derogate=, =attach_signed_pdf=, =annul_attachment=, =set_policy=,
+  =set_code=), o =subir_pdf=.
+- =kb=: el =kb_id= de los parámetros (o el de la ruta de la subida).
+- =objeto=: el primero que traigan los parámetros de =revision_id=, =request_id= y =node_id=; en
+  =request=, que no nombra ninguno, el =request_id= que devuelve; en =set_policy=, =null=; en
+  =subir_pdf=, la huella sha-256 que declara =Content-Digest=, en hexadecimal. Solo con forma de
+  identificador (=IDENTIFICADOR=: de 1 a 128 caracteres, letras, cifras y =._:-=): un acto cuyo
+  objeto no la tiene no pasa (400).
+- =id_acto=: el =event_id= que devuelve el demonio, si salió bien.
+- =resultado=: el de =error.data.kind= si el demonio dijo que no (de JSON-RPC, o el =kind= de la
+  ruta de blobs); si no, el del estado.
+
+  | =resultado= | Cuándo                                                                                     |
+  |-------------+--------------------------------------------------------------------------------------------|
+  | =ok=        | Un resultado de JSON-RPC (o un 2xx de la subida).                                          |
+  | =denegado=  | No le toca a quien lo pide, o no así: =not_member=, =role_forbidden=, =not_reviewer=, =not_approver=, =author_cannot_approve=, =authors_unknown=, =agent_forbidden=, =agents_not_assessed=, =performer_not_satisfied=, =mfa_required=, =reauthentication_required=; y un 401 o 403 sin =kind=. |
+  | =no_existe= | Lo nombrado no existe: =unknown_request=, =unknown_revision=, =node_not_in_kb=, =blob_missing=; y un 404 sin =kind=. |
+  | =error=     | Lo demás: los otros =kind= (=invalid_transition=, =stale_version=, =signed_pdf_required=, =blob_hash_mismatch=, =second_factor_unconfigured=…, también uno nuevo), un 502 del servidor, o el navegador se fue antes (sin =estado=). |
+
+  =second_factor_unconfigured= es =error= y no =denegado=: lo que falla es la configuración del
+  demonio, no la persona.
+
 ** Lo que nunca va a una línea
 Tokens (de acceso, de renovación, de identidad), cookies, el id de una sesión (solo su huella), el
 token anti-CSRF, tickets de =/ws=, el código y el =state= de una entrada, el secreto del cliente, el
 texto de un documento, el destino de un enlace, el nombre de una etiqueta, una consulta (=?…=), el
-cuerpo de una petición (tampoco la huella de la clave al vincular) y ninguna otra cabecera que
+cuerpo de una petición (tampoco la huella de la clave al vincular, ni el motivo, el comentario o el
+nombre del conjunto de un acto, ni nada de lo que conteste el demonio salvo su =event_id=) y ninguna
+otra cabecera que
 =X-Forwarded-For= (y esa, solo con la opción). Cada línea se arma campo a campo, con nombre: lo que
-traiga el evento además no pasa. =pruebas/unidad/bff-registro.test.ts= lo comprueba con peticiones al
+traiga el evento además no pasa. =pruebas/unidad/bff-registro.test.ts= (y, para los actos,
+=pruebas/unidad/bff-revisiones.test.ts=) lo comprueba con peticiones al
 azar, y los mutantes =registro: …= de =pruebas/mutar_mae_org.py=, que caen si deja de ser así.
+
+* La revisión de documentos
+Las revisiones, las aprobaciones, la entrada en vigor y los PDF firmados de ADR-113 (enmienda 4, de
+MAE), a través del servidor con el token de la persona (ADR-0005, enmienda del 2026-11-25):
+=src/servicio/bff/pasarela-revisiones.ts=. Lo que se le pide a MAE aún no está en el demonio fijado:
+hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo que conteste.
+
+- =POST /_/kb/review=: un objeto JSON-RPC, al demonio en =POST /= (como =/_/kb/query=). Solo los
+  métodos de una lista cerrada (=METODOS_REVISION=): las lecturas =kb/review.status=, =.pending=,
+  =.in_force= y =.events=, y los actos =kb/review.request=, =.act=, =.approve=, =.reject=,
+  =.withdraw=, =.enter_into_force=, =.derogate=, =.attach_signed_pdf=, =.annul_attachment=,
+  =.set_policy= y =.set_code=. =.annul_attachment= es la única forma de corregir un PDF adjuntado por
+  error: se anula, no se sustituye. Los demás de MAE (=.attach_rendered_pdf=,
+  =.attach_controlled_copy=, =.delete_attachment=) no pasan. Otro método, 403; sin =params= con un =kb_id= que valga, 400. Cuerpo de 64 KiB como mucho; la
+  respuesta, de 1 MiB (una página de =kb/review.events= lleva cada evento firmado, en base64).
+- =POST /_/kb/<kb>/blobs=: los bytes de un PDF, al demonio en =POST /kb/<kb>/blobs= (ADR-115), que los
+  guarda tal cual. Solo =Content-Type: application/pdf= (si no, 415) y con =Content-Digest= de una sola
+  huella sha-256 (=sha-256=:<base64>:=, RFC 9530; sin ella o con otra forma, 400), que pasa tal cual:
+  el demonio comprueba que es la de los bytes (=blob_hash_mismatch=). 10 MiB como mucho: con un
+  =Content-Length= mayor, 413 sin preguntar al demonio; sin él, el cuerpo se cuenta al pasar y, al
+  pasarse, 413 y el demonio recibe una petición cortada (no guarda nada). La huella que devuelve es la
+  que se une después a la revisión con =kb/review.attach_signed_pdf=.
+- Las dos, con las guardas de =/_/kb/query=: el =Origin= exacto, =Sec-Fetch-Site= y =X-Mae-Web=, una
+  sesión viva y el tope de peticiones por persona (120 por minuto, aparte del de =/_/kb/query=). La
+  respuesta del demonio vuelve con su estado solo si es un objeto JSON; si no (su HTML, una
+  redirección), 502.
+- Las negativas del demonio vuelven sin tocar: el editor decide con =error.data.kind=
+  (=src/editor/revisiones.ts=). Cada acto y cada subida van al registro de actividad
+  ([[*Los actos][los actos]]).
+
+** Lo siguiente: un segundo factor reciente antes de un acto
+Los actos controlados son =kb/review.approve=, =.enter_into_force= y =.attach_signed_pdf=
+(=ACTOS_CONTROLADOS=). Antes de uno de ellos, el demonio puede pedir que la persona haya entrado con un segundo factor
+(=mfa_required=) o hace poco (=reauthentication_required=, con =max_age= y =auth_time=; ADR-113). El
+servidor no lo pide por su cuenta: pasa la negativa tal cual, y el editor la reconoce
+(=ErrorRevision.pideSegundoFactor=). Lo que falta es volver a entrar desde ahí: una entrada al
+proveedor con =max_age= (o =prompt=login=) que renueve el token de la sesión sin perderla, y repetir
+el acto. Es lo siguiente que se construye.
 
 * El demonio
 Lo que el servidor necesita en la configuración de =mae-daemon= (la de desarrollo, con el porqué de

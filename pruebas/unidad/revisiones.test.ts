@@ -1,0 +1,503 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// El cliente de la revisión de documentos
+// (src/editor/revisiones.ts) contra cada ejemplo de MAE (pruebas/datos/revisiones/): cada petición
+// se construye igual, cada respuesta se lee igual, cada negativa sale con su kind y sus datos, y
+// una respuesta a la que le falta un campo o lo trae con otro tipo no se lee (los que sobran, sí).
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  ErrorRevision,
+  FormaInvalida,
+  METODOS_REVISION,
+  RUTA_REVISION_SERVIDOR,
+  TIPOS_ERROR,
+  TIPO_DESCONOCIDO,
+  condicionDe,
+  condicionDelDocumento,
+  contentDigest,
+  errorDe,
+  leerRespuesta,
+  leerSubida,
+  llamarRevision,
+  peticionRevision,
+  rutaBlobs,
+  subirPdf,
+  type EstadoDocumento,
+  type MetodoRevision,
+  type ParametrosRevision,
+  type Pedir,
+} from "../../src/editor/revisiones.ts";
+import {
+  ACTOS,
+  ACTOS_CONTROLADOS,
+  LECTURAS,
+  METODOS_REVISION as DEL_SERVIDOR,
+} from "../../src/servicio/bff/pasarela-revisiones.ts";
+import { ejemplosRpc, ficherosRevision, tiposDeLosEjemplos } from "../comun/datos-revisiones.ts";
+
+type Obj = Record<string, unknown>;
+
+const esMetodo = (m: string): m is MetodoRevision =>
+  (METODOS_REVISION as readonly string[]).includes(m);
+const EJEMPLOS = ejemplosRpc();
+const NUESTROS = EJEMPLOS.filter((e) => esMetodo(e.method));
+const BIEN = NUESTROS.filter((e) => "result" in e.response);
+const NEGATIVAS = NUESTROS.filter((e) => "error" in e.response);
+const ficheros = ficherosRevision();
+
+/** Lo que lanza `f` (o null si no lanza). */
+function lanza(f: () => unknown): unknown {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  return null;
+}
+
+describe("los métodos", () => {
+  it("son los 15 del contrato, los mismos que deja pasar el servidor", () => {
+    expect([...METODOS_REVISION].sort()).toEqual([...DEL_SERVIDOR].sort());
+    expect(METODOS_REVISION).toHaveLength(15);
+  });
+
+  it("los controlados (segundo factor) son los tres de MAE que pasan, y todos son actos", () => {
+    expect([...ACTOS_CONTROLADOS].sort()).toEqual([
+      "kb/review.approve",
+      "kb/review.attach_signed_pdf",
+      "kb/review.enter_into_force",
+    ]);
+    for (const m of ACTOS_CONTROLADOS) {
+      expect(ACTOS.has(m), m).toBe(true);
+      expect(LECTURAS.has(m), m).toBe(false);
+    }
+  });
+
+  it("los ejemplos traen cada método (y los de fuera de la lista no son de la lista)", () => {
+    expect(new Set(NUESTROS.map((e) => e.method))).toEqual(new Set(METODOS_REVISION));
+    const fuera = new Set(EJEMPLOS.filter((e) => !esMetodo(e.method)).map((e) => e.method));
+    expect(fuera).toEqual(
+      new Set([
+        "kb/review.attach_rendered_pdf",
+        "kb/review.attach_controlled_copy",
+        "kb/review.delete_attachment",
+      ]),
+    );
+  });
+});
+
+describe("las peticiones", () => {
+  /** Las de los ejemplos que el editor no manda: les falta lo que el método exige. */
+  const INCOMPLETAS = new Set(["request.json: no reason given"]);
+  for (const e of NUESTROS)
+    it(`${e.fichero}: ${e.nombre}`, () => {
+      const params = e.request["params"] as ParametrosRevision[MetodoRevision];
+      const id = e.request["id"] as number;
+      const hacer = () => peticionRevision(e.method as MetodoRevision, params, id);
+      if (INCOMPLETAS.has(`${e.fichero}: ${e.nombre}`)) expect(hacer).toThrow(TypeError);
+      else expect(hacer()).toEqual(e.request);
+    });
+
+  it("sin kb_id, o con uno que no vale, no se construye", () => {
+    expect(() => peticionRevision("kb/review.status", { kb_id: "", node_id: "n" })).toThrow(
+      TypeError,
+    );
+    expect(() => peticionRevision("kb/review.status", { kb_id: "A/B", node_id: "n" })).toThrow(
+      TypeError,
+    );
+    expect(() => peticionRevision("kb/review.pending", {} as never)).toThrow(TypeError);
+    expect(() =>
+      peticionRevision("kb/review.request", { kb_id: "k", nodes: [], reason: "r" }),
+    ).toThrow(TypeError);
+    expect(() =>
+      peticionRevision("kb/review.reject", {
+        kb_id: "k",
+        request_id: "rq",
+        revision_id: "rv",
+        reason: "",
+      }),
+    ).toThrow(TypeError);
+  });
+});
+
+describe("las respuestas de cada ejemplo", () => {
+  for (const e of BIEN)
+    it(`${e.fichero}: ${e.nombre}`, () => {
+      expect(leerRespuesta(e.method as MetodoRevision, e.response)).toEqual(e.response["result"]);
+    });
+
+  for (const e of NEGATIVAS)
+    it(`${e.fichero}: ${e.nombre} → su kind, su código y sus datos`, () => {
+      const err = lanza(() => leerRespuesta(e.method as MetodoRevision, e.response));
+      const fuente = e.response["error"] as Obj;
+      const datos = fuente["data"] as Obj;
+      expect(err).toBeInstanceOf(ErrorRevision);
+      const r = err as ErrorRevision;
+      expect(r.kind).toBe(datos["kind"]);
+      expect(r.codigo).toBe(fuente["code"]);
+      expect(r.datos).toEqual(datos);
+      // El mensaje no lleva el texto del demonio.
+      expect(r.message).toBe(`${e.method}: ${String(datos["kind"])}`);
+      expect(r.message).not.toContain(String(fuente["message"]));
+    });
+
+  it("signed_pdf_required y set_incomplete dicen qué falta; mfa_required y reauthentication_required piden un segundo factor", () => {
+    const de = (kind: string) =>
+      NEGATIVAS.map((e) => lanza(() => leerRespuesta(e.method as MetodoRevision, e.response)))
+        .filter((x): x is ErrorRevision => x instanceof ErrorRevision)
+        .find((x) => x.kind === kind);
+    expect(de("signed_pdf_required")?.faltan).toEqual(["rv-01a7c2-3"]);
+    expect(de("set_incomplete")?.faltan).toEqual(["rv-01a7c2-2"]);
+    expect(de("mfa_required")?.pideSegundoFactor).toBe(true);
+    expect(de("mfa_required")?.datos["accepted_amr"]).toEqual(["mfa"]);
+    expect(de("reauthentication_required")?.pideSegundoFactor).toBe(true);
+    expect(de("not_approver")?.pideSegundoFactor).toBe(false);
+    expect(de("not_approver")?.faltan).toBeNull();
+  });
+
+  it("las negativas de los métodos de fuera de la lista y de otras superficies también se leen", () => {
+    const otras = [
+      ...EJEMPLOS.filter((e) => !esMetodo(e.method)).map((e) => e.response),
+      ...((ficheros.get("other_surface_refusals.json")?.["refusals"] ?? []) as Obj[]).map(
+        (e) => e["response"] as Obj,
+      ),
+    ];
+    expect(otras.length).toBeGreaterThan(0);
+    for (const r of otras) {
+      const fuente = r["error"] as Obj;
+      if (!("error" in r)) continue;
+      const err = errorDe("x", fuente);
+      expect(err.kind).toBe((fuente["data"] as Obj)["kind"]);
+      expect(err.datos).toEqual(fuente["data"]);
+    }
+  });
+
+  it("una negativa sin data.kind (o con texto por kind): desconocido, sin el texto", () => {
+    for (const error of [
+      { code: -32700, message: "parse error" },
+      { code: -32603, message: "x", data: { kind: "No es un kind" } },
+      "no es un objeto",
+    ]) {
+      const err = lanza(() =>
+        leerRespuesta("kb/review.status", { jsonrpc: "2.0", id: 1, error }),
+      ) as ErrorRevision;
+      expect(err).toBeInstanceOf(ErrorRevision);
+      expect(err.kind).toBe(TIPO_DESCONOCIDO);
+      expect(err.message).toBe(`kb/review.status: ${TIPO_DESCONOCIDO}`);
+    }
+  });
+
+  it("sin jsonrpc 2.0, o sin result ni error: FormaInvalida", () => {
+    const ok = BIEN.find((e) => e.method === "kb/review.act");
+    expect(ok).toBeDefined();
+    const sin: Obj = { ...ok?.response };
+    delete sin["jsonrpc"];
+    expect(lanza(() => leerRespuesta("kb/review.act", sin))).toBeInstanceOf(FormaInvalida);
+    expect(lanza(() => leerRespuesta("kb/review.act", { jsonrpc: "2.0", id: 1 }))).toBeInstanceOf(
+      FormaInvalida,
+    );
+    expect(lanza(() => leerRespuesta("kb/review.act", [ok?.response]))).toBeInstanceOf(
+      FormaInvalida,
+    );
+  });
+});
+
+describe("todas las negativas", () => {
+  it("las 40 de ADR-113 E11, y cada una sale en algún ejemplo", () => {
+    expect(TIPOS_ERROR.size).toBe(40);
+    expect(tiposDeLosEjemplos()).toEqual(new Set(TIPOS_ERROR));
+  });
+});
+
+/** Cada ruta (lista de claves e índices) a un valor dentro de `v`. */
+function rutas(v: unknown, antes: (string | number)[] = []): (string | number)[][] {
+  const r: (string | number)[][] = [];
+  if (Array.isArray(v))
+    v.forEach((x, i) => {
+      r.push([...antes, i], ...rutas(x, [...antes, i]));
+    });
+  else if (typeof v === "object" && v !== null)
+    for (const [k, x] of Object.entries(v)) r.push([...antes, k], ...rutas(x, [...antes, k]));
+  return r;
+}
+/** `v` con lo de `ruta` cambiado por `f` (o quitado, si f devuelve QUITAR). */
+const QUITAR = Symbol("quitar");
+function cambiar(v: unknown, ruta: (string | number)[], f: (x: unknown) => unknown): unknown {
+  const copia = structuredClone(v);
+  let p = copia as Record<string | number, unknown>;
+  for (const k of ruta.slice(0, -1)) p = p[k] as Record<string | number, unknown>;
+  const ultima = ruta[ruta.length - 1] ?? "";
+  const nuevo = f(p[ultima]);
+  if (nuevo === QUITAR) {
+    if (Array.isArray(p)) p.splice(Number(ultima), 1);
+    else Reflect.deleteProperty(p, ultima);
+  } else p[ultima] = nuevo;
+  return copia;
+}
+/** Un valor de otro tipo que ninguno de los campos admite en lugar de `x`. */
+function otroTipo(x: unknown): unknown {
+  if (x === null) return true;
+  if (typeof x === "string") return 42;
+  return "x";
+}
+/** Los campos que pueden faltar: el revision_id de una espera solo lo trae kb/review.pending. */
+const PUEDE_FALTAR = [/\.waiting_for\.\d+\.revision_id$/];
+
+describe("lo estricto", () => {
+  for (const e of BIEN)
+    it(`${e.fichero}: ${e.nombre}: sin un campo, o con otro tipo, no se lee`, () => {
+      const metodo = e.method as MetodoRevision;
+      const resultado = e.response["result"];
+      for (const ruta of rutas(resultado)) {
+        const texto = ruta.join(".");
+        const leer = (r: unknown) => () => leerRespuesta(metodo, { ...e.response, result: r });
+        // Quitar un elemento de una lista no cambia su forma.
+        if (typeof ruta[ruta.length - 1] !== "number" && !PUEDE_FALTAR.some((p) => p.test(texto)))
+          expect(
+            lanza(leer(cambiar(resultado, ruta, () => QUITAR))),
+            `sin ${texto}`,
+          ).toBeInstanceOf(FormaInvalida);
+        expect(
+          lanza(leer(cambiar(resultado, ruta, otroTipo))),
+          `${texto} de otro tipo`,
+        ).toBeInstanceOf(FormaInvalida);
+      }
+    });
+
+  it("lo que sobra se ignora, en cualquier objeto de la respuesta", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...BIEN),
+        fc.nat(),
+        fc.string({ minLength: 1 }).filter((k) => k !== "__proto__"),
+        fc.jsonValue(),
+        (e, n, clave, valor) => {
+          const resultado = e.response["result"];
+          const objetos = [[], ...rutas(resultado)].filter((r) => {
+            let v: unknown = resultado;
+            for (const k of r) v = (v as Record<string | number, unknown>)[k];
+            return typeof v === "object" && v !== null && !Array.isArray(v) && !(clave in v);
+          });
+          fc.pre(objetos.length > 0);
+          const ruta = objetos[n % objetos.length] ?? [];
+          let con: unknown = structuredClone(resultado);
+          if (ruta.length === 0) (con as Obj)[clave] = valor;
+          else con = cambiar(resultado, ruta, (x) => ({ ...(x as Obj), [clave]: valor }));
+          const leido = leerRespuesta(e.method as MetodoRevision, { ...e.response, result: con });
+          expect(leido).toEqual(resultado);
+        },
+      ),
+    );
+  });
+
+  it("horas, huellas y estados con su forma", () => {
+    const act = BIEN.find((e) => e.method === "kb/review.act");
+    const req = BIEN.find((e) => e.method === "kb/review.request");
+    const ap = BIEN.find((e) => e.method === "kb/review.approve");
+    const con = (e: typeof act, f: (r: Obj) => void) => {
+      const r = structuredClone(e?.response["result"]) as Obj;
+      f(r);
+      return { ...e?.response, result: r };
+    };
+    for (const at of ["2000-01-03T09:20:00Z", "2000-01-03 09:20:00.000Z", "ayer"])
+      expect(
+        lanza(() =>
+          leerRespuesta(
+            "kb/review.act",
+            con(act, (r) => (r["at"] = at)),
+          ),
+        ),
+      ).toBeInstanceOf(FormaInvalida);
+    expect(
+      lanza(() =>
+        leerRespuesta(
+          "kb/review.request",
+          con(req, (r) => {
+            (r["revisions"] as Obj[])[0] = {
+              ...(r["revisions"] as Obj[])[0],
+              source_sha256: "ABCD".repeat(16),
+            };
+          }),
+        ),
+      ),
+    ).toBeInstanceOf(FormaInvalida);
+    expect(
+      lanza(() =>
+        leerRespuesta(
+          "kb/review.approve",
+          con(ap, (r) => (r["revision_state"] = "historical")),
+        ),
+      ),
+    ).toBeInstanceOf(FormaInvalida);
+    expect(
+      lanza(() =>
+        leerRespuesta(
+          "kb/review.request",
+          con(req, (r) => (r["state"] = "approved")),
+        ),
+      ),
+    ).toBeInstanceOf(FormaInvalida);
+  });
+});
+
+describe("la subida de un PDF (POST /kb/<kb>/blobs)", () => {
+  const blob = ficheros.get("blob_upload.json") as Obj;
+  const peticion = blob["request"] as Obj;
+  const respuesta = blob["response"] as Obj;
+
+  it("la respuesta del ejemplo se lee; sus negativas, con su kind y sus datos (sin error_description)", () => {
+    expect(leerSubida(respuesta["status"] as number, respuesta["body"])).toEqual(respuesta["body"]);
+    for (const n of blob["refusals"] as Obj[]) {
+      const r = n["response"] as Obj;
+      const cuerpo = r["body"] as Obj;
+      const err = lanza(() => leerSubida(r["status"] as number, cuerpo)) as ErrorRevision;
+      expect(err).toBeInstanceOf(ErrorRevision);
+      expect(err.kind).toBe(cuerpo["kind"]);
+      expect(err.estado).toBe(r["status"]);
+      const datos: Obj = { ...cuerpo };
+      delete datos["error_description"];
+      expect(err.datos).toEqual(datos);
+      expect(err.message).not.toContain(String(cuerpo["error_description"]));
+    }
+    expect((lanza(() => leerSubida(502, undefined)) as ErrorRevision).kind).toBe("http_502");
+    expect(lanza(() => leerSubida(200, { sha256: "x", size: 1, media_type: "a" }))).toBeInstanceOf(
+      FormaInvalida,
+    );
+  });
+
+  it("subirPdf: por el servidor, con su Content-Digest (el del ejemplo), sin token", async () => {
+    const bytes = new TextEncoder().encode(peticion["body_utf8"] as string);
+    const cabeceras = peticion["headers"] as Record<string, string>;
+    expect(await contentDigest(bytes)).toBe(cabeceras["Content-Digest"]);
+    const vistas: [string, RequestInit][] = [];
+    const pedir: Pedir = (u, i) => {
+      vistas.push([u, i]);
+      return Promise.resolve(Response.json(respuesta["body"], { status: 200 }));
+    };
+    const kb = "0b8c5d0e-3f4a-4c61-9d2e-5a7b8c9d0e1f";
+    expect(await subirPdf(kb, bytes, pedir)).toEqual(respuesta["body"]);
+    const [url, init] = vistas[0] ?? ["", {}];
+    expect(url).toBe(rutaBlobs(kb));
+    expect(url).toBe(`/_/kb/${kb}/blobs`);
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({
+      "X-Mae-Web": "1",
+      "Content-Type": "application/pdf",
+      "Content-Digest": cabeceras["Content-Digest"],
+    });
+    expect(init.credentials).toBe("same-origin");
+    await expect(subirPdf("A/B", bytes, pedir)).rejects.toThrow(TypeError);
+  });
+});
+
+describe("llamarRevision: por el servidor", () => {
+  const ejemplo = (m: string, bien: boolean) =>
+    (bien ? BIEN : NEGATIVAS).find((e) => e.method === m);
+
+  it("a /_/kb/review, con la cabecera propia y sin token; el resultado, leído", async () => {
+    const e = ejemplo("kb/review.status", true);
+    const vistas: [string, RequestInit][] = [];
+    const pedir: Pedir = (u, i) => {
+      vistas.push([u, i]);
+      return Promise.resolve(Response.json(e?.response));
+    };
+    const params = e?.request["params"] as ParametrosRevision["kb/review.status"];
+    expect(await llamarRevision("kb/review.status", params, pedir)).toEqual(e?.response["result"]);
+    const [url, init] = vistas[0] ?? ["", {}];
+    expect(url).toBe(RUTA_REVISION_SERVIDOR);
+    expect(init.headers).toEqual({ "X-Mae-Web": "1", "Content-Type": "application/json" });
+    expect(JSON.parse(init.body as string)).toEqual({ ...e?.request, id: 1 });
+  });
+
+  it("mfa_required del demonio llega como tal (con su estado, sea cual sea)", async () => {
+    const e = NEGATIVAS.find(
+      (x) => (x.response["error"] as { data: Obj }).data["kind"] === "mfa_required",
+    );
+    for (const estado of [200, 403]) {
+      const pedir: Pedir = () => Promise.resolve(Response.json(e?.response, { status: estado }));
+      const err = await llamarRevision(
+        "kb/review.approve",
+        { kb_id: "k", revision_id: "r" },
+        pedir,
+      ).catch((x: unknown) => x);
+      expect(err).toBeInstanceOf(ErrorRevision);
+      expect((err as ErrorRevision).kind).toBe("mfa_required");
+      expect((err as ErrorRevision).pideSegundoFactor).toBe(true);
+    }
+  });
+
+  it("una negativa del servidor (sin cuerpo) o del escucha (con kind): http_<estado> o su kind", async () => {
+    const casos: [Response, string][] = [
+      [new Response(null, { status: 401 }), "http_401"],
+      [new Response(null, { status: 403 }), "http_403"],
+      [new Response("<html>", { status: 502 }), "http_502"],
+      [
+        Response.json({ error: "invalid_token", kind: "token_expired" }, { status: 401 }),
+        "token_expired",
+      ],
+    ];
+    for (const [r, kind] of casos) {
+      const err = await llamarRevision("kb/review.pending", { kb_id: "k" }, () =>
+        Promise.resolve(r),
+      ).catch((x: unknown) => x);
+      expect((err as ErrorRevision).kind).toBe(kind);
+      expect((err as ErrorRevision).estado).toBe(r.status);
+    }
+  });
+});
+
+describe("la condición que se muestra", () => {
+  it("cada estado, y la aprobada que espera su PDF firmado", () => {
+    const casos: [Parameters<typeof condicionDe>[0], string][] = [
+      [{ state: "in_review" }, "en_revision"],
+      [
+        { state: "approved", approval_record: "signed_pdf", signed_pdf_sha256: null },
+        "aprobada_sin_pdf",
+      ],
+      [
+        { state: "approved", approval_record: "signed_pdf", signed_pdf_sha256: "a".repeat(64) },
+        "aprobada",
+      ],
+      [{ state: "approved", approval_record: "act", signed_pdf_sha256: null }, "aprobada"],
+      [{ state: "in_force" }, "en_vigor"],
+      [{ state: "superseded" }, "historica"],
+      [{ state: "derogated" }, "derogada"],
+      [{ state: "rejected" }, "rechazada"],
+      [{ state: "withdrawn" }, "retirada"],
+    ];
+    for (const [r, c] of casos) expect(condicionDe(r), JSON.stringify(r)).toBe(c);
+  });
+
+  it("las revisiones del ejemplo de status", () => {
+    const e = BIEN.find((x) => x.method === "kb/review.status");
+    const estado = leerRespuesta("kb/review.status", e?.response);
+    expect(estado.revisions.map(condicionDe)).toEqual(["en_vigor", "en_revision"]);
+    // La copia de trabajo es la versión de la revisión en curso.
+    expect(condicionDelDocumento(estado)).toBe("en_revision");
+  });
+
+  it("el documento: borrador si cambió o no tiene revisiones; si no, su revisión más reciente", () => {
+    const e = BIEN.find((x) => x.method === "kb/review.status");
+    const estado = leerRespuesta("kb/review.status", e?.response);
+    const con = (c: Partial<EstadoDocumento>): EstadoDocumento => ({ ...estado, ...c });
+    expect(condicionDelDocumento(con({ draft: true }))).toBe("borrador");
+    expect(condicionDelDocumento(con({ revisions: [] }))).toBe("borrador");
+    expect(condicionDelDocumento(con({ working_version: "otra" }))).toBe("borrador");
+    const vieja = estado.revisions[0];
+    if (vieja === undefined) throw new Error("sin revisiones");
+    expect(condicionDelDocumento(con({ working_version: vieja.version }))).toBe("en_vigor");
+    // Dos con la misma versión (una rechazada y otra pedida después): la más reciente.
+    const rechazada = {
+      ...vieja,
+      state: "rejected" as const,
+      created_at: "2000-01-01T00:00:00.000Z",
+    };
+    const nueva = { ...vieja, state: "in_review" as const, created_at: "2000-02-01T00:00:00.000Z" };
+    expect(
+      condicionDelDocumento(con({ working_version: vieja.version, revisions: [nueva, rechazada] })),
+    ).toBe("en_revision");
+    expect(
+      condicionDelDocumento(con({ working_version: vieja.version, revisions: [rechazada, nueva] })),
+    ).toBe("en_revision");
+  });
+});

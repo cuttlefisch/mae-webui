@@ -219,7 +219,7 @@ async function pedirTicket(url: string, token: string | null, pedir: PedirHttp):
   if (r.status !== 200) {
     // El cliente decide por kind (el guion de tramas); error, si no lo hay. Nada más del cuerpo.
     const tipo = typeof o["kind"] === "string" ? o["kind"] : o["error"];
-    const que = typeof tipo === "string" && /^[a-z_]{1,64}$/.test(tipo) ? ` ${tipo}` : "";
+    const que = typeof tipo === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(tipo) ? ` ${tipo}` : "";
     // Solo las propias: «constructor» o «toString» pasan la forma, pero no son una negativa.
     const terminal =
       typeof tipo === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, tipo)
@@ -345,7 +345,8 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
           const e = m["error"] as { code?: unknown; data?: { kind?: unknown } } | null | undefined;
           const kind = e?.data?.kind;
           // A la consola, solo con la forma de un kind (sin saltos de línea ni un texto sin fin).
-          const tipo = typeof kind === "string" && /^[a-z_]{1,64}$/.test(kind) ? ` ${kind}` : "";
+          const tipo =
+            typeof kind === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(kind) ? ` ${kind}` : "";
           const codigo = typeof e?.code === "number" ? String(e.code) : "?";
           console.warn(`C: session/renew rechazado (${codigo}${tipo})`);
           // Una negativa que no se arregla renovando (desvinculada, fuera del grupo): se cierra ya,

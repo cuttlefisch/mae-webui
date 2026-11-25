@@ -1,0 +1,967 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La revisión de documentos de MAE (ADR-113, enmienda 4) desde el editor: las peticiones
+// kb/review.*, la lectura estricta de sus respuestas, sus negativas (error.data.kind), la subida
+// de un PDF y la condición que se muestra de cada revisión. Todo va por el servidor
+// (src/servicio/bff/pasarela-revisiones.ts), con la cookie de la sesión: en el navegador no hay
+// token.
+//
+// Las respuestas se leen campo a campo: lo que falta o tiene otro tipo es un error (FormaInvalida),
+// y lo que sobra se ignora (MAE puede añadir campos sin romper esto). Las formas son las de los
+// ejemplos de MAE (pruebas/datos/revisiones/, con su PROCEDENCIA) y de la tabla de ADR-113 E9.
+
+/** Por dónde van los métodos kb/review.* (pasarela-revisiones.ts). */
+export const RUTA_REVISION_SERVIDOR = "/_/kb/review";
+/** Por dónde suben los bytes de un PDF de la KB `kb`. */
+export const rutaBlobs = (kb: string): string => `/_/kb/${encodeURIComponent(kb)}/blobs`;
+
+/** Los siete estados de una revisión (ADR-113). */
+export const ESTADOS = [
+  "in_review",
+  "approved",
+  "in_force",
+  "superseded",
+  "derogated",
+  "rejected",
+  "withdrawn",
+] as const;
+export type EstadoRevision = (typeof ESTADOS)[number];
+
+/** Qué es el registro de la aprobación: el acto en el sistema o el PDF firmado. */
+export type RegistroAprobacion = "act" | "signed_pdf";
+
+/**
+ * Las 40 negativas de ADR-113 E11. Un kind que no esté aquí también se lee (ErrorRevision.kind):
+ * MAE puede añadir otros, y la interfaz los trata como un error sin más.
+ */
+export const TIPOS_ERROR: ReadonlySet<string> = new Set([
+  "invalid_params",
+  "not_member",
+  "role_forbidden",
+  "review_not_enabled",
+  "e2e_unsupported",
+  "node_not_in_kb",
+  "unknown_request",
+  "unknown_revision",
+  "stale_version",
+  "invalid_transition",
+  "set_incomplete",
+  "doc_code_taken",
+  "not_reviewer",
+  "not_approver",
+  "author_cannot_approve",
+  "authors_unknown",
+  "agent_forbidden",
+  "performer_not_person",
+  "performer_not_satisfied",
+  "act_out_of_order",
+  "vocabulary_violation",
+  "mfa_required",
+  "reauthentication_required",
+  "second_factor_unconfigured",
+  "rendered_pdf_required",
+  "signed_pdf_required",
+  "rendered_pdf_mismatch",
+  "source_mismatch",
+  "attachment_exists",
+  "attachment_type",
+  "blob_missing",
+  "controlled_copy_mismatch",
+  "retention_below_floor",
+  "retention_not_elapsed",
+  "agents_not_assessed",
+  "quota_exceeded",
+  "tenant_quota_exceeded",
+  "blob_hash_mismatch",
+  "import_overlap",
+  "manifest_mismatch",
+]);
+
+/** El kind de una negativa sin data.kind (o con uno que no es un identificador). */
+export const TIPO_DESCONOCIDO = "desconocido";
+
+/** Quién tiene que actuar: un grupo, una etiqueta o un miembro (nunca los miembros de un grupo). */
+export interface Ejecutor {
+  group?: string;
+  label?: string;
+  member?: string;
+}
+
+/** Lo que falta para que una revisión avance. */
+export interface Espera {
+  capacity: string;
+  performer: Ejecutor;
+  /** En kb/review.pending, la revisión que espera. */
+  revision_id?: string;
+}
+
+/** La política de revisión de una KB (kb/review.set_policy). */
+export interface Politica {
+  review_enabled: boolean;
+  in_force_on_approval: boolean;
+  required_acts: string[];
+  reviewers: Ejecutor[];
+  approvers: Ejecutor[];
+  approval_requires_mfa: boolean;
+  approval_requires_rendered_pdf: boolean;
+  approval_record: RegistroAprobacion;
+  reauth_max_age_secs: number | null;
+  attachment_retention_days: number | null;
+  code_prefixes: string[];
+}
+
+/** Paginado con un cursor opaco: next_cursor es null en la última página. */
+interface Pagina {
+  kb_id: string;
+  cursor?: string;
+  limit?: number;
+}
+
+/** Los parámetros de cada método (ADR-113 E9). */
+export interface ParametrosRevision {
+  "kb/review.request": {
+    kb_id: string;
+    nodes: { node_id: string; version: string }[];
+    set_name?: string;
+    in_force_on_approval?: boolean;
+    reason: string;
+  };
+  "kb/review.act": { kb_id: string; revision_id: string; act: "reviewed"; comment?: string };
+  "kb/review.approve": { kb_id: string; revision_id: string; rendered_pdf_sha256?: string };
+  "kb/review.reject": { kb_id: string; request_id: string; revision_id: string; reason: string };
+  "kb/review.withdraw": { kb_id: string; request_id: string; reason: string };
+  "kb/review.enter_into_force": { kb_id: string; request_id: string; effective_at: string };
+  "kb/review.derogate": { kb_id: string; node_id: string; effective_at: string; reason: string };
+  "kb/review.attach_signed_pdf": { kb_id: string; revision_id: string; blob_sha256: string };
+  /**
+   * Anula un adjunto puesto por error: nunca se sustituye; queda legible, marcado, y el tipo
+   * admite otro. El editor solo adjunta el PDF firmado, así que solo anula ese.
+   */
+  "kb/review.annul_attachment": {
+    kb_id: string;
+    revision_id: string;
+    kind: "signed_pdf";
+    reason: string;
+  };
+  "kb/review.status": { kb_id: string; node_id: string };
+  "kb/review.pending": Pagina;
+  "kb/review.in_force": Pagina;
+  "kb/review.events": Pagina;
+  "kb/review.set_policy": { kb_id: string; reason?: string } & Partial<Politica>;
+  "kb/review.set_code": { kb_id: string; node_id: string; doc_code: string };
+}
+
+export type MetodoRevision = keyof ParametrosRevision;
+
+/** Lo que tiene que llevar cada método: sin ello, el editor no lo manda. */
+const REQUERIDOS: { readonly [M in MetodoRevision]: readonly string[] } = {
+  "kb/review.request": ["kb_id", "nodes", "reason"],
+  "kb/review.act": ["kb_id", "revision_id", "act"],
+  "kb/review.approve": ["kb_id", "revision_id"],
+  "kb/review.reject": ["kb_id", "request_id", "revision_id", "reason"],
+  "kb/review.withdraw": ["kb_id", "request_id", "reason"],
+  "kb/review.enter_into_force": ["kb_id", "request_id", "effective_at"],
+  "kb/review.derogate": ["kb_id", "node_id", "effective_at", "reason"],
+  "kb/review.attach_signed_pdf": ["kb_id", "revision_id", "blob_sha256"],
+  "kb/review.annul_attachment": ["kb_id", "revision_id", "kind", "reason"],
+  "kb/review.status": ["kb_id", "node_id"],
+  "kb/review.pending": ["kb_id"],
+  "kb/review.in_force": ["kb_id"],
+  "kb/review.events": ["kb_id"],
+  "kb/review.set_policy": ["kb_id"],
+  "kb/review.set_code": ["kb_id", "node_id", "doc_code"],
+};
+
+/** Los métodos que el editor puede pedir: los mismos que deja pasar el servidor. */
+export const METODOS_REVISION = Object.keys(REQUERIDOS) as readonly MetodoRevision[];
+
+// --- Las respuestas ---------------------------------------------------------------------------
+
+export interface Importada {
+  import_event_id: string;
+  approved_by_name: string;
+}
+
+/** Una revisión en kb/review.status. */
+export interface Revision {
+  revision_id: string;
+  /** null hasta que se aprueba: solo cuentan las aprobadas. */
+  rev: number | null;
+  state: EstadoRevision;
+  request_id: string | null;
+  set_name: string | null;
+  source_sha256: string;
+  version: string;
+  created_at: string;
+  approved_at: string | null;
+  in_force_since: string | null;
+  ended_at: string | null;
+  reason: string | null;
+  rejected_with: string | null;
+  replaces: string | null;
+  superseded_by: string | null;
+  imported: Importada | null;
+  signed_pdf_sha256: string | null;
+  /** La política con que se aprobó (o se aprobará). */
+  approval_record: RegistroAprobacion;
+}
+
+/**
+ * A qué espera una revisión aprobada para entrar en vigor: a que se apruebe el resto de su conjunto,
+ * a su PDF firmado (O19: bajo «signed_pdf», nada entra en vigor sin él) o a su acto de entrada en
+ * vigor.
+ */
+export const ESPERAS_APROBADA = ["set", "signed_pdf", "enter_into_force"] as const;
+export type EsperaAprobada = (typeof ESPERAS_APROBADA)[number];
+
+export interface EstadoDocumento {
+  kb_id: string;
+  node_id: string;
+  doc_code: string | null;
+  /** La política de la KB hoy. */
+  approval_record: RegistroAprobacion;
+  /** La copia de trabajo no es la última revisión congelada. */
+  draft: boolean;
+  working_version: string;
+  in_review: {
+    request_id: string;
+    revision_id: string;
+    set_name: string | null;
+    waiting_for: Espera[];
+  } | null;
+  /** La revisión aprobada que aún no está en vigor, y a qué espera. */
+  approved: {
+    request_id: string;
+    revision_id: string;
+    rev: number;
+    approved_at: string;
+    waiting_for: EsperaAprobada;
+  } | null;
+  in_force: {
+    revision_id: string;
+    rev: number;
+    since: string;
+    /** La política bajo la que se aprobó (no la de hoy). */
+    approval_record: RegistroAprobacion;
+    signed_pdf_sha256: string | null;
+  } | null;
+  revisions: Revision[];
+}
+
+export interface Solicitud {
+  request_id: string;
+  set_name: string | null;
+  state: EstadoRevision;
+  requested_by: Ejecutor;
+  requested_at: string;
+  reason: string | null;
+  in_force_on_approval: boolean;
+  revisions: {
+    revision_id: string;
+    node_id: string;
+    doc_code: string | null;
+    state: EstadoRevision;
+  }[];
+  waiting_for: Espera[];
+}
+
+export interface FilaEnVigor {
+  code: string | null;
+  title: string;
+  rev: number;
+  state: EstadoRevision;
+  since: string;
+  approver: string | null;
+  publisher: string | null;
+  type: string | null;
+  marking: string | null;
+  node_id: string;
+  revision_id: string;
+  imported: boolean;
+  /** La política bajo la que se aprobó. Bajo «signed_pdf», siempre con su PDF (O19). */
+  approval_record: RegistroAprobacion;
+  signed_pdf_sha256: string | null;
+}
+
+export interface EventoExportado {
+  type: "event";
+  seq: number;
+  prev_hash: string;
+  /** Los bytes RFC 8785 del evento, en base64. */
+  canonical: string;
+  entry_hash: string;
+  sig: string;
+}
+
+export interface ResultadosRevision {
+  "kb/review.request": {
+    request_id: string;
+    event_id: string;
+    state: "in_review";
+    revisions: {
+      revision_id: string;
+      node_id: string;
+      rev: number | null;
+      source_sha256: string;
+    }[];
+  };
+  "kb/review.act": { event_id: string; at: string };
+  "kb/review.approve": {
+    event_id: string;
+    revision_state: EstadoRevision;
+    in_force_since: string | null;
+  };
+  "kb/review.reject": { event_id: string };
+  "kb/review.withdraw": { event_id: string };
+  "kb/review.enter_into_force": { event_id: string };
+  "kb/review.derogate": { event_id: string };
+  "kb/review.attach_signed_pdf": { event_id: string; in_force_since: string | null };
+  "kb/review.annul_attachment": { event_id: string };
+  "kb/review.status": EstadoDocumento;
+  "kb/review.pending": { kb_id: string; requests: Solicitud[]; next_cursor: string | null };
+  "kb/review.in_force": { kb_id: string; rows: FilaEnVigor[]; next_cursor: string | null };
+  "kb/review.events": {
+    kb_id: string;
+    header: { type: "header"; format: string; kb_id: string; daemon_key: string };
+    events: EventoExportado[];
+    head: { type: "head"; canonical: string; sig: string } | null;
+    next_cursor: string | null;
+  };
+  "kb/review.set_policy": { event_id: string; policy: Politica };
+  "kb/review.set_code": { event_id: string; doc_code: string };
+}
+
+/** La respuesta de una subida (POST /kb/<kb>/blobs): la huella de lo guardado. */
+export interface Subida {
+  sha256: string;
+  size: number;
+  media_type: string;
+}
+
+// --- Los errores --------------------------------------------------------------------------------
+
+/** Una respuesta con otra forma de la esperada: `ruta` dice dónde (nunca el valor). */
+export class FormaInvalida extends Error {
+  readonly ruta: string;
+  constructor(ruta: string) {
+    super(`respuesta de revisión con otra forma: ${ruta}`);
+    this.name = "FormaInvalida";
+    this.ruta = ruta;
+  }
+}
+
+/**
+ * Una negativa del demonio (o del servidor): `kind` es lo único por lo que decide la interfaz. El
+ * mensaje no lleva texto de la respuesta, solo el método y el kind.
+ */
+export class ErrorRevision extends Error {
+  /** error.data.kind (o el kind de la ruta de blobs); TIPO_DESCONOCIDO si no hay uno. */
+  readonly kind: string;
+  /** error.code de JSON-RPC: informativo. */
+  readonly codigo: number | null;
+  /** error.data entero (los datos de cada kind: missing, current, accepted_amr…). */
+  readonly datos: Readonly<Record<string, unknown>>;
+  /** El estado HTTP si la negativa no fue de JSON-RPC (la del servidor, la de la ruta de blobs). */
+  readonly estado: number | null;
+  constructor(
+    contexto: string,
+    kind: string,
+    o: { codigo?: number | null; datos?: Record<string, unknown>; estado?: number | null } = {},
+  ) {
+    super(`${contexto}: ${kind}`);
+    this.name = "ErrorRevision";
+    this.kind = kind;
+    this.codigo = o.codigo ?? null;
+    this.datos = o.datos ?? {};
+    this.estado = o.estado ?? null;
+  }
+  /** data.missing (signed_pdf_required, set_incomplete): las revisiones que faltan. */
+  get faltan(): readonly string[] | null {
+    const m = this.datos["missing"];
+    return Array.isArray(m) && m.every((x) => typeof x === "string") ? m : null;
+  }
+  /** Si lo que falta es un segundo factor reciente (pedir que la persona vuelva a entrar). */
+  get pideSegundoFactor(): boolean {
+    return this.kind === "mfa_required" || this.kind === "reauthentication_required";
+  }
+}
+
+// --- Leer campo a campo --------------------------------------------------------------------------
+
+type Obj = Record<string, unknown>;
+const esObjeto = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const HEX64 = /^[0-9a-f]{64}$/;
+const HORA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const TIPO = /^[a-z][a-z0-9_]{0,63}$/;
+
+function obj(v: unknown, ruta: string): Obj {
+  if (!esObjeto(v)) throw new FormaInvalida(ruta);
+  return v;
+}
+function texto(o: Obj, k: string, ruta: string): string {
+  const v = o[k];
+  if (typeof v !== "string" || v === "") throw new FormaInvalida(`${ruta}.${k}`);
+  return v;
+}
+function textoONulo(o: Obj, k: string, ruta: string): string | null {
+  return o[k] === null ? null : texto(o, k, ruta);
+}
+function forma(o: Obj, k: string, ruta: string, re: RegExp): string {
+  const v = texto(o, k, ruta);
+  if (!re.test(v)) throw new FormaInvalida(`${ruta}.${k}`);
+  return v;
+}
+function formaONula(o: Obj, k: string, ruta: string, re: RegExp): string | null {
+  return o[k] === null ? null : forma(o, k, ruta, re);
+}
+function entero(o: Obj, k: string, ruta: string): number {
+  const v = o[k];
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+    throw new FormaInvalida(`${ruta}.${k}`);
+  return v;
+}
+function enteroONulo(o: Obj, k: string, ruta: string): number | null {
+  return o[k] === null ? null : entero(o, k, ruta);
+}
+function booleano(o: Obj, k: string, ruta: string): boolean {
+  const v = o[k];
+  if (typeof v !== "boolean") throw new FormaInvalida(`${ruta}.${k}`);
+  return v;
+}
+function lista<T>(o: Obj, k: string, ruta: string, f: (v: unknown, ruta: string) => T): T[] {
+  const v = o[k];
+  if (!Array.isArray(v)) throw new FormaInvalida(`${ruta}.${k}`);
+  return v.map((x, i) => f(x, `${ruta}.${k}[${String(i)}]`));
+}
+function textos(o: Obj, k: string, ruta: string): string[] {
+  return lista(o, k, ruta, (v, r) => {
+    if (typeof v !== "string") throw new FormaInvalida(r);
+    return v;
+  });
+}
+function estado(o: Obj, k: string, ruta: string): EstadoRevision {
+  const v = o[k];
+  if (typeof v !== "string" || !(ESTADOS as readonly string[]).includes(v))
+    throw new FormaInvalida(`${ruta}.${k}`);
+  return v as EstadoRevision;
+}
+function registroAprobacion(o: Obj, k: string, ruta: string): RegistroAprobacion {
+  const v = o[k];
+  if (v !== "act" && v !== "signed_pdf") throw new FormaInvalida(`${ruta}.${k}`);
+  return v;
+}
+/** Uno de los valores de `valores`, y ningún otro. */
+function uno<T extends string>(o: Obj, k: string, ruta: string, valores: readonly T[]): T {
+  const v = o[k];
+  if (typeof v !== "string" || !(valores as readonly string[]).includes(v))
+    throw new FormaInvalida(`${ruta}.${k}`);
+  return v as T;
+}
+function exacto<T extends string>(o: Obj, k: string, ruta: string, valor: T): T {
+  if (o[k] !== valor) throw new FormaInvalida(`${ruta}.${k}`);
+  return valor;
+}
+const hex = (o: Obj, k: string, ruta: string) => forma(o, k, ruta, HEX64);
+const hexONulo = (o: Obj, k: string, ruta: string) => formaONula(o, k, ruta, HEX64);
+const hora = (o: Obj, k: string, ruta: string) => forma(o, k, ruta, HORA);
+const horaONula = (o: Obj, k: string, ruta: string) => formaONula(o, k, ruta, HORA);
+
+function ejecutor(v: unknown, ruta: string): Ejecutor {
+  const o = obj(v, ruta);
+  const e: Ejecutor = {};
+  for (const k of ["group", "label", "member"] as const) if (k in o) e[k] = texto(o, k, ruta);
+  if (Object.keys(e).length === 0) throw new FormaInvalida(ruta);
+  return e;
+}
+function espera(v: unknown, ruta: string): Espera {
+  const o = obj(v, ruta);
+  const e: Espera = {
+    capacity: texto(o, "capacity", ruta),
+    performer: ejecutor(o["performer"], `${ruta}.performer`),
+  };
+  if ("revision_id" in o) e.revision_id = texto(o, "revision_id", ruta);
+  return e;
+}
+const soloEvento = (v: unknown, ruta: string) => ({
+  event_id: texto(obj(v, ruta), "event_id", ruta),
+});
+function pagina(o: Obj, ruta: string): { kb_id: string; next_cursor: string | null } {
+  return { kb_id: texto(o, "kb_id", ruta), next_cursor: textoONulo(o, "next_cursor", ruta) };
+}
+
+function revision(v: unknown, ruta: string): Revision {
+  const o = obj(v, ruta);
+  let imported: Importada | null = null;
+  if (o["imported"] !== null) {
+    const i = obj(o["imported"], `${ruta}.imported`);
+    imported = {
+      import_event_id: texto(i, "import_event_id", `${ruta}.imported`),
+      approved_by_name: texto(i, "approved_by_name", `${ruta}.imported`),
+    };
+  }
+  return {
+    revision_id: texto(o, "revision_id", ruta),
+    rev: enteroONulo(o, "rev", ruta),
+    state: estado(o, "state", ruta),
+    request_id: textoONulo(o, "request_id", ruta),
+    set_name: textoONulo(o, "set_name", ruta),
+    source_sha256: hex(o, "source_sha256", ruta),
+    version: texto(o, "version", ruta),
+    created_at: hora(o, "created_at", ruta),
+    approved_at: horaONula(o, "approved_at", ruta),
+    in_force_since: horaONula(o, "in_force_since", ruta),
+    ended_at: horaONula(o, "ended_at", ruta),
+    reason: textoONulo(o, "reason", ruta),
+    rejected_with: textoONulo(o, "rejected_with", ruta),
+    replaces: textoONulo(o, "replaces", ruta),
+    superseded_by: textoONulo(o, "superseded_by", ruta),
+    imported,
+    signed_pdf_sha256: hexONulo(o, "signed_pdf_sha256", ruta),
+    approval_record: registroAprobacion(o, "approval_record", ruta),
+  };
+}
+
+function estadoDocumento(v: unknown, ruta: string): EstadoDocumento {
+  const o = obj(v, ruta);
+  let enRevision: EstadoDocumento["in_review"] = null;
+  if (o["in_review"] !== null) {
+    const r = `${ruta}.in_review`;
+    const e = obj(o["in_review"], r);
+    enRevision = {
+      request_id: texto(e, "request_id", r),
+      revision_id: texto(e, "revision_id", r),
+      set_name: textoONulo(e, "set_name", r),
+      waiting_for: lista(e, "waiting_for", r, espera),
+    };
+  }
+  let aprobada: EstadoDocumento["approved"] = null;
+  if (o["approved"] !== null) {
+    const r = `${ruta}.approved`;
+    const a = obj(o["approved"], r);
+    aprobada = {
+      request_id: texto(a, "request_id", r),
+      revision_id: texto(a, "revision_id", r),
+      rev: entero(a, "rev", r),
+      approved_at: hora(a, "approved_at", r),
+      waiting_for: uno(a, "waiting_for", r, ESPERAS_APROBADA),
+    };
+  }
+  let enVigor: EstadoDocumento["in_force"] = null;
+  if (o["in_force"] !== null) {
+    const r = `${ruta}.in_force`;
+    const e = obj(o["in_force"], r);
+    enVigor = {
+      revision_id: texto(e, "revision_id", r),
+      rev: entero(e, "rev", r),
+      since: hora(e, "since", r),
+      approval_record: registroAprobacion(e, "approval_record", r),
+      signed_pdf_sha256: hexONulo(e, "signed_pdf_sha256", r),
+    };
+  }
+  return {
+    kb_id: texto(o, "kb_id", ruta),
+    node_id: texto(o, "node_id", ruta),
+    doc_code: textoONulo(o, "doc_code", ruta),
+    approval_record: registroAprobacion(o, "approval_record", ruta),
+    draft: booleano(o, "draft", ruta),
+    working_version: texto(o, "working_version", ruta),
+    in_review: enRevision,
+    approved: aprobada,
+    in_force: enVigor,
+    revisions: lista(o, "revisions", ruta, revision),
+  };
+}
+
+function solicitud(v: unknown, ruta: string): Solicitud {
+  const o = obj(v, ruta);
+  return {
+    request_id: texto(o, "request_id", ruta),
+    set_name: textoONulo(o, "set_name", ruta),
+    state: estado(o, "state", ruta),
+    requested_by: ejecutor(o["requested_by"], `${ruta}.requested_by`),
+    requested_at: hora(o, "requested_at", ruta),
+    reason: textoONulo(o, "reason", ruta),
+    in_force_on_approval: booleano(o, "in_force_on_approval", ruta),
+    revisions: lista(o, "revisions", ruta, (x, r) => {
+      const m = obj(x, r);
+      return {
+        revision_id: texto(m, "revision_id", r),
+        node_id: texto(m, "node_id", r),
+        doc_code: textoONulo(m, "doc_code", r),
+        state: estado(m, "state", r),
+      };
+    }),
+    waiting_for: lista(o, "waiting_for", ruta, espera),
+  };
+}
+
+function filaEnVigor(v: unknown, ruta: string): FilaEnVigor {
+  const o = obj(v, ruta);
+  const f: FilaEnVigor = {
+    code: textoONulo(o, "code", ruta),
+    title: texto(o, "title", ruta),
+    rev: entero(o, "rev", ruta),
+    state: estado(o, "state", ruta),
+    since: hora(o, "since", ruta),
+    approver: textoONulo(o, "approver", ruta),
+    publisher: textoONulo(o, "publisher", ruta),
+    type: textoONulo(o, "type", ruta),
+    marking: textoONulo(o, "marking", ruta),
+    node_id: texto(o, "node_id", ruta),
+    revision_id: texto(o, "revision_id", ruta),
+    imported: booleano(o, "imported", ruta),
+    approval_record: registroAprobacion(o, "approval_record", ruta),
+    signed_pdf_sha256: hexONulo(o, "signed_pdf_sha256", ruta),
+  };
+  return f;
+}
+
+function politica(v: unknown, ruta: string): Politica {
+  const o = obj(v, ruta);
+  return {
+    review_enabled: booleano(o, "review_enabled", ruta),
+    in_force_on_approval: booleano(o, "in_force_on_approval", ruta),
+    required_acts: textos(o, "required_acts", ruta),
+    reviewers: lista(o, "reviewers", ruta, ejecutor),
+    approvers: lista(o, "approvers", ruta, ejecutor),
+    approval_requires_mfa: booleano(o, "approval_requires_mfa", ruta),
+    approval_requires_rendered_pdf: booleano(o, "approval_requires_rendered_pdf", ruta),
+    approval_record: registroAprobacion(o, "approval_record", ruta),
+    reauth_max_age_secs: enteroONulo(o, "reauth_max_age_secs", ruta),
+    attachment_retention_days: enteroONulo(o, "attachment_retention_days", ruta),
+    code_prefixes: textos(o, "code_prefixes", ruta),
+  };
+}
+
+function eventos(v: unknown, ruta: string): ResultadosRevision["kb/review.events"] {
+  const o = obj(v, ruta);
+  const rc = `${ruta}.header`;
+  const c = obj(o["header"], rc);
+  let head: ResultadosRevision["kb/review.events"]["head"] = null;
+  if (o["head"] !== null) {
+    const rh = `${ruta}.head`;
+    const h = obj(o["head"], rh);
+    head = {
+      type: exacto(h, "type", rh, "head"),
+      canonical: forma(h, "canonical", rh, BASE64),
+      sig: forma(h, "sig", rh, BASE64),
+    };
+  }
+  return {
+    ...pagina(o, ruta),
+    header: {
+      type: exacto(c, "type", rc, "header"),
+      format: texto(c, "format", rc),
+      kb_id: texto(c, "kb_id", rc),
+      daemon_key: forma(c, "daemon_key", rc, BASE64),
+    },
+    events: lista(o, "events", ruta, (x, r) => {
+      const e = obj(x, r);
+      return {
+        type: exacto(e, "type", r, "event"),
+        seq: entero(e, "seq", r),
+        prev_hash: hex(e, "prev_hash", r),
+        canonical: forma(e, "canonical", r, BASE64),
+        entry_hash: hex(e, "entry_hash", r),
+        sig: forma(e, "sig", r, BASE64),
+      };
+    }),
+    head,
+  };
+}
+
+/** Cómo se lee el resultado de cada método. */
+const LECTORES: {
+  readonly [M in MetodoRevision]: (v: unknown, ruta: string) => ResultadosRevision[M];
+} = {
+  "kb/review.request": (v, ruta) => {
+    const o = obj(v, ruta);
+    return {
+      request_id: texto(o, "request_id", ruta),
+      event_id: texto(o, "event_id", ruta),
+      state: exacto(o, "state", ruta, "in_review"),
+      revisions: lista(o, "revisions", ruta, (x, r) => {
+        const m = obj(x, r);
+        return {
+          revision_id: texto(m, "revision_id", r),
+          node_id: texto(m, "node_id", r),
+          rev: enteroONulo(m, "rev", r),
+          source_sha256: hex(m, "source_sha256", r),
+        };
+      }),
+    };
+  },
+  "kb/review.act": (v, ruta) => {
+    const o = obj(v, ruta);
+    return { event_id: texto(o, "event_id", ruta), at: hora(o, "at", ruta) };
+  },
+  "kb/review.approve": (v, ruta) => {
+    const o = obj(v, ruta);
+    return {
+      event_id: texto(o, "event_id", ruta),
+      revision_state: estado(o, "revision_state", ruta),
+      in_force_since: horaONula(o, "in_force_since", ruta),
+    };
+  },
+  "kb/review.reject": soloEvento,
+  "kb/review.withdraw": soloEvento,
+  "kb/review.annul_attachment": soloEvento,
+  "kb/review.enter_into_force": soloEvento,
+  "kb/review.derogate": soloEvento,
+  "kb/review.attach_signed_pdf": (v, ruta) => {
+    const o = obj(v, ruta);
+    return {
+      event_id: texto(o, "event_id", ruta),
+      in_force_since: horaONula(o, "in_force_since", ruta),
+    };
+  },
+  "kb/review.status": estadoDocumento,
+  "kb/review.pending": (v, ruta) => {
+    const o = obj(v, ruta);
+    return { ...pagina(o, ruta), requests: lista(o, "requests", ruta, solicitud) };
+  },
+  "kb/review.in_force": (v, ruta) => {
+    const o = obj(v, ruta);
+    return { ...pagina(o, ruta), rows: lista(o, "rows", ruta, filaEnVigor) };
+  },
+  "kb/review.events": eventos,
+  "kb/review.set_policy": (v, ruta) => {
+    const o = obj(v, ruta);
+    return {
+      event_id: texto(o, "event_id", ruta),
+      policy: politica(o["policy"], `${ruta}.policy`),
+    };
+  },
+  "kb/review.set_code": (v, ruta) => {
+    const o = obj(v, ruta);
+    return { event_id: texto(o, "event_id", ruta), doc_code: texto(o, "doc_code", ruta) };
+  },
+};
+
+// --- Peticiones y respuestas ---------------------------------------------------------------------
+
+export interface PeticionRevision<M extends MetodoRevision> {
+  jsonrpc: "2.0";
+  id: number;
+  method: M;
+  params: ParametrosRevision[M];
+}
+
+/** El kb_id que acepta el demonio (src/servicio/bff/rutas.ts). */
+const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/**
+ * La petición JSON-RPC de `metodo`. Lanza si falta algo que el método exige o el kb_id no vale: eso
+ * no se manda (el demonio lo negaría con invalid_params, o el servidor con 400).
+ */
+export function peticionRevision<M extends MetodoRevision>(
+  metodo: M,
+  params: ParametrosRevision[M],
+  id = 1,
+): PeticionRevision<M> {
+  const p = params as unknown as Obj;
+  for (const k of REQUERIDOS[metodo])
+    if (
+      p[k] === undefined ||
+      p[k] === null ||
+      p[k] === "" ||
+      (Array.isArray(p[k]) && p[k].length === 0)
+    )
+      throw new TypeError(`${metodo}: falta ${k}`);
+  if (typeof p["kb_id"] !== "string" || !KB_ID.test(p["kb_id"]))
+    throw new TypeError(`${metodo}: kb_id no vale`);
+  return { jsonrpc: "2.0", id, method: metodo, params };
+}
+
+/** Una negativa JSON-RPC (un objeto `error`) como ErrorRevision. */
+export function errorDe(contexto: string, error: unknown): ErrorRevision {
+  const e = esObjeto(error) ? error : {};
+  const datos = esObjeto(e["data"]) ? e["data"] : {};
+  const k = datos["kind"];
+  const codigo = e["code"];
+  return new ErrorRevision(contexto, typeof k === "string" && TIPO.test(k) ? k : TIPO_DESCONOCIDO, {
+    codigo: typeof codigo === "number" && Number.isSafeInteger(codigo) ? codigo : null,
+    datos,
+  });
+}
+
+/**
+ * El resultado de una respuesta JSON-RPC de `metodo`: lanza ErrorRevision si es una negativa, y
+ * FormaInvalida si no tiene la forma de su método.
+ */
+export function leerRespuesta<M extends MetodoRevision>(
+  metodo: M,
+  respuesta: unknown,
+): ResultadosRevision[M] {
+  const o = obj(respuesta, metodo);
+  if (o["jsonrpc"] !== "2.0") throw new FormaInvalida(`${metodo}.jsonrpc`);
+  if ("error" in o) throw errorDe(metodo, o["error"]);
+  if (!("result" in o)) throw new FormaInvalida(`${metodo}.result`);
+  return LECTORES[metodo](o["result"], `${metodo}.result`);
+}
+
+/**
+ * Lo que contestó la ruta de blobs (`estado` HTTP y su cuerpo): la subida, o ErrorRevision con su
+ * kind (blob_hash_mismatch, quota_exceeded… con sus datos, sin error_description).
+ */
+export function leerSubida(estado: number, cuerpo: unknown): Subida {
+  if (estado >= 200 && estado < 300) {
+    const o = obj(cuerpo, "subida");
+    return {
+      sha256: hex(o, "sha256", "subida"),
+      size: entero(o, "size", "subida"),
+      media_type: texto(o, "media_type", "subida"),
+    };
+  }
+  const o = esObjeto(cuerpo) ? cuerpo : {};
+  const k = o["kind"];
+  const datos: Obj = {};
+  for (const [c, v] of Object.entries(o)) if (c !== "error_description") datos[c] = v;
+  throw new ErrorRevision(
+    "subida",
+    typeof k === "string" && TIPO.test(k) ? k : `http_${String(estado)}`,
+    { datos, estado },
+  );
+}
+
+// --- Por el servidor -----------------------------------------------------------------------------
+
+export type Pedir = (url: string, init: RequestInit) => Promise<Response>;
+
+/** Cómo va toda petición: con la cookie y la cabecera propia (X-Mae-Web: 1), nunca con un token. */
+const CABECERAS = { "X-Mae-Web": "1" } as const;
+
+/** Un cuerpo JSON, o undefined si no lo es. */
+async function json(r: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await r.text()) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Llama a `metodo` por el servidor. Una negativa del servidor (401 sin sesión, 403, 429, 502…) es
+ * un ErrorRevision con kind http_<estado> y su `estado`.
+ */
+export async function llamarRevision<M extends MetodoRevision>(
+  metodo: M,
+  params: ParametrosRevision[M],
+  pedir: Pedir = (u, i) => fetch(u, i),
+): Promise<ResultadosRevision[M]> {
+  const r = await pedir(RUTA_REVISION_SERVIDOR, {
+    method: "POST",
+    headers: { ...CABECERAS, "Content-Type": "application/json" },
+    body: JSON.stringify(peticionRevision(metodo, params)),
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  const cuerpo = await json(r);
+  const rpc = esObjeto(cuerpo) && cuerpo["jsonrpc"] === "2.0";
+  if (r.status === 200 || (rpc && "error" in cuerpo)) return leerRespuesta(metodo, cuerpo);
+  // Una negativa que no es de JSON-RPC: la del servidor (sin cuerpo) o la del escucha del demonio
+  // (un 401 con su kind, si lo trae).
+  const k = esObjeto(cuerpo) ? cuerpo["kind"] : undefined;
+  throw new ErrorRevision(
+    metodo,
+    typeof k === "string" && TIPO.test(k) ? k : `http_${String(r.status)}`,
+    { estado: r.status },
+  );
+}
+
+/** Content-Digest de `bytes` (RFC 9530, sha-256): lo que el demonio comprueba al recibirlos. */
+export async function contentDigest(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  let b = "";
+  for (const x of h) b += String.fromCharCode(x);
+  return `sha-256=:${btoa(b)}:`;
+}
+
+/**
+ * Sube un PDF a la KB `kb` por el servidor; lo que devuelve (su sha256) es lo que se une después a
+ * la revisión con kb/review.attach_signed_pdf.
+ */
+export async function subirPdf(
+  kb: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  pedir: Pedir = (u, i) => fetch(u, i),
+): Promise<Subida> {
+  if (!KB_ID.test(kb)) throw new TypeError("subirPdf: kb no vale");
+  const r = await pedir(rutaBlobs(kb), {
+    method: "POST",
+    headers: {
+      ...CABECERAS,
+      "Content-Type": "application/pdf",
+      "Content-Digest": await contentDigest(bytes),
+    },
+    body: bytes,
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  return leerSubida(r.status, await json(r));
+}
+
+// --- Lo que se muestra ---------------------------------------------------------------------------
+
+/** La condición que se muestra de una revisión, o de la copia de trabajo de un documento. */
+export type Condicion =
+  | "borrador"
+  | "en_revision"
+  | "aprobada"
+  | "aprobada_sin_pdf"
+  | "en_vigor"
+  | "historica"
+  | "rechazada"
+  | "retirada"
+  | "derogada";
+
+/**
+ * La condición de una revisión. Una aprobada cuyo registro de aprobación es el PDF firmado y aún no
+ * lo tiene: aprobada_sin_pdf (no entra en vigor sin él). Una aprobada que no espera su PDF
+ * (bajo «act», o con él ya puesto) y aún no está en vigor (espera a su acto de entrada en vigor, o a
+ * que se apruebe el resto de su conjunto): aprobada. superseded (otra la sustituyó): historica.
+ */
+export function condicionDe(
+  r: Pick<Revision, "state"> & {
+    approval_record?: RegistroAprobacion;
+    signed_pdf_sha256?: string | null;
+  },
+): Condicion {
+  switch (r.state) {
+    case "in_review":
+      return "en_revision";
+    case "approved":
+      return r.approval_record === "signed_pdf" && r.signed_pdf_sha256 === null
+        ? "aprobada_sin_pdf"
+        : "aprobada";
+    case "in_force":
+      return "en_vigor";
+    case "superseded":
+      return "historica";
+    case "derogated":
+      return "derogada";
+    case "rejected":
+      return "rechazada";
+    case "withdrawn":
+      return "retirada";
+  }
+}
+
+/**
+ * La condición de la copia de trabajo de un documento (kb/review.status): borrador si cambió desde
+ * su última revisión (draft) o no tiene ninguna; si no, la de la revisión más reciente de su
+ * versión.
+ */
+export function condicionDelDocumento(e: EstadoDocumento): Condicion {
+  if (e.draft) return "borrador";
+  let ultima: Revision | undefined;
+  for (const r of e.revisions)
+    if (
+      r.version === e.working_version &&
+      (ultima === undefined || r.created_at >= ultima.created_at)
+    )
+      ultima = r;
+  return ultima === undefined ? "borrador" : condicionDe(ultima);
+}

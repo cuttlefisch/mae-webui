@@ -345,6 +345,9 @@ describe("POST /_/ws/ticket", () => {
       [401, { error: "invalid_token", error_description: "x" }, '{"kind":"invalid_token"}'],
       [403, { kind: "Con Mayúsculas\ny más" }, ""],
       [403, { kind: "a".repeat(65) }, ""],
+      // Con cifras (como e2e_unsupported de MAE): pasa; empezando por una cifra, no.
+      [403, { kind: "e2e_unsupported" }, '{"kind":"e2e_unsupported"}'],
+      [403, { kind: "2fa_required" }, ""],
       [403, ["identity_not_bound"], ""],
     ];
     for (const [estado, cuerpo, esperado] of casos) {
