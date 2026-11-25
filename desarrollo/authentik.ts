@@ -327,9 +327,9 @@ export function pasoTotp(ahoraMs = Date.now()): number {
 
 /**
  * Un código que authentik aceptará para `u`: authentik no acepta dos veces el mismo paso ni uno
- * anterior al último usado (TOTPDevice.last_t), y sí uno del paso siguiente (tolerancia 1). El último
- * paso usado de cada usuario se apunta en .cache/authentik (con un cerrojo en el fichero: varias
- * pruebas a la vez); si hace falta, se espera al paso siguiente.
+ * anterior al último usado (TOTPDevice.last_t). Siempre el del paso de ahora: si ya se usó, se espera
+ * al siguiente (hasta 30 s). El último paso usado de cada usuario se apunta en .cache/authentik (con
+ * un cerrojo en el fichero: varias pruebas a la vez).
  */
 export async function codigoNuevo(u: Usuario): Promise<string> {
   const ruta = join(DIR_AUTHENTIK, `ultimo-paso-${u}`);
@@ -345,10 +345,11 @@ export async function codigoNuevo(u: Usuario): Promise<string> {
   }
   try {
     const ultimo = existsSync(ruta) ? Number(readFileSync(ruta, "utf8")) || 0 : 0;
-    let paso = Math.max(pasoTotp(), ultimo + 1);
-    // Más allá del paso siguiente no se acepta: se espera.
-    while (paso > pasoTotp() + 1) await new Promise((r) => setTimeout(r, 500));
-    paso = Math.max(paso, pasoTotp());
+    // El código del paso de ahora, nunca el del siguiente: si el de ahora ya se usó, se espera a que
+    // llegue el siguiente. Fiarse de la tolerancia de authentik (un paso adelante) dejaba entradas
+    // colgadas en la etapa del código, de vez en cuando.
+    while (pasoTotp() <= ultimo) await new Promise((r) => setTimeout(r, 500));
+    const paso = pasoTotp();
     writeFileSync(ruta, String(paso));
     return codigoTotp(secretosDe(u).totp, paso);
   } finally {
