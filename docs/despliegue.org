@@ -307,6 +307,10 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
   demás, 502. La pide la página con =fetch= y =X-Mae-Web=: una petición =GET= del mismo origen no
   lleva =Origin=, así que aquí basta con que no traiga otro. Va al registro como =lectura=, =pagina=
   =adjunto=, con la huella por =objeto=.
+- =POST /_/kb/query=: de =kb/query.*=, solo =my_kbs= (las KB de la persona), =revisions= (las
+  revisiones de un nodo) y =get= de una revisión (con =params.revision=: sus actos y sus adjuntos). El
+  texto vivo de un nodo no va por aquí: el editor lo tiene por =/ws=. Otro método, o =get= sin una
+  revisión, 403 sin preguntar al demonio.
 - Las tres, con las guardas de =/_/kb/query=: el =Origin= exacto, =Sec-Fetch-Site= y =X-Mae-Web=, una
   sesión viva y el tope de peticiones por persona (120 por minuto, aparte del de =/_/kb/query=). La
   respuesta del demonio vuelve con su estado solo si es un objeto JSON; si no (su HTML, una

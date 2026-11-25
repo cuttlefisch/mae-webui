@@ -279,7 +279,7 @@ describe("lo que se rechaza sin preguntar al demonio", () => {
       fc.asyncProperty(
         fc.oneof(
           fc.string(),
-          fc.constantFrom("kb/query.get", "kb/query.list", "kb/join", "session/renew"),
+          fc.constantFrom("kb/query.list", "kb/query.search", "kb/join", "session/renew"),
         ),
         async (metodo) => {
           fc.pre(!METODOS_CONSULTA.has(metodo));
@@ -289,6 +289,45 @@ describe("lo que se rechaza sin preguntar al demonio", () => {
         },
       ),
     );
+  });
+});
+
+describe("las consultas del almacén: kb/query.revisions y kb/query.get de una revisión", () => {
+  const GET = {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "kb/query.get",
+    params: { kb_id: "k", node_id: "n", revision: "rv-1" },
+  };
+  it("kb/query.revisions y kb/query.get con revision pasan tal cual", async () => {
+    contestar = () => json(200, { jsonrpc: "2.0", id: 2, result: {} });
+    const revisiones = {
+      ...GET,
+      method: "kb/query.revisions",
+      params: { kb_id: "k", node_id: "n" },
+    };
+    expect((await consulta(revisiones)).estado).toBe(200);
+    expect((await consulta(GET)).estado).toBe(200);
+    expect(pedidos.map((p) => JSON.parse(p.cuerpo) as unknown)).toEqual([revisiones, GET]);
+  });
+
+  it("kb/query.get sin revision (el texto vivo del nodo), o con una que no es un texto: 403, sin preguntar al demonio", async () => {
+    const sin = { ...GET.params } as Record<string, unknown>;
+    delete sin["revision"];
+    for (const params of [
+      sin,
+      { ...GET.params, revision: "" },
+      { ...GET.params, revision: 1 },
+      { ...GET.params, revision: null },
+      { ...GET.params, revision: ["rv-1"] },
+      null,
+      ["k", "n", "rv-1"],
+      "rv-1",
+    ]) {
+      const r = await consulta({ ...GET, params });
+      expect(r.estado, JSON.stringify(params)).toBe(403);
+    }
+    expect(pedidos).toHaveLength(0);
   });
 });
 
