@@ -289,3 +289,72 @@ test("usuario3, vinculada pero fuera del grupo del demonio: el editor termina co
     await desvincular(d, cuenta);
   }
 });
+
+test("usuario1, vinculada a una editora, sube un PDF por el servidor y lo baja: los mismos bytes, como descarga que no se guarda; uno que no hay, 404 blob_missing", async ({
+  page,
+}) => {
+  const d = elDemonio();
+  const editora = d.editora;
+  if (editora === undefined) throw new Error("el demonio no arrancó con el editor");
+  const cuenta = await cuentaLector("usuario1");
+  await vincular(d, cuenta, editora);
+  try {
+    await entrar(page, "usuario1");
+    await page.goto(`${ORIGEN}/src/editor/indice.html?editor=usuario1&kb=${KB_LECTOR}`);
+    const r = await page.evaluate(async (kb) => {
+      const bytes = new TextEncoder().encode("%PDF-1.7\n% una prueba de mae-web\n%%EOF\n");
+      const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      const hex = [...h].map((x) => x.toString(16).padStart(2, "0")).join("");
+      const sube = await fetch(`/_/kb/${kb}/blobs`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Digest": `sha-256=:${btoa(String.fromCharCode(...h))}:`,
+          "X-Mae-Web": "1",
+        },
+        body: bytes,
+      });
+      const subidaTexto = await sube.text();
+      const baja = await fetch(`/_/kb/${kb}/blobs/${hex}`, { headers: { "X-Mae-Web": "1" } });
+      const recibidos = new Uint8Array(await baja.arrayBuffer());
+      const cabeza = await fetch(`/_/kb/${kb}/blobs/${hex}`, {
+        method: "HEAD",
+        headers: { "X-Mae-Web": "1" },
+      });
+      const otra = await fetch(`/_/kb/${kb}/blobs/${"0".repeat(64)}`, {
+        headers: { "X-Mae-Web": "1" },
+      });
+      const sinCabecera = await fetch(`/_/kb/${kb}/blobs/${hex}`);
+      return {
+        sube: sube.status,
+        subidaTexto,
+        hex,
+        baja: baja.status,
+        tipo: baja.headers.get("content-type"),
+        disposicion: baja.headers.get("content-disposition"),
+        cache: baja.headers.get("cache-control"),
+        iguales: recibidos.length === bytes.length && recibidos.every((x, i) => x === bytes[i]),
+        cabeza: cabeza.status,
+        largoCabeza: cabeza.headers.get("content-length"),
+        otra: otra.status,
+        otraCuerpo: await otra.text(),
+        sinCabecera: sinCabecera.status,
+      };
+    }, KB_LECTOR);
+    expect(r.sube, r.subidaTexto).toBe(200);
+    expect(JSON.parse(r.subidaTexto)).toMatchObject({ sha256: r.hex });
+    expect(r.baja).toBe(200);
+    expect(r.tipo).toBe("application/pdf");
+    expect(r.disposicion).toBe(`attachment; filename="${r.hex}.pdf"`);
+    expect(r.cache).toBe("private, no-store");
+    expect(r.iguales).toBe(true);
+    expect(r.cabeza).toBe(200);
+    expect(r.largoCabeza).toBe(String("%PDF-1.7\n% una prueba de mae-web\n%%EOF\n".length));
+    expect(r.otra).toBe(404);
+    expect(r.otraCuerpo).toContain("blob_missing");
+    // Sin X-Mae-Web (un enlace suelto): no descarga.
+    expect(r.sinCabecera).toBe(403);
+  } finally {
+    await desvincular(d, cuenta);
+  }
+});

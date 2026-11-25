@@ -38,9 +38,37 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
   await campo(p, "password").fill(s.contrasena);
   await campo(p, "password").press("Enter");
   if (totp) {
-    await campo(p, "code").fill(await codigoNuevo(u));
-    await campo(p, "code").press("Enter");
+    const codigo = campo(p, "code");
+    await codigo.fill(await codigoNuevo(u));
+    // Con el botón, no con Enter (que a veces no llega al formulario), y hasta que la etapa del código
+    // ya no está: si sigue, se dice en qué etapa del flujo se quedó (etapaDelFlujo).
+    await p.getByRole("button", { name: "Continue" }).click();
+    try {
+      await codigo.waitFor({ state: "detached", timeout: 30_000 });
+    } catch {
+      throw new Error(
+        `la entrada de ${u} se quedó en la etapa del código: ${await etapaDelFlujo(p)}`,
+      );
+    }
   }
+}
+
+/** En qué etapa del flujo de authentik está `p` y sus errores (su ejecutor: GET no avanza el flujo). */
+export async function etapaDelFlujo(p: Page): Promise<string> {
+  return p
+    .evaluate(async () => {
+      const slug = location.pathname.split("/").filter(Boolean).pop() ?? "";
+      const r = await fetch(`/api/v3/flows/executor/${slug}/${location.search}`, {
+        headers: { Accept: "application/json" },
+      });
+      const j = (await r.json()) as Record<string, unknown>;
+      return JSON.stringify({
+        estado: r.status,
+        component: j["component"],
+        errores: j["response_errors"] ?? null,
+      }).slice(0, 400);
+    })
+    .catch(() => "?");
 }
 
 /** Las reclamaciones de un JWT (sin verificar: solo para leer iss, sub, grupos y plazos). */
@@ -138,8 +166,11 @@ export async function entrarDesdeLaPrueba(
           .innerText()
           .catch(() => "")
       ).slice(0, 300);
+      // El flujo de authentik se pinta en un shadow DOM: el texto de la página no dice en qué etapa
+      // se quedó. Su ejecutor lo dice (GET no avanza el flujo): la etapa y sus errores, sin valores.
+      const etapa = await etapaDelFlujo(p);
       throw new Error(
-        `la entrada de ${u} no volvió con el código (se quedó en ${new URL(p.url()).pathname}: ${dice})`,
+        `la entrada de ${u} no volvió con el código (se quedó en ${new URL(p.url()).pathname}: ${dice}; etapa: ${etapa})`,
       );
     }
   } finally {

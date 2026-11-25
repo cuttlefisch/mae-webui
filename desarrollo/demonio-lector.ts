@@ -329,6 +329,9 @@ export function configuracionLector(o: {
           "ws_accept_bound_idp = true",
           `ws_max_idp_session_secs = ${String(o.editor.topeSesionS)}`,
           "ws_renew_lead_secs = 60",
+          // Los adjuntos de las revisiones (ADR-115: GET, HEAD y POST /kb/<kb-id>/blobs), que el
+          // servidor pasa en /_/kb/<kb>/blobs. Por omisión están apagados; piden collab, que está.
+          "attachments_enabled = true",
         ];
   return [
     "[collab]",
