@@ -85,6 +85,9 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 - *Con =MAE_WEB_EDITOR=*, el servidor sirve el editor y abre sus rutas (=/ws=, =/_/ws/ticket=,
   =/_/kb/query=, =/_/kb/review=, =/_/kb/<kb>/blobs=, =/_/identity/…=), solo para páginas de
   =MAE_WEB_ORIGEN=. Sin ella, esas rutas dan 404.
+  Con el editor, la 404 del lector a una persona con sesión pero sin ninguna KB (=kb/query.my_kbs=
+  vacía: sin vincular, o sin alta) dice dónde vincular su clave (=/src/editor/clave.html?kb=…=). Para
+  todo lo demás, la 404 es la misma: la pista solo dice lo que la persona ya sabe, que no tiene KB.
   En la imagen, el editor está en =/app/dist-editor=, pero no se sirve si no se pide.
 - *=NODE_EXTRA_CA_CERTS=*: Node la lee al arrancar y la añade a las autoridades de siempre, también para
   hablar con el proveedor. Si no se puede leer, Node solo avisa; el servidor, en cambio, no arranca si

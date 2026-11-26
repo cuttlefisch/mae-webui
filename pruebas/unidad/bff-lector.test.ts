@@ -6,7 +6,12 @@ import { request, createServer, type IncomingHttpHeaders, type Server } from "no
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CSP_DEMONIO, DE_HOJA, DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
-import { crearLector, NO_EXISTE, type SesionLector } from "../../src/servicio/bff/lector.ts";
+import {
+  crearLector,
+  NO_EXISTE,
+  noExisteConPista,
+  type SesionLector,
+} from "../../src/servicio/bff/lector.ts";
 
 const TOKEN = "token-de-prueba-de-la-persona";
 const ENTRAR = "/_/entrar";
@@ -652,5 +657,103 @@ describe("lo que cuida el servidor", () => {
         () => crearLector({ demonio: new URL(d), sesionDe: () => null, entrar: ENTRAR }),
         d,
       ).toThrow();
+  });
+});
+
+describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () => {
+  const CLAVE = "/src/editor/clave.html";
+  let conPista: Server;
+  let puertoPista = 0;
+  beforeAll(async () => {
+    const pd = (demonio.address() as AddressInfo).port;
+    conPista = crearLector({
+      demonio: new URL(`http://127.0.0.1:${String(pd)}`),
+      sesionDe: () => sesion,
+      entrar: ENTRAR,
+      plazoMs: 2000,
+      paginaClave: CLAVE,
+      origen: "https://servidor.example",
+    });
+    await new Promise<void>((ok) => conPista.listen(0, "127.0.0.1", ok));
+    puertoPista = (conPista.address() as AddressInfo).port;
+  });
+  afterAll(async () => {
+    await new Promise((ok) => conPista.close(ok));
+  });
+  const pedirPista = (ruta: string) =>
+    new Promise<{ estado: number; cuerpo: string }>((ok, mal) => {
+      const q = request({ host: "127.0.0.1", port: puertoPista, path: ruta }, (r) => {
+        const t: Buffer[] = [];
+        r.on("data", (b: Buffer) => t.push(b));
+        r.on("end", () => {
+          ok({ estado: r.statusCode ?? 0, cuerpo: Buffer.concat(t).toString("utf8") });
+        });
+      });
+      q.on("error", mal);
+      q.end();
+    });
+  const misKbs = (kbs: unknown[]) => {
+    respuestas.set("/", {
+      estado: 200,
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { kbs } }),
+    });
+  };
+
+  it("sin ninguna KB (kb/query.my_kbs vacía): la 404 con el enlace a la clave de esa KB", async () => {
+    misKbs([]);
+    const r = await pedirPista("/kb/0eecc885-b0f2-49e0-982d-e3918374cded/n1");
+    expect(r.estado).toBe(404);
+    expect(r.cuerpo).toBe(noExisteConPista(CLAVE, "0eecc885-b0f2-49e0-982d-e3918374cded"));
+    expect(r.cuerpo).toContain(
+      'href="/src/editor/clave.html?kb=0eecc885-b0f2-49e0-982d-e3918374cded"',
+    );
+    const mis = llegadas.find((l) => l.url === "/");
+    expect(mis?.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+    expect(mis?.headers["origin"]).toBe("https://servidor.example");
+  });
+
+  it("con alguna KB, o si my_kbs falla o no tiene su forma: la 404 de siempre", async () => {
+    for (const poner of [
+      () => {
+        misKbs([{ kb_id: "otra", role: "editor" }]);
+      },
+      () => {
+        respuestas.set("/", { estado: 403, cabeceras: {}, cuerpo: "{}" });
+      },
+      () => {
+        respuestas.set("/", {
+          estado: 200,
+          cabeceras: { "content-type": "application/json" },
+          cuerpo: '{"result":{}}',
+        });
+      },
+      () => {
+        respuestas.set("/", { estado: 200, cabeceras: {}, cuerpo: "no es JSON" });
+      },
+    ]) {
+      respuestas = new Map();
+      poner();
+      const r = await pedirPista("/kb/k/n1");
+      expect(r.estado).toBe(404);
+      expect(r.cuerpo).toBe(NO_EXISTE);
+    }
+  });
+
+  it("la puerta de grupo, también: con la pista solo si no tiene ninguna KB", async () => {
+    respuestas.set("/kb/k/n", {
+      estado: 403,
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ error: "insufficient_scope", kind: "group_required" }),
+    });
+    misKbs([]);
+    expect((await pedirPista("/kb/k/n")).cuerpo).toBe(noExisteConPista(CLAVE, "k"));
+  });
+
+  it("sin la página de la clave (sin editor): la 404 de siempre, y my_kbs no se pide", async () => {
+    misKbs([]);
+    const r = await pedir("/kb/k/n1");
+    expect(r.cuerpo).toBe(NO_EXISTE);
+    expect(llegadas.some((l) => l.url === "/")).toBe(false);
   });
 });

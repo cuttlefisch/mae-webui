@@ -16,7 +16,7 @@
 // La sesión (la cookie, la entrada, renovar y salir) es de ADR-0005 y va aparte: aquí llega como
 // SesionesLector.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { NO_EXISTE, paginaPropia } from "../html.ts";
+import { escapar, NO_EXISTE, paginaPropia } from "../html.ts";
 import type { Quien } from "../../editor/oidc.ts";
 import { cabecerasFijadas, DE_HOJA, DE_PAGINA } from "./cabeceras.ts";
 import {
@@ -55,6 +55,15 @@ export interface OpcionesLector {
    * la consulta ni el nombre de una etiqueta (es texto de quien escribe).
    */
   registro?: Registro;
+  /**
+   * La página de la clave (la del editor, si este servidor lo sirve: /src/editor/clave.html). Con ella,
+   * la 404 de una persona con sesión pero sin KB (sin vincular, o sin alta en ninguna: kb/query.my_kbs
+   * vacía) dice dónde vincular su clave. La 404 sigue siendo la misma para lo que no existe y para lo
+   * que no se puede leer: solo se dice lo que ya sabe la persona, que no tiene ninguna KB.
+   */
+  paginaClave?: string;
+  /** El origen de este servidor: el Origin con que pregunta kb/query.my_kbs (como la pasarela). */
+  origen?: string;
 }
 
 /** Qué página es `r`, para el registro, y su objeto (el id del nodo, solo en la de un nodo). */
@@ -124,6 +133,46 @@ function propia(req: IncomingMessage, res: ServerResponse, estado: number, texto
 const noExiste = (req: IncomingMessage, res: ServerResponse) => {
   propia(req, res, 404, NO_EXISTE);
 };
+
+/** La 404 con la pista de la clave (paginaClave), para `kb`, un kb-id (rutas.ts). */
+export function noExisteConPista(paginaClave: string, kb: string): string {
+  const enlace = `${paginaClave}?${new URLSearchParams({ kb }).toString()}`;
+  return paginaPropia(
+    "No existe",
+    "<p>Esta página no existe, o no la puedes leer.</p>" +
+      `<p>Si es tu primera vez: <a href="${escapar(enlace)}">vincula tu clave</a>. Sin ella, ` +
+      "no tienes ninguna KB.</p>",
+  );
+}
+
+/**
+ * Si la persona no tiene ninguna KB (kb/query.my_kbs, con su token, da una lista vacía). Cualquier
+ * otra cosa (un error, otra forma, el demonio que no contesta): no, y la 404 es la de siempre.
+ */
+async function sinNingunaKb(o: OpcionesLector, token: string): Promise<boolean> {
+  try {
+    const r = await fetch(new URL("/", o.demonio), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...(o.origen === undefined ? {} : { Origin: o.origen }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs", params: {} }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(o.plazoMs ?? PLAZO_DEMONIO_MS),
+    });
+    if (r.status !== 200) {
+      // Sin leer su cuerpo, la conexión podría quedarse ocupada hasta que lo recoja el recolector.
+      await r.body?.cancel();
+      return false;
+    }
+    const j = (await r.json()) as { result?: { kbs?: unknown } };
+    return Array.isArray(j.result?.kbs) && j.result.kbs.length === 0;
+  } catch {
+    return false;
+  }
+}
 const fallo = (req: IncomingMessage, res: ServerResponse) => {
   propia(req, res, 502, NO_DISPONIBLE);
 };
@@ -330,8 +379,16 @@ async function deLaPersona(
     return;
   }
   // Toda negativa del demonio es una 404, y la nuestra: su cuerpo no pasa.
-  if (d.estado === 404 && cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
+  /** La 404: con la pista de la clave si la persona no tiene ninguna KB (paginaClave). */
+  const noExisteParaLaPersona = async (): Promise<void> => {
+    if (o.paginaClave !== undefined && (await sinNingunaKb(o, token))) {
+      propia(req, res, 404, noExisteConPista(o.paginaClave, r.kb));
+      return;
+    }
     noExiste(req, res);
+  };
+  if (d.estado === 404 && cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
+    await noExisteParaLaPersona();
     anotar("no_existe", 404);
     return;
   }
@@ -340,7 +397,7 @@ async function deLaPersona(
   // de la página (es la misma para todas), y su cuerpo tampoco pasa. Solo esa: otro 403 (un proxy mal
   // puesto delante del demonio, por ejemplo) sigue siendo un 502, que se ve como fallo.
   if (d.estado === 403 && esPuertaDeGrupo(d.cabeceras, d.cuerpo)) {
-    noExiste(req, res);
+    await noExisteParaLaPersona();
     anotar("denegado", 404);
     return;
   }
