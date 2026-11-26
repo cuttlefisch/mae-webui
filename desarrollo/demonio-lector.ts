@@ -74,14 +74,17 @@ export const DOCUMENTOS_EJEMPLO = {
     revision: "2",
   },
   raro: { id: "5e1ec70a-0000-4000-8000-0000000000a2", titulo: "Documento con un estado raro" },
+  /** Un ID con lo que una consulta lee de otra forma (&, #, %, +): el enlace «Editar» lo lleva entero. */
+  simbolos: { id: "5e1ec70a-a&b#c%25d+e", titulo: "Un nodo con símbolos en su ID" },
 } as const;
 
 /** Las páginas org de DOCUMENTOS_EJEMPLO (ruta → texto), para paginasExtra. */
 export function paginasDocumentos(): Record<string, string> {
-  const { vigente, raro } = DOCUMENTOS_EJEMPLO;
+  const { vigente, raro, simbolos } = DOCUMENTOS_EJEMPLO;
   return {
     "vigente.org": `:PROPERTIES:\n:ID: ${vigente.id}\n:CODIGO: ${vigente.codigo}\n:REVISION: ${vigente.revision}\n:VIGENCIA: en-vigor\n:END:\n#+title: ${vigente.titulo}\n#+filetags: :${ETIQUETA_LECTOR}:\n\nEl cuerpo del procedimiento.\n`,
     "raro.org": `:PROPERTIES:\n:ID: ${raro.id}\n:VIGENCIA: a-medias\n:END:\n#+title: ${raro.titulo}\n\nOtro cuerpo.\n`,
+    "simbolos.org": `:PROPERTIES:\n:ID: ${simbolos.id}\n:END:\n#+title: ${simbolos.titulo}\n\nUn cuerpo.\n`,
   };
 }
 
