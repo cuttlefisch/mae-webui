@@ -512,14 +512,34 @@ describe("presencia", () => {
   it("a lo más un aviso por `minimo`, y el último cursor es el que queda", async () => {
     const { d, ta, tb } = await dos({ minimo: 200, repetir: 60_000, caducidad: 60_000 });
     const antes = avisos(d, HB);
-    // Cinco movimientos en 100 ms (uno cada 20): con 200 de mínimo, a lo más dos avisos.
+    // Cinco movimientos seguidos, sin esperar entre ellos: el primero sale enseguida y los demás se
+    // juntan en uno, a los 200 de mínimo. A lo más dos avisos, sea cual sea la velocidad de la máquina
+    // (con esperas entre ellos, una máquina lenta los repartía en más de 200 ms y daba tres, que la
+    // regla también permite: 1 + ⌈tiempo / mínimo⌉).
     for (let i = 0; i <= 4; i++) {
       tb.lienzo.dispatch({ selection: { anchor: i } });
       tb.nodo.trasCursor();
-      await new Promise((r) => setTimeout(r, 20));
     }
     await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 4);
     expect(avisos(d, HB) - antes).toBeLessThanOrEqual(2);
+  });
+
+  it("entre dos avisos, al menos `minimo`: una máquina lenta solo los separa más", async () => {
+    const { d, ta, tb } = await dos({ minimo: 200, repetir: 60_000, caducidad: 60_000 });
+    const de = () => d.peticiones.filter((x) => x.huella === HB && x.metodo === "sync/awareness");
+    const antes = de().length;
+    tb.lienzo.dispatch({ selection: { anchor: 1 } });
+    tb.nodo.trasCursor();
+    await hasta(() => de().length === antes + 1);
+    // Enseguida otro: no sale hasta pasado el mínimo desde el anterior.
+    tb.lienzo.dispatch({ selection: { anchor: 2 } });
+    tb.nodo.trasCursor();
+    await hasta(() => de().length === antes + 2);
+    await hasta(() => cursoresDe(ta.lienzo.state)[0]?.head === 2);
+    const [primero, segundo] = de().slice(antes);
+    // `en` es cuándo llegó al demonio, no cuándo salió: con la mitad del mínimo, un retraso de la
+    // entrega (hasta 100 ms) no la tumba, y un aviso que no espera (≈ 0 ms) sí.
+    expect((segundo?.en ?? 0) - (primero?.en ?? 0)).toBeGreaterThanOrEqual(100);
   });
 
   it("se repite aunque no se mueva; al cerrar el nodo deja de repetirse y los demás lo quitan", async () => {
