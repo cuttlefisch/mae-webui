@@ -1065,6 +1065,26 @@ describe("la sesión: entrada, entrada_fallida, salida, sesion_caducada, renovac
     expect(de(m, "lectura")).toEqual([]);
   });
 
+  it("renovacion_fallida sin_segundo_factor: el token renovado ya no trae mfa en amr; la sesión se acaba igual", async () => {
+    const m = await montar();
+    const id = await entrar(m);
+    m.p.ahora += 14 * 60_000;
+    // Como quien salió del proveedor y volvió a entrar sin el segundo factor.
+    m.p.amr = ["pwd"];
+    expect((await pedir(m, "/kb/k/n", { headers: conSesion(id) })).estado).toBe(302);
+    expect(de(m, "renovacion_fallida")).toStrictEqual([
+      linea(m, "renovacion_fallida", {
+        ...persona(id),
+        resultado: "denegado",
+        motivo: "sin_segundo_factor",
+      }),
+    ]);
+    expect(de(m, "lectura")).toEqual([]);
+    // Sin sesión ya: la siguiente, a entrar, y sin otra línea.
+    expect((await pedir(m, "/kb/k/n", { headers: conSesion(id) })).estado).toBe(302);
+    expect(de(m, "renovacion_fallida")).toHaveLength(1);
+  });
+
   it("renovacion_fallida por un error del proveedor: la sesión sigue, la página y el ticket son un 502 (no un 500), y nada del error", async () => {
     const m = await montar();
     const id = await entrar(m);

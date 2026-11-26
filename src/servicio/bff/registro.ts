@@ -76,6 +76,11 @@ export type MotivoCaducidad =
 export type MotivoRenovacion =
   /** El proveedor ya no renueva (caducó, se revocó…): la sesión se acaba. */
   | "rechazada"
+  /**
+   * El proveedor renovó, pero el token nuevo ya no trae el segundo factor (amr ∌ mfa): la sesión se
+   * acaba igual. P. ej., la persona salió del proveedor y volvió a entrar sin él.
+   */
+  | "sin_segundo_factor"
   /** No se pudo renovar (el proveedor no contesta, contesta mal…): la sesión sigue, la petición falla. */
   | "error";
 
