@@ -18,6 +18,37 @@ export interface Parametros {
   url: string;
 }
 
+/**
+ * El kb-id que acepta el demonio (el mismo que mira el servidor: src/servicio/bff/rutas.ts, esKbId).
+ * Uno que no lo es (un punto que se coló al copiar el enlace, p. ej.) no se une a nada: el demonio
+ * contestaría «no existe», y la página diría otra cosa.
+ */
+const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** Si `kb` es un kb-id que el demonio acepta. */
+export const esKbValida = (kb: string): boolean => KB_ID.test(kb);
+
+/** Lo que lanza una página con una KB que no vale, para no seguir (exigirKbValida). */
+export class KbNoValida extends Error {
+  constructor() {
+    super("KB no válida");
+    this.name = "KbNoValida";
+  }
+}
+
+/**
+ * Para la página si la KB de la URL no vale: lo dice en `estado` (el #estado de la página, si lo hay)
+ * y lanza KbNoValida, antes de abrir el SharedWorker o de pedir nada.
+ */
+export function exigirKbValida(p: Parametros, estado: HTMLElement | null): void {
+  if (esKbValida(p.kb)) return;
+  if (estado !== null) {
+    estado.dataset["estado"] = "bloqueado";
+    estado.textContent = "KB no válida: revisa el enlace (solo minúsculas, cifras y «-»)";
+  }
+  throw new KbNoValida();
+}
+
 /** La ruta de /ws en el servidor de Vite (desarrollo/pasarela-c.ts). */
 export const RUTA_C = "/mae/ws";
 

@@ -191,6 +191,13 @@ M = {
         "      throw new SinSesion(MENSAJE_SIN_SEGUNDO_FACTOR);"),
     "registro: el motivo de la renovación, siempre rechazada": ("src/servicio/sesion/sesiones.ts",
         "e instanceof SinSesion && e.motivo === \"sin_segundo_factor\"", "false"),
+    # La KB de la URL (parametros.test.ts, kb-valida.spec.ts): solo un kb-id que el demonio acepta.
+    "parámetros: cualquier KB": ("src/editor/parametros.ts",
+        "export const esKbValida = (kb: string): boolean => KB_ID.test(kb);",
+        "export const esKbValida = (kb: string): boolean => kb !== \"\";"),
+    "parámetros: la página sigue con una KB que no vale": ("src/editor/parametros.ts",
+        "    estado.textContent = \"KB no válida: revisa el enlace (solo minúsculas, cifras y «-»)\";\n  }\n  throw new KbNoValida();",
+        "    estado.textContent = \"KB no válida: revisa el enlace (solo minúsculas, cifras y «-»)\";\n  }"),
     "registro: las omitidas, sin decir de qué evento": ("src/servicio/bff/registro.ts",
         "      v.porEvento.set(evento, (v.porEvento.get(evento) ?? 0) + 1);\n", ""),
     # La vinculación en el registro de actividad: con la persona de la sesión vista, y sin ella las
