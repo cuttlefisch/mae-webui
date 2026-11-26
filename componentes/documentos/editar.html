@@ -1,9 +1,11 @@
-{# En la página de un nodo (también la portada de la KB, que es su nodo de portada): el enlace a editarla, con su KB y su nodo.
+{# En la página de un nodo (también la portada de la KB, que es su nodo de portada): el enlace a editarla
+   en el editor de este servidor, en la ruta del nodo (ADR-0020: /_/editor/<kb>/nodo/<id>).
    El demonio decide quién puede: a quien no, el editor se lo dice. En las páginas que no son de un
    nodo (una etiqueta), nada.
-   Un ID puede llevar «&», «#», «%» y «+», que en la consulta significan otra cosa: van codificados (el
-   demonio no tiene el filtro urlencode). El kb-id no los puede llevar. El escape a HTML lo hace el demonio. #}
+   Un ID puede llevar «%», «/», «\», «?» y «#», que en una ruta significan otra cosa: van codificados
+   (el demonio no tiene el filtro urlencode; lo demás lo codifica el navegador). El kb-id no los puede
+   llevar. El escape a HTML lo hace el demonio. #}
 {% if page.id is defined and page.id %}
-{% set nodo = page.id|replace("%", "%25")|replace("&", "%26")|replace("#", "%23")|replace("+", "%2B") %}
-<a class="site-editar" href="/src/editor/editor.html?kb={{ site.kb_id }}&amp;nodo={{ nodo }}">Editar</a>
+{% set nodo = page.id|replace("%", "%25")|replace("/", "%2F")|replace("\\", "%5C")|replace("?", "%3F")|replace("#", "%23") %}
+<a class="site-editar" href="/_/editor/{{ site.kb_id }}/nodo/{{ nodo }}">Editar</a>
 {% endif %}

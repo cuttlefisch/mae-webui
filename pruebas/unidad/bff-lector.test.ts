@@ -2,6 +2,7 @@
 // El lector a través del servidor (src/servicio/bff/lector.ts),
 // contra un demonio de prueba que apunta cada petición que le llega: qué le llega (y qué no), qué
 // cabeceras pasan, y que ninguna negativa dice si una página existe.
+import { rutaDe } from "../../src/editor/rutas.ts";
 import { request, createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +11,7 @@ import {
   crearLector,
   NO_EXISTE,
   noExisteConPista,
+  paginaClaveDe,
   type SesionLector,
 } from "../../src/servicio/bff/lector.ts";
 
@@ -661,7 +663,7 @@ describe("lo que cuida el servidor", () => {
 });
 
 describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () => {
-  const CLAVE = "/src/editor/clave.html";
+  const CLAVE = paginaClaveDe;
   let conPista: Server;
   let puertoPista = 0;
   beforeAll(async () => {
@@ -700,14 +702,17 @@ describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () =>
     });
   };
 
+  it("la página de la clave es la ruta de la clave del editor (src/editor/rutas.ts)", () => {
+    for (const kb of ["k", "kb-1", "0eecc885-b0f2-49e0-982d-e3918374cded", "a".repeat(63)])
+      expect(paginaClaveDe(kb), kb).toBe(rutaDe({ vista: "clave", kb }));
+  });
+
   it("sin ninguna KB (kb/query.my_kbs vacía): la 404 con el enlace a la clave de esa KB", async () => {
     misKbs([]);
     const r = await pedirPista("/kb/0eecc885-b0f2-49e0-982d-e3918374cded/n1");
     expect(r.estado).toBe(404);
     expect(r.cuerpo).toBe(noExisteConPista(CLAVE, "0eecc885-b0f2-49e0-982d-e3918374cded"));
-    expect(r.cuerpo).toContain(
-      'href="/src/editor/clave.html?kb=0eecc885-b0f2-49e0-982d-e3918374cded"',
-    );
+    expect(r.cuerpo).toContain('href="/_/editor/0eecc885-b0f2-49e0-982d-e3918374cded/clave"');
     const mis = llegadas.find((l) => l.url === "/");
     expect(mis?.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
     expect(mis?.headers["origin"]).toBe("https://servidor.example");

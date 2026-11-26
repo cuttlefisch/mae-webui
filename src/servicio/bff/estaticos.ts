@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El editor, servido por el servidor (npm run construir:editor deja dist-editor/): las páginas en las
-// mismas rutas que con Vite (/src/editor/indice.html, editor.html, clave.html, revision.html; se
-// enlazan entre ellas por rutas relativas) y lo demás en /assets/, con su huella en el nombre. Así el
+// El editor, servido por el servidor (npm run construir:editor deja dist-editor/): sus dos páginas en las
+// rutas del editor (ADR-0020; src/editor/rutas.ts), la carcasa (app.html) en las de sus vistas y la de
+// la clave (clave.html) en /_/editor/<kb>/clave, y lo demás en /assets/, con su huella en el nombre.
+// Las páginas no se sirven en su propia ruta (/src/editor/…): solo en las del editor. Así el
 // SharedWorker, /ws y /_/ son del mismo origen que las páginas, y la cookie de la sesión no sale de él.
 //
 // Lo que se cuida aquí:
@@ -33,6 +34,33 @@ export const TIPOS: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm",
 };
+
+/** La carcasa del editor y la página de la clave, en la construcción (y en Vite). */
+export const PAGINA_CARCASA = "/src/editor/app.html";
+export const PAGINA_CLAVE = "/src/editor/clave.html";
+
+/** Una ruta del editor (ADR-0020): /_/editor/<kb-id>/ y lo que sigue. */
+const RUTA_EDITOR = /^\/_\/editor\/[a-z0-9][a-z0-9-]{0,62}\/(?:revisiones|clave|nodo\/([^/]+))?$/;
+
+/**
+ * La página que se sirve en la ruta `ruta` (el pathname, sin consulta): la de la clave en
+ * /_/editor/<kb>/clave, la carcasa en las demás rutas del editor (el índice, un nodo y la revisión), o
+ * null si no es una ruta del editor. Lo mismo que src/editor/rutas.ts (leerRuta), que lo comprueba una
+ * prueba; aquí sin el código del navegador.
+ */
+export function paginaDelEditor(ruta: string): string | null {
+  const m = RUTA_EDITOR.exec(ruta);
+  if (m === null) return null;
+  const nodo = m[1];
+  if (nodo !== undefined) {
+    try {
+      if (decodeURIComponent(nodo) === "") return null;
+    } catch {
+      return null;
+    }
+  }
+  return ruta.endsWith("/clave") && nodo === undefined ? PAGINA_CLAVE : PAGINA_CARCASA;
+}
 
 /** La carpeta de lo que lleva huella en el nombre. */
 const CON_HUELLA = "/assets/";
@@ -90,7 +118,14 @@ export function crearEstaticos(dir: string): Estaticos {
       const url = req.url ?? "";
       const q = url.indexOf("?");
       const ruta = q === -1 ? url : url.slice(0, q);
-      const f = ficheros.get(ruta);
+      // Las páginas, solo en las rutas del editor; lo demás de la construcción, en la suya.
+      const pagina = paginaDelEditor(ruta);
+      const f =
+        pagina !== null
+          ? ficheros.get(pagina)
+          : ruta.endsWith(".html")
+            ? undefined
+            : ficheros.get(ruta);
       if (f === undefined) return false;
       const comunes = {
         "Content-Security-Policy": CSP_EDITOR,

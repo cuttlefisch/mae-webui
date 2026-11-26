@@ -6,6 +6,7 @@
 // escapado; encima del cuerpo de un documento, su código, revisión, estado y fecha de vigor, «—» lo que
 // falta y «Estado no reconocido» una VIGENCIA que no es del vocabulario; nada en una página que no es
 // un documento; y el navegador no dice nada de la CSP.
+import { leerRuta } from "../../../src/editor/rutas.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
@@ -157,22 +158,18 @@ test("«Editar» en la página de un nodo (también la portada de la KB), con su
     const editar = page.locator("#mae-header a.site-editar");
     await expect(editar, id).toHaveCount(1);
     await expect(editar, id).toHaveText("Editar");
-    await expect(editar, id).toHaveAttribute(
-      "href",
-      `/src/editor/editor.html?kb=${KB_LECTOR}&nodo=${id}`,
-    );
+    await expect(editar, id).toHaveAttribute("href", `/_/editor/${KB_LECTOR}/nodo/${id}`);
   }
-  // Un ID con «&», «#», «%» y «+»: la consulta del enlace lo devuelve entero, no cortado ni descodificado.
+  // Un ID con lo que rompe una ruta («%», «/», «\\», «?», «#») y con «&» y «+»: la ruta del enlace, leída
+  // como la lee el editor (src/editor/rutas.ts), lo devuelve entero, no cortado ni descodificado.
   const { simbolos } = DOCUMENTOS_EJEMPLO;
   await page.goto(`${KB}/${encodeURIComponent(simbolos.id)}`);
   const conSimbolos = page.locator("#mae-header a.site-editar");
   await expect(conSimbolos).toHaveCount(1);
   const href = new URL((await conSimbolos.getAttribute("href")) ?? "", ORIGEN);
-  expect(href.pathname).toBe("/src/editor/editor.html");
-  expect([...href.searchParams]).toEqual([
-    ["kb", KB_LECTOR],
-    ["nodo", simbolos.id],
-  ]);
+  expect(href.search).toBe("");
+  expect(href.hash).toBe("");
+  expect(leerRuta(href.pathname)).toEqual({ vista: "nodo", kb: KB_LECTOR, nodo: simbolos.id });
   // Una etiqueta no es un nodo: nada que editar.
   await page.goto(`${KB}/tags/${ETIQUETA_LECTOR}`);
   await expect(page.locator("#mae-header a.site-editar")).toHaveCount(0);

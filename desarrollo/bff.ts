@@ -79,6 +79,6 @@ if (process.argv[1] && import.meta.filename === process.argv[1]) {
   );
   servidor.listen(puertoLector(), "127.0.0.1", () => {
     console.log(`lector: ${origenLector()}/_/`);
-    if (conEditor) console.log(`editor: ${origenLector()}/src/editor/indice.html`);
+    if (conEditor) console.log(`editor: ${origenLector()}/_/editor/<kb>/`);
   });
 }

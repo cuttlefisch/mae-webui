@@ -60,6 +60,7 @@ export class ControlVistaPrevia {
   private sucio = false;
   private pidiendo = false;
   private plazo: unknown;
+  private parado = false;
 
   constructor(opciones: {
     componer: Componedor;
@@ -88,7 +89,18 @@ export class ControlVistaPrevia {
     this.marcar();
   }
 
+  /**
+   * Para del todo (la vista se desmonta, ADR-0020): quita el plazo pendiente, no compone más, y lo que
+   * estaba componiéndose no se pinta.
+   */
+  parar(): void {
+    this.parado = true;
+    if (this.plazo !== undefined) this.reloj.quitar(this.plazo);
+    this.plazo = undefined;
+  }
+
   private marcar(): void {
+    if (this.parado) return;
     this.sucio = true;
     this.pintor.estado({ estado: "actualizando" });
     if (this.plazo !== undefined) this.reloj.quitar(this.plazo);
@@ -100,13 +112,14 @@ export class ControlVistaPrevia {
 
   private pedir(): void {
     // Una a la vez, no mientras se sigue escribiendo (el plazo la pedirá) y con las dos entradas.
-    if (this.pidiendo || !this.sucio || this.plazo !== undefined) return;
+    if (this.parado || this.pidiendo || !this.sucio || this.plazo !== undefined) return;
     if (!this.conTexto || !this.conEnlaces) return;
     this.pidiendo = true;
     this.sucio = false;
     const entrada: EntradaComposicion = { texto: this.leerTexto(), enlaces: this.enlaces };
     this.componer(entrada)
       .then((c) => {
+        if (this.parado) return;
         this.pintor.pintar(c.html);
         // Si cambió algo mientras, lo que se ve aún no es lo último: sigue "actualizando".
         if (!this.sucio) {
@@ -119,7 +132,7 @@ export class ControlVistaPrevia {
       .catch((e: unknown) => {
         // El fallo es de un texto que ya no es el último si cambió algo mientras: sigue
         // "actualizando" y lo dirá la composición siguiente.
-        if (this.sucio) return;
+        if (this.sucio || this.parado) return;
         this.pintor.estado({
           estado: "error",
           mensaje: e instanceof Error ? e.message : String(e),

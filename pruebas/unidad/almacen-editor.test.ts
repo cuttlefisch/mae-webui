@@ -565,14 +565,12 @@ describe("los textos de los errores", () => {
 });
 
 describe("el enlace a la página", () => {
-  it("lleva el editor y la KB, codificados, a revision.html de la misma carpeta", () => {
-    const p = leerParametros("?editor=editor-b&kb=una%20kb%26x");
-    const u = new URL(enlaceRevision(p), "http://h/src/editor/indice.html");
-    expect(u.pathname).toBe("/src/editor/revision.html");
-    expect(Object.fromEntries(u.searchParams)).toEqual({ editor: "editor-b", kb: "una kb&x" });
+  it("es la ruta de la revisión de la KB (ADR-0020), con el editor de la URL", () => {
+    expect(enlaceRevision(leerParametros("k1", "?editor=editor-b"))).toBe(
+      "/_/editor/k1/revisiones?editor=editor-b",
+    );
   });
 });
-
 describe("la lista maestra", () => {
   const filas: FilaEnVigor[] = bien("kb/review.in_force").flatMap(
     (e) => leerRespuesta("kb/review.in_force", e.response).rows,

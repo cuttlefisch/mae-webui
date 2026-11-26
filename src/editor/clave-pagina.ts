@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La página de la clave: /src/editor/clave.html?editor=…&kb=… (ADR-0017). Con los mismos parámetros que
-// el índice y el editor, comparte su SharedWorker y, con él, la sesión del servidor: se vincula con la
-// sesión con la que después se edita.
+// La página de la clave: /_/editor/<kb>/clave (ADR-0017; un documento aparte, no una vista de la carcasa:
+// ADR-0020). Con la KB de la ruta y el editor de la consulta, como las vistas, comparte su SharedWorker
+// y, con él, la sesión del servidor: se vincula con la sesión con la que después se edita.
 //
 // La clave vive en la memoria de esta página (ClaveEnMemoria, clave.ts), en una instancia de
 // mae-crypto propia; el SharedWorker solo ve la huella, el reto y la prueba firmada.
@@ -11,9 +11,11 @@ import { ClaveEnMemoria } from "./clave.ts";
 import { montarClave } from "./clave-vista.ts";
 import { identidad } from "./identidad.ts";
 import { enlaceIndice, exigirKbValida, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { leerRuta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
 
-const parametros = leerParametros(location.search);
+const ruta = leerRuta(location.pathname);
+const parametros = leerParametros(ruta?.vista === "clave" ? ruta.kb : "", location.search);
 exigirKbValida(parametros, document.getElementById("clave-error"));
 (document.getElementById("al-indice") as HTMLAnchorElement).href = enlaceIndice(parametros);
 

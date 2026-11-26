@@ -90,7 +90,7 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
   =/_/kb/query=, =/_/kb/review=, =/_/kb/<kb>/blobs=, =/_/identity/…=), solo para páginas de
   =MAE_WEB_ORIGEN=. Sin ella, esas rutas dan 404.
   Con el editor, la 404 del lector a una persona con sesión pero sin ninguna KB (=kb/query.my_kbs=
-  vacía: sin vincular, o sin alta) dice dónde vincular su clave (=/src/editor/clave.html?kb=…=). Para
+  vacía: sin vincular, o sin alta) dice dónde vincular su clave (=/_/editor/<kb>/clave=, ADR-0020). Para
   todo lo demás, la 404 es la misma: la pista solo dice lo que la persona ya sabe, que no tiene KB.
   En la imagen, el editor está en =/app/dist-editor=, pero no se sirve si no se pide.
 - *=NODE_EXTRA_CA_CERTS=*: Node la lee al arrancar y la añade a las autoridades de siempre, también para
@@ -328,7 +328,7 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
   ([[*Los actos][los actos]]).
 
 ** La página de la revisión
-=src/editor/revision.html?kb=<kb_id>= (desde el índice, «Revisión» junto al nombre de la KB): las
+=/_/editor/<kb>/revisiones= (ADR-0020; «Revisión» en la cabecera del editor): las
 solicitudes pendientes de la KB (=kb/review.pending=, página a página con «Más») y, en cada una, los
 actos: aprobar, rechazar y retirar (estos dos, con un motivo obligatorio) y «Revisado» solo si la
 política de la KB pide ese acto (hoy no se puede leer la política, así que no sale). Lo que se ofrece

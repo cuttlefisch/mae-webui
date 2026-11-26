@@ -501,7 +501,10 @@ describe("la hoja: el código y el literal se distinguen sin depender del color"
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../../src/editor/estilos.css", import.meta.url), "utf8");
   it("un borde continuo en el código y discontinuo en el literal, de al menos 3:1", () => {
-    expect(css).toMatch(/\.cm-fmt-codigo,\s*\.cm-fmt-literal \{[^}]*border: 1px solid #8d8d8d;/);
+    // El 3:1 del borde, en cada paleta y modo: pruebas/unidad/estilos-paleta.test.ts.
+    expect(css).toMatch(
+      /\.cm-fmt-codigo,\s*\.cm-fmt-literal \{[^}]*border: 1px solid var\(--borde-control\);/,
+    );
     expect(css).toMatch(/\.cm-fmt-literal \{\s*border-style: dashed;/);
   });
   it("el subrayado, más grueso que un enlace", () => {

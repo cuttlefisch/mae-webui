@@ -4,11 +4,14 @@
   <head>
     <meta charset="utf-8" />
     <title>mae-web: tu clave de MAE</title>
-    <link rel="stylesheet" href="./estilos.css" />
+    <!-- Sin el guion de antes de pintar de MAE (app.html sí lo lleva): lee localStorage, y en esta página
+         nadie toca ningún almacén del navegador (ADR-0017). La paleta sigue el modo del sistema. -->
+    <link rel="stylesheet" href="/vendor/mae-sitio/palette.css" />
+    <link rel="stylesheet" href="/src/editor/estilos.css" />
   </head>
   <body>
     <header>
-      <a id="al-indice" href="./indice.html">← índice</a>
+      <a id="al-indice" href="">← índice</a>
       <span>Tu clave de MAE</span>
     </header>
     <main id="clave" data-fase="cargando">
@@ -115,6 +118,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="./clave-pagina.ts"></script>
+    <script type="module" src="/src/editor/clave-pagina.ts"></script>
   </body>
 </html>

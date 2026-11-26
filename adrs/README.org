@@ -25,3 +25,4 @@ de MAE son ADR de MAE, no de aquí ([[file:0011-mae-como-fuente-externa.org][ADR
 | [[file:0017-pagina-de-la-clave.org][0017]] | La página de la clave: generar, vincular por prueba de posesión, guardar la copia cifrada y olvidar; la semilla nunca en el navegador | Propuesta |
 | [[file:0018-sandbox-publico.org][0018]] | Un sandbox público: aprender MAE y las notas moleculares, leyendo y editando una copia propia que no dura | Propuesta |
 | [[file:0019-sistema-de-diseno-compartido.org][0019]] | Un sistema de diseño compartido por el lector y el editor: contrato de marcado, CSS sobre tokens y comportamiento | Propuesta |
+| [[file:0020-rutas-del-editor.org][0020]] | Las rutas del editor: una carcasa y un enrutador (sin recargar entre las vistas de una KB) | Decidida |

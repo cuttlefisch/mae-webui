@@ -6,6 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, type ViteUserConfig as UserConfig } from "vitest/config";
 import { pasarelaC } from "./desarrollo/pasarela-c.ts";
+import { rutasEditor } from "./desarrollo/rutas-editor.ts";
 import { trabajadoresVitest } from "./desarrollo/recursos.ts";
 import { desdeEntorno } from "./src/editor/identidad.ts";
 
@@ -52,20 +53,21 @@ const configuracion = {
     __MAE_WEB_LECTOR__: JSON.stringify(process.env["MAE_WEB_LECTOR_URL"] ?? ""),
   },
   resolve: { alias: { "mae-org": maeOrg, "mae-crypto": maeCrypto } },
-  plugins: [pasarelaC()],
+  plugins: [rutasEditor(), pasarelaC()],
+  // El guion de antes de pintar de MAE (vendor/mae-sitio/PROCEDENCIA.org): un guion clásico que se
+  // sirve tal cual en /prepaint.js, sin pasar por el empaquetador.
+  publicDir: "vendor/mae-sitio/publico",
   worker: { format: "es" },
   // La construcción del editor (npm run construir:editor), que sirve el servidor (src/servicio/bff/
-  // estaticos.ts): sus páginas, en las mismas rutas que con Vite (/src/editor/…; se enlazan entre ellas
-  // por rutas relativas), y lo demás en /assets/ con su huella en el nombre.
+  // estaticos.ts): sus dos páginas, la carcasa y la de la clave, que el servidor da en las rutas del
+  // editor (ADR-0020), y lo demás en /assets/ con su huella en el nombre.
   build: {
     outDir: "dist-editor",
     emptyOutDir: true,
     rolldownOptions: {
       input: {
-        indice: fileURLToPath(new URL("./src/editor/indice.html", import.meta.url)),
-        editor: fileURLToPath(new URL("./src/editor/editor.html", import.meta.url)),
+        app: fileURLToPath(new URL("./src/editor/app.html", import.meta.url)),
         clave: fileURLToPath(new URL("./src/editor/clave.html", import.meta.url)),
-        revision: fileURLToPath(new URL("./src/editor/revision.html", import.meta.url)),
       },
     },
   },

@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Página de pruebas de la página de la revisión (src/editor/revision.html y revision-vista.ts): su
-// <main> de verdad, con estilos.css, montado con la KB que diga la prueba. Las peticiones van con
+// Página de pruebas de la vista de la revisión (la plantilla t-revisiones de la carcasa, app.html, y
+// revision-vista.ts): su marcado de verdad, con estilos.css, montado con la KB que diga la prueba. Las peticiones van con
 // fetch a /_/kb/review, que la prueba contesta con los ejemplos de MAE (page.route): sin servidor,
 // sin demonio.
-import revisionHtml from "../../src/editor/revision.html?raw";
+import appHtml from "../../src/editor/app.html?raw";
 import {
   montarHistoria,
   montarListaMaestra,
   montarRevision,
 } from "../../src/editor/revision-vista";
 
-const main = new DOMParser().parseFromString(revisionHtml, "text/html").querySelector("main");
-if (main === null) throw new Error("revision.html no tiene <main>");
-document.body.replaceChildren(document.adoptNode(main));
+const plantilla = new DOMParser()
+  .parseFromString(appHtml, "text/html")
+  .querySelector<HTMLTemplateElement>("template#t-revisiones");
+if (plantilla === null) throw new Error("app.html no tiene la plantilla t-revisiones");
+const vista = document.createElement("main");
+vista.id = "vista";
+vista.append(document.importNode(plantilla.content, true));
+document.body.replaceChildren(vista);
+const main = document.getElementById("revision");
+if (main === null) throw new Error("la plantilla t-revisiones no tiene #revision");
 
 /** Lo que la prueba hace con la página. */
 export interface PruebasRevision {

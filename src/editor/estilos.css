@@ -1,31 +1,265 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* El editor. Las clases org-* las pone el resaltado (mae-org, `syntax`). */
+/* El editor: la carcasa (app.html, ADR-0020), sus vistas y la página de la clave. Los colores salen de
+   la paleta de MAE (vendor/mae-sitio/palette.css, ADR-0019: primero los tokens), la misma que la del
+   lector: aquí no hay ningún color suelto. Las clases org-* las pone el resaltado (mae-org, `syntax`). */
+:root {
+  /* Lo que la paleta aún no tiene (los bordes y los estados de ADR-0019 los publicará MAE): derivado
+     de sus papeles, en claro y en oscuro. */
+  --borde: color-mix(in srgb, var(--ui-foreground) 20%, var(--ui-background));
+  /* El borde de un control (P-101: 3:1 sobre la página y el panel): el color del texto, el único papel
+     que llega en todas las paletas y modos (pruebas/unidad/estilos-paleta.test.ts). El atenuado no
+     (Nord claro: 1,69:1), ni una mezcla con el fondo (Solarized claro: 1,96:1 al 55 %). */
+  --borde-control: var(--ui-foreground);
+  --error: var(--diagram-blocked);
+  --exito: var(--code-string);
+  --fondo-elegido: color-mix(in srgb, var(--ui-link) 16%, var(--ui-background));
+  --ancho-paginas: 17rem;
+  color-scheme: light;
+}
+:root[data-mode="dark"] {
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) {
+    color-scheme: dark;
+  }
+}
 body {
   margin: 0;
   font-family: system-ui, sans-serif;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
+  line-height: 1.45;
+  color: var(--ui-foreground);
+  background: var(--ui-background);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
 }
+a {
+  color: var(--ui-link);
+}
+:focus-visible {
+  outline: 2px solid var(--ui-link);
+  outline-offset: 2px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  padding: 0.2em 0.7em;
+  border: 1px solid var(--borde-control);
+  border-radius: 4px;
+  background: var(--ui-background);
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--ui-panel);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+input,
+select,
+textarea {
+  background: var(--ui-background);
+  border: 1px solid var(--borde-control);
+  border-radius: 4px;
+}
+.oculto-visual {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Ir al contenido: solo se ve con el foco. */
+.saltar {
+  position: absolute;
+  left: 0.5rem;
+  top: -3rem;
+}
+.saltar:focus {
+  top: 0.5rem;
+  z-index: 10;
+  padding: 0.3em 0.6em;
+  background: var(--ui-background);
+}
+
+/* La cabecera: la marca, dónde estás, el estado de la conexión, los enlaces de la KB y la sesión. */
 header {
   display: flex;
+  align-items: baseline;
+  gap: 0.4rem 1.2rem;
+  padding: 0.5rem 1rem;
+  background: var(--ui-panel);
+  border-bottom: 1px solid var(--borde);
+  font-size: 0.92rem;
+}
+.marca-sitio {
+  font-weight: 700;
+  color: var(--ui-foreground);
+  text-decoration: none;
+}
+#ruta {
+  display: flex;
+  gap: 0.4em;
+  min-width: 0;
+}
+#ruta a {
+  text-decoration: none;
+}
+#ruta-sep {
+  color: var(--ui-muted);
+}
+#ruta-actual {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 30ch;
+}
+#estado {
+  color: var(--ui-muted);
+}
+#enlaces-kb {
+  display: flex;
   gap: 1em;
+}
+/* La sesión, al final: su barra (con «Entrar» y «Salir») y, debajo, las KB de quien entró. Un aviso
+   largo parte sus líneas dentro de la barra: no empuja la barra a otra línea (sesion.spec.ts). */
+#zona-sesion {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2em;
+}
+#mis-kbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ui-muted);
+}
+
+/* El marco: la columna de las páginas de la KB y la vista. Cada una con su propio desplazamiento. */
+#marco {
+  display: grid;
+  grid-template-columns: var(--ancho-paginas) minmax(0, 1fr);
+  min-height: 0;
+}
+#paginas {
+  overflow: auto;
+  padding: 0.8rem 0.8rem 2rem;
+  border-right: 1px solid var(--borde);
+  background: var(--ui-panel);
+}
+#h-paginas {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ui-muted);
+}
+#filtro {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.3em 0.5em;
+}
+#aviso:empty {
+  display: none;
+}
+#aviso {
+  color: var(--ui-muted);
+  font-size: 0.9rem;
+}
+#nodos {
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+#nodos li {
+  display: flex;
+  flex-direction: column;
+  padding: 0.25rem 0.4rem;
+  border-left: 3px solid transparent;
+  border-radius: 0 4px 4px 0;
+}
+#nodos li:has(a[aria-current="page"]) {
+  border-left-color: var(--ui-accent);
+  background: var(--fondo-elegido);
+}
+#nodos a {
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+#nodos a[aria-current="page"] {
+  font-weight: 600;
+  color: var(--ui-foreground);
+}
+#nodos code {
+  font-size: 0.75rem;
+  color: var(--ui-muted);
+  overflow-wrap: anywhere;
+}
+#vista,
+body > main {
+  overflow: auto;
+  min-width: 0;
+  padding: 1rem 1.5rem 2rem;
+}
+#vista:focus {
+  outline: none;
+}
+#vista h1,
+body > main h1 {
+  margin-top: 0;
+  font-size: 1.5rem;
+}
+.ayuda,
+#indice-resumen {
+  color: var(--ui-muted);
+}
+/* La vista de un nodo llena el alto: la barra, los campos y los dos paneles, sin el margen de las demás. */
+#vista:has(#paneles) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+#barra-nodo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5em 1em;
   padding: 0.4em 1em;
-  border-bottom: 1px solid #ccc;
-  font-size: 0.9em;
+  border-bottom: 1px solid var(--borde);
+  font-size: 0.9rem;
+}
+#nodo {
+  color: var(--ui-muted);
+  font-family: ui-monospace, monospace;
 }
 #estado[data-estado="en-linea"] {
-  color: #2a7a2a;
+  color: var(--exito);
 }
 #estado[data-estado="sincronizando"] {
-  color: #8a6d00;
+  color: var(--ui-muted);
 }
 #estado[data-estado="sin-conexion"],
 #estado[data-estado="bloqueado"] {
-  color: #b00020;
+  color: var(--error);
 }
 #modo:not(:empty) {
-  color: #b00020;
+  color: var(--error);
 }
 /* La barra de la sesión (src/editor/sesion.ts), al final de la cabecera, y sus botones, al final de
    la barra y en su primera línea: «Entrar» no se mueve cuando cambian los textos que tiene delante (el
@@ -39,7 +273,7 @@ header {
 /* La cabecera del nodo: el título, una línea, siempre a la vista. */
 #cabecera-nodo {
   padding: 0.4em 1em;
-  border-bottom: 1px solid #ccc;
+  border-bottom: 1px solid var(--borde);
 }
 #fila-titulo {
   display: flex;
@@ -61,7 +295,7 @@ header {
   gap: 0.3em;
 }
 .conjunto-nombre {
-  color: #525252;
+  color: var(--ui-muted);
 }
 .conjunto ul {
   display: contents;
@@ -72,7 +306,7 @@ header {
   align-items: center;
   gap: 0.2em;
   padding: 0 0.2em 0 0.5em;
-  border: 1px solid #8d8d8d;
+  border: 1px solid var(--borde-control);
   border-radius: 1em;
 }
 .ficha button {
@@ -85,7 +319,7 @@ header {
 }
 .ficha button:hover,
 .ficha button:focus-visible {
-  background: #e0e0e0;
+  background: var(--ui-panel);
 }
 .ficha button:disabled {
   display: none;
@@ -94,17 +328,17 @@ header {
   font: inherit;
   width: 8em;
   padding: 0.05em 0.3em;
-  border: 1px solid #c6c6c6;
+  border: 1px solid var(--borde-control);
   border-radius: 3px;
 }
 .conjunto input:disabled {
   display: none;
 }
 .conjunto input[aria-invalid="true"] {
-  border-color: #b00020;
+  border-color: var(--error);
 }
 .conjunto-aviso {
-  color: #b00020;
+  color: var(--error);
 }
 /* El TODO y la prioridad. */
 .marca {
@@ -113,7 +347,7 @@ header {
   gap: 0.3em;
 }
 .marca label {
-  color: #525252;
+  color: var(--ui-muted);
 }
 .marca select {
   font: inherit;
@@ -153,7 +387,7 @@ header {
 }
 #cabecera-nodo label {
   font-size: 0.9em;
-  color: #525252;
+  color: var(--ui-muted);
 }
 #titulo {
   flex: 1;
@@ -167,7 +401,7 @@ header {
 }
 #titulo:hover,
 #titulo:focus {
-  border-color: #8d8d8d;
+  border-color: var(--borde-control);
 }
 #titulo[readonly] {
   border-color: transparent;
@@ -180,7 +414,7 @@ header {
 }
 #editor {
   min-width: 0;
-  border-right: 1px solid #ccc;
+  border-right: 1px solid var(--borde);
 }
 #editor .cm-editor {
   height: 100%;
@@ -193,11 +427,11 @@ header {
 #vista-previa-estado {
   padding: 0.2em 1em;
   font-size: 0.8em;
-  color: #6f6f6f;
-  border-bottom: 1px solid #eee;
+  color: var(--ui-muted);
+  border-bottom: 1px solid var(--borde);
 }
 #vista-previa-estado[data-estado="error"] {
-  color: #b00020;
+  color: var(--error);
 }
 #vista-previa {
   flex: 1;
@@ -215,10 +449,10 @@ header {
 }
 .org-stars,
 .org-todo-keyword {
-  color: #8a3ffc;
+  color: var(--code-keyword);
 }
 .org-tags {
-  color: #6f6f6f;
+  color: var(--code-comment);
 }
 .org-bold {
   font-weight: bold;
@@ -228,23 +462,23 @@ header {
 }
 .org-code {
   font-family: ui-monospace, monospace;
-  background: #f2f2f2;
+  background: var(--ui-panel);
 }
 .org-link {
-  color: #0f62fe;
+  color: var(--ui-link);
   text-decoration: underline;
 }
 .org-property-drawer,
 .org-hash-plus,
 .org-block-begin,
 .org-block-end {
-  color: #6f6f6f;
+  color: var(--code-comment);
 }
 .org-block-content {
-  background: #f7f7f7;
+  background: var(--ui-panel);
 }
 .org-bullet {
-  color: #8a3ffc;
+  color: var(--code-keyword);
 }
 
 /* El formato a la vista: las clases cm-fmt-* las pone formato-cm.ts, solo con el modo puesto.
@@ -253,7 +487,7 @@ header {
   margin-left: auto;
 }
 #modo-formato[aria-pressed="true"] {
-  background: #d0e2ff;
+  background: var(--fondo-elegido);
 }
 /* La barra de formato: solo con el modo puesto (hidden, si no). */
 #barra-formato {
@@ -267,10 +501,10 @@ header {
 /* El buscador del enlace: un diálogo modal con el cuadro y la lista. Neutro, con
    variables que quien dé estilo al editor puede cambiar; los valores de omisión, los de antes. */
 .buscador-nodos {
-  --buscador-activo-fondo: #d0e2ff;
-  --buscador-activo-borde: #0f62fe;
+  --buscador-activo-fondo: var(--fondo-elegido);
+  --buscador-activo-borde: var(--ui-link);
   --buscador-resaltado: inherit;
-  --buscador-secundario: #525252;
+  --buscador-secundario: var(--ui-muted);
   width: min(32rem, 90vw);
 }
 .buscador-nodos input {
@@ -323,11 +557,11 @@ header {
   text-decoration: line-through;
 }
 /* Sin sus marcadores, el código y el texto literal se distinguen por un borde (no sólo por el
-   fondo, que apenas se ve): continuo el código, discontinuo el literal; #8d8d8d llega a 3:1. */
+   fondo, que apenas se ve): continuo el código, discontinuo el literal; var(--borde-control) llega a 3:1. */
 .cm-fmt-codigo,
 .cm-fmt-literal {
-  background: #f2f2f2;
-  border: 1px solid #8d8d8d;
+  background: var(--ui-panel);
+  border: 1px solid var(--borde-control);
   border-radius: 2px;
 }
 .cm-fmt-literal {
@@ -339,7 +573,7 @@ header {
 /* Un enlace, como en el resaltado (.org-link): azul y con el subrayado fino de siempre. El destino
    sale al pasar por encima (title). */
 .cm-fmt-enlace {
-  color: #0f62fe;
+  color: var(--ui-link);
   text-decoration: underline;
 }
 .cm-fmt-vineta {
@@ -358,16 +592,17 @@ header {
   font-weight: bold;
 }
 /* Las tablas: en monoespaciada siguen alineadas. La cabecera, en negrita; las barras,
-   tenues (#8d8d8d llega a 3:1); la regla (|---+---|), una raya en vez de sus guiones. */
+   tenues (var(--borde-control) llega a 3:1); la regla (|---+---|), una raya en vez de sus guiones. */
 .cm-fmt-tabla-cabecera {
   font-weight: bold;
 }
 .cm-fmt-barra {
-  color: #8d8d8d;
+  color: var(--borde-control);
 }
 .cm-fmt-tabla-regla {
   color: transparent;
-  background: linear-gradient(#8d8d8d, #8d8d8d) center / 100% 1px no-repeat;
+  background: linear-gradient(var(--borde-control), var(--borde-control)) center / 100% 1px
+    no-repeat;
 }
 .cm-fmt-titulo-1 {
   font-size: 1.6em;
@@ -384,22 +619,22 @@ header {
 
 /* Los cursores de los demás (presencia): un cursor con el nombre encima y la selección. */
 .cm-presencia-0 {
-  --presencia: #0f62fe;
+  --presencia: var(--ui-link);
 }
 .cm-presencia-1 {
-  --presencia: #da1e28;
+  --presencia: var(--code-keyword);
 }
 .cm-presencia-2 {
-  --presencia: #198038;
+  --presencia: var(--code-string);
 }
 .cm-presencia-3 {
-  --presencia: #8a3ffc;
+  --presencia: var(--ui-accent);
 }
 .cm-presencia-4 {
-  --presencia: #b28600;
+  --presencia: var(--code-function);
 }
 .cm-presencia-5 {
-  --presencia: #007d79;
+  --presencia: var(--code-type);
 }
 .cm-presencia-cursor {
   position: relative;
@@ -417,7 +652,7 @@ header {
   font-size: 0.7em;
   line-height: 1.3em;
   white-space: nowrap;
-  color: #fff;
+  color: var(--ui-background);
   background: var(--presencia);
 }
 .cm-presencia-seleccion {
@@ -429,7 +664,7 @@ header {
   overflow: auto;
 }
 .solicitud {
-  border: 1px solid #ccc;
+  border: 1px solid var(--borde);
   padding: 0.5em 1em;
   margin-bottom: 1em;
 }
@@ -446,7 +681,7 @@ header {
 }
 .solicitud th,
 .solicitud td {
-  border: 1px solid #ddd;
+  border: 1px solid var(--borde);
   padding: 0.2em 0.5em;
   text-align: left;
 }
@@ -466,7 +701,7 @@ header {
 }
 #revision-error,
 .solicitud-error {
-  color: #a00;
+  color: var(--error);
 }
 /* La lista maestra y la historia de una solicitud (revision.html). */
 .tabla-lista {
@@ -474,7 +709,7 @@ header {
 }
 .tabla-lista th,
 .tabla-lista td {
-  border: 1px solid #ddd;
+  border: 1px solid var(--borde);
   padding: 0.2em 0.5em;
   text-align: left;
   vertical-align: top;
@@ -489,20 +724,25 @@ header {
   display: none;
 }
 .error-lista {
-  color: #a00;
+  color: var(--error);
 }
 /* Al imprimir la página de la revisión (y solo esa), nada de la cabecera ni de los botones o
    formularios, y la página entera (no solo lo que cabe en la ventana). Con «Imprimir» de la lista
    maestra (la clase imprimir-lista-maestra en <body>), solo su título y su tabla. */
 @media print {
-  body:has(> #revision) {
+  /* La revisión impresa: sin la cabecera ni la columna de las páginas de la carcasa, a todo lo largo. */
+  body:has(#revision),
+  body:has(#revision) #marco {
     display: block;
     height: auto;
   }
-  #revision {
+  body:has(#revision) #vista {
     overflow: visible;
+    padding: 0;
   }
-  body:has(> #revision) > header,
+  body:has(#revision) > header,
+  body:has(#revision) #paginas,
+  .saltar,
   #revision button,
   #revision form {
     display: none;
@@ -510,5 +750,40 @@ header {
   body.imprimir-lista-maestra #revision > :not(#seccion-en-vigor),
   body.imprimir-lista-maestra #seccion-en-vigor > :not(h2, table) {
     display: none;
+  }
+}
+
+/* En una pantalla estrecha: la columna de las páginas encima, y el texto y la vista previa uno debajo
+   del otro. Al final del fichero: manda sobre lo de arriba. */
+@media (max-width: 50rem) {
+  header {
+    flex-wrap: wrap;
+  }
+  body {
+    display: block;
+    height: auto;
+  }
+  #marco {
+    display: block;
+  }
+  #paginas {
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--borde);
+  }
+  #vista:has(#paneles) {
+    height: 90dvh;
+  }
+  #paneles {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  #editor {
+    border-right: 0;
+    border-bottom: 1px solid var(--borde);
+  }
+  #cabecera-nodo input {
+    min-width: 0;
+    max-width: 100%;
   }
 }

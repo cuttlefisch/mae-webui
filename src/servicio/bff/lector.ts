@@ -56,12 +56,13 @@ export interface OpcionesLector {
    */
   registro?: Registro;
   /**
-   * La página de la clave (la del editor, si este servidor lo sirve: /src/editor/clave.html). Con ella,
+   * La página de la clave de una KB (la del editor, si este servidor lo sirve: /_/editor/<kb>/clave,
+   * ADR-0020). Con ella,
    * la 404 de una persona con sesión pero sin KB (sin vincular, o sin alta en ninguna: kb/query.my_kbs
    * vacía) dice dónde vincular su clave. La 404 sigue siendo la misma para lo que no existe y para lo
    * que no se puede leer: solo se dice lo que ya sabe la persona, que no tiene ninguna KB.
    */
-  paginaClave?: string;
+  paginaClave?: (kb: string) => string;
   /** El origen de este servidor: el Origin con que pregunta kb/query.my_kbs (como la pasarela). */
   origen?: string;
 }
@@ -134,9 +135,15 @@ const noExiste = (req: IncomingMessage, res: ServerResponse) => {
   propia(req, res, 404, NO_EXISTE);
 };
 
+/**
+ * La página de la clave de la KB `kb` en el editor que sirve este servidor: la ruta de src/editor/rutas.ts
+ * (ADR-0020; una prueba lo comprueba), aquí sin el código del navegador.
+ */
+export const paginaClaveDe = (kb: string): string => `/_/editor/${kb}/clave`;
+
 /** La 404 con la pista de la clave (paginaClave), para `kb`, un kb-id (rutas.ts). */
-export function noExisteConPista(paginaClave: string, kb: string): string {
-  const enlace = `${paginaClave}?${new URLSearchParams({ kb }).toString()}`;
+export function noExisteConPista(paginaClave: (kb: string) => string, kb: string): string {
+  const enlace = paginaClave(kb);
   return paginaPropia(
     "No existe",
     "<p>Esta página no existe, o no la puedes leer.</p>" +
