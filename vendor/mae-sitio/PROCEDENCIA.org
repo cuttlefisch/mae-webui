@@ -8,6 +8,7 @@ del =mae-daemon= del entorno (=desarrollo/fijado.env=), sin tocar:
 |---+---|
 | =palette.css= | =shared/site/web/palette/dist/palette.css= (las paletas: los tokens =--ui-*= y los demás, en claro y oscuro) |
 | =publico/prepaint.js= | =shared/site/web/router/dist/prepaint.js= (el guion de antes de pintar del lector) |
+| =router.js= | =shared/site/web/router/dist/router.js= (el editor usa de él solo =themeControls=: el modo, las paletas y sus énfasis) |
 | =LICENSE-mae= | =LICENSE= (GPL-3.0-or-later) |
 | =COPYING-GPL-3.0= | El texto completo de la GPL v3 de la FSF |
 
@@ -16,6 +17,13 @@ falla si difieren). El código fuente es público: el repositorio de MAE en GitH
 (=github.com/cuttlefisch/mae=), en el commit de =fijado.env=.
 
 * Cómo se usan
+
+- =router.js=: la carcasa del editor importa =themeControls= (el modo y el menú de paletas con sus
+  énfasis, P-91 a P-99, el contrato acordado el 2026-11-23) y lo monta en su =#mae-theme=, con el
+  marcado de MAE (=docs/verification/fixtures/components/palette-menu/input-es-ES.html=). El resto del
+  módulo (el enrutador del lector) solo arranca en una página con =#mae-main=, que el editor no tiene.
+  Sus tipos, =router.d.ts=, son de mae-web. Su hoja: las reglas del menú de =base.css= de MAE, copiadas en
+  =src/editor/estilos.css= (con su procedencia).
 
 - =palette.css=: lo enlazan la carcasa (=src/editor/app.html=) y la página de la clave
   (=src/editor/clave.html=); Vite lo incluye en la construcción. =src/editor/estilos.css= solo usa sus

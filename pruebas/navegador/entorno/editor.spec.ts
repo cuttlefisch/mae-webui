@@ -435,6 +435,15 @@ test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Nod
   await crearKb(nombre);
   // n4: fin de línea \r\n y un \r suelto; la vista previa tiene que componer eso mismo.
   await abrir(page, "editor-a", nombre, "n4");
+  // La vista previa, al lado solo si se pide (y se recuerda en este navegador).
+  const ver = page.locator("#ver-vista-previa");
+  await expect(page.locator("#panel-vista-previa")).toBeHidden();
+  await ver.click();
+  await expect(ver).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#panel-vista-previa")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator("#panel-vista-previa")).toBeVisible();
   const marco = page.frameLocator("#vista-previa iframe");
   const estado = page.locator("#vista-previa-estado");
   await expect(marco.locator("body")).toContainText("Cuatro");

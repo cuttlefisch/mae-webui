@@ -242,6 +242,10 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
     expect(estados.filter((e) => e !== "en-linea" && e !== "sincronizando")).toEqual([]);
     expect(csp).toEqual([]);
     // La vista previa (un marco srcdoc, que hereda la CSP de la página): con su estilo, y sin avisos.
+    // Está al lado solo si se pide (oculta, Firefox no le pone estilo al marco).
+    const verPrevia = editor.locator("#ver-vista-previa");
+    if ((await verPrevia.getAttribute("aria-pressed")) !== "true") await verPrevia.click();
+    await expect(editor.locator("#panel-vista-previa")).toBeVisible();
     const marco = editor.frameLocator("#vista-previa iframe");
     await expect(marco.locator("body")).toHaveCSS("margin-top", "0px");
     expect(cspEditor).toEqual([]);

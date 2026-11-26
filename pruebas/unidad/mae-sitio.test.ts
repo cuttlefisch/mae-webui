@@ -23,6 +23,7 @@ describe("vendor/mae-sitio", () => {
   it("cada fichero tiene la huella fijada", () => {
     expect(huella("vendor/mae-sitio/palette.css")).toBe(f["PALETTE_CSS_SHA256"]);
     expect(huella("vendor/mae-sitio/publico/prepaint.js")).toBe(f["PREPAINT_JS_SHA256"]);
+    expect(huella("vendor/mae-sitio/router.js")).toBe(f["ROUTER_JS_SHA256"]);
   });
 
   it("del mismo commit que el mae-daemon del entorno: el editor y el lector, con las mismas paletas", () => {

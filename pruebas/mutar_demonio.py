@@ -855,9 +855,11 @@ M = {
         'botonFormato.disabled = false;',
         'void botonFormato;'),
     "los encabezados de nivel 1 sin tamaño": ("src/editor/estilos.css",
-        ".cm-fmt-titulo-1 {\n  font-size: 1.6em;\n}", ".cm-fmt-titulo-1 {\n}"),
+        '#editor[data-modo="formato"] .cm-fmt-titulo-1 {\n  font-size: 1.4rem;\n',
+        '#editor[data-modo="formato"] .cm-fmt-titulo-1 {\n'),
     "los encabezados de nivel 2 sin tamaño": ("src/editor/estilos.css",
-        ".cm-fmt-titulo-2 {\n  font-size: 1.4em;\n}", ".cm-fmt-titulo-2 {\n}"),
+        '#editor[data-modo="formato"] .cm-fmt-titulo-2 {\n  font-size: 1.12rem;\n',
+        '#editor[data-modo="formato"] .cm-fmt-titulo-2 {\n'),
     # los campos tipados: el título (ADR-0016)
     'título: borra y escribe entero en vez de la diferencia mínima': ('src/editor/nodo.ts',
         '      cambio = cambioSobre(base, valor, actual);',
