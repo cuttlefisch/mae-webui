@@ -33,7 +33,7 @@ import {
 } from "../../../desarrollo/demonio-lector.ts";
 import { RAIZ } from "../../../desarrollo/entorno.ts";
 import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
-import { AUTHENTIK, rellenarEntrada } from "./oidc-comun.ts";
+import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
 test.describe.configure({ mode: "serial", timeout: 240_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
@@ -133,7 +133,7 @@ function vigilar(ctx: BrowserContext, page: Page): { cuerpos: string[]; csp: str
 
 /** Entra por el servidor como `u`: /_/ → /_/entrar → authentik → /_/vuelta → /_/. */
 async function entrar(page: Page, u: Usuario): Promise<void> {
-  await page.goto(`${ORIGEN}/_/`);
+  await irAEntrar(page, ORIGEN);
   await expect(page).toHaveURL(new RegExp(`^${AUTHENTIK}/`), { timeout: 30_000 });
   await rellenarEntrada(page, u, true);
   await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });

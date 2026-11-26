@@ -30,6 +30,15 @@ export const AUTHENTIK = `http://localhost:${String(puertoAuthentik())}`;
 export const campo = (p: Page, nombre: string) =>
   p.locator(`input.pf-c-form-control[name="${nombre}"]`);
 
+/**
+ * Va a entrar por el servidor de `origen`: su página de entrar (/_/ sin sesión), y su botón, que lleva
+ * al proveedor (por /_/entrar).
+ */
+export async function irAEntrar(p: Page, origen: string): Promise<void> {
+  await p.goto(`${origen}/_/`);
+  await p.getByRole("link", { name: "Entrar con tu cuenta de producción" }).click();
+}
+
 /** Rellena la entrada de authentik en `p` (la ventana): usuario, contraseña y, si `totp`, el código. */
 export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promise<void> {
   const s = secretosDe(u);

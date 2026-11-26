@@ -33,7 +33,7 @@ import { RAIZ } from "../../../desarrollo/entorno.ts";
 import { MENSAJE_SIN_SEGUNDO_FACTOR } from "../../../src/editor/oidc.ts";
 import { CSP_DEMONIO } from "../../../src/servicio/bff/cabeceras.ts";
 import { COOKIE_ENTRADA, COOKIE_SESION } from "../../../src/servicio/sesion/rutas.ts";
-import { AUTHENTIK, campo, rellenarEntrada } from "./oidc-comun.ts";
+import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
 test.describe.configure({ mode: "serial", timeout: 120_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
@@ -117,7 +117,7 @@ function recogerCuerpos(ctx: BrowserContext): string[] {
 
 /** Entra en el lector como `u`: /_/ → /_/entrar → authentik → /_/vuelta → (refresco) → /_/. */
 async function entrar(page: Page, u: Usuario): Promise<void> {
-  await page.goto(`${ORIGEN}/_/`);
+  await irAEntrar(page, ORIGEN);
   await expect(page).toHaveURL(new RegExp(`^${AUTHENTIK}/`), { timeout: 30_000 });
   await rellenarEntrada(page, u, true);
 }
@@ -168,10 +168,11 @@ test("salir revoca la renovación en authentik, cierra su sesión, y la cookie d
   expect(vieja).toBeDefined();
 
   await page.getByRole("button", { name: "Salir" }).click();
-  // authentik cierra su sesión y vuelve al lector, que, sin sesión, lleva a entrar: authentik pide
-  // otra vez el usuario.
-  await expect(campo(page, "uidField")).toBeVisible({ timeout: 30_000 });
-  expect(page.url().startsWith(`${AUTHENTIK}/`)).toBe(true);
+  // authentik cierra su sesión y vuelve al lector, que, sin sesión, enseña su página de entrar.
+  await expect(page.getByRole("link", { name: "Entrar con tu cuenta de producción" })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(page.url().startsWith(`${ORIGEN}/`)).toBe(true);
   expect(await renovacionesVivas("usuario1")).toBe(antes);
   expect((await cookiesDelLector(context)).map((c) => c.name)).not.toContain(COOKIE_SESION);
 
@@ -180,8 +181,9 @@ test("salir revoca la renovación en authentik, cierra su sesión, y la cookie d
     headers: { Cookie: `${COOKIE_SESION}=${vieja ?? ""}` },
     maxRedirects: 0,
   });
-  expect(r.status()).toBe(302);
-  expect(r.headers()["location"]).toBe("/_/entrar");
+  // Sin sesión: la página de entrar, no la de la sesión.
+  expect(r.status()).toBe(200);
+  expect(await r.text()).toContain('href="/_/entrar"');
 });
 
 test("usuario2, fuera de grupo-prueba-editores, no pasa la puerta de authentik: no hay sesión", async ({
@@ -209,7 +211,7 @@ test("sin segundo factor (amr sin «mfa») no hay sesión: la vuelta lo dice y b
   await rellenarEntrada(page, "usuario1", false);
   await expect(page).toHaveURL(/\/if\/user\//, { timeout: 30_000 });
   // …y después entra en el lector: authentik no pide nada más, y el token trae amr ["pwd"].
-  await page.goto(`${ORIGEN}/_/`);
+  await irAEntrar(page, ORIGEN);
   await expect(page).toHaveURL(new RegExp(`^${ORIGEN}/_/vuelta\\?`), { timeout: 30_000 });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("No se pudo entrar");
   await expect(page.getByText(MENSAJE_SIN_SEGUNDO_FACTOR)).toBeVisible();

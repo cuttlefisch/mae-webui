@@ -23,7 +23,7 @@ import {
 } from "../../../desarrollo/demonio-lector.ts";
 import { RAIZ } from "../../../desarrollo/entorno.ts";
 import { CSP_DEMONIO } from "../../../src/servicio/bff/cabeceras.ts";
-import { AUTHENTIK, rellenarEntrada } from "./oidc-comun.ts";
+import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
 test.describe.configure({ mode: "serial", timeout: 120_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
@@ -75,7 +75,7 @@ test.afterAll(async () => {
 /** Entra con la cuenta de usuario1, vinculada a la huella lectora (la página queda en /_/). */
 async function lectoraDentro(page: Page): Promise<void> {
   await vincular(elDemonio(), await cuentaLector("usuario1"), elDemonio().lectora);
-  await page.goto(`${ORIGEN}/_/`);
+  await irAEntrar(page, ORIGEN);
   await expect(page).toHaveURL(new RegExp(`^${AUTHENTIK}/`), { timeout: 30_000 });
   await rellenarEntrada(page, "usuario1", true);
   await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });

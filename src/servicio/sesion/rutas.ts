@@ -103,6 +103,18 @@ export function delMismoOrigen(req: IncomingMessage, origen: string): boolean {
   return req.headers.origin === origen;
 }
 
+/**
+ * La página de entrar (/_/ sin sesión): qué cuenta se usa y qué va a pedir el proveedor, y el botón
+ * que lleva a él (/_/entrar). Un enlace, no un formulario: empezar una entrada no cambia nada aquí.
+ */
+export const PAGINA_ENTRAR = pagina(
+  "Entrar",
+  "<p>Para leer y editar la documentación, entra con tu cuenta de producción (la misma de las " +
+    "demás herramientas). Irás a su página de entrada, que te pedirá tu usuario, tu contraseña y tu " +
+    "segundo factor, y volverás aquí.</p>" +
+    '<p><a class="boton" href="/_/entrar">Entrar con tu cuenta de producción</a></p>',
+);
+
 /** Atiende /_/…; devuelve false si la ruta no es de la sesión. */
 export async function atenderSesion(
   o: OpcionesRutasSesion,
@@ -183,8 +195,10 @@ export async function atenderSesion(
 
   if (ruta === "/_/" && metodo === "GET") {
     const s = o.sesiones.de(cookie(req, COOKIE_SESION));
+    // Sin sesión, una página propia antes del proveedor: con qué se entra y qué va a pedir. Así lo
+    // primero que se ve no es el formulario del proveedor sin más.
     if (s === null) {
-      enviar(res, 302, { Location: "/_/entrar" });
+      enviar(res, 200, {}, PAGINA_ENTRAR);
       return true;
     }
     const nombre = s.quien.nombre ?? s.quien.usuario ?? s.quien.sub;
@@ -198,6 +212,10 @@ export async function atenderSesion(
       pagina(
         "Tu sesión",
         `<p>${escapar(nombre)}</p>` +
+          // Adónde ir: el inicio (la portada de la KB, si se configuró MAE_WEB_INICIO), salvo que sea esta.
+          (o.inicio === "/_/"
+            ? ""
+            : `<p><a href="${escapar(o.inicio)}">Ir a la documentación</a></p>`) +
           `<form method="post" action="/_/salir">` +
           `<input type="hidden" name="csrf" value="${escapar(s.csrf)}">` +
           `<button type="submit">Salir</button></form>`,
