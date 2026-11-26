@@ -1,0 +1,86 @@
+#+title: ADR-0020 — Las rutas del editor: una carcasa y un enrutador
+
+* Estado
+
+Decidida por el equipo de desarrollo el 2026-11-26.
+
+* Contexto
+
+El editor eran cuatro páginas, cada una con su HTML y su guion: el índice
+(=/src/editor/indice.html?editor=…&kb=…=), el editor de un nodo (=editor.html?…&nodo=…=), la revisión
+de documentos (=revision.html=) y la página de la clave (=clave.html=). Ir de una a otra cargaba una
+página nueva.
+
+El SharedWorker de una KB es el dueño del socket, de los documentos y de la sesión (ADR-0004), y el
+navegador lo termina cuando se va la última página que lo usa. Con una sola pestaña, ir del índice a
+un nodo descargaba el índice antes de que el editor se conectara. Medido el 2026-11-26 contra el
+demonio de verdad (local), con tres idas y vueltas entre el índice y un nodo en una pestaña:
+
+| Navegador | Sesiones con el demonio (1 esperada) | Cada paso |
+|---+---+---|
+| Chromium | 7 | 0,42–0,55 s |
+| Firefox | 7 | 1,0–1,3 s |
+
+Cada clic abría una sesión nueva: ticket, socket, =kb/join= y los nodos otra vez. Con la firma en el
+navegador (ADR-0017, enmienda del 2026-11-21), la clave abierta vive en el SharedWorker y se olvida
+cuando este termina: cada paso obligaría además a volver a abrir la copia.
+
+* Decisión
+
+- *Una carcasa* (=src/editor/app.html= y =app.ts=) para todas las vistas de una KB. Lo que dura lo
+  que dura la pestaña vive en ella: el SharedWorker de la KB, el cliente de la pestaña, el worker de
+  mae-org, la columna de las páginas de la KB y la cabecera. Cada vista se monta en =<main>= y se
+  desmonta al irse (=vista-nodo.ts=; el desmontar cierra el nodo, la vista de CodeMirror y la vista
+  previa).
+- *Un enrutador con la History API* (=enrutador.ts=): un clic en un enlace a otra vista de la misma KB
+  cambia la URL y pinta la vista, sin cargar la página; atrás y adelante, también. Los enlaces son
+  =<a href>= de verdad: lo que el enrutador no toma (con una tecla de modificación o el botón central,
+  con =target= o =download=, a otro origen, a otra KB o a la página de la clave) lo hace el navegador.
+- *Las rutas* (=rutas.ts=):
+
+  | Ruta | Vista |
+  |---+---|
+  | =/_/editor/<kb>/= | el índice de la KB |
+  | =/_/editor/<kb>/nodo/<id>= | un nodo, en el editor |
+  | =/_/editor/<kb>/revisiones= | la revisión de documentos |
+  | =/_/editor/<kb>/clave= | la página de la clave |
+
+  El id va en su propio tramo, codificado entero (=encodeURIComponent=), debajo de =nodo/=: MAE solo
+  rechaza el vacío, los que son todo puntos, los controles, los espacios y los controles
+  bidireccionales, así que un id puede llevar «/», «\», «?», «#» o «%», y llamarse =revisiones=. La KB
+  es un kb-id. En desarrollo, =?editor=<editor>= (las identidades de prueba) pasa de una vista a otra.
+- *Otra KB es otra página*: cada KB tiene su SharedWorker (el nombre lo dice).
+- *La página de la clave sigue siendo un documento aparte* (ADR-0017): maneja la semilla, y un
+  documento propio, que se descarta al irse, es más seguro que una vista que comparte la página.
+- *El servidor da la carcasa en las rutas de sus vistas y la página de la clave en la suya*
+  (=src/servicio/bff/estaticos.ts=, =paginaDelEditor=), y Vite igual en desarrollo
+  (=desarrollo/rutas-editor.ts=). Las páginas no se sirven en su propia ruta (=/src/editor/…=). Una
+  ruta que no es del editor (otra forma, una KB que no es un kb-id) no da ninguna de las dos: sigue a
+  lo demás del servidor (la 404).
+- *Sin compatibilidad con las direcciones de antes*: no se habían repartido.
+
+* Consecuencias
+
+- Moverse entre las vistas de una KB no abre otra sesión con el demonio ni recarga la página: lo
+  prueba =pruebas/navegador/entorno/editor.spec.ts= (una marca en la página que sobrevive, y la cuenta
+  de sesiones de la pasarela de C), con atrás y adelante.
+- Cada vista tiene que desmontarse del todo. Una vista que se desmonta mientras abre su nodo lo cierra
+  al acabar de abrirlo, y la siguiente vista del mismo nodo espera su turno (=app.ts=, =turno=): el
+  SharedWorker no abre dos veces el mismo nodo en una pestaña.
+- El enlace «Editar» del lector y la pista de la 404 llevan a estas rutas.
+- La carcasa carga el guion de antes de pintar de MAE (=vendor/mae-sitio/=, ADR-0019): el editor
+  toma el modo y la paleta que la persona eligió en el lector. La página de la clave, no: lee
+  =localStorage=, y allí nadie toca ningún almacén (ADR-0017); sigue el modo del sistema.
+
+* Alternativas descartadas
+
+- *Dejar las páginas y añadir enlaces entre ellas*: cada paso seguiría cargando la página y abriendo
+  una sesión nueva (la medida de arriba).
+- *Las vistas en la consulta (=?kb=…&nodo=…=) dentro de la carcasa*: igual de rápido, pero las
+  direcciones se leen peor, y el servidor tendría que dar la carcasa en una sola ruta con lo que
+  diga la consulta.
+- *La edición en las rutas del lector (=/kb/<kb>/<id>/editar=)*: el lector es el motor de MAE, con
+  sus propias rutas y su propio enrutador; el editor dentro de ellas obligaría a coordinar cada
+  cambio con MAE.
+- *Un marco de SPA*: el editor no tiene marco (TypeScript sin dependencias de interfaz, ADR-0019), y
+  el enrutador son unas decenas de líneas.

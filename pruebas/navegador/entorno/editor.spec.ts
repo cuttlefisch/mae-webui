@@ -121,7 +121,7 @@ async function enElDemonio(nombre: string, nodo: string): Promise<string> {
 }
 
 async function abrir(page: Page, editor: Editor, nombre: string, nodo: string): Promise<void> {
-  await page.goto(`/src/editor/editor.html?editor=${editor}&kb=${nombre}&nodo=${nodo}`);
+  await page.goto(`/_/editor/${nombre}/nodo/${encodeURIComponent(nodo)}?editor=${editor}`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
 }
@@ -333,13 +333,13 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
 }, info) => {
   const nombre = `${kb}-${info.project.name}-indice`;
   await crearKb(nombre);
-  await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${nombre}`);
+  await page.goto(`/_/editor/${nombre}/?editor=editor-a`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
   // Abre "Dos" en el editor.
   await page.locator("#nodos li a", { hasText: "Dos" }).click();
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
-  await expect(page).toHaveURL(/editor\.html\?.*nodo=n2/);
+  await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/nodo/n2\\?editor=editor-a$`));
   await expect(page.locator(".cm-content")).toContainText("* Dos");
   // Y vuelve al índice.
   await page.locator("#al-indice").click();
@@ -347,10 +347,10 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   // El índice y el editor, a la vez en dos pestañas, son un SharedWorker: una sesión con el demonio.
   const otra = await page.context().newPage();
   const antes = sesionesDe("editor-b", nombre);
-  await otra.goto(`/src/editor/indice.html?editor=editor-b&kb=${nombre}`);
+  await otra.goto(`/_/editor/${nombre}/?editor=editor-b`);
   await expect(otra.locator("#nodos li a")).toHaveCount(4);
   const editorB = await page.context().newPage();
-  await editorB.goto(`/src/editor/editor.html?editor=editor-b&kb=${nombre}&nodo=n1`);
+  await editorB.goto(`/_/editor/${nombre}/nodo/n1?editor=editor-b`);
   await expect(editorB.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(editorB.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
   expect(sesionesDe("editor-b", nombre) - antes).toBe(1);
@@ -364,6 +364,59 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
     a.cerrar();
   }
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+});
+
+test("moverse entre las vistas de una KB en una pestaña no recarga la página ni abre otra sesión con el demonio (ADR-0020); atrás y adelante, tampoco", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-rutas`;
+  await crearKb(nombre);
+  await page.goto(`/_/editor/${nombre}/?editor=editor-a`);
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator("#nodos li a")).toHaveCount(4);
+  // Una marca en la página: si algo recarga, se pierde.
+  await page.evaluate(() => {
+    (globalThis as unknown as { marcaRutas: number }).marcaRutas = 1;
+  });
+  const marca = () =>
+    page.evaluate(() => (globalThis as unknown as { marcaRutas?: number }).marcaRutas);
+  const sesiones = sesionesDe("editor-a", nombre);
+  expect(sesiones).toBe(1);
+  const irA = async (titulo: string, texto: string, id: string) => {
+    await page.locator("#nodos li a", { hasText: titulo }).click();
+    await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/nodo/${id}\\?editor=editor-a$`));
+    await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+    await expect(page.locator("#vista .cm-content")).toContainText(texto);
+    await expect(page.locator(`#nodos li[data-nodo='${id}'] a`)).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  };
+  await irA("Dos", "* Dos", "n2");
+  await page.locator("#al-indice").click();
+  await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/\\?editor=editor-a$`));
+  await expect(page.locator("#indice-resumen")).toHaveText("4 páginas");
+  await irA("Tres", "* Tres", "n3");
+  await page.locator("#a-revision").click();
+  await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/revisiones\\?editor=editor-a$`));
+  await expect(page.locator("#revision h1")).toHaveText("Revisión de documentos");
+  // Atrás: el nodo de antes; adelante: la revisión.
+  await page.goBack();
+  await expect(page.locator("#vista .cm-content")).toContainText("* Tres");
+  await page.goForward();
+  await expect(page.locator("#revision h1")).toHaveText("Revisión de documentos");
+  expect(await marca()).toBe(1);
+  expect(sesionesDe("editor-a", nombre)).toBe(sesiones);
+  // Lo que se escribe en un nodo al que se vuelve llega al demonio (la vista nueva, con el mismo
+  // SharedWorker, está viva).
+  await page.goBack();
+  await expect(page.locator("#vista .cm-content")).toContainText("* Tres");
+  await page.locator("#vista .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" otra vez");
+  await expect.poll(() => enElDemonio(nombre, "n3")).toContain("otra vez");
+  expect(await marca()).toBe(1);
+  expect(sesionesDe("editor-a", nombre)).toBe(sesiones);
 });
 
 /** El HTML del cuerpo del marco de la vista previa, y `html` leído por el mismo analizador. */
@@ -1304,7 +1357,7 @@ test("una KB más grande que el tope de salida del demonio se abre (kb/join por 
   const pagOtra = await context.newPage();
   await abrir(pagOtra, "editor-a", otra, "n2");
 
-  await page.goto(`/src/editor/indice.html?editor=editor-a&kb=${grande}`);
+  await page.goto(`/_/editor/${grande}/?editor=editor-a`);
   const estado = page.locator("#estado");
   await expect(estado).toHaveAttribute("data-estado", "en-linea", { timeout: 60_000 });
   // Sin cortes: el proveedor espera de 0,5 s en adelante entre intentos; en 5 s habría abierto más.

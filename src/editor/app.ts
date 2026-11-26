@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La carcasa del editor (ADR-0020): /_/editor/<kb>/… salvo la página de la clave. Lo que dura lo que
+// dura la pestaña está aquí: el SharedWorker de la KB (su socket, sus documentos y la sesión), el
+// cliente de la pestaña, el worker de mae-org, la columna de las páginas y la cabecera. Cada ruta
+// monta su vista en <main> y la desmonta al irse, sin recargar: moverse entre las vistas de una KB no
+// abre otra sesión con el demonio.
+import { ClienteMaeOrg } from "../mae-org/cliente.ts";
+import { clicPropio, enrutar } from "./enrutador.ts";
+import { identidad } from "./identidad.ts";
+import type { NodoDelIndice } from "./mensajes.ts";
+import {
+  baseLector,
+  enlace,
+  enlaceLector,
+  leerParametros,
+  nombreTrabajador,
+  type Parametros,
+} from "./parametros.ts";
+import { ClientePestana } from "./pestana.ts";
+import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
+import { leerRuta, type Ruta } from "./rutas.ts";
+import { ClienteSesion, montarSesion } from "./sesion.ts";
+import { montarNodo } from "./vista-nodo.ts";
+
+const porId = (id: string): HTMLElement => {
+  const e = document.getElementById(id);
+  if (e === null) throw new Error(`la carcasa no tiene #${id}`);
+  return e;
+};
+
+const elVista = porId("vista");
+const elEstado = porId("estado");
+const elLista = porId("nodos") as HTMLUListElement;
+const elAviso = porId("aviso");
+const elFiltro = porId("filtro") as HTMLInputElement;
+
+const inicial = leerRuta(location.pathname);
+if (inicial === null || inicial.vista === "clave") {
+  // La página de la clave la sirve el servidor aparte; una ruta que no es del editor no tiene vista.
+  elEstado.dataset["estado"] = "bloqueado";
+  elEstado.textContent = "esta dirección no es una vista del editor: revisa el enlace";
+  document.body.dataset["listo"] = "error";
+  throw new Error(`ruta del editor no válida: ${location.pathname}`);
+}
+const parametros: Parametros = leerParametros(inicial.kb, location.search);
+const { editor, kb, url } = parametros;
+
+// La cabecera: la KB y los enlaces de la KB, con la consulta de la URL (las identidades de prueba).
+(porId("al-indice") as HTMLAnchorElement).href = enlace(parametros, { vista: "indice" });
+const elRutaKb = porId("ruta-kb") as HTMLAnchorElement;
+elRutaKb.href = enlace(parametros, { vista: "indice" });
+elRutaKb.textContent = kb;
+(porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
+const aClave = porId("a-clave") as HTMLAnchorElement;
+aClave.href = enlace(parametros, { vista: "clave" });
+
+const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import.meta.url), {
+  type: "module",
+  name: nombreTrabajador(parametros),
+});
+const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
+// Con la sesión del servidor (la configuración, nunca la URL: identidad.ts): entrar, salir y quién
+// es, y las KB de quien entró. Sin ella (los tokens de desarrollo), no hay clave que vincular.
+if (identidad().tipo === "servidor") {
+  montarSesion(porId("zona-sesion"), new ClienteSesion(trabajador.port), { conKbs: true });
+} else {
+  aClave.hidden = true;
+}
+
+// El worker de mae-org, uno por pestaña y solo si hace falta (la primera vista de un nodo): cargar su
+// WASM una vez, no en cada nodo.
+let maeOrg: ClienteMaeOrg | undefined;
+const elMaeOrg = (): ClienteMaeOrg =>
+  (maeOrg ??= new ClienteMaeOrg(
+    new Worker(new URL("../mae-org/worker.ts", import.meta.url), { type: "module" }),
+  ));
+
+// El turno de cada nodo en la pestaña (vista-nodo.ts): una vista lo toma antes de abrirlo y lo suelta
+// después de cerrarlo.
+const turnos = new Map<string, Promise<void>>();
+const turno = (id: string): Promise<() => void> => {
+  const antes = turnos.get(id) ?? Promise.resolve();
+  let soltar!: () => void;
+  const mio = new Promise<void>((ok) => {
+    soltar = ok;
+  });
+  const cadena = antes.then(() => mio);
+  turnos.set(id, cadena);
+  void cadena.then(() => {
+    if (turnos.get(id) === cadena) turnos.delete(id);
+  });
+  return antes.then(() => soltar);
+};
+
+// La columna de las páginas: el índice vivo de la KB, filtrado por lo que se escriba.
+let indice: readonly NodoDelIndice[] | undefined;
+const suscritos = new Set<(nodos: readonly NodoDelIndice[]) => void>();
+let actual: Ruta = inicial;
+
+/** Para el filtro: sin mayúsculas ni acentos. */
+const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
+
+const pintarLista = () => {
+  if (indice === undefined) return;
+  const filtro = plano(elFiltro.value.trim());
+  // Por título, y a igual título por identificador: siempre en el mismo orden.
+  const orden = [...indice]
+    .sort((a, b) => a.titulo.localeCompare(b.titulo) || a.id.localeCompare(b.id))
+    .filter(
+      (n) => filtro === "" || plano(n.titulo).includes(filtro) || plano(n.id).includes(filtro),
+    );
+  // Solo texto (textContent): un título nunca se lee como marcado.
+  elLista.replaceChildren(
+    ...orden.map((n) => {
+      const li = document.createElement("li");
+      li.dataset["nodo"] = n.id;
+      const a = document.createElement("a");
+      a.href = enlace(parametros, { vista: "nodo", nodo: n.id });
+      if (actual.vista === "nodo" && actual.nodo === n.id) a.setAttribute("aria-current", "page");
+      // Aislado (bdi): un título con texto de derecha a izquierda no descoloca lo de al lado.
+      const titulo = document.createElement("bdi");
+      titulo.textContent = n.titulo;
+      a.append(titulo);
+      const id = document.createElement("code");
+      id.textContent = n.id;
+      li.append(a, " ", id);
+      return li;
+    }),
+  );
+  elAviso.textContent =
+    indice.length === 0
+      ? "esta KB no tiene nodos"
+      : orden.length === 0
+        ? "ninguna página tiene eso en el título"
+        : "";
+};
+elFiltro.addEventListener("input", pintarLista);
+cliente.alIndice = (nodos) => {
+  indice = nodos;
+  pintarLista();
+  // El nombre de la vista (el título del nodo) sale del índice: llega después de pintarla.
+  pintarCabecera(actual);
+  for (const f of suscritos) f(nodos);
+};
+cliente.alCambiarEstado = (e) => {
+  elEstado.dataset["estado"] = e.estado;
+  elEstado.textContent = e.detalle ? `${e.estado}: ${e.detalle}` : e.estado;
+  // La sesión terminó (ya no es miembro, otro con su identidad…): la lista ya no vale.
+  if (e.estado === "bloqueado" || e.estado === "cerrado") {
+    indice = undefined;
+    elLista.replaceChildren();
+    elAviso.textContent = "la lista ya no vale: mira el estado";
+  }
+};
+cliente.pedirIndice();
+const alIndice = (f: (nodos: readonly NodoDelIndice[]) => void): (() => void) => {
+  suscritos.add(f);
+  if (indice !== undefined) f(indice);
+  return () => {
+    suscritos.delete(f);
+  };
+};
+
+/** El nombre de la vista, para el título de la pestaña y la ruta de la cabecera. */
+const nombreDe = (r: Ruta): string =>
+  r.vista === "nodo"
+    ? (indice?.find((n) => n.id === r.nodo)?.titulo ?? r.nodo)
+    : r.vista === "revisiones"
+      ? "Revisión de documentos"
+      : "Índice";
+
+const pintarCabecera = (r: Ruta) => {
+  const nombre = nombreDe(r);
+  document.title = `${nombre} · ${kb} · mae-web`;
+  porId("ruta-actual").textContent = r.vista === "indice" ? "" : nombre;
+  porId("ruta-sep").hidden = r.vista === "indice";
+  // «Ver»: lo mismo en el lector, si hay uno configurado.
+  document.getElementById("a-ver")?.remove();
+  const aVer = enlaceLector(baseLector(), kb, r.vista === "nodo" ? r.nodo : undefined);
+  if (aVer !== null && r.vista !== "revisiones") {
+    const a = document.createElement("a");
+    a.id = "a-ver";
+    a.href = aVer;
+    a.textContent = "Ver";
+    porId("enlaces-kb").prepend(a);
+  }
+  for (const a of elLista.querySelectorAll("a")) {
+    const li = a.closest("li");
+    if (r.vista === "nodo" && li?.dataset["nodo"] === r.nodo)
+      a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+};
+
+let desmontar: () => void = () => undefined;
+
+const plantilla = (id: string): DocumentFragment =>
+  (porId(id) as HTMLTemplateElement).content.cloneNode(true) as DocumentFragment;
+
+const lista = (estado: "1" | "error") => {
+  document.body.dataset["listo"] = estado;
+};
+
+/** Monta la vista de `r` en <main>, desmontando la de antes. */
+function pintar(r: Ruta): void {
+  desmontar();
+  desmontar = () => undefined;
+  delete document.body.dataset["listo"];
+  actual = r;
+  pintarCabecera(r);
+  if (r.vista === "nodo") {
+    elVista.replaceChildren(plantilla("t-nodo"));
+    desmontar = montarNodo(elVista, { cliente, maeOrg: elMaeOrg, alIndice, turno, lista }, r.nodo);
+    return;
+  }
+  if (r.vista === "revisiones") {
+    elVista.replaceChildren(plantilla("t-revisiones"));
+    const raiz = porId("revision");
+    montarRevision(raiz, { kb });
+    montarListaMaestra(raiz, { kb });
+    montarHistoria(raiz, { kb });
+    lista("1");
+    return;
+  }
+  elVista.replaceChildren(plantilla("t-indice"));
+  const resumen = porId("indice-resumen");
+  desmontar = alIndice((nodos) => {
+    resumen.textContent = `${String(nodos.length)} ${nodos.length === 1 ? "página" : "páginas"}`;
+    lista("1");
+  });
+}
+
+/** La clave de una ruta: dos rutas con la misma son la misma vista (no se vuelve a montar). */
+const claveDe = (r: Ruta) => (r.vista === "nodo" ? `nodo/${r.nodo}` : r.vista);
+
+pintar(inicial);
+enrutar({
+  esDeAqui(u) {
+    const r = leerRuta(u.pathname);
+    // Otra KB, o la página de la clave, o con otro editor (otro SharedWorker): página nueva.
+    return (
+      r !== null &&
+      r.kb === kb &&
+      r.vista !== "clave" &&
+      (new URLSearchParams(u.search).get("editor") ?? "editor-a") === editor
+    );
+  },
+  ir(u, como) {
+    const r = leerRuta(u.pathname);
+    if (r === null || r.kb !== kb || r.vista === "clave") {
+      location.reload();
+      return;
+    }
+    if (claveDe(r) === claveDe(actual)) return;
+    pintar(r);
+    if (como === "clic") {
+      // El foco, al contenido nuevo (quien usa un lector de pantalla oye dónde está), y arriba.
+      elVista.focus({ preventScroll: true });
+      scrollTo(0, 0);
+    }
+  },
+});
+
+// Intro en el filtro abre la primera página que queda.
+elFiltro.addEventListener("keydown", (e) => {
+  const { defaultPrevented, metaKey, ctrlKey, shiftKey, altKey } = e;
+  if (
+    e.key !== "Enter" ||
+    clicPropio({ defaultPrevented, button: 0, metaKey, ctrlKey, shiftKey, altKey })
+  )
+    return;
+  e.preventDefault();
+  elLista.querySelector("a")?.click();
+});
+
+addEventListener("pagehide", (e: PageTransitionEvent) => {
+  // Si la página va a la caché de ida y vuelta (persisted), puede volver: no se despide, pero su cursor
+  // deja de anunciarse (presencia).
+  if (e.persisted) cliente.oculta();
+  else cliente.adios();
+});

@@ -6,7 +6,7 @@ import { createServer as createServerTls } from "node:https";
 import type { Duplex } from "node:stream";
 import { COOKIE_SESION, atenderSesion, cookie } from "../sesion/rutas.ts";
 import { Sesiones, type OpcionesSesiones } from "../sesion/sesiones.ts";
-import { atenderLector, comprobarLector, type OpcionesLector } from "./lector.ts";
+import { atenderLector, comprobarLector, paginaClaveDe, type OpcionesLector } from "./lector.ts";
 import { crearEstaticos } from "./estaticos.ts";
 import { crearPasarela } from "./pasarela.ts";
 import { crearRevisiones } from "./pasarela-revisiones.ts";
@@ -91,7 +91,7 @@ export function crearServidor(o: OpcionesServidor): {
     },
     ...(o.plazoMs === undefined ? {} : { plazoMs: o.plazoMs }),
     // La pista de la clave en la 404, solo si este servidor sirve el editor (y su página de la clave).
-    ...(o.editor === undefined ? {} : { paginaClave: "/src/editor/clave.html", origen: o.origen }),
+    ...(o.editor === undefined ? {} : { paginaClave: paginaClaveDe, origen: o.origen }),
     ...conRegistro,
   };
   comprobarLector(lector);

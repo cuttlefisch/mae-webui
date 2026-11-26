@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Los parámetros de las páginas del editor (src/editor/parametros.ts): de la URL, la ruta de C, el
-// SharedWorker compartido y los enlaces entre el índice y el editor.
+// Los parámetros de las vistas del editor (src/editor/parametros.ts): de la ruta y la consulta, la ruta
+// de C, el SharedWorker compartido y los enlaces entre las vistas.
 import { describe, expect, it } from "vitest";
 import {
+  enlaceClave,
   enlaceEditor,
   enlaceIndice,
+  enlaceRevision,
   enlaceLector,
   esKbValida,
   exigirKbValida,
@@ -14,12 +16,19 @@ import {
 } from "../../src/editor/parametros.ts";
 import { esKbId } from "../../src/servicio/bff/rutas.ts";
 
-describe("parámetros de las páginas", () => {
-  it("salen de la URL, con valores por omisión: C, por el mismo origen", () => {
-    expect(leerParametros("")).toEqual({
+describe("parámetros de las vistas", () => {
+  it("la KB, de la ruta; el editor, de la consulta (editor-a si no lo dice); C, por el mismo origen", () => {
+    expect(leerParametros("demo", "")).toEqual({
       editor: "editor-a",
       kb: "demo",
       url: "/mae/ws?editor=editor-a&kb=demo",
+      consulta: "",
+    });
+    expect(leerParametros("k1", "?editor=editor-b")).toEqual({
+      editor: "editor-b",
+      kb: "k1",
+      url: "/mae/ws?editor=editor-b&kb=k1",
+      consulta: "?editor=editor-b",
     });
   });
 
@@ -32,51 +41,43 @@ describe("parámetros de las páginas", () => {
       "&puente=9600",
       "&transporte=ws%3A%2F%2Fotro.example",
     ]) {
-      const p = leerParametros(`?editor=editor-b&kb=k1${extra}`);
+      const p = leerParametros("k1", `?editor=editor-b${extra}`);
       expect(p, extra).toEqual({
         editor: "editor-b",
         kb: "k1",
         url: "/mae/ws?editor=editor-b&kb=k1",
+        consulta: "?editor=editor-b",
       });
       expect(nombreTrabajador(p), extra).toBe("mae-web/editor-b/k1/c");
-      expect(Object.fromEntries(new URL(enlaceIndice(p), "http://h/").searchParams), extra).toEqual(
-        {
-          editor: "editor-b",
-          kb: "k1",
-        },
-      );
+      // Los enlaces solo llevan el editor: nada más de la consulta pasa de una vista a otra.
+      expect(enlaceIndice(p), extra).toBe("/_/editor/k1/?editor=editor-b");
     }
   });
 
-  it("con C, el editor y la KB van codificados en la consulta de la ruta: nunca cambian la ruta ni el origen", () => {
-    const p = leerParametros("?editor=a%2F..%2F%3Fx%23&kb=%2F%2Fotro.example");
-    const u = new URL(p.url, "http://127.0.0.1:5179/src/editor/editor.html");
+  it("con C, el editor va codificado en la consulta de la ruta: nunca cambia la ruta ni el origen", () => {
+    const p = leerParametros("k1", "?editor=a%2F..%2F%3Fx%23");
+    const u = new URL(p.url, "http://127.0.0.1:5179/_/editor/k1/");
     expect(u.origin).toBe("http://127.0.0.1:5179");
     expect(u.pathname).toBe("/mae/ws");
-    expect(Object.fromEntries(u.searchParams)).toEqual({
-      editor: "a/../?x#",
-      kb: "//otro.example",
-    });
+    expect(Object.fromEntries(u.searchParams)).toEqual({ editor: "a/../?x#", kb: "k1" });
+    const indice = new URL(enlaceIndice(p), "http://h/");
+    expect(indice.pathname).toBe("/_/editor/k1/");
+    expect(indice.searchParams.get("editor")).toBe("a/../?x#");
   });
 
-  it("el índice y el editor usan el mismo SharedWorker, y los enlaces llevan lo mismo (codificado)", () => {
-    const p = leerParametros("?editor=editor-b&kb=una%20kb%26x");
-    const editor = new URL(enlaceEditor(p, "n/1?#"), "http://h/src/editor/indice.html");
-    expect(editor.pathname).toBe("/src/editor/editor.html");
-    expect(editor.searchParams.get("nodo")).toBe("n/1?#");
-    expect(nombreTrabajador(leerParametros(editor.search))).toBe(nombreTrabajador(p));
-    const indice = new URL(enlaceIndice(p), "http://h/src/editor/editor.html");
-    expect(nombreTrabajador(leerParametros(indice.search))).toBe(nombreTrabajador(p));
-    expect(nombreTrabajador(p)).toBe("mae-web/editor-b/una%20kb%26x/c");
-    expect(Object.fromEntries(new URL(enlaceIndice(p), "http://h/").searchParams)).toEqual({
-      editor: "editor-b",
-      kb: "una kb&x",
-    });
+  it("los enlaces entre vistas: las rutas del editor (ADR-0020), con el nodo codificado y la misma consulta", () => {
+    const p = leerParametros("k1", "?editor=editor-b");
+    expect(enlaceIndice(p)).toBe("/_/editor/k1/?editor=editor-b");
+    expect(enlaceEditor(p, "n/1?#")).toBe("/_/editor/k1/nodo/n%2F1%3F%23?editor=editor-b");
+    expect(enlaceRevision(p)).toBe("/_/editor/k1/revisiones?editor=editor-b");
+    expect(enlaceClave(p)).toBe("/_/editor/k1/clave?editor=editor-b");
+    // Sin editor en la URL, los enlaces no lo ponen.
+    expect(enlaceEditor(leerParametros("k1", ""), "n1")).toBe("/_/editor/k1/nodo/n1");
   });
 
   it("las partes del nombre del SharedWorker van codificadas", () => {
-    const uno = nombreTrabajador(leerParametros("?editor=a/b&kb=c"));
-    const otro = nombreTrabajador(leerParametros("?editor=a&kb=b/c"));
+    const uno = nombreTrabajador(leerParametros("c", "?editor=a/b"));
+    const otro = nombreTrabajador(leerParametros("b/c", "?editor=a"));
     expect(uno).not.toBe(otro);
   });
 });
@@ -136,7 +137,7 @@ describe("la KB de la URL: solo un kb-id que el demonio acepta", () => {
       textContent: "",
     } as unknown as HTMLElement;
     expect(() => {
-      exigirKbValida(leerParametros("?kb=0eecc885-b0f2-49e0-982d-e3918374cded."), estado);
+      exigirKbValida(leerParametros("0eecc885-b0f2-49e0-982d-e3918374cded.", ""), estado);
     }).toThrow(KbNoValida);
     expect(estado.dataset["estado"]).toBe("bloqueado");
     expect(estado.textContent).toMatch(/^KB no válida/);
@@ -145,12 +146,12 @@ describe("la KB de la URL: solo un kb-id que el demonio acepta", () => {
       textContent: "",
     } as unknown as HTMLElement;
     expect(() => {
-      exigirKbValida(leerParametros("?kb=demo"), otro);
+      exigirKbValida(leerParametros("demo", ""), otro);
     }).not.toThrow();
     expect(otro.textContent).toBe("");
     // Sin elemento de estado, también para.
     expect(() => {
-      exigirKbValida(leerParametros("?kb=Demo"), null);
+      exigirKbValida(leerParametros("Demo", ""), null);
     }).toThrow(KbNoValida);
   });
 });

@@ -349,12 +349,13 @@ class Servicios(unittest.TestCase):
         import urllib.request
         texto = "\n".join(self.salida)
         # Por C (el mismo Vite). El puente ya no existe: ni se arranca ni se ofrece.
-        self.assertIn(f"http://127.0.0.1:{self.vite}/src/editor/indice.html?kb=demo&editor=editor-a",
-                      texto)
-        self.assertIn("&editor=editor-b", texto)
+        self.assertIn(f"http://127.0.0.1:{self.vite}/_/editor/demo/?editor=editor-a", texto)
+        self.assertIn("?editor=editor-b", texto)
         self.assertNotIn("puente", texto)
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.vite}/src/editor/indice.html") as r:
+        # La carcasa del editor, en la ruta del índice de demo (ADR-0020).
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.vite}/_/editor/demo/") as r:
             self.assertEqual(r.status, 200)
+            self.assertIn(b'id="nodos"', r.read())
         # El Vite de servicios da los tokens de C (desarrollo/pasarela-c.ts, con el contenedor del
         # demonio): uno, a una página suya. El token no se escribe en ningún sitio.
         origen = f"http://127.0.0.1:{self.vite}"

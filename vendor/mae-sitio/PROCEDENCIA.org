@@ -1,0 +1,40 @@
+#+title: Procedencia de vendor/mae-sitio
+
+Las piezas del sitio de MAE (el motor de ADR-119) que usa el editor, para que el editor y el lector se
+vean igual (ADR-0019: primero los tokens). Son las del commit fijado en =fijado.env=, el mismo que el
+del =mae-daemon= del entorno (=desarrollo/fijado.env=), sin tocar:
+
+| Fichero | Origen en MAE |
+|---+---|
+| =palette.css= | =shared/site/web/palette/dist/palette.css= (las paletas: los tokens =--ui-*= y los demás, en claro y oscuro) |
+| =publico/prepaint.js= | =shared/site/web/router/dist/prepaint.js= (el guion de antes de pintar del lector) |
+| =LICENSE-mae= | =LICENSE= (GPL-3.0-or-later) |
+| =COPYING-GPL-3.0= | El texto completo de la GPL v3 de la FSF |
+
+MAE los genera y los guarda en su repositorio (=dist/=, deterministas: su CI los vuelve a generar y
+falla si difieren). El código fuente es público: el repositorio de MAE en GitHub
+(=github.com/cuttlefisch/mae=), en el commit de =fijado.env=.
+
+* Cómo se usan
+
+- =palette.css=: lo enlazan la carcasa (=src/editor/app.html=) y la página de la clave
+  (=src/editor/clave.html=); Vite lo incluye en la construcción. =src/editor/estilos.css= solo usa sus
+  variables.
+- =prepaint.js=: un guion clásico en el =<head>= de las dos páginas, antes de pintar. Lee lo que la
+  persona eligió en el lector (=mae.mode=, =mae.palette= y =mae.accent.<paleta>= en =localStorage=, del
+  mismo origen) y lo pone en =<html>= (=data-mode=, =data-theme=, =data-emphasis=); lo desconocido, lo
+  de omisión. Va en el directorio público de Vite (=publico/=), que la construcción copia tal cual a
+  la raíz: se sirve en =/prepaint.js=, sin pasar por el empaquetador.
+
+* Cómo se comprueba
+
+=scripts/traer-mae-sitio.sh comprobar= saca del repositorio de MAE (=MAE_FUENTE_URL=) cada fichero en
+el commit fijado y lo compara byte a byte con este directorio; falla también si aquí sobra algo.
+=scripts/traer-mae-sitio.sh actualizar= los copia aquí (al cambiar el commit, en la misma solicitud de
+fusión que cambia =fijado.env=). Las huellas de =fijado.env= las comprueba
+=pruebas/unidad/mae-sitio.test.ts=.
+
+* Licencia
+
+GPL-3.0-or-later, como mae-web (ADR-0003). Se distribuyen tal cual, con su aviso de licencia y el
+texto completo de la GPL v3 al lado.

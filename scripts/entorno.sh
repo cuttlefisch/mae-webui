@@ -264,12 +264,12 @@ servicios)
         if [ "$(date +%s)" -gt "$limite" ]; then echo "no estuvo listo en 120 s" >&2; exit 1; fi
         sleep 1
     done
-    base="http://127.0.0.1:$puerto_vite/src/editor/indice.html?kb=demo"
+    base="http://127.0.0.1:$puerto_vite/_/editor/demo/"
     cat <<FIN
 
 Listo. En el navegador (por C, por el mismo Vite):
-  como editor-a: $base&editor=editor-a
-  como editor-b: $base&editor=editor-b   (en otro navegador o en una ventana privada)
+  como editor-a: $base?editor=editor-a
+  como editor-b: $base?editor=editor-b   (en otro navegador o en una ventana privada)
 Las páginas del almacén de lectura: $dir_lector/paginas/ (índice en indice.json)
 Ctrl-C para todo. El demonio sigue en marcha: scripts/entorno.sh parar.
 FIN

@@ -293,8 +293,9 @@ describe("la configuración de la identidad", () => {
     const { readFileSync } = await import("node:fs");
     for (const f of [
       "parametros.ts",
-      "indice.ts",
-      "pagina.ts",
+      "app.ts",
+      "vista-nodo.ts",
+      "rutas.ts",
       "clave-pagina.ts",
       "trabajador-compartido.ts",
       "identidad.ts",

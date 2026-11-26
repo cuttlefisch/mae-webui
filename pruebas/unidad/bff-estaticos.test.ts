@@ -1,23 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El editor servido por el servidor (src/servicio/bff/estaticos.ts): solo los ficheros de la
-// construcción, por su ruta exacta, con su tipo, la CSP del editor y la caché que les toca; y un
-// arranque que no sigue si la construcción trae algo que no se sirve.
+// El editor servido por el servidor (src/servicio/bff/estaticos.ts): sus dos páginas en las rutas del
+// editor (ADR-0020) y lo demás de la construcción por su ruta exacta, con su tipo, la CSP del editor y la
+// caché que les toca; y un arranque que no sigue si la construcción trae algo que no se sirve.
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CSP_EDITOR, crearEstaticos, leerConstruccion } from "../../src/servicio/bff/estaticos.ts";
+import fc from "fast-check";
+import { leerRuta } from "../../src/editor/rutas.ts";
+import {
+  CSP_EDITOR,
+  crearEstaticos,
+  leerConstruccion,
+  PAGINA_CARCASA,
+  PAGINA_CLAVE,
+  paginaDelEditor,
+} from "../../src/servicio/bff/estaticos.ts";
+import { veces } from "../comun/casos.ts";
 
-const PAGINA = "<!doctype html><title>índice</title>";
+const PAGINA = "<!doctype html><title>carcasa</title>";
+const CLAVE = "<!doctype html><title>clave</title>";
+const PREPINTADO = "(function () {})();";
 const GUION = "export const a = 1;";
 
 /** Una construcción de mentira en una carpeta nueva; `extra` añade ficheros (ruta → texto). */
 function construccion(extra: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "mae-web-estaticos-"));
   const ficheros: Record<string, string> = {
-    "src/editor/indice.html": PAGINA,
+    "src/editor/app.html": PAGINA,
+    "src/editor/clave.html": CLAVE,
+    "prepaint.js": PREPINTADO,
     "assets/indice-Dxlb8-0B.js": GUION,
     "assets/estilo-CaaX3Lzt.css": "a{}",
     "assets/mae_org_wasm-DGrdqGbu.wasm": "\0asm",
@@ -68,9 +82,15 @@ function pedir(
 }
 
 describe("lo que sirve", () => {
-  it("cada fichero, por su ruta exacta (con la consulta que sea), con su tipo, nosniff y la CSP del editor", async () => {
+  it("la carcasa en las rutas de sus vistas, la página de la clave en la suya, y lo demás por su ruta exacta (con la consulta que sea), con su tipo, nosniff y la CSP del editor", async () => {
     for (const [ruta, tipo, cuerpo] of [
-      ["/src/editor/indice.html?editor=a&kb=demo", "text/html; charset=utf-8", PAGINA],
+      ["/_/editor/demo/?editor=a", "text/html; charset=utf-8", PAGINA],
+      ["/_/editor/demo/nodo/n1", "text/html; charset=utf-8", PAGINA],
+      ["/_/editor/demo/nodo/a%2Fb%3Fc%23d", "text/html; charset=utf-8", PAGINA],
+      ["/_/editor/demo/nodo/clave", "text/html; charset=utf-8", PAGINA],
+      ["/_/editor/demo/revisiones", "text/html; charset=utf-8", PAGINA],
+      ["/_/editor/demo/clave?editor=b", "text/html; charset=utf-8", CLAVE],
+      ["/prepaint.js", "text/javascript; charset=utf-8", PREPINTADO],
       ["/assets/indice-Dxlb8-0B.js", "text/javascript; charset=utf-8", GUION],
       ["/assets/estilo-CaaX3Lzt.css", "text/css; charset=utf-8", "a{}"],
       ["/assets/mae_org_wasm-DGrdqGbu.wasm", "application/wasm", "\0asm"],
@@ -90,7 +110,8 @@ describe("lo que sirve", () => {
     expect((await pedir("/assets/indice-Dxlb8-0B.js")).h["cache-control"]).toBe(
       "public, max-age=31536000, immutable",
     );
-    expect((await pedir("/src/editor/indice.html")).h["cache-control"]).toBe("no-cache");
+    expect((await pedir("/_/editor/demo/")).h["cache-control"]).toBe("no-cache");
+    expect((await pedir("/prepaint.js")).h["cache-control"]).toBe("no-cache");
   });
 
   it("la CSP: solo lo propio, WebAssembly sin eval, ningún marco, formularios solo al propio origen", () => {
@@ -111,38 +132,68 @@ describe("lo que sirve", () => {
   });
 
   it("HEAD: las cabeceras, sin cuerpo; otro método: 405", async () => {
-    const h = await pedir("/src/editor/indice.html", "HEAD");
+    const h = await pedir("/_/editor/demo/", "HEAD");
     expect(h.estado).toBe(200);
     expect(h.h["content-length"]).toBe(String(Buffer.byteLength(PAGINA)));
     expect(h.cuerpo).toBe("");
     for (const m of ["POST", "PUT", "DELETE", "OPTIONS"]) {
-      const r = await pedir("/src/editor/indice.html", m);
+      const r = await pedir("/_/editor/demo/nodo/n1", m);
       expect(r.estado, m).toBe(405);
       expect(r.h["allow"], m).toBe("GET, HEAD");
       expect(r.cuerpo, m).toBe("");
     }
   });
 
-  it("lo que no es una ruta exacta de la construcción no es suyo (pasa a lo demás del servidor)", async () => {
+  it("lo que no es una ruta del editor ni una ruta exacta de la construcción no es suyo (pasa a lo demás del servidor)", async () => {
     for (const ruta of [
       "/",
+      "/_/",
+      "/_/editor",
+      "/_/editor/",
+      "/_/editor/demo",
+      "/_/editor/Demo/",
+      "/_/editor/demo./",
+      "/_/editor/demo//",
+      "/_/editor/demo/otra",
+      "/_/editor/demo/clave/",
+      "/_/editor/demo/revisiones/",
+      "/_/editor/demo/nodo",
+      "/_/editor/demo/nodo/",
+      "/_/editor/demo/nodo/a/b",
+      "/_/editor/demo/nodo/%E0%A4%A",
+      // Las páginas, solo en las rutas del editor: nunca en la suya.
+      "/src/editor/app.html",
+      "/src/editor/clave.html",
       "/src/editor/",
-      "/src/editor",
       "/assets/",
-      "/src/editor/indice.html/",
-      "/src/editor/./indice.html",
-      "/src/editor/../editor/indice.html",
-      "/src//editor/indice.html",
-      "/src/editor/%69ndice.html",
-      "/SRC/editor/indice.html",
-      "/src/editor/indice.HTML",
-      "/src/editor/otra.html",
-      "/src/editor/indice.html%3F",
+      "/prepaint.js/",
+      "/./prepaint.js",
+      "/PREPAINT.js",
+      "/prepaint.js%3F",
     ]) {
       expect((await pedir(ruta)).estado, ruta).toBe(418);
     }
     // Sin la barra del principio ni siquiera llega: Node la rechaza antes (400).
-    expect((await pedir("src/editor/indice.html")).estado).not.toBe(200);
+    expect((await pedir("_/editor/demo/")).estado).not.toBe(200);
+  });
+
+  it("propiedad: la página que da el servidor a una ruta es la de la vista que lee el editor (src/editor/rutas.ts)", () => {
+    const tramo = fc.oneof(
+      fc.constantFrom("nodo", "clave", "revisiones", "demo", "Demo", "", "%2F", "%", "a%20b", "."),
+      fc.string({ maxLength: 6 }).map(encodeURIComponent),
+      fc.string({ maxLength: 4, unit: "binary" }),
+    );
+    fc.assert(
+      fc.property(fc.array(tramo, { maxLength: 5 }), (tramos) => {
+        const ruta = `/_/editor/${tramos.join("/")}`;
+        const vista = leerRuta(ruta);
+        const pagina = paginaDelEditor(ruta);
+        const esperada =
+          vista === null ? null : vista.vista === "clave" ? PAGINA_CLAVE : PAGINA_CARCASA;
+        expect(pagina, ruta).toBe(esperada);
+      }),
+      { numRuns: veces(2000) },
+    );
   });
 });
 
@@ -154,7 +205,9 @@ describe("al arrancar", () => {
         "/assets/estilo-CaaX3Lzt.css",
         "/assets/indice-Dxlb8-0B.js",
         "/assets/mae_org_wasm-DGrdqGbu.wasm",
-        "/src/editor/indice.html",
+        "/prepaint.js",
+        "/src/editor/app.html",
+        "/src/editor/clave.html",
       ]);
     } finally {
       rmSync(d, { recursive: true, force: true });

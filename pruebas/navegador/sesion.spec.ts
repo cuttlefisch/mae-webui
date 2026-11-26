@@ -11,14 +11,14 @@ import {
 import type { PruebasSesion } from "./pagina-sesion";
 
 type Accion =
-  | { t: "montar"; pagina: "indice" | "editor" }
+  | { t: "montar" }
   | { t: "contestar"; estado: Estado }
   | { t: "conexion"; estado: string; detalle?: string };
 
 function hacer(page: Page, a: Accion): Promise<void> {
   return page.evaluate((a: Accion) => {
     const s = (globalThis as unknown as { pruebasSesion: PruebasSesion }).pruebasSesion;
-    if (a.t === "montar") s.montar(a.pagina);
+    if (a.t === "montar") s.montar();
     else if (a.t === "contestar") s.contestar(a.estado);
     else s.conexion(a.estado, a.detalle);
   }, a);
@@ -30,13 +30,13 @@ async function cajaEntrar(page: Page) {
   return b;
 }
 
-for (const pagina of ["indice", "editor"] as const) {
+for (const pagina of ["la carcasa"] as const) {
   test(`${pagina}: «Entrar» está en el mismo sitio antes de la primera respuesta del SharedWorker y después, con cualquier texto de estado`, async ({
     page,
   }) => {
     await page.goto("/pruebas/navegador/pagina-sesion.html");
     await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
-    await hacer(page, { t: "montar", pagina });
+    await hacer(page, { t: "montar" });
     // El SharedWorker no ha contestado: el estado de la sesión, vacío; el de la conexión, el del HTML.
     await expect(page.locator("#sesion-estado")).toHaveText("");
     await expect(page.locator("#estado")).toHaveText("conectando");

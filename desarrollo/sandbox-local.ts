@@ -11,6 +11,7 @@
 // escrito: nada dura, como en el sandbox de verdad.
 //   MAE_WEB_PUERTO_LECTURA  el puerto del servicio de lectura (por omisión 8473)
 //   MAE_WEB_PUERTO          el de Vite, el editor (por omisión 5179)
+import { rutaDe } from "../src/editor/rutas.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -59,15 +60,9 @@ lanzar("npx", ["--no-install", "vite", "--port", puertoVite, "--strictPort"], {
   MAE_WEB_LECTOR_URL: lector,
 });
 // «Editar» en el lector: el índice del editor, o el editor del nodo, como editor-a.
-const editorBase = `http://127.0.0.1:${puertoVite}/src/editor`;
-const editar = (k: string, id?: string): string => {
-  const q = new URLSearchParams({
-    editor: "editor-a",
-    kb: k,
-    ...(id === undefined ? {} : { nodo: id }),
-  });
-  return `${editorBase}/${id === undefined ? "indice" : "editor"}.html?${q.toString()}`;
-};
+const editorBase = `http://127.0.0.1:${puertoVite}`;
+const editar = (k: string, id?: string): string =>
+  `${editorBase}${rutaDe(id === undefined ? { vista: "indice", kb: k } : { vista: "nodo", kb: k, nodo: id })}?editor=editor-a`;
 
 // La primera pasada del almacén, antes de servir.
 for (let i = 0; i < 120 && !existsSync(join(dir, "estado.json")); i++)
@@ -83,12 +78,11 @@ const servicio = crearServicio({
   sesionDe: () => ({ principal: "local" }),
 });
 servicio.listen(puertoLectura, "127.0.0.1", () => {
-  const q = new URLSearchParams({ editor: "editor-a", kb }).toString();
   console.log(`sandbox local, KB ${kb}:`);
   console.log(
     `  leer:   http://127.0.0.1:${String(puertoLectura)}/${encodeURIComponent(kb)}/hub%3Astart-here`,
   );
-  console.log(`  editar: http://127.0.0.1:${puertoVite}/src/editor/indice.html?${q}`);
+  console.log(`  editar: ${editar(kb)}`);
   console.log("  Ctrl-C para pararlo (con el demonio se va todo lo escrito)");
 });
 if (minutos > 0) setTimeout(() => terminar(0), minutos * 60_000);

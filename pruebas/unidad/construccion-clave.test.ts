@@ -133,6 +133,9 @@ async function construir(entrada: string, nombre: string): Promise<Construido> {
       mode: "production",
       logLevel: "silent",
       plugins: [apuntarGrafo(c)],
+      // Sin el directorio público (vendor/mae-sitio/publico: el guion de antes de pintar de MAE, que
+      // lee localStorage): la página de la clave no lo carga (clave.html), y aquí solo cuenta lo suyo.
+      publicDir: false,
       // El SharedWorker se construye aparte, con sus propios complementos: también se apunta.
       worker: { format: "es", plugins: () => [apuntarGrafo(c)] },
       build: {

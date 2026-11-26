@@ -74,8 +74,11 @@ export const DOCUMENTOS_EJEMPLO = {
     revision: "2",
   },
   raro: { id: "5e1ec70a-0000-4000-8000-0000000000a2", titulo: "Documento con un estado raro" },
-  /** Un ID con lo que una consulta lee de otra forma (&, #, %, +): el enlace «Editar» lo lleva entero. */
-  simbolos: { id: "5e1ec70a-a&b#c%25d+e", titulo: "Un nodo con símbolos en su ID" },
+  /**
+   * Un ID con lo que una ruta lee de otra forma (%, /, \, ?, #) y con & y +: el enlace «Editar» lo
+   * lleva entero (ADR-0020).
+   */
+  simbolos: { id: "5e1ec70a-a&b#c%25d+e/f\\g?h", titulo: "Un nodo con símbolos en su ID" },
 } as const;
 
 /** Las páginas org de DOCUMENTOS_EJEMPLO (ruta → texto), para paginasExtra. */

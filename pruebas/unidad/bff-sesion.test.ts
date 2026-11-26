@@ -606,13 +606,13 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
     const dir = mkdtempSync(join(tmpdir(), "mae-web-construccion-"));
     try {
       mkdirSync(join(dir, "src", "editor"), { recursive: true });
-      writeFileSync(join(dir, "src", "editor", "indice.html"), "<!doctype html><p>editor</p>");
-      const r0 = await pedir("/src/editor/indice.html");
+      writeFileSync(join(dir, "src", "editor", "app.html"), "<!doctype html><p>editor</p>");
+      const r0 = await pedir("/_/editor/demo/");
       expect(r0.cuerpo).not.toContain("editor</p>");
       await desmontar();
       await montar({}, { origenes: [ORIGEN], construccion: dir });
       llegadas = [];
-      const r = await pedir("/src/editor/indice.html?kb=demo");
+      const r = await pedir("/_/editor/demo/?editor=a");
       expect(r.estado).toBe(200);
       expect(r.cuerpo).toBe("<!doctype html><p>editor</p>");
       expect(r.headers["content-security-policy"]).toBe(CSP_EDITOR);

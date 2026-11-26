@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La página de la revisión de una KB (src/editor/revision.html y revision-vista.ts) con las
+// La vista de la revisión de una KB (la plantilla t-revisiones de app.html y revision-vista.ts) con las
 // respuestas de los ejemplos de MAE (pruebas/datos/revisiones/), servidas por la prueba en
 // /_/kb/review: la solicitud pendiente con sus filas y sus actos, rechazar con un motivo obligatorio
 // (y la lista otra vez tras el acto), una negativa con su texto y su kind, y «Más» con el cursor. Los
@@ -123,7 +123,7 @@ async function montar(page: Page): Promise<void> {
   await page.evaluate((kb) => {
     (globalThis as unknown as { pruebasRevision: PruebasRevision }).pruebasRevision.montar(kb);
   }, KB);
-  await expect(page.locator("main[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator("#revision[data-listo='1']")).toHaveCount(1);
 }
 
 test("la solicitud pendiente: sus filas, a qué espera y qué actos ofrece (sin «Revisado»)", async ({

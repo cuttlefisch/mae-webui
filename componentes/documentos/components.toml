@@ -6,7 +6,7 @@
 #   dónde está la vigente. El texto, de aviso-copia.json, lo pone el despliegue: el de aquí es un
 #   ejemplo.
 # - editar: en la página de un nodo, en la fila de la cabecera, el enlace a editarla en el editor de
-#   este servidor (/src/editor/editor.html, con su KB y su nodo: sin escribir la dirección a mano).
+#   este servidor (/_/editor/<kb>/nodo/<id>, ADR-0020: sin escribir la dirección a mano).
 # - identificacion: encima del cuerpo de un documento, su código, su revisión, su estado y desde
 #   cuándo está en vigor, de sus propiedades (CODIGO, REVISION, VIGENCIA, VIGENTE_DESDE). Lo que falta
 #   sale como «—»: el hueco se ve. Solo se enseña; los estados no se aplican hasta las revisiones de

@@ -229,7 +229,7 @@ describe("la vista previa del editor", () => {
 });
 
 describe("adónde lleva un clic en un enlace de la vista previa", () => {
-  const base = "http://localhost:5179/src/editor/editor.html?nodo=n1";
+  const base = "http://localhost:5179/_/editor/demo/nodo/n1";
   it("#… (notas al pie, encabezados), dentro del marco, aunque lleve espacios delante", () => {
     expect(destinoDelClic("#fn-1", base)).toEqual({ tipo: "dentro", id: "fn-1" });
     expect(destinoDelClic(" \n#fn-1 ", base)).toEqual({ tipo: "dentro", id: "fn-1" });

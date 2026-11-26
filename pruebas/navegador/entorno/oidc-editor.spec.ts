@@ -140,7 +140,7 @@ async function entrar(page: Page, u: Usuario): Promise<void> {
 }
 
 const editorDe = (nodo: string) =>
-  `${ORIGEN}/src/editor/editor.html?editor=usuario1&kb=${KB_LECTOR}&nodo=${encodeURIComponent(nodo)}`;
+  `${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${encodeURIComponent(nodo)}?editor=usuario1`;
 const boton = (page: Page, nombre: string) =>
   page.getByRole("button", { name: nombre, exact: true });
 
@@ -150,7 +150,7 @@ test("usuario1 entra por el servidor: el índice, servido por él, dice quién e
 }) => {
   const { cuerpos, csp } = vigilar(context, page);
   await entrar(page, "usuario1");
-  const r = await page.goto(`${ORIGEN}/src/editor/indice.html?editor=usuario1&kb=${KB_LECTOR}`);
+  const r = await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/?editor=usuario1`);
   expect(r?.status()).toBe(200);
   expect(r?.headers()["content-security-policy"]).toContain("script-src 'self' 'wasm-unsafe-eval'");
   await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro", {
@@ -175,7 +175,7 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
   try {
     const { csp } = vigilar(context, page);
     await entrar(page, "usuario1");
-    await page.goto(`${ORIGEN}/src/editor/clave.html?editor=usuario1&kb=${KB_LECTOR}`);
+    await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
     const estado = page.getByRole("status");
     await boton(page, "Generar la clave").click();
     await expect(estado).toContainText("Clave generada");
@@ -281,7 +281,7 @@ test("usuario3, vinculada pero fuera del grupo del demonio: el editor termina co
       { timeout: 30_000 },
     );
     // Y mis KB por /_/kb/query, también: la puerta del demonio está en cada ruta.
-    await page.goto(`${ORIGEN}/src/editor/indice.html?editor=usuario3&kb=${KB_LECTOR}`);
+    await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/?editor=usuario3`);
     await expect(page.locator("#mis-kbs")).toHaveAttribute("data-error", /group_required/, {
       timeout: 30_000,
     });
@@ -300,7 +300,7 @@ test("usuario1, vinculada a una editora, sube un PDF por el servidor y lo baja: 
   await vincular(d, cuenta, editora);
   try {
     await entrar(page, "usuario1");
-    await page.goto(`${ORIGEN}/src/editor/indice.html?editor=usuario1&kb=${KB_LECTOR}`);
+    await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/?editor=usuario1`);
     const r = await page.evaluate(async (kb) => {
       const bytes = new TextEncoder().encode("%PDF-1.7\n% una prueba de mae-web\n%%EOF\n");
       const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
