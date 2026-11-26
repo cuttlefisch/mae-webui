@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Los componentes de los documentos (componentes/documentos; docs/despliegue.org, «Los componentes de los documentos»;
 // npm run test:navegador:oidc), por el lector, contra un demonio del lector propio con esos componentes
-// y dos documentos de ejemplo (paginasDocumentos). En cada clase de página (una página, la portada de la
+// y tres documentos de ejemplo (paginasDocumentos). En cada clase de página (una página, la portada de la
 // KB, la de una etiqueta), el aviso de la copia en la cabecera, con el texto de su aviso-copia.json
 // escapado; encima del cuerpo de un documento, su código, revisión, estado y fecha de vigor, «—» lo que
 // falta y «Estado no reconocido» una VIGENCIA que no es del vocabulario; nada en una página que no es
@@ -141,6 +141,41 @@ test("el aviso de la copia en cada clase de página, como texto, y sin avisos de
     expect(await aviso.locator("*").count(), ruta).toBe(0);
   }
   expect(await avisos()).toEqual([]);
+});
+
+test("«Editar» en la página de un nodo (también la portada de la KB), con su KB y su nodo; en una etiqueta, no", async ({
+  page,
+}) => {
+  await lectoraDentro(page);
+  // La portada de la KB (/kb/<kb>/) es su nodo de portada (oauth.site_home): también se edita.
+  for (const [ruta, id] of [
+    [`${KB}/${PAGINAS_LECTOR.portada.id}`, PAGINAS_LECTOR.portada.id],
+    [`${KB}/${DOCUMENTOS_EJEMPLO.vigente.id}`, DOCUMENTOS_EJEMPLO.vigente.id],
+    [`${KB}/`, PAGINAS_LECTOR.portada.id],
+  ] as const) {
+    await page.goto(ruta);
+    const editar = page.locator("#mae-header a.site-editar");
+    await expect(editar, id).toHaveCount(1);
+    await expect(editar, id).toHaveText("Editar");
+    await expect(editar, id).toHaveAttribute(
+      "href",
+      `/src/editor/editor.html?kb=${KB_LECTOR}&nodo=${id}`,
+    );
+  }
+  // Un ID con «&», «#», «%» y «+»: la consulta del enlace lo devuelve entero, no cortado ni descodificado.
+  const { simbolos } = DOCUMENTOS_EJEMPLO;
+  await page.goto(`${KB}/${encodeURIComponent(simbolos.id)}`);
+  const conSimbolos = page.locator("#mae-header a.site-editar");
+  await expect(conSimbolos).toHaveCount(1);
+  const href = new URL((await conSimbolos.getAttribute("href")) ?? "", ORIGEN);
+  expect(href.pathname).toBe("/src/editor/editor.html");
+  expect([...href.searchParams]).toEqual([
+    ["kb", KB_LECTOR],
+    ["nodo", simbolos.id],
+  ]);
+  // Una etiqueta no es un nodo: nada que editar.
+  await page.goto(`${KB}/tags/${ETIQUETA_LECTOR}`);
+  await expect(page.locator("#mae-header a.site-editar")).toHaveCount(0);
 });
 
 /** Los pares dt → dd de la identificación de la página. */
