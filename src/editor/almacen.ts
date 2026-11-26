@@ -57,7 +57,9 @@ export function textoEjecutor(e: Ejecutor): string {
 
 /** «capacidad: quién», p. ej. «aprobar: quality-approvers». */
 export function textoEspera(e: Espera): string {
-  return `${CAPACIDADES.get(e.capacity) ?? e.capacity}: ${textoEjecutor(e.performer)}`;
+  // Todos los que pueden (MAE PR-5), «o» entre ellos; sin la lista, el de siempre.
+  const quienes = (e.performers.length > 0 ? e.performers : [e.performer]).map(textoEjecutor);
+  return `${CAPACIDADES.get(e.capacity) ?? e.capacity}: ${quienes.join(" o ")}`;
 }
 
 /** A qué espera una revisión aprobada para entrar en vigor (EstadoDocumento.approved.waiting_for). */
@@ -323,6 +325,74 @@ export function anulacionDe(
 ): ParametrosRevision["kb/review.annul_attachment"] | null {
   const reason = motivoValido(texto);
   return reason === null ? null : { kb_id, revision_id, kind, reason };
+}
+
+// --- El bloqueo suave: actuar siendo autor, o sin autores conocidos --------------------------------
+
+/** Las negativas que se pueden pasar reconociéndolas (MAE PR-5), y el reconocimiento de cada una. */
+export const BLOQUEOS_SUAVES = {
+  author_cannot_approve: "acknowledge_self_approval",
+  authors_unknown: "acknowledge_unknown_authors",
+} as const;
+export type BloqueoSuave = keyof typeof BLOQUEOS_SUAVES;
+
+/** Si una negativa se puede pasar reconociéndola, con un motivo. */
+export const esBloqueoSuave = (kind: string): kind is BloqueoSuave =>
+  Object.hasOwn(BLOQUEOS_SUAVES, kind);
+
+/** Lo que se dice antes de pasar cada bloqueo: qué pasa y que queda registrado. */
+export const AVISOS_BLOQUEO: { readonly [B in BloqueoSuave]: string } = {
+  author_cannot_approve:
+    "Eres autor de alguna revisión de este conjunto. Puedes hacerlo igual si dices por qué: " +
+    "quedará registrado como autoaprobación.",
+  authors_unknown:
+    "No se sabe quién escribió alguna revisión de este conjunto. Puedes hacerlo igual si dices por " +
+    "qué: quedará registrado.",
+};
+
+/** El motivo de una excepción: como mucho 2048 bytes de UTF-8 (MAE). */
+export const MAX_MOTIVO_EXCEPCION_BYTES = 2048;
+
+/**
+ * El mismo acto, con los bloqueos `bloqueos` reconocidos y su motivo. Retirar no se reconoce (es del
+ * que pidió, siempre). Sin motivo, o con uno demasiado largo, un error y no se manda.
+ */
+export function conReconocimiento(
+  pedido: ActoPedido,
+  bloqueos: ReadonlySet<BloqueoSuave>,
+  motivo: string,
+): { ok: true; pedido: ActoPedido } | { ok: false; error: string } {
+  if (pedido.metodo === "kb/review.withdraw")
+    return { ok: false, error: "Retirar no necesita reconocer nada." };
+  const m = motivoValido(motivo);
+  if (m === null) return { ok: false, error: "Falta el motivo." };
+  if (bytesUtf8(m) > MAX_MOTIVO_EXCEPCION_BYTES)
+    return {
+      ok: false,
+      error: `El motivo es demasiado largo (${String(MAX_MOTIVO_EXCEPCION_BYTES)} bytes).`,
+    };
+  const extra = {
+    ...(bloqueos.has("author_cannot_approve") ? { acknowledge_self_approval: true as const } : {}),
+    ...(bloqueos.has("authors_unknown") ? { acknowledge_unknown_authors: true as const } : {}),
+    override_reason: m,
+  };
+  switch (pedido.metodo) {
+    case "kb/review.act":
+      return {
+        ok: true,
+        pedido: { metodo: pedido.metodo, params: { ...pedido.params, ...extra } },
+      };
+    case "kb/review.approve":
+      return {
+        ok: true,
+        pedido: { metodo: pedido.metodo, params: { ...pedido.params, ...extra } },
+      };
+    case "kb/review.reject":
+      return {
+        ok: true,
+        pedido: { metodo: pedido.metodo, params: { ...pedido.params, ...extra } },
+      };
+  }
 }
 
 // --- La tira del estado de un documento ----------------------------------------------------------
@@ -679,7 +749,29 @@ export function eventoDeLinea(e: EventoExportado): Obj | null {
 export const ACTOS_HISTORIA: ReadonlyMap<string, string> = new Map([
   ["request", "Solicitud"],
   ["act:reviewed", "Revisado"],
+  ["approve", "Aprobación"],
+  ["reject", "Rechazo"],
+  ["withdraw", "Retirada"],
+  ["enter_into_force", "Entrada en vigor"],
+  ["attach_rendered_pdf", "PDF de la revisión"],
+  ["attach_signed_pdf", "PDF firmado"],
+  ["annul_attachment", "Adjunto anulado"],
+  ["authorship_attested", "Autoría atestiguada por el operador"],
 ]);
+
+/**
+ * Lo que se añade al nombre de un acto hecho pasando el bloqueo suave (su `override`): quien actuó era
+ * autor (self_approval), o no se sabía quiénes eran los autores (unknown_authors).
+ */
+export function marcaDeExcepcion(override: unknown): string {
+  if (!esObj(override)) return "";
+  const marcas: string[] = [];
+  if (Array.isArray(override["self_approval"]) && override["self_approval"].length > 0)
+    marcas.push("autoaprobación");
+  if (Array.isArray(override["unknown_authors"]) && override["unknown_authors"].length > 0)
+    marcas.push("autores no establecidos");
+  return marcas.length === 0 ? "" : ` (${marcas.join(", ")})`;
+}
 
 /** Las columnas de la historia de una solicitud, en la tabla y en el CSV. */
 export const COLUMNAS_HISTORIA = [
@@ -737,18 +829,29 @@ export function historiaDeSolicitud(
   leidos.sort((a, b) => a.seq - b.seq);
 
   const revisiones = new Set<string>();
+  // Los nodos de la solicitud: la autoría atestiguada de cada uno (authorship_attested) es de su
+  // historia, aunque el evento no nombre la solicitud.
+  const nodos = new Set<string>();
   for (const { payload } of leidos) {
     if (payload["request_id"] !== request_id || !Array.isArray(payload["revisions"])) continue;
-    for (const r of payload["revisions"] as unknown[])
+    for (const r of payload["revisions"] as unknown[]) {
       if (esObj(r) && typeof r["revision_id"] === "string") revisiones.add(r["revision_id"]);
+      if (esObj(r) && typeof r["node_id"] === "string") nodos.add(r["node_id"]);
+    }
   }
 
   const filas: FilaHistoria[] = [];
   for (const { seq, ev, payload } of leidos) {
     const revision = textoDe(payload, "revision_id");
-    if (payload["request_id"] !== request_id && (revision === null || !revisiones.has(revision)))
-      continue;
     const kind = textoDe(ev, "kind") ?? "";
+    const atestiguada = kind === "authorship_attested";
+    const nodo = textoDe(payload, "node_id");
+    if (
+      atestiguada
+        ? nodo === null || !nodos.has(nodo)
+        : payload["request_id"] !== request_id && (revision === null || !revisiones.has(revision))
+    )
+      continue;
     const acto = textoDe(payload, "act");
     const clave = kind === "act" && acto !== null ? `act:${acto}` : kind;
     const actor = ev["actor"];
@@ -762,10 +865,30 @@ export function historiaDeSolicitud(
     filas.push({
       seq,
       hora: textoDe(ev, "at") ?? "",
-      acto: ACTOS_HISTORIA.get(clave) ?? clave,
+      acto: `${ACTOS_HISTORIA.get(clave) ?? clave}${marcaDeExcepcion(payload["override"])}`,
       quien: principal ?? SIN_VALOR,
-      objeto: objeto === null || objeto === "" ? request_id : objeto,
-      detalle: textoDe(payload, "reason") ?? textoDe(payload, "comment") ?? "",
+      objeto: atestiguada
+        ? (nodo ?? request_id)
+        : objeto === null || objeto === ""
+          ? request_id
+          : objeto,
+      detalle: atestiguada
+        ? [
+            textoDe(payload, "author") === null
+              ? null
+              : `autor ${String(textoDe(payload, "author"))}`,
+            textoDe(payload, "commit") === null
+              ? null
+              : `commit ${String(textoDe(payload, "commit"))}`,
+          ]
+            .filter((x) => x !== null)
+            .join(", ")
+        : [
+            textoDe(payload, "reason") ?? textoDe(payload, "comment"),
+            esObj(payload["override"]) ? textoDe(payload["override"], "reason") : null,
+          ]
+            .filter((x) => x !== null && x !== "")
+            .join(" — "),
     });
   }
   return { filas, omitidos };

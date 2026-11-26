@@ -15,6 +15,9 @@ import {
   ACCIONES,
   ACCIONES_ADJUNTO,
   actoDe,
+  AVISOS_BLOQUEO,
+  conReconocimiento,
+  esBloqueoSuave,
   anulacionDe,
   errorDePdf,
   fuenteDeRevision,
@@ -27,10 +30,12 @@ import {
   type Accion,
   type AccionAdjunto,
   type ActoPedido,
+  type BloqueoSuave,
   type TipoAdjuntoEditor,
   type VistaSolicitud,
 } from "./almacen.ts";
 import {
+  ErrorRevision,
   llamarConsultaRevision,
   llamarRevision,
   subirPdf,
@@ -376,6 +381,10 @@ export function montarRevision(
         void mandar(pedido, pedir).then(
           () => hecho(`${ACCIONES[a].texto} ${sobre}`),
           (e: unknown) => {
+            if (e instanceof ErrorRevision && esBloqueoSuave(e.kind) && a !== "retirar") {
+              pedirExcepcion(a, sobre, pedido, new Set([e.kind]), "");
+              return;
+            }
             mostrarError(error, e);
             confirmar.disabled = false;
             cancelar.disabled = false;
@@ -395,6 +404,67 @@ export function montarRevision(
       );
       formulario.hidden = false;
       (texto ?? confirmar).focus();
+    }
+
+    /**
+     * El bloqueo suave (MAE PR-5): el acto se negó porque quien actúa es autor, o no se sabe quiénes
+     * son los autores. Se dice, y se puede hacer igual con un motivo (obligatorio), que queda
+     * registrado. Si al volver a mandarlo sale el otro bloqueo, se pide otra vez, con el motivo puesto.
+     */
+    function pedirExcepcion(
+      a: Accion,
+      sobre: string,
+      pedido: ActoPedido,
+      bloqueos: ReadonlySet<BloqueoSuave>,
+      motivoAntes: string,
+    ): void {
+      error.replaceChildren();
+      const avisos = [...bloqueos].map((b) => elemento("p", AVISOS_BLOQUEO[b]));
+      for (const p of avisos) p.className = "aviso-bloqueo";
+      const texto = elemento("textarea");
+      texto.id = `excepcion-${v.request_id}`;
+      texto.rows = 3;
+      texto.required = true;
+      texto.value = motivoAntes;
+      const etiqueta = elemento("label", "Motivo (obligatorio; queda registrado)");
+      etiqueta.htmlFor = texto.id;
+      const igual = elemento("button", `${ACCIONES[a].texto} igual: ${sobre}`);
+      igual.type = "button";
+      const cancelar = elemento("button", "Cancelar");
+      cancelar.type = "button";
+      const comprobar = (): void => {
+        igual.disabled = texto.value.trim() === "";
+      };
+      texto.addEventListener("input", comprobar);
+      comprobar();
+      igual.addEventListener("click", () => {
+        const r = conReconocimiento(pedido, bloqueos, texto.value);
+        if (!r.ok) {
+          error.textContent = r.error;
+          return;
+        }
+        igual.disabled = true;
+        cancelar.disabled = true;
+        void mandar(r.pedido, pedir).then(
+          () => hecho(`${ACCIONES[a].texto} ${sobre}`),
+          (e: unknown) => {
+            if (e instanceof ErrorRevision && esBloqueoSuave(e.kind) && !bloqueos.has(e.kind)) {
+              pedirExcepcion(a, sobre, pedido, new Set([...bloqueos, e.kind]), texto.value);
+              return;
+            }
+            mostrarError(error, e);
+            igual.disabled = false;
+            cancelar.disabled = false;
+          },
+        );
+      });
+      cancelar.addEventListener("click", () => {
+        formulario.hidden = true;
+        formulario.replaceChildren();
+      });
+      formulario.replaceChildren(...avisos, etiqueta, texto, igual, " ", cancelar);
+      formulario.hidden = false;
+      texto.focus();
     }
 
     /**

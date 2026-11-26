@@ -91,7 +91,10 @@ export interface Ejecutor {
 /** Lo que falta para que una revisión avance. */
 export interface Espera {
   capacity: string;
+  /** El primero de `performers` (MAE lo mantiene). */
   performer: Ejecutor;
+  /** Todos los que pueden hacer el acto (MAE PR-5). */
+  performers: Ejecutor[];
   /** En kb/review.pending, la revisión que espera. */
   revision_id?: string;
 }
@@ -118,6 +121,18 @@ interface Pagina {
   limit?: number;
 }
 
+/**
+ * El bloqueo suave (MAE PR-5, decisión del equipo de desarrollo): quien actúa siendo autor
+ * (author_cannot_approve), o sin que se sepa quiénes son los autores (authors_unknown), puede actuar
+ * igual si lo reconoce y da un motivo. Queda registrado (override en el acto y en su evento).
+ */
+export interface Reconocimiento {
+  acknowledge_self_approval?: true;
+  acknowledge_unknown_authors?: true;
+  /** Obligatorio si se reconoce algo; como mucho 2048 bytes. */
+  override_reason?: string;
+}
+
 /** Los parámetros de cada método (ADR-113 E9). */
 export interface ParametrosRevision {
   "kb/review.request": {
@@ -127,12 +142,35 @@ export interface ParametrosRevision {
     in_force_on_approval?: boolean;
     reason: string;
   };
-  "kb/review.act": { kb_id: string; revision_id: string; act: "reviewed"; comment?: string };
-  "kb/review.approve": { kb_id: string; revision_id: string; rendered_pdf_sha256?: string };
-  "kb/review.reject": { kb_id: string; request_id: string; revision_id: string; reason: string };
+  "kb/review.act": {
+    kb_id: string;
+    revision_id: string;
+    act: "reviewed";
+    comment?: string;
+  } & Reconocimiento;
+  "kb/review.approve": {
+    kb_id: string;
+    revision_id: string;
+    rendered_pdf_sha256?: string;
+  } & Reconocimiento;
+  "kb/review.reject": {
+    kb_id: string;
+    request_id: string;
+    revision_id: string;
+    reason: string;
+  } & Reconocimiento;
   "kb/review.withdraw": { kb_id: string; request_id: string; reason: string };
-  "kb/review.enter_into_force": { kb_id: string; request_id: string; effective_at: string };
-  "kb/review.derogate": { kb_id: string; node_id: string; effective_at: string; reason: string };
+  "kb/review.enter_into_force": {
+    kb_id: string;
+    request_id: string;
+    effective_at: string;
+  } & Reconocimiento;
+  "kb/review.derogate": {
+    kb_id: string;
+    node_id: string;
+    effective_at: string;
+    reason: string;
+  } & Reconocimiento;
   "kb/review.attach_signed_pdf": { kb_id: string; revision_id: string; blob_sha256: string };
   /**
    * Une a la revisión el PDF que se hizo de su fuente congelada (lo que se aprueba): `source_sha256`
@@ -352,10 +390,22 @@ export interface Subida {
 }
 
 /** Un acto sobre una revisión, en kb/query.get con `revision`. */
+/**
+ * Un acto que se hizo pasando el bloqueo suave (MAE PR-5): quien aprobó era autor de estas revisiones
+ * (self_approval), o no se sabía quiénes eran sus autores (unknown_authors), con el motivo que dio.
+ */
+export interface Excepcion {
+  self_approval: string[];
+  unknown_authors: string[];
+  reason: string;
+}
+
 export interface ActoDeRevision {
   act: string;
   principal: string;
   at: string;
+  /** null si no hizo falta pasar el bloqueo suave. */
+  override: Excepcion | null;
 }
 
 /** Cómo se anuló un adjunto puesto por error: queda legible, marcado. */
@@ -534,6 +584,7 @@ function espera(v: unknown, ruta: string): Espera {
   const e: Espera = {
     capacity: texto(o, "capacity", ruta),
     performer: ejecutor(o["performer"], `${ruta}.performer`),
+    performers: lista(o, "performers", ruta, ejecutor),
   };
   if ("revision_id" in o) e.revision_id = texto(o, "revision_id", ruta);
   return e;
@@ -736,10 +787,21 @@ function revisionConsultada(v: unknown, ruta: string): RevisionConsultada {
     approval_record: registroAprobacion(o, "approval_record", ruta),
     acts: lista(o, "acts", ruta, (x, r) => {
       const a = obj(x, r);
+      let override: Excepcion | null = null;
+      if (a["override"] !== null) {
+        const ro = `${r}.override`;
+        const x2 = obj(a["override"], ro);
+        override = {
+          self_approval: textos(x2, "self_approval", ro),
+          unknown_authors: textos(x2, "unknown_authors", ro),
+          reason: texto(x2, "reason", ro),
+        };
+      }
       return {
         act: texto(a, "act", r),
         principal: texto(a, "principal", r),
         at: hora(a, "at", r),
+        override,
       };
     }),
     attachments: lista(o, "attachments", ruta, (x, r) => {

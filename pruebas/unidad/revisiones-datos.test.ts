@@ -8,9 +8,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DIR_REVISIONES } from "../comun/datos-revisiones.ts";
 
-const COMMIT = "03d4087ab4564d96c3cf67161145d7332e57a777";
+const COMMIT = "92bfeab0e0831efb79074b8ca5aaedf1e75d3d4a";
 /** El commit de query_get_revision.json, el único que viene de otro (cuttlefisch/mae#1023). */
-const COMMIT_CONSULTA = "e2b5f4f2ab94f0a5afba7e3df7ce741e45b6abc8";
 
 /** Las líneas «<sha256>  <fichero>» de PROCEDENCIA. */
 function huellasDeclaradas(): Map<string, string> {
@@ -31,13 +30,12 @@ describe("los ejemplos de MAE, sin tocar", () => {
     const texto = readFileSync(join(DIR_REVISIONES, "PROCEDENCIA"), "utf8");
     expect(texto).toContain("https://github.com/cuttlefisch/mae.git");
     expect(texto).toContain(`Commit: ${COMMIT}`);
-    expect(texto).toContain(`Commit: ${COMMIT_CONSULTA}`);
     expect(texto).toContain("docs/verification/fixtures/review-api/");
   });
 
-  it("los 22 ficheros, cada uno con su huella, y nada más en la carpeta", () => {
+  it("los 23 ficheros, cada uno con su huella, y nada más en la carpeta", () => {
     const declaradas = huellasDeclaradas();
-    expect(declaradas.size).toBe(22);
+    expect(declaradas.size).toBe(23);
     const presentes = readdirSync(DIR_REVISIONES).sort();
     expect(presentes).toEqual([...declaradas.keys(), "PROCEDENCIA"].sort());
     for (const [f, h] of declaradas) {

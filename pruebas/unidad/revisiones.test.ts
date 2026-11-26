@@ -83,6 +83,8 @@ describe("los métodos", () => {
       new Set([
         "kb/review.attach_controlled_copy",
         "kb/review.delete_attachment",
+        // query_published.json: la vista publicada de los dos (MAE PR-5).
+        "kb/query.get, kb/query.list",
         // La lectura de una revisión: va por /_/kb/query (llamarConsultaRevision), no por aquí.
         "kb/query.get",
       ]),

@@ -33,6 +33,11 @@ import {
   vistaEstado,
   vistaSolicitud,
   type Accion,
+  AVISOS_BLOQUEO,
+  conReconocimiento,
+  esBloqueoSuave,
+  type ActoPedido,
+  marcaDeExcepcion,
 } from "../../src/editor/almacen.ts";
 import {
   condicionDe,
@@ -237,14 +242,25 @@ describe("las solicitudes pendientes", () => {
       {
         ...s,
         waiting_for: [
-          { capacity: "review", revision_id: r0, performer: { label: "Calidad", group: "g" } },
-          { capacity: "approve", revision_id: r0, performer: { member: "SHA256:abc" } },
-          { capacity: "publish", performer: { group: "dirección" } },
+          {
+            capacity: "review",
+            revision_id: r0,
+            performer: { label: "Calidad", group: "g" },
+            performers: [{ label: "Calidad", group: "g" }],
+          },
+          {
+            capacity: "approve",
+            revision_id: r0,
+            performer: { member: "SHA256:abc" },
+            performers: [{ member: "SHA256:abc" }, { label: "Dirección", group: "d" }],
+          },
+          { capacity: "publish", performer: { group: "dirección" }, performers: [] },
         ],
       },
       null,
     );
-    expect(v.filas[0]?.espera).toEqual(["revisar: Calidad", "aprobar: SHA256:abc"]);
+    // Todos los que pueden, con «o»; sin la lista, el de siempre.
+    expect(v.filas[0]?.espera).toEqual(["revisar: Calidad", "aprobar: SHA256:abc o Dirección"]);
     expect(v.espera).toEqual(["publish: dirección"]);
     expect([...CAPACIDADES.keys()].sort()).toEqual(["approve", "review"]);
   });
@@ -775,6 +791,105 @@ describe("la historia de una solicitud", () => {
     expect(h.filas.map((f) => f.seq)).toEqual([3, 4]);
   });
 
+  it("lo hecho pasando el bloqueo suave lo dice, con su motivo; la autoría atestiguada de un nodo de la solicitud, también", () => {
+    const aprobacion = linea(
+      5,
+      utf8(
+        JSON.stringify({
+          kind: "approve",
+          at: "2000-01-06T09:00:00.000Z",
+          actor: { principal: "member:approver" },
+          payload: {
+            revision_id: "rv-01a7c2-1",
+            override: {
+              self_approval: ["rv-01a7c2-1"],
+              unknown_authors: [],
+              reason: "Solo estaba yo",
+            },
+          },
+        }),
+      ),
+    );
+    const sinAutores = linea(
+      6,
+      utf8(
+        JSON.stringify({
+          kind: "reject",
+          at: "2000-01-06T10:00:00.000Z",
+          actor: { principal: "member:approver" },
+          payload: {
+            revision_id: "rv-01a7c2-2",
+            reason: "Falta el anexo",
+            override: {
+              self_approval: [],
+              unknown_authors: ["rv-01a7c2-2"],
+              reason: "Sembrado sin autor",
+            },
+          },
+        }),
+      ),
+    );
+    const atestiguada = linea(
+      7,
+      utf8(
+        JSON.stringify({
+          kind: "authorship_attested",
+          at: "2000-01-02T12:00:00.000Z",
+          actor: { principal: "operator:local", kind: "operator" },
+          payload: {
+            node_id: "1d0c4a2e-6b7f-4e18-9a3c-2f5d6e7a8b91",
+            author: "SHA256:autor",
+            commit: "4f1c2a9d",
+            wal_id: 412,
+          },
+        }),
+      ),
+    );
+    const deOtroNodo = linea(
+      8,
+      utf8(
+        JSON.stringify({
+          kind: "authorship_attested",
+          at: "2000-01-02T12:00:00.000Z",
+          actor: { principal: "operator:local" },
+          payload: { node_id: "otro-nodo", author: "SHA256:x", commit: "c" },
+        }),
+      ),
+    );
+    const h = historiaDeSolicitud(
+      [...eventos, aprobacion, sinAutores, atestiguada, deOtroNodo],
+      "rq-01a7c2",
+    );
+    expect(h.filas.slice(2)).toEqual([
+      {
+        seq: 5,
+        hora: "2000-01-06T09:00:00.000Z",
+        acto: "Aprobación (autoaprobación)",
+        quien: "member:approver",
+        objeto: "rv-01a7c2-1",
+        detalle: "Solo estaba yo",
+      },
+      {
+        seq: 6,
+        hora: "2000-01-06T10:00:00.000Z",
+        acto: "Rechazo (autores no establecidos)",
+        quien: "member:approver",
+        objeto: "rv-01a7c2-2",
+        detalle: "Falta el anexo — Sembrado sin autor",
+      },
+      {
+        seq: 7,
+        hora: "2000-01-02T12:00:00.000Z",
+        acto: "Autoría atestiguada por el operador",
+        quien: "operator:local",
+        objeto: "1d0c4a2e-6b7f-4e18-9a3c-2f5d6e7a8b91",
+        detalle: "autor SHA256:autor, commit 4f1c2a9d",
+      },
+    ]);
+    expect(marcaDeExcepcion(null)).toBe("");
+    expect(marcaDeExcepcion({ self_approval: [], unknown_authors: [], reason: "r" })).toBe("");
+  });
+
   it("el CSV de la historia: la cabecera y una línea por evento", () => {
     const t = csvHistoria(historiaDeSolicitud(eventos, "rq-01a7c2").filas);
     expect(t.split("\r\n")).toEqual([
@@ -905,5 +1020,74 @@ describe("los PDF de una revisión", () => {
       "Subir el PDF firmado",
       "Anular un adjunto",
     ]);
+  });
+});
+
+describe("el bloqueo suave: actuar siendo autor, o sin autores conocidos (MAE PR-5)", () => {
+  const aprobar: ActoPedido = {
+    metodo: "kb/review.approve",
+    params: { kb_id: "kb", revision_id: "rv-1", rendered_pdf_sha256: "a".repeat(64) },
+  };
+  it("solo las dos negativas que se pueden reconocer", () => {
+    expect(esBloqueoSuave("author_cannot_approve")).toBe(true);
+    expect(esBloqueoSuave("authors_unknown")).toBe(true);
+    for (const k of ["agent_forbidden", "not_approver", "toString", "__proto__", "constructor", ""])
+      expect(esBloqueoSuave(k), k).toBe(false);
+    expect(Object.keys(AVISOS_BLOQUEO).sort()).toEqual([
+      "author_cannot_approve",
+      "authors_unknown",
+    ]);
+  });
+
+  it("conReconocimiento: el mismo acto, con lo reconocido y el motivo (sin blancos a los lados)", () => {
+    expect(
+      conReconocimiento(aprobar, new Set(["author_cannot_approve"]), "  solo estaba yo "),
+    ).toEqual({
+      ok: true,
+      pedido: {
+        metodo: "kb/review.approve",
+        params: {
+          ...aprobar.params,
+          acknowledge_self_approval: true,
+          override_reason: "solo estaba yo",
+        },
+      },
+    });
+    const ambos = conReconocimiento(
+      aprobar,
+      new Set(["author_cannot_approve", "authors_unknown"]),
+      "m",
+    );
+    expect(ambos.ok && ambos.pedido.params).toMatchObject({
+      acknowledge_self_approval: true,
+      acknowledge_unknown_authors: true,
+      override_reason: "m",
+    });
+    const rechazar: ActoPedido = {
+      metodo: "kb/review.reject",
+      params: { kb_id: "kb", request_id: "rq", revision_id: "rv-1", reason: "no" },
+    };
+    const r = conReconocimiento(rechazar, new Set(["authors_unknown"]), "m");
+    // El motivo del rechazo no se toca: el de la excepción va aparte.
+    expect(r.ok && r.pedido.params).toEqual({
+      ...rechazar.params,
+      acknowledge_unknown_authors: true,
+      override_reason: "m",
+    });
+  });
+
+  it("sin motivo, con uno de más de 2048 bytes, o al retirar: no se manda", () => {
+    expect(conReconocimiento(aprobar, new Set(["authors_unknown"]), " \n ").ok).toBe(false);
+    expect(conReconocimiento(aprobar, new Set(["authors_unknown"]), "ñ".repeat(1024)).ok).toBe(
+      true,
+    );
+    expect(
+      conReconocimiento(aprobar, new Set(["authors_unknown"]), `${"ñ".repeat(1024)}a`).ok,
+    ).toBe(false);
+    const retirar: ActoPedido = {
+      metodo: "kb/review.withdraw",
+      params: { kb_id: "kb", request_id: "rq", reason: "ya no" },
+    };
+    expect(conReconocimiento(retirar, new Set(["author_cannot_approve"]), "m").ok).toBe(false);
   });
 });
