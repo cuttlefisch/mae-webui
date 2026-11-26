@@ -89,6 +89,8 @@ export function crearServidor(o: OpcionesServidor): {
       return s === null || id === null ? null : { token: () => s.token(), quien: s.quien, id };
     },
     ...(o.plazoMs === undefined ? {} : { plazoMs: o.plazoMs }),
+    // La pista de la clave en la 404, solo si este servidor sirve el editor (y su página de la clave).
+    ...(o.editor === undefined ? {} : { paginaClave: "/src/editor/clave.html", origen: o.origen }),
     ...conRegistro,
   };
   comprobarLector(lector);
