@@ -204,7 +204,10 @@ export class Sesiones {
             if (this.sesiones.get(id) === r) {
               this.o.registro?.anotar({
                 evento: "renovacion_fallida",
-                motivo: "rechazada",
+                motivo:
+                  e instanceof SinSesion && e.motivo === "sin_segundo_factor"
+                    ? "sin_segundo_factor"
+                    : "rechazada",
                 sesion: id,
                 quien: r.quien,
                 resultado: "denegado",

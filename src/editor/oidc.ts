@@ -82,9 +82,16 @@ export const MENSAJE_TERMINADA = "La sesión terminó. Vuelve a entrar.";
 
 /** Un error que pide volver a entrar (sin sesión, sin segundo factor, sesión terminada). */
 export class SinSesion extends Error {
-  constructor(mensaje: string) {
+  /**
+   * Por qué, si se sabe y no es lo de siempre (la renovación ya no vale): «sin_segundo_factor», el
+   * token renovado ya no trae el segundo factor (amr ∌ mfa; p. ej., se salió del proveedor y se volvió
+   * a entrar sin él). Para el registro de actividad: nunca lo que dijo el proveedor.
+   */
+  readonly motivo: "sin_segundo_factor" | undefined;
+  constructor(mensaje: string, motivo?: "sin_segundo_factor") {
     super(mensaje);
     this.name = "SinSesion";
+    this.motivo = motivo;
   }
 }
 
@@ -532,7 +539,7 @@ export class SesionOidc implements FuenteDeToken {
     if (r.sinSegundoFactor) {
       if (r.renovacion !== undefined) void this.revocar(r.renovacion);
       this.terminar("sin-segundo-factor", MENSAJE_SIN_SEGUNDO_FACTOR);
-      throw new SinSesion(MENSAJE_SIN_SEGUNDO_FACTOR);
+      throw new SinSesion(MENSAJE_SIN_SEGUNDO_FACTOR, "sin_segundo_factor");
     }
     t.acceso = r.acceso;
     t.vence = r.vence;

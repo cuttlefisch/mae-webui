@@ -185,6 +185,12 @@ M = {
     "presencia: sin el mínimo entre avisos": ("src/editor/despacho.ts",
         "    const espera = Math.max(0, this.ultimoAviso + this.tiempos.minimo - Date.now());",
         "    const espera = 0;"),
+    # Por qué se acabó una sesión al renovar: sin el segundo factor, no «rechazada» (bff-registro.test.ts).
+    "registro: sin segundo factor, como rechazada": ("src/editor/oidc.ts",
+        "      throw new SinSesion(MENSAJE_SIN_SEGUNDO_FACTOR, \"sin_segundo_factor\");",
+        "      throw new SinSesion(MENSAJE_SIN_SEGUNDO_FACTOR);"),
+    "registro: el motivo de la renovación, siempre rechazada": ("src/servicio/sesion/sesiones.ts",
+        "e instanceof SinSesion && e.motivo === \"sin_segundo_factor\"", "false"),
     "registro: las omitidas, sin decir de qué evento": ("src/servicio/bff/registro.ts",
         "      v.porEvento.set(evento, (v.porEvento.get(evento) ?? 0) + 1);\n", ""),
     # La vinculación en el registro de actividad: con la persona de la sesión vista, y sin ella las
