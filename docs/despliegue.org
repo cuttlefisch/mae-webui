@@ -331,6 +331,14 @@ política de la KB pide ese acto (hoy no se puede leer la política, así que no
 es una pista: decide el demonio, y su negativa se muestra con su texto y su kind. Tras cada acto, la
 lista se vuelve a pedir. Lo que muestra sale de =src/editor/almacen.ts=.
 
+El bloqueo suave (MAE PR-5): si el demonio niega un acto porque quien lo hace es autor
+(=author_cannot_approve=) o no se sabe quiénes son los autores (=authors_unknown=), la página lo dice y
+deja hacerlo igual con un motivo obligatorio (como mucho 2048 bytes): manda el mismo acto con
+=acknowledge_self_approval= o =acknowledge_unknown_authors= y =override_reason=. Si sale el otro
+bloqueo, se pide otra vez, con el motivo puesto. Queda registrado: la historia lo marca
+(«autoaprobación», «autores no establecidos») con su motivo, y también la autoría que atestiguó el
+operador al sembrar (=authorship_attested=). Retirar no lo necesita.
+
 Debajo, dos vistas de solo lectura. La lista maestra (=kb/review.in_force=, con «Más»): código,
 título, revisión, estado, en vigor desde, quién aprobó (una importada, marcada), registro de la
 aprobación y huella del PDF firmado; «Descargar CSV» e «Imprimir» completan antes la lista (hasta 50

@@ -359,6 +359,56 @@ test("aprobar lee antes la revisión y aprueba la huella de su PDF vigente; si n
   ]);
 });
 
+test("el bloqueo suave: siendo autor, aviso y motivo; si sale el otro, otra vez con el motivo puesto; al final, los dos reconocidos", async ({
+  page,
+}) => {
+  let aprobaciones = 0;
+  const pedidos = await demonio(
+    page,
+    conLectura((p) => {
+      if (p.method === "kb/review.approve") {
+        aprobaciones++;
+        if (aprobaciones === 1) return respuesta("act.json", "the caller edited this revision");
+        if (aprobaciones === 2) return respuesta("act.json", "the author record is incomplete");
+        return respuesta("approve.json", "first member of three approved");
+      }
+      return PENDIENTE_PRO1_EN_REVISION;
+    }),
+  );
+  await montar(page);
+  const s = page.locator("article[data-solicitud='rq-01a7c2']");
+  await page.getByRole("button", { name: "Aprobar: PRO-1" }).click();
+  await page.getByRole("button", { name: "Confirmar: Aprobar PRO-1" }).click();
+  // Siendo autor: el aviso, y no se puede seguir sin motivo.
+  await expect(s.locator(".aviso-bloqueo")).toHaveText([/^Eres autor de alguna revisión/]);
+  const igual = page.getByRole("button", { name: "Aprobar igual: PRO-1" });
+  await expect(igual).toBeDisabled();
+  const motivo = s.getByLabel("Motivo (obligatorio; queda registrado)");
+  await motivo.fill("  Solo estaba yo de guardia  ");
+  await igual.click();
+  // Sale el otro: los dos avisos, con el motivo puesto.
+  await expect(s.locator(".aviso-bloqueo")).toHaveText([
+    /^Eres autor de alguna revisión/,
+    /^No se sabe quién escribió/,
+  ]);
+  await expect(motivo).toHaveValue("  Solo estaba yo de guardia  ");
+  await igual.click();
+  await expect(page.getByRole("status").first()).toHaveText("Hecho: Aprobar PRO-1.");
+  const aprobadas = pedidos.filter((p) => p.method === "kb/review.approve").map((p) => p.params);
+  expect(aprobadas).toHaveLength(3);
+  expect(aprobadas[0]).not.toHaveProperty("override_reason");
+  expect(aprobadas[1]).toMatchObject({
+    acknowledge_self_approval: true,
+    override_reason: "Solo estaba yo de guardia",
+  });
+  expect(aprobadas[1]).not.toHaveProperty("acknowledge_unknown_authors");
+  expect(aprobadas[2]).toMatchObject({
+    acknowledge_self_approval: true,
+    acknowledge_unknown_authors: true,
+    override_reason: "Solo estaba yo de guardia",
+  });
+});
+
 test("subir el PDF firmado: más de 10 MiB no se sube; uno bueno va por la subida y attach_signed_pdf", async ({
   page,
 }) => {
