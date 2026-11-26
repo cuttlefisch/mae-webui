@@ -14,6 +14,7 @@ import {
   baseLector,
   enlaceIndice,
   enlaceLector,
+  exigirKbValida,
   leerParametros,
   nombreTrabajador,
 } from "./parametros.ts";
@@ -24,6 +25,7 @@ import { crearVista, extensionesDeVista } from "./vista.ts";
 import { ControlVistaPrevia, pintorDeMarco } from "./vista-previa.ts";
 
 const parametros = leerParametros(location.search);
+exigirKbValida(parametros, document.getElementById("estado"));
 const { editor, kb, url } = parametros;
 const idNodo = new URLSearchParams(location.search).get("nodo") ?? "n01";
 (document.getElementById("al-indice") as HTMLAnchorElement).href = enlaceIndice(parametros);

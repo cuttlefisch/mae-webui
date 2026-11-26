@@ -6,9 +6,13 @@ import {
   enlaceEditor,
   enlaceIndice,
   enlaceLector,
+  esKbValida,
+  exigirKbValida,
+  KbNoValida,
   leerParametros,
   nombreTrabajador,
 } from "../../src/editor/parametros.ts";
+import { esKbId } from "../../src/servicio/bff/rutas.ts";
 
 describe("parámetros de las páginas", () => {
   it("salen de la URL, con valores por omisión: C, por el mismo origen", () => {
@@ -102,5 +106,51 @@ describe("enlaceLector: «Ver», la misma página en el lector", () => {
       "https://usuario@lector.example/",
     ])
       expect(enlaceLector(base, "kb", "n01"), base).toBeNull();
+  });
+});
+
+describe("la KB de la URL: solo un kb-id que el demonio acepta", () => {
+  it("esKbValida dice lo mismo que el servidor (esKbId), en casos al borde", () => {
+    for (const kb of [
+      "demo",
+      "lector-pruebas",
+      "0eecc885-b0f2-49e0-982d-e3918374cded",
+      "a",
+      "a".repeat(63),
+      "",
+      "0eecc885-b0f2-49e0-982d-e3918374cded.",
+      "Demo",
+      "-demo",
+      "a".repeat(64),
+      "a b",
+      "a/b",
+      "ñandú",
+      "demo\n",
+    ])
+      expect(esKbValida(kb), JSON.stringify(kb)).toBe(esKbId(kb));
+  });
+
+  it("exigirKbValida: con una que no vale, lo dice en el estado y para la página; con una que vale, nada", () => {
+    const estado = {
+      dataset: {} as Record<string, string>,
+      textContent: "",
+    } as unknown as HTMLElement;
+    expect(() => {
+      exigirKbValida(leerParametros("?kb=0eecc885-b0f2-49e0-982d-e3918374cded."), estado);
+    }).toThrow(KbNoValida);
+    expect(estado.dataset["estado"]).toBe("bloqueado");
+    expect(estado.textContent).toMatch(/^KB no válida/);
+    const otro = {
+      dataset: {} as Record<string, string>,
+      textContent: "",
+    } as unknown as HTMLElement;
+    expect(() => {
+      exigirKbValida(leerParametros("?kb=demo"), otro);
+    }).not.toThrow();
+    expect(otro.textContent).toBe("");
+    // Sin elemento de estado, también para.
+    expect(() => {
+      exigirKbValida(leerParametros("?kb=Demo"), null);
+    }).toThrow(KbNoValida);
   });
 });

@@ -10,10 +10,11 @@ import { cargarMaeCrypto } from "../mae-crypto/cargar.ts";
 import { ClaveEnMemoria } from "./clave.ts";
 import { montarClave } from "./clave-vista.ts";
 import { identidad } from "./identidad.ts";
-import { enlaceIndice, leerParametros, nombreTrabajador } from "./parametros.ts";
+import { enlaceIndice, exigirKbValida, leerParametros, nombreTrabajador } from "./parametros.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
 
 const parametros = leerParametros(location.search);
+exigirKbValida(parametros, document.getElementById("clave-error"));
 (document.getElementById("al-indice") as HTMLAnchorElement).href = enlaceIndice(parametros);
 
 // Los bytes del WASM, una vez (no son secretos); cada clave, en una instancia nueva.

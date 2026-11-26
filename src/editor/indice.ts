@@ -8,6 +8,7 @@ import {
   enlaceEditor,
   enlaceLector,
   enlaceRevision,
+  exigirKbValida,
   leerParametros,
   nombreTrabajador,
 } from "./parametros.ts";
@@ -16,6 +17,7 @@ import { ClientePestana } from "./pestana.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
 
 const parametros = leerParametros(location.search);
+exigirKbValida(parametros, document.getElementById("estado"));
 const { editor, kb, url } = parametros;
 
 const elEstado = document.getElementById("estado") as HTMLElement;
