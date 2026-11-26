@@ -3,6 +3,7 @@
 // título. Se ve solo con el formato a la vista y se desactiva en solo lectura. Un botón no se lleva
 // el foco ni la selección del editor: la orden se aplica a lo seleccionado y el foco vuelve al texto.
 import type { EditorView } from "@codemirror/view";
+import { crearIcono } from "../componentes/iconos.ts";
 import { abrirEnlace, type NodoEnlazable, ORDENES } from "./ordenes-cm.ts";
 
 export interface Barra {
@@ -25,6 +26,33 @@ export function montarBarra(
 ): Barra {
   contenedor.setAttribute("role", "group");
   contenedor.setAttribute("aria-label", "Formato");
+  // Los botones por grupos y con su icono (del spike de UX); el nombre, en aria-label y title, y a la
+  // vista solo en pantallas anchas (estilos.css, .rotulo).
+  const GRUPOS: Record<string, string> = {
+    parrafo: "bloque",
+    "titulo-1": "bloque",
+    "titulo-2": "bloque",
+    "titulo-3": "bloque",
+    negrita: "enfasis",
+    cursiva: "enfasis",
+    lista: "listas",
+    casilla: "listas",
+    tabla: "listas",
+    enlace: "enlaces",
+  };
+  const grupos = new Map<string, HTMLElement>();
+  const grupoDe = (id: string) => {
+    const nombre = GRUPOS[id] ?? "otros";
+    let g = grupos.get(nombre);
+    if (!g) {
+      g = document.createElement("div");
+      g.className = "grupo";
+      g.setAttribute("role", "group");
+      contenedor.append(g);
+      grupos.set(nombre, g);
+    }
+    return g;
+  };
   const boton = (
     id: string,
     texto: string,
@@ -35,7 +63,12 @@ export function montarBarra(
     const b = document.createElement("button");
     b.type = "button";
     b.id = `orden-${id}`;
-    b.textContent = texto;
+    b.append(crearIcono(id));
+    const r = document.createElement("span");
+    r.className = "rotulo";
+    r.textContent = texto;
+    b.append(r);
+    b.setAttribute("aria-label", texto);
     b.title = `${texto} (${rotulo})`;
     b.setAttribute("aria-keyshortcuts", ariaDeAtajo(atajo));
     // Sin quitarle el foco ni la selección al editor.
@@ -47,7 +80,7 @@ export function montarBarra(
       if (!v) return;
       accion(v);
     });
-    contenedor.append(b);
+    grupoDe(id).append(b);
     return b;
   };
   const botones = ORDENES.map((o) =>

@@ -1,19 +1,87 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* El editor: la carcasa (app.html, ADR-0020), sus vistas y la página de la clave. Los colores salen de
-   la paleta de MAE (vendor/mae-sitio/palette.css, ADR-0019: primero los tokens), la misma que la del
-   lector: aquí no hay ningún color suelto. Las clases org-* las pone el resaltado (mae-org, `syntax`). */
+/* El editor: la carcasa (app.html, ADR-0020), sus vistas y la página de la clave. El aspecto y la
+   organización son los del spike de UX (rama spike-ux-editor, rondas 1 y 2: el marco del sitio de
+   referencia (el de Quartz)), hechos sobre la paleta de MAE (vendor/mae-sitio/palette.css, ADR-0019): ningún color
+   suelto. El puente de abajo da a las reglas del spike (con los nombres de las variables del sitio de
+   Quartz) los papeles de la paleta. Las clases org-* las pone el resaltado (mae-org, `syntax`);
+   cm-fmt-*, el formato a la vista (formato-cm.ts). */
+
 :root {
-  /* Lo que la paleta aún no tiene (los bordes y los estados de ADR-0019 los publicará MAE): derivado
-     de sus papeles, en claro y en oscuro. */
+  /* El puente: los nombres del sitio de Quartz, con los papeles de la paleta de MAE. */
+  --light: var(--ui-background);
+  --lightgray: var(--ui-panel);
+  --gray: var(--ui-muted);
+  --darkgray: var(--ui-foreground);
+  --dark: var(--ui-foreground);
+  --secondary: var(--ui-link);
+  --tertiary: var(--ui-accent);
+  --highlight: color-mix(in srgb, var(--ui-link) 12%, var(--ui-background));
+  --textHighlight: var(--ui-mark);
+  /* Los avisos (las cajas del sitio): de los papeles de la paleta, con su fondo y su borde. */
+  --aviso-failure: var(--diagram-blocked);
+  --aviso-success: var(--code-string);
+  --aviso-warning: var(--diagram-highlight);
+  --aviso-info: var(--ui-link);
+  --aviso-example: var(--ui-accent);
+  --aviso-question: var(--code-function);
+  --aviso-failure-fondo: color-mix(in srgb, var(--aviso-failure) 12%, var(--ui-background));
+  --aviso-failure-borde: color-mix(in srgb, var(--aviso-failure) 50%, var(--ui-background));
+  --aviso-success-fondo: color-mix(in srgb, var(--aviso-success) 12%, var(--ui-background));
+  --aviso-success-borde: color-mix(in srgb, var(--aviso-success) 50%, var(--ui-background));
+  --aviso-warning-fondo: color-mix(in srgb, var(--aviso-warning) 12%, var(--ui-background));
+  --aviso-warning-borde: color-mix(in srgb, var(--aviso-warning) 50%, var(--ui-background));
+  /* El código: los papeles code-* de la paleta. */
+  --codigo-texto: var(--code-text);
+  --codigo-fondo: var(--code-background);
+  --codigo-comentario: var(--code-comment);
+  --codigo-cadena: var(--code-string);
+  --codigo-funcion: var(--code-function);
+  --codigo-palabra-clave: var(--code-keyword);
+  --codigo-tipo: var(--code-type);
+  --codigo-variable: var(--code-variable);
+  /* Lo que la paleta aún no tiene (los bordes de ADR-0019 los publicará MAE). */
   --borde: color-mix(in srgb, var(--ui-foreground) 20%, var(--ui-background));
   /* El borde de un control (P-101: 3:1 sobre la página y el panel): el color del texto, el único papel
      que llega en todas las paletas y modos (pruebas/unidad/estilos-paleta.test.ts). El atenuado no
      (Nord claro: 1,69:1), ni una mezcla con el fondo (Solarized claro: 1,96:1 al 55 %). */
   --borde-control: var(--ui-foreground);
   --error: var(--diagram-blocked);
-  --exito: var(--code-string);
   --fondo-elegido: color-mix(in srgb, var(--ui-link) 16%, var(--ui-background));
-  --ancho-paginas: 17rem;
+  /* La letra del sitio (la de su configuración de Quartz). */
+  --bodyFont:
+    "system-ui", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji",
+    "Segoe UI Emoji", "Segoe UI Symbol";
+  --headerFont: var(--bodyFont);
+  --titleFont: var(--bodyFont);
+  --codeFont: "ui-monospace, monospace", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  --fondo: var(--light);
+  --panel: var(--lightgray);
+  --texto: var(--darkgray);
+  --titulo: var(--dark);
+  --apagado: var(--gray);
+  --acento: var(--secondary);
+  --acento-2: var(--tertiary);
+  /* Bordes que delimitan (no componentes): suaves. Los de los controles, --apagado (3:1). */
+  --linea: color-mix(in srgb, var(--gray) 30%, transparent);
+  /* El borde de los paneles laterales del sitio (paneles.scss). */
+  --borde-panel: color-mix(in srgb, var(--gray) 75%, var(--light));
+  --fuente-ui: var(--bodyFont);
+  --fuente-texto: var(--bodyFont);
+  --fuente-mono: var(--codeFont);
+  /* Los anchos del sitio: el explorador, 384 px (40 % como mucho); el panel derecho, 320 px (30 %). */
+  --ancho-izq: min(var(--ancho-explorador, 384px), 40vw);
+  --ancho-der: min(var(--ancho-panel-derecho, 320px), 30vw);
+  --ancho-lectura: 104ch;
+  /* La fila superior del sitio: las pestañas a 1rem de arriba, de 32 px; la segunda línea, 1,2rem
+     más abajo, a la par en las tres columnas. */
+  --pestana-arriba: 1rem;
+  --pestana-margen: 12px;
+  --pestana-abierta: 32px;
+  --pestana-oculta: 40px;
+  --hueco-paneles: 1.2rem;
+  --aparte-pestana: calc(var(--pestana-margen) + var(--pestana-abierta) + 2rem);
+  --alto-fila: calc(var(--pestana-arriba) + var(--pestana-abierta));
+  color-scheme: light;
   color-scheme: light;
 }
 :root[data-mode="dark"] {
@@ -24,50 +92,34 @@
     color-scheme: dark;
   }
 }
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
 body {
   margin: 0;
-  font-family: system-ui, sans-serif;
-  line-height: 1.45;
-  color: var(--ui-foreground);
-  background: var(--ui-background);
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100dvh;
-}
-a {
-  color: var(--ui-link);
-}
-:focus-visible {
-  outline: 2px solid var(--ui-link);
-  outline-offset: 2px;
+  font-family: var(--bodyFont);
+  font-size: 16px;
+  color: var(--texto);
+  background: var(--fondo);
 }
 button,
 input,
-select,
-textarea {
+select {
   font: inherit;
   color: inherit;
 }
-button {
-  padding: 0.2em 0.7em;
-  border: 1px solid var(--borde-control);
-  border-radius: 4px;
-  background: var(--ui-background);
-  cursor: pointer;
+:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
 }
-button:hover:not(:disabled) {
-  background: var(--ui-panel);
-}
-button:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-input,
-select,
-textarea {
-  background: var(--ui-background);
-  border: 1px solid var(--borde-control);
-  border-radius: 4px;
+::selection {
+  background: color-mix(in srgb, var(--tertiary) 60%, transparent);
+  color: var(--darkgray);
 }
 .oculto-visual {
   position: absolute;
@@ -77,6 +129,1389 @@ textarea {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+a {
+  color: var(--acento);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+a:hover {
+  color: var(--acento-2);
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--headerFont);
+  color: var(--titulo);
+}
+
+/* ---------- El marco: una fila superior a la par en las tres columnas, y las tres columnas ---------- */
+.marco {
+  display: grid;
+  height: 100vh;
+  grid-template-columns: var(--ancho-izq) minmax(0, 1fr) var(--ancho-der);
+  grid-template-rows: var(--alto-fila) minmax(0, 1fr);
+  grid-template-areas:
+    "sup-izq sup-centro sup-der"
+    "izq centro der";
+}
+/* Plegar, como el sitio: la columna se va entera y su pestaña queda en la esquina de la ventana. */
+html.panel-izquierdo-oculto .marco {
+  grid-template-columns: 0 minmax(0, 1fr) var(--ancho-der);
+}
+html.panel-derecho-oculto .marco {
+  grid-template-columns: var(--ancho-izq) minmax(0, 1fr) 0;
+}
+html.panel-izquierdo-oculto.panel-derecho-oculto .marco {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+html.panel-izquierdo-oculto :is(.sup-izq, .col-izq),
+html.panel-derecho-oculto :is(.sup-der, .col-der) {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+}
+
+.sup-izq,
+.sup-centro,
+.sup-der {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-top: var(--pestana-arriba);
+}
+.sup-izq {
+  grid-area: sup-izq;
+  padding-left: 2rem;
+  padding-right: var(--aparte-pestana);
+  border-right: 1px solid var(--borde-panel);
+}
+.sup-centro {
+  grid-area: sup-centro;
+  padding-left: 2rem;
+  padding-right: 2rem;
+}
+.sup-der {
+  grid-area: sup-der;
+  padding-left: var(--aparte-pestana);
+  padding-right: 2rem;
+  border-left: 1px solid var(--borde-panel);
+}
+/* La marca: donde el sitio pone el logo, del color de los títulos. */
+.marca-sitio {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  height: var(--pestana-abierta);
+  color: var(--titulo);
+  font-weight: 700;
+  font-size: 1.1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.marca-sitio:hover {
+  color: var(--titulo);
+}
+.marca-sitio svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+/* El título del panel derecho en la fila superior, como el del grafo del sitio (un h3 de 1rem). */
+.titulo-panel {
+  margin: 0;
+  font-size: 1rem;
+  line-height: var(--pestana-abierta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Las pestañas de plegar los paneles (paneles.scss del sitio): un cuadrado oscuro de 32 px con una
+   flecha, en la esquina de dentro de cada columna; plegado, de 40 px y en la esquina de la ventana. */
+.pestana-panel {
+  position: fixed;
+  top: var(--pestana-arriba);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--pestana-abierta);
+  height: var(--pestana-abierta);
+  padding: 0;
+  border: 1px solid var(--darkgray);
+  border-radius: 8px;
+  background: var(--darkgray);
+  color: var(--light);
+  cursor: pointer;
+}
+.pestana-panel::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+}
+.pestana-panel:hover {
+  background: var(--secondary);
+  border-color: var(--secondary);
+}
+.pestana-panel:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 2px;
+}
+.pestana-panel.izquierdo {
+  left: calc(var(--ancho-izq) - var(--pestana-margen) - var(--pestana-abierta));
+}
+.pestana-panel.izquierdo::before {
+  transform: translateX(0.1rem) rotate(135deg);
+}
+.pestana-panel.izquierdo[aria-expanded="false"]::before {
+  transform: translateX(-0.1rem) rotate(-45deg);
+}
+.pestana-panel.derecho {
+  right: calc(var(--ancho-der) - var(--pestana-margen) - var(--pestana-abierta));
+}
+.pestana-panel.derecho::before {
+  transform: translateX(-0.1rem) rotate(-45deg);
+}
+.pestana-panel.derecho[aria-expanded="false"]::before {
+  transform: translateX(0.1rem) rotate(135deg);
+}
+html.panel-izquierdo-oculto .pestana-panel.izquierdo,
+html.panel-derecho-oculto .pestana-panel.derecho {
+  width: var(--pestana-oculta);
+  height: var(--pestana-oculta);
+  box-shadow:
+    0 2px 6px color-mix(in srgb, var(--dark) 35%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--light) 60%, transparent);
+}
+html.panel-izquierdo-oculto .pestana-panel.izquierdo {
+  left: var(--pestana-margen);
+}
+html.panel-derecho-oculto .pestana-panel.derecho {
+  right: var(--pestana-margen);
+}
+html.panel-izquierdo-oculto .sup-centro {
+  padding-left: calc(var(--pestana-margen) + var(--pestana-oculta) + 1rem);
+}
+html.panel-derecho-oculto .sup-centro {
+  padding-right: calc(var(--pestana-margen) + var(--pestana-oculta) + 1rem);
+}
+
+/* Botones de icono (los de la barra del lector, y otros). */
+.boton-icono {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--texto);
+  cursor: pointer;
+}
+.boton-icono:hover {
+  background: var(--highlight);
+  border-color: var(--linea);
+}
+.boton-icono svg,
+.barra button svg {
+  width: 18px;
+  height: 18px;
+}
+/* El historial, como el del sitio (historial.scss): dos botones con su texto y su borde. */
+.historial {
+  display: flex;
+  gap: 0.5rem;
+  flex: none;
+}
+.historial button {
+  font-size: 0.85rem;
+  min-height: 28px;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--darkgray);
+  border-radius: 6px;
+  background: var(--light);
+  color: var(--darkgray);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.historial button:hover:not(:disabled) {
+  color: var(--secondary);
+  border-color: var(--secondary);
+}
+.historial button:disabled {
+  border-color: var(--lightgray);
+  color: var(--gray);
+  cursor: default;
+}
+
+/* La ruta: KB › página. */
+.ruta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  color: var(--apagado);
+}
+.ruta a {
+  color: var(--apagado);
+  font-weight: 400;
+}
+.ruta a:hover {
+  color: var(--acento-2);
+  text-decoration: underline;
+}
+.ruta .actual {
+  color: var(--titulo);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#nodo {
+  color: var(--apagado);
+  font-size: 0.9em;
+}
+
+/* Lo guardado (ronda 2): «Guardado», «Enviando…» o «Sin conexión: N cambios sin enviar». Una marca
+   de texto delante (✓, ↻, !) además del color. */
+.guardado {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+  min-height: 28px;
+  padding: 0.15rem 0.65rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  color: var(--texto);
+}
+.guardado::before {
+  font-weight: 700;
+}
+.guardado[hidden] {
+  display: none;
+}
+.guardado[data-guardado="guardado"]::before {
+  content: "✓";
+  color: var(--aviso-success);
+}
+.guardado[data-guardado="enviando"]::before,
+.guardado[data-guardado="conectando"]::before {
+  content: "↻";
+  color: var(--aviso-question);
+}
+.guardado[data-guardado="sin-conexion"],
+.guardado[data-guardado="bloqueado"] {
+  color: var(--aviso-failure);
+  border-color: var(--aviso-failure);
+  background: var(--aviso-failure-fondo);
+}
+.guardado[data-guardado="sin-conexion"]::before,
+.guardado[data-guardado="bloqueado"]::before {
+  content: "!";
+}
+#modo:not(:empty) {
+  display: block;
+  padding: 0.35rem 2rem;
+  color: var(--aviso-failure);
+  background: var(--aviso-failure-fondo);
+  border-bottom: 1px solid var(--aviso-failure-borde);
+  font-size: 0.9em;
+}
+
+/* Presencia: quién más está en este nodo. */
+.presentes {
+  display: flex;
+  align-items: center;
+}
+.presentes:empty {
+  display: none;
+}
+.presente {
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-left: -0.3rem;
+  border: 2px solid var(--fondo);
+  border-radius: 50%;
+  background: var(--presencia, var(--acento));
+  color: var(--ui-background);
+  font-size: 0.72em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* ---------- Columna izquierda: el título de la KB, el filtro, el modo y la paleta, las páginas ---------- */
+.col-izq {
+  grid-area: izq;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hueco-paneles);
+  overflow-y: auto;
+  border-right: 1px solid var(--borde-panel);
+  padding: var(--hueco-paneles) 2rem 2rem;
+}
+.titulo-sitio {
+  margin: 0;
+  font-family: var(--titleFont);
+  font-size: 1.75rem;
+}
+.titulo-sitio a {
+  color: var(--secondary);
+}
+.fila-herramientas {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+/* El filtro, con el aspecto de la búsqueda del sitio. */
+.filtro-caja {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 2rem;
+  border: 1px solid var(--darkgray);
+  border-radius: 4px;
+  background: var(--light);
+}
+.filtro-caja > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 0.5rem;
+  color: var(--darkgray);
+  stroke-width: 1.5;
+}
+.filtro {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0.5rem 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--darkgray);
+}
+.filtro::placeholder {
+  color: var(--gray);
+  opacity: 1;
+}
+.filtro:focus-visible {
+  outline: none;
+}
+.filtro-caja:focus-within {
+  outline: 2px solid var(--secondary);
+  outline-offset: 1px;
+}
+.titulo-explorador {
+  margin: 0;
+  font-size: 1rem;
+}
+/* Las páginas, como el explorador del sitio (explorador.scss): 0,875rem, en el peso del texto; la
+   actual en seminegrita, con una raya a la izquierda. */
+.explorador {
+  list-style: none;
+  margin: -0.45rem 0 0;
+  padding: 0;
+}
+.explorador li {
+  margin: 0.45rem 0;
+}
+.explorador a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  font-weight: 400;
+  color: var(--darkgray);
+}
+.explorador a:hover {
+  color: var(--tertiary);
+}
+.explorador a[aria-current="page"] {
+  display: block;
+  font-weight: 600;
+  color: var(--tertiary);
+  border-left: 3px solid currentColor;
+  padding-left: 0.4rem;
+}
+.explorador .id {
+  display: block;
+  font-size: 0.78em;
+  color: var(--apagado);
+}
+.nota-columna {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
+}
+
+/* ---------- Centro: banda de la copia, barra y hoja ---------- */
+.col-centro {
+  grid-area: centro;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* Lo que se edita: la copia de trabajo, no lo publicado. Siempre a la vista. */
+.barra {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem 1.75rem;
+  border-bottom: 1px solid var(--borde-panel);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#barra-formato {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+#barra-formato[hidden] {
+  display: none;
+}
+.grupo {
+  display: flex;
+  gap: 2px;
+  padding-right: 0.35rem;
+  margin-right: 0.2rem;
+  border-right: 1px solid var(--linea);
+}
+.grupo:last-child {
+  border-right: 0;
+}
+.barra button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2rem;
+  min-width: 2rem;
+  padding: 0 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--texto);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.barra button:hover:not(:disabled) {
+  background: var(--highlight);
+  border-color: var(--linea);
+}
+.barra button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.barra button[aria-pressed="true"] {
+  background: var(--highlight);
+  border-color: var(--acento);
+  color: var(--acento);
+}
+.barra .rotulo {
+  font-size: 0.88em;
+}
+/* El rótulo de los botones de formato, solo en pantallas anchas; siempre en aria-label y title. */
+#barra-formato .rotulo {
+  display: none;
+}
+.barra-vista {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding-left: 0.5rem;
+}
+.ranura {
+  position: relative;
+}
+/* La ranura del buscador de enlaces (otro trabajo): el botón de hoy, marcado. */
+.ranura::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--acento-2);
+}
+
+.zona-edicion {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.zona-edicion[data-vista="dividida"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.hoja-desplazable {
+  overflow-y: auto;
+  min-height: 0;
+}
+.hoja {
+  /* La columna de lectura del sitio (paneles.scss): 104ch y 2rem a cada lado. */
+  max-width: calc(var(--ancho-lectura) + 4rem);
+  margin: 0 auto;
+  padding: var(--hueco-paneles) 2rem 4rem;
+}
+.zona-edicion[data-vista="dividida"] .hoja {
+  padding: 1.25rem 1.25rem 4rem;
+}
+#cabecera-nodo {
+  margin-bottom: 0.5rem;
+}
+#titulo {
+  width: 100%;
+  /* El texto del título, alineado con el del cuerpo (CodeMirror deja 6px a cada línea). */
+  padding: 0.15rem 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--titulo);
+  font-family: var(--headerFont);
+  /* El título de la página del sitio: un h1 de 2rem, del color de los títulos. */
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+#titulo:hover {
+  border-color: var(--linea);
+}
+#titulo:focus {
+  border-color: var(--acento);
+  outline: none;
+}
+#titulo[readonly] {
+  border-color: transparent;
+}
+.subtitulo-nodo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0;
+  font-size: 0.85em;
+  color: var(--apagado);
+}
+
+/* CodeMirror */
+#editor .cm-editor {
+  background: transparent;
+  color: var(--texto);
+}
+#editor .cm-editor.cm-focused {
+  outline: none;
+}
+#editor .cm-content {
+  font-family: var(--fuente-mono);
+  font-size: 0.95rem;
+  line-height: 1.6;
+  caret-color: var(--titulo);
+  padding: 0.25rem 0 2rem;
+}
+#editor .cm-cursor {
+  border-left-color: var(--titulo);
+}
+#editor .cm-selectionBackground,
+#editor .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--textHighlight);
+}
+/* Con el formato a la vista, el texto en letra proporcional, como un documento; tablas y código,
+   en monoespaciada (las tablas siguen alineadas). */
+#editor[data-modo="formato"] .cm-content {
+  font-family: var(--bodyFont);
+  font-size: 1rem;
+  /* El texto del sitio: 1,6rem de interlínea (p, li). */
+  line-height: 1.6;
+}
+#editor[data-modo="formato"] .cm-fmt-tabla,
+#editor[data-modo="formato"] .org-src-block,
+#editor[data-modo="formato"] .org-fixed-width,
+#editor[data-modo="formato"] .org-code,
+#editor[data-modo="formato"] .org-verbatim {
+  font-family: var(--fuente-mono);
+  font-size: 0.92em;
+}
+
+/* Vista previa, a la derecha si se pide */
+#panel-vista-previa {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--borde-panel);
+}
+#panel-vista-previa[hidden] {
+  display: none;
+}
+#vista-previa-estado {
+  padding: 0.25rem 1rem;
+  font-size: 0.8em;
+  color: var(--apagado);
+  border-bottom: 1px solid var(--linea);
+}
+#vista-previa-estado[data-estado="error"] {
+  color: var(--aviso-failure);
+}
+#vista-previa {
+  flex: 1;
+  background: var(--ui-background);
+}
+#vista-previa iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* ---------- Columna derecha: el grafo, los enlaces, los detalles, el esquema y los entrantes ---------- */
+/* Como el panel derecho del sitio: secciones con un h3 de 1rem y su flecha detrás, separadas por
+   1,2rem, sin rayas; plegables. */
+.col-der {
+  grid-area: der;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hueco-paneles);
+  overflow-y: auto;
+  border-left: 1px solid var(--borde-panel);
+  padding: var(--hueco-paneles) 2rem 2rem;
+}
+.seccion > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0;
+  cursor: pointer;
+  color: var(--titulo);
+  list-style: none;
+}
+.seccion > summary h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.seccion > summary::-webkit-details-marker {
+  display: none;
+}
+/* La flecha de plegar, detrás del título (la del índice del sitio). */
+.seccion > summary::after {
+  content: "";
+  order: 1;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 0 0.2rem 0.1rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  opacity: 0.8;
+  transform: rotate(45deg);
+  transition: transform 0.3s ease;
+}
+.seccion:not([open]) > summary::after {
+  transform: rotate(-45deg);
+  margin: 0;
+}
+.seccion .contador {
+  order: 2;
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--apagado);
+}
+.seccion-cuerpo {
+  padding: 0.5rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.seccion-cuerpo > p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
+}
+
+/* Campos: cada uno en su fila, con su nombre encima. */
+.conjunto-nombre,
+.marca label,
+.propiedades > .conjunto-nombre {
+  display: block;
+  width: 100%;
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--apagado);
+}
+.conjunto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.conjunto ul {
+  display: contents;
+  list-style: none;
+}
+.ficha {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.05rem 0.15rem 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: var(--highlight);
+  color: var(--acento);
+  font-size: 0.88em;
+}
+.ficha button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  color: inherit;
+}
+.ficha button:hover,
+.ficha button:focus-visible {
+  background: var(--highlight);
+}
+.ficha button:disabled {
+  display: none;
+}
+.conjunto input,
+.propiedades input,
+.marca select,
+.propiedad-nueva input {
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--apagado);
+  border-radius: 6px;
+  background: var(--fondo);
+  min-width: 0;
+}
+.conjunto input {
+  flex: 1;
+  min-width: 7rem;
+}
+.conjunto input:disabled {
+  display: none;
+}
+.conjunto input[aria-invalid="true"] {
+  border-color: var(--aviso-failure);
+}
+.conjunto-aviso {
+  color: var(--aviso-failure);
+  font-size: 0.85em;
+}
+.fila-marcas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+.marca {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.marca[hidden] {
+  display: none;
+}
+.propiedades {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.propiedades table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.propiedades th {
+  text-align: left;
+  font-weight: 500;
+  font-family: var(--fuente-mono);
+  font-size: 0.8em;
+  color: var(--apagado);
+  padding: 0.15rem 0.4rem 0.15rem 0;
+  white-space: nowrap;
+}
+.propiedades td input {
+  width: 100%;
+}
+.propiedades input[readonly] {
+  border-color: transparent;
+  background: transparent;
+}
+.propiedades button {
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.propiedades button:hover {
+  border-color: var(--linea);
+}
+.propiedades button[hidden] {
+  display: none;
+}
+.propiedad-nueva {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.3rem;
+}
+.propiedad-nueva button {
+  border: 1px solid var(--apagado);
+  padding: 0.2rem 0.5rem;
+}
+
+/* El esquema, como el índice del sitio (un nivel, 1rem más adentro); los entrantes, como sus
+   retroenlaces: en el peso del texto, sin subrayado (una lista que solo tiene enlaces). */
+.esquema,
+.entrantes,
+.salientes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.esquema li,
+.entrantes li {
+  margin: 0.15rem 0;
+}
+.esquema a {
+  color: var(--darkgray);
+  font-weight: 400;
+}
+.entrantes a {
+  font-weight: 400;
+}
+.esquema a:hover,
+.entrantes a:hover {
+  color: var(--tertiary);
+}
+.esquema [data-nivel="2"] {
+  padding-left: 1rem;
+}
+.esquema [data-nivel="3"] {
+  padding-left: 2rem;
+}
+.esquema [data-nivel="4"],
+.esquema [data-nivel="5"],
+.esquema [data-nivel="6"] {
+  padding-left: 3rem;
+}
+
+/* ---------- El resaltado de org, con los papeles de la paleta ---------- */
+/* Encabezados: las estrellas apagadas; el título por nivel, con los papeles de código (cada uno
+   llega a 4,5:1 sobre el fondo en la predeterminada). */
+.org-stars {
+  color: var(--apagado);
+}
+.org-headline-title {
+  font-weight: 700;
+}
+.org-nivel-1 .org-headline-title,
+.cm-fmt-titulo-1 {
+  color: var(--titulo);
+}
+.org-nivel-2 .org-headline-title,
+.cm-fmt-titulo-2 {
+  color: var(--codigo-funcion);
+}
+.org-nivel-3 .org-headline-title,
+.cm-fmt-titulo-3 {
+  color: var(--codigo-variable);
+}
+.org-nivel-4 .org-headline-title,
+.org-nivel-5 .org-headline-title,
+.org-nivel-6 .org-headline-title {
+  color: var(--codigo-tipo);
+}
+#editor[data-modo="org"] .org-nivel-1 {
+  font-size: 1.12em;
+}
+.org-todo-keyword {
+  font-weight: 700;
+  font-family: var(--fuente-mono);
+  font-size: 0.85em;
+  letter-spacing: 0.03em;
+}
+.org-todo-pendiente {
+  color: var(--aviso-failure);
+}
+.org-todo-hecho {
+  color: var(--aviso-success);
+}
+.org-priority {
+  font-family: var(--fuente-mono);
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--aviso-question);
+}
+.org-prioridad-a {
+  color: var(--aviso-failure);
+}
+.org-tags {
+  color: var(--acento-2);
+  font-size: 0.88em;
+}
+.org-keyword,
+.org-hash-plus,
+.org-key,
+.org-colon {
+  color: var(--apagado);
+}
+.org-keyword .org-value {
+  color: var(--titulo);
+  font-weight: 600;
+}
+.org-bold {
+  font-weight: 700;
+}
+.org-italic {
+  font-style: italic;
+}
+.org-underline {
+  text-decoration: underline;
+}
+.org-strike-through {
+  text-decoration: line-through;
+}
+.org-markup {
+  color: var(--apagado);
+}
+.org-code,
+.org-verbatim {
+  font-family: var(--fuente-mono);
+  color: var(--codigo-cadena);
+  background: var(--highlight);
+  border-radius: 3px;
+}
+.org-code {
+  color: var(--codigo-palabra-clave);
+}
+.org-link {
+  color: var(--acento);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--acento) 50%, transparent);
+  text-underline-offset: 2px;
+}
+.org-link-path {
+  color: var(--apagado);
+}
+.org-bullet {
+  color: var(--acento);
+  font-weight: 700;
+}
+.org-checkbox {
+  color: var(--acento);
+  font-family: var(--fuente-mono);
+}
+.org-item-tag-content {
+  font-weight: 700;
+  color: var(--titulo);
+}
+.org-table {
+  font-family: var(--fuente-mono);
+}
+/* Las barras de una tabla en el modo org: el texto de la fila que no es celda. */
+#editor[data-modo="org"] .org-table-row {
+  color: var(--apagado);
+}
+#editor[data-modo="org"] .org-table-cell {
+  color: var(--texto);
+}
+.org-src-block {
+  font-family: var(--fuente-mono);
+}
+.org-block-begin,
+.org-block-end,
+.org-block-marker,
+.org-block-name,
+.org-parameters {
+  color: var(--codigo-comentario);
+  font-size: 0.9em;
+}
+.org-block-content {
+  color: var(--codigo-texto);
+  background: color-mix(in srgb, var(--codigo-fondo) 60%, var(--panel));
+}
+.org-src-block .org-block-content {
+  color: var(--codigo-variable);
+}
+.org-quote-block .org-block-content {
+  font-style: italic;
+  background: transparent;
+}
+.org-comment {
+  color: var(--codigo-comentario);
+  font-style: italic;
+}
+.org-fixed-width {
+  font-family: var(--fuente-mono);
+  color: var(--codigo-cadena);
+}
+.org-planning-keyword {
+  color: var(--aviso-example);
+  font-weight: 600;
+}
+.org-planning {
+  color: var(--apagado);
+}
+.org-property-drawer,
+.org-node-property {
+  color: var(--apagado);
+  font-size: 0.9em;
+}
+.org-horizontal-rule {
+  color: var(--apagado);
+}
+.org-footnote-label {
+  color: var(--acento-2);
+}
+/* Cada línea de un encabezado en el modo org: un poco de aire encima. */
+#editor[data-modo="org"] .org-linea-titulo {
+  padding-top: 0.35em;
+}
+
+/* ---------- El formato a la vista ---------- */
+.cm-fmt-negrita {
+  font-weight: 700;
+}
+.cm-fmt-cursiva {
+  font-style: italic;
+}
+.cm-fmt-subrayado {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+}
+.cm-fmt-tachado {
+  text-decoration: line-through;
+}
+/* Sin sus marcadores, el código y el literal se distinguen por un borde (no solo por el fondo):
+   continuo el código, discontinuo el literal; el borde de un control llega a 3:1 en cada paleta
+   (estilos-paleta.test.ts y formato-cm.test.ts). */
+.cm-fmt-codigo,
+.cm-fmt-literal {
+  padding: 0 0.15em;
+  background: var(--highlight);
+  border: 1px solid var(--borde-control);
+  border-radius: 3px;
+}
+.cm-fmt-literal {
+  border-style: dashed;
+}
+.cm-fmt-titulo {
+  font-weight: 700;
+  line-height: 1.3;
+  padding-top: 0.6em;
+}
+.cm-fmt-enlace {
+  color: var(--acento);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--acento) 50%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.cm-fmt-vineta {
+  font-weight: 700;
+  color: var(--acento);
+}
+.cm-fmt-casilla {
+  margin: 0;
+  vertical-align: middle;
+  cursor: pointer;
+  accent-color: var(--acento);
+}
+.cm-fmt-casilla:disabled {
+  cursor: default;
+}
+.cm-fmt-termino {
+  font-weight: 700;
+  color: var(--titulo);
+}
+.cm-fmt-tabla {
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.cm-fmt-tabla-cabecera {
+  font-weight: 700;
+  color: var(--titulo);
+}
+.cm-fmt-barra {
+  color: var(--apagado);
+}
+.cm-fmt-tabla-regla {
+  color: transparent;
+  background: linear-gradient(var(--apagado), var(--apagado)) center / 100% 1px no-repeat;
+}
+/* El tamaño de los títulos, solo en el editor con el formato a la vista (abajo): una regla por nivel,
+   sin otra que la tape (si no, quitar una no se notaría). */
+
+/* Ronda 2: con el formato a la vista, los títulos y los enlaces como los del sitio (base.scss y
+   enlaces.scss): todos los títulos del color de los títulos, solo cambia el tamaño. En el sitio, el
+   «*» de org es un h2 (el h1 es el título de la página): 1,4 / 1,12 / 1rem; los enlaces del color de los enlaces, en el peso del texto, con un subrayado fino
+   (más grueso al pasar por encima). En el modo de texto org, los colores por nivel se quedan. */
+#editor[data-modo="formato"] .org-headline-title,
+#editor[data-modo="formato"] .cm-fmt-titulo {
+  color: var(--titulo);
+  font-family: var(--headerFont);
+}
+#editor[data-modo="formato"] .cm-fmt-titulo-1 {
+  font-size: 1.4rem;
+  padding-top: 0.6rem;
+  padding-bottom: 0.3rem;
+}
+#editor[data-modo="formato"] .cm-fmt-titulo-2 {
+  font-size: 1.12rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.25rem;
+}
+#editor[data-modo="formato"] .cm-fmt-titulo-3 {
+  font-size: 1rem;
+  padding-top: 0.4rem;
+  padding-bottom: 0.2rem;
+}
+#editor[data-modo="formato"] :is(.cm-fmt-titulo-4, .cm-fmt-titulo-5, .cm-fmt-titulo-6) {
+  font-size: 1rem;
+  padding-top: 0.8rem;
+}
+#editor[data-modo="formato"] .cm-fmt-enlace,
+#editor[data-modo="formato"] .org-link {
+  color: var(--secondary);
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+#editor[data-modo="formato"] .cm-fmt-enlace:hover {
+  color: var(--tertiary);
+  text-decoration-thickness: 2px;
+}
+#editor[data-modo="formato"] .cm-fmt-negrita {
+  font-weight: 600;
+}
+
+/* El buscador del enlace: un diálogo modal. */
+.buscador-nodos {
+  width: min(34rem, 92vw);
+  padding: 0.8rem;
+  border: 1px solid var(--linea);
+  border-radius: 10px;
+  background: var(--fondo);
+  color: var(--texto);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--ui-foreground) 25%, transparent);
+}
+.buscador-nodos::backdrop {
+  background: color-mix(in srgb, var(--ui-foreground) 30%, transparent);
+}
+.buscador-nodos input {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--apagado);
+  border-radius: 6px;
+  background: var(--fondo);
+}
+.buscador-nodos ul {
+  list-style: none;
+  margin: 0.5em 0 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.buscador-nodos li {
+  padding: 0.35em 0.6em;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.buscador-nodos li[aria-selected="true"] {
+  background: var(--highlight);
+  outline: 2px solid var(--acento);
+}
+
+/* Presencia en el texto: seis colores; con texto blanco encima, llegan a 4,5:1. */
+.cm-presencia-0,
+.presente.p-0 {
+  --presencia: var(--ui-link);
+}
+.cm-presencia-1,
+.presente.p-1 {
+  --presencia: var(--code-keyword);
+}
+.cm-presencia-2,
+.presente.p-2 {
+  --presencia: var(--code-string);
+}
+.cm-presencia-3,
+.presente.p-3 {
+  --presencia: var(--ui-accent);
+}
+.cm-presencia-4,
+.presente.p-4 {
+  --presencia: var(--code-function);
+}
+.cm-presencia-5,
+.presente.p-5 {
+  --presencia: var(--code-type);
+}
+.cm-presencia-cursor {
+  position: relative;
+  border-left: 2px solid var(--presencia);
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+}
+.cm-presencia-cursor::after {
+  content: attr(data-nombre);
+  position: absolute;
+  left: -2px;
+  top: -1.3em;
+  padding: 0 0.3em;
+  border-radius: 3px 3px 3px 0;
+  font-family: var(--fuente-ui);
+  font-size: 0.7em;
+  line-height: 1.3em;
+  white-space: nowrap;
+  color: var(--ui-background);
+  background: var(--presencia);
+}
+.cm-presencia-seleccion {
+  background: color-mix(in srgb, var(--presencia) 22%, transparent);
+}
+
+/* ---------- Pantallas estrechas: las columnas, como cajones ---------- */
+@media (min-width: 1500px) {
+  #barra-formato .rotulo {
+    display: inline;
+  }
+}
+@media (max-width: 1100px) {
+  :root {
+    --ancho-explorador: 15rem;
+    --ancho-panel-derecho: 17rem;
+  }
+  .barra-vista .rotulo {
+    display: none;
+  }
+  .sup-izq,
+  .col-izq,
+  .sup-der,
+  .col-der {
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+  }
+  .sup-izq {
+    padding-right: var(--aparte-pestana);
+  }
+  .sup-der {
+    padding-left: var(--aparte-pestana);
+  }
+}
+@media (max-width: 760px) {
+  .marco,
+  html.panel-izquierdo-oculto .marco,
+  html.panel-derecho-oculto .marco,
+  html.panel-izquierdo-oculto.panel-derecho-oculto .marco {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+  }
+  .sup-izq,
+  .sup-der {
+    visibility: hidden;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+  }
+  .sup-centro,
+  html.panel-izquierdo-oculto .sup-centro,
+  html.panel-derecho-oculto .sup-centro {
+    padding-left: calc(var(--pestana-margen) + var(--pestana-abierta) + 0.5rem);
+    padding-right: calc(var(--pestana-margen) + var(--pestana-abierta) + 0.5rem);
+  }
+  .pestana-panel.izquierdo,
+  html.panel-izquierdo-oculto .pestana-panel.izquierdo {
+    left: var(--pestana-margen);
+  }
+  .pestana-panel.derecho,
+  html.panel-derecho-oculto .pestana-panel.derecho {
+    right: var(--pestana-margen);
+  }
+  .pestana-panel {
+    width: var(--pestana-abierta);
+    height: var(--pestana-abierta);
+  }
+  .historial,
+  #nodo,
+  .ruta > a,
+  .ruta > span[aria-hidden] {
+    display: none;
+  }
+  .col-izq,
+  .col-der,
+  html.panel-izquierdo-oculto .col-izq,
+  html.panel-derecho-oculto .col-der {
+    display: none;
+    visibility: visible;
+    position: fixed;
+    top: var(--alto-fila);
+    bottom: 0;
+    width: min(20rem, 88vw);
+    z-index: 10;
+    padding: var(--hueco-paneles) 1.25rem 1.5rem;
+    background: var(--light);
+    box-shadow: 0 0 30px rgb(0 0 0 / 0.3);
+  }
+  .col-izq {
+    left: 0;
+    border-right: 1px solid var(--borde-panel);
+  }
+  .col-der {
+    right: 0;
+    border-left: 1px solid var(--borde-panel);
+  }
+  .marco[data-izq-movil="abierto"] .col-izq,
+  .marco[data-der-movil="abierto"] .col-der {
+    display: flex;
+  }
+  .hoja {
+    padding: 1rem 1rem 3rem;
+  }
+  #titulo {
+    font-size: 1.5rem;
+  }
+  .zona-edicion[data-vista="dividida"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .zona-edicion[data-vista="dividida"] #panel-vista-previa {
+    display: none;
+  }
+  .col-centro {
+    grid-column: 1 / -1;
+  }
+  .fila-estado,
+  .aviso-entrada,
+  .enviado-frente-ahora,
+  .barra {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+}
+
+/* ---------- Lo de main que el spike no tenía: la revisión de documentos, el buscador, ir al contenido ---------- */
 /* Ir al contenido: solo se ve con el foco. */
 .saltar {
   position: absolute;
@@ -89,414 +1524,9 @@ textarea {
   padding: 0.3em 0.6em;
   background: var(--ui-background);
 }
-
-/* La cabecera: la marca, dónde estás, el estado de la conexión, los enlaces de la KB y la sesión. */
-header {
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem 1.2rem;
-  padding: 0.5rem 1rem;
-  background: var(--ui-panel);
-  border-bottom: 1px solid var(--borde);
-  font-size: 0.92rem;
-}
-.marca-sitio {
-  font-weight: 700;
-  color: var(--ui-foreground);
-  text-decoration: none;
-}
-#ruta {
-  display: flex;
-  gap: 0.4em;
-  min-width: 0;
-}
-#ruta a {
-  text-decoration: none;
-}
-#ruta-sep {
-  color: var(--ui-muted);
-}
-#ruta-actual {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 30ch;
-}
-#estado {
-  color: var(--ui-muted);
-}
-#enlaces-kb {
-  display: flex;
-  gap: 1em;
-}
-/* La sesión, al final: su barra (con «Entrar» y «Salir») y, debajo, las KB de quien entró. Un aviso
-   largo parte sus líneas dentro de la barra: no empuja la barra a otra línea (sesion.spec.ts). */
-#zona-sesion {
-  margin-left: auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.2em;
-}
-#mis-kbs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1em;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--ui-muted);
-}
-
-/* El marco: la columna de las páginas de la KB y la vista. Cada una con su propio desplazamiento. */
-#marco {
-  display: grid;
-  grid-template-columns: var(--ancho-paginas) minmax(0, 1fr);
-  min-height: 0;
-}
-#paginas {
-  overflow: auto;
-  padding: 0.8rem 0.8rem 2rem;
-  border-right: 1px solid var(--borde);
-  background: var(--ui-panel);
-}
-#h-paginas {
-  margin: 0 0 0.5rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ui-muted);
-}
-#filtro {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 0.3em 0.5em;
-}
-#aviso:empty {
-  display: none;
-}
-#aviso {
-  color: var(--ui-muted);
-  font-size: 0.9rem;
-}
-#nodos {
-  margin: 0.6rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-#nodos li {
-  display: flex;
-  flex-direction: column;
-  padding: 0.25rem 0.4rem;
-  border-left: 3px solid transparent;
-  border-radius: 0 4px 4px 0;
-}
-#nodos li:has(a[aria-current="page"]) {
-  border-left-color: var(--ui-accent);
-  background: var(--fondo-elegido);
-}
-#nodos a {
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-#nodos a[aria-current="page"] {
-  font-weight: 600;
-  color: var(--ui-foreground);
-}
-#nodos code {
-  font-size: 0.75rem;
-  color: var(--ui-muted);
-  overflow-wrap: anywhere;
-}
-#vista,
-body > main {
-  overflow: auto;
-  min-width: 0;
-  padding: 1rem 1.5rem 2rem;
-}
-#vista:focus {
-  outline: none;
-}
-#vista h1,
-body > main h1 {
-  margin-top: 0;
-  font-size: 1.5rem;
-}
 .ayuda,
 #indice-resumen {
   color: var(--ui-muted);
-}
-/* La vista de un nodo llena el alto: la barra, los campos y los dos paneles, sin el margen de las demás. */
-#vista:has(#paneles) {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-#barra-nodo {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5em 1em;
-  padding: 0.4em 1em;
-  border-bottom: 1px solid var(--borde);
-  font-size: 0.9rem;
-}
-#nodo {
-  color: var(--ui-muted);
-  font-family: ui-monospace, monospace;
-}
-#estado[data-estado="en-linea"] {
-  color: var(--exito);
-}
-#estado[data-estado="sincronizando"] {
-  color: var(--ui-muted);
-}
-#estado[data-estado="sin-conexion"],
-#estado[data-estado="bloqueado"] {
-  color: var(--error);
-}
-#modo:not(:empty) {
-  color: var(--error);
-}
-/* La barra de la sesión (src/editor/sesion.ts), al final de la cabecera, y sus botones, al final de
-   la barra y en su primera línea: «Entrar» no se mueve cuando cambian los textos que tiene delante (el
-   estado de la conexión, el de la sesión, su aviso). Un aviso largo parte sus líneas, no la barra. */
-#sesion {
-  margin-left: auto;
-  display: flex;
-  align-items: baseline;
-  gap: 0.3em;
-}
-/* La cabecera del nodo: el título, una línea, siempre a la vista. */
-#cabecera-nodo {
-  padding: 0.4em 1em;
-  border-bottom: 1px solid var(--borde);
-}
-#fila-titulo {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6em;
-}
-/* Las etiquetas y los alias: fichas que se quitan con su botón. */
-#fila-conjuntos {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4em 2em;
-  margin-top: 0.3em;
-  font-size: 0.9em;
-}
-.conjunto {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.3em;
-}
-.conjunto-nombre {
-  color: var(--ui-muted);
-}
-.conjunto ul {
-  display: contents;
-  list-style: none;
-}
-.ficha {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2em;
-  padding: 0 0.2em 0 0.5em;
-  border: 1px solid var(--borde-control);
-  border-radius: 1em;
-}
-.ficha button {
-  border: none;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-  padding: 0 0.3em;
-  border-radius: 1em;
-}
-.ficha button:hover,
-.ficha button:focus-visible {
-  background: var(--ui-panel);
-}
-.ficha button:disabled {
-  display: none;
-}
-.conjunto input {
-  font: inherit;
-  width: 8em;
-  padding: 0.05em 0.3em;
-  border: 1px solid var(--borde-control);
-  border-radius: 3px;
-}
-.conjunto input:disabled {
-  display: none;
-}
-.conjunto input[aria-invalid="true"] {
-  border-color: var(--error);
-}
-.conjunto-aviso {
-  color: var(--error);
-}
-/* El TODO y la prioridad. */
-.marca {
-  display: flex;
-  align-items: center;
-  gap: 0.3em;
-}
-.marca label {
-  color: var(--ui-muted);
-}
-.marca select {
-  font: inherit;
-}
-.marca[hidden] {
-  display: none;
-}
-/* Las propiedades. */
-.propiedades {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.3em 0.6em;
-}
-.propiedades table {
-  border-collapse: collapse;
-}
-.propiedades th {
-  text-align: left;
-  font-weight: normal;
-  font-family: monospace;
-  padding-right: 0.6em;
-}
-.propiedades input {
-  font: inherit;
-}
-.propiedades input[readonly] {
-  border-color: transparent;
-  background: transparent;
-}
-.propiedades button[hidden] {
-  display: none;
-}
-.propiedad-nueva {
-  display: flex;
-  gap: 0.3em;
-}
-#cabecera-nodo label {
-  font-size: 0.9em;
-  color: var(--ui-muted);
-}
-#titulo {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  font-size: 1.25em;
-  font-weight: 600;
-  padding: 0.15em 0.3em;
-  border: 1px solid transparent;
-  border-radius: 3px;
-}
-#titulo:hover,
-#titulo:focus {
-  border-color: var(--borde-control);
-}
-#titulo[readonly] {
-  border-color: transparent;
-}
-#paneles {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  flex: 1;
-  min-height: 0;
-}
-#editor {
-  min-width: 0;
-  border-right: 1px solid var(--borde);
-}
-#editor .cm-editor {
-  height: 100%;
-}
-#panel-vista-previa {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-#vista-previa-estado {
-  padding: 0.2em 1em;
-  font-size: 0.8em;
-  color: var(--ui-muted);
-  border-bottom: 1px solid var(--borde);
-}
-#vista-previa-estado[data-estado="error"] {
-  color: var(--error);
-}
-#vista-previa {
-  flex: 1;
-}
-#vista-previa iframe {
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-#editor .cm-content {
-  font-family: ui-monospace, monospace;
-}
-.org-headline-title {
-  font-weight: bold;
-}
-.org-stars,
-.org-todo-keyword {
-  color: var(--code-keyword);
-}
-.org-tags {
-  color: var(--code-comment);
-}
-.org-bold {
-  font-weight: bold;
-}
-.org-italic {
-  font-style: italic;
-}
-.org-code {
-  font-family: ui-monospace, monospace;
-  background: var(--ui-panel);
-}
-.org-link {
-  color: var(--ui-link);
-  text-decoration: underline;
-}
-.org-property-drawer,
-.org-hash-plus,
-.org-block-begin,
-.org-block-end {
-  color: var(--code-comment);
-}
-.org-block-content {
-  background: var(--ui-panel);
-}
-.org-bullet {
-  color: var(--code-keyword);
-}
-
-/* El formato a la vista: las clases cm-fmt-* las pone formato-cm.ts, solo con el modo puesto.
-   La negrita y la cursiva ya las pinta también el resaltado (org-bold, org-italic). */
-#modo-formato {
-  margin-left: auto;
-}
-#modo-formato[aria-pressed="true"] {
-  background: var(--fondo-elegido);
-}
-/* La barra de formato: solo con el modo puesto (hidden, si no). */
-#barra-formato {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-#barra-formato[hidden] {
-  display: none;
 }
 /* El buscador del enlace: un diálogo modal con el cuadro y la lista. Neutro, con
    variables que quien dé estilo al editor puede cambiar; los valores de omisión, los de antes. */
@@ -541,122 +1571,6 @@ body > main h1 {
 .buscador-nodos-estado {
   margin: 0.5em 0 0;
   color: var(--buscador-secundario);
-}
-.cm-fmt-negrita {
-  font-weight: bold;
-}
-.cm-fmt-cursiva {
-  font-style: italic;
-}
-/* Más grueso que el de un enlace (que además es azul): no se confunden. */
-.cm-fmt-subrayado {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-}
-.cm-fmt-tachado {
-  text-decoration: line-through;
-}
-/* Sin sus marcadores, el código y el texto literal se distinguen por un borde (no sólo por el
-   fondo, que apenas se ve): continuo el código, discontinuo el literal; var(--borde-control) llega a 3:1. */
-.cm-fmt-codigo,
-.cm-fmt-literal {
-  background: var(--ui-panel);
-  border: 1px solid var(--borde-control);
-  border-radius: 2px;
-}
-.cm-fmt-literal {
-  border-style: dashed;
-}
-.cm-fmt-titulo {
-  font-weight: bold;
-}
-/* Un enlace, como en el resaltado (.org-link): azul y con el subrayado fino de siempre. El destino
-   sale al pasar por encima (title). */
-.cm-fmt-enlace {
-  color: var(--ui-link);
-  text-decoration: underline;
-}
-.cm-fmt-vineta {
-  font-weight: bold;
-}
-/* La casilla, del alto de la línea y sin separarla de lo que sigue más que un espacio. */
-.cm-fmt-casilla {
-  margin: 0;
-  vertical-align: middle;
-  cursor: pointer;
-}
-.cm-fmt-casilla:disabled {
-  cursor: default;
-}
-.cm-fmt-termino {
-  font-weight: bold;
-}
-/* Las tablas: en monoespaciada siguen alineadas. La cabecera, en negrita; las barras,
-   tenues (var(--borde-control) llega a 3:1); la regla (|---+---|), una raya en vez de sus guiones. */
-.cm-fmt-tabla-cabecera {
-  font-weight: bold;
-}
-.cm-fmt-barra {
-  color: var(--borde-control);
-}
-.cm-fmt-tabla-regla {
-  color: transparent;
-  background: linear-gradient(var(--borde-control), var(--borde-control)) center / 100% 1px
-    no-repeat;
-}
-.cm-fmt-titulo-1 {
-  font-size: 1.6em;
-}
-.cm-fmt-titulo-2 {
-  font-size: 1.4em;
-}
-.cm-fmt-titulo-3 {
-  font-size: 1.25em;
-}
-.cm-fmt-titulo-4 {
-  font-size: 1.1em;
-}
-
-/* Los cursores de los demás (presencia): un cursor con el nombre encima y la selección. */
-.cm-presencia-0 {
-  --presencia: var(--ui-link);
-}
-.cm-presencia-1 {
-  --presencia: var(--code-keyword);
-}
-.cm-presencia-2 {
-  --presencia: var(--code-string);
-}
-.cm-presencia-3 {
-  --presencia: var(--ui-accent);
-}
-.cm-presencia-4 {
-  --presencia: var(--code-function);
-}
-.cm-presencia-5 {
-  --presencia: var(--code-type);
-}
-.cm-presencia-cursor {
-  position: relative;
-  border-left: 2px solid var(--presencia);
-  margin-left: -1px;
-  margin-right: -1px;
-  pointer-events: none;
-}
-.cm-presencia-cursor::after {
-  content: attr(data-nombre);
-  position: absolute;
-  left: -2px;
-  top: -1.3em;
-  padding: 0 0.25em;
-  font-size: 0.7em;
-  line-height: 1.3em;
-  white-space: nowrap;
-  color: var(--ui-background);
-  background: var(--presencia);
-}
-.cm-presencia-seleccion {
-  background: color-mix(in srgb, var(--presencia) 20%, transparent);
 }
 /* La revisión de documentos de una KB (revision.html). */
 #revision {
@@ -726,26 +1640,22 @@ body > main h1 {
 .error-lista {
   color: var(--error);
 }
-/* Al imprimir la página de la revisión (y solo esa), nada de la cabecera ni de los botones o
-   formularios, y la página entera (no solo lo que cabe en la ventana). Con «Imprimir» de la lista
-   maestra (la clase imprimir-lista-maestra en <body>), solo su título y su tabla. */
 @media print {
-  /* La revisión impresa: sin la cabecera ni la columna de las páginas de la carcasa, a todo lo largo. */
-  body:has(#revision),
-  body:has(#revision) #marco {
+  /* La revisión impresa: sin la fila de arriba ni las columnas de la carcasa, a todo lo largo. */
+  body:has(#revision) .marco {
     display: block;
     height: auto;
   }
-  body:has(#revision) #vista {
-    overflow: visible;
-    padding: 0;
-  }
-  body:has(#revision) > header,
-  body:has(#revision) #paginas,
+  body:has(#revision) :is(.sup-izq, .sup-centro, .sup-der, .col-izq, .col-der),
+  body:has(#revision) .pestana-panel,
   .saltar,
   #revision button,
   #revision form {
     display: none;
+  }
+  body:has(#revision) :is(#vista, .hoja-desplazable) {
+    overflow: visible;
+    padding: 0;
   }
   body.imprimir-lista-maestra #revision > :not(#seccion-en-vigor),
   body.imprimir-lista-maestra #seccion-en-vigor > :not(h2, table) {
@@ -753,37 +1663,231 @@ body > main h1 {
   }
 }
 
-/* En una pantalla estrecha: la columna de las páginas encima, y el texto y la vista previa uno debajo
-   del otro. Al final del fichero: manda sobre lo de arriba. */
-@media (max-width: 50rem) {
-  header {
-    flex-wrap: wrap;
-  }
-  body {
-    display: block;
-    height: auto;
-  }
-  #marco {
-    display: block;
-  }
-  #paginas {
-    max-height: 40vh;
-    border-right: 0;
-    border-bottom: 1px solid var(--borde);
-  }
-  #vista:has(#paneles) {
-    height: 90dvh;
-  }
-  #paneles {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  #editor {
-    border-right: 0;
-    border-bottom: 1px solid var(--borde);
-  }
-  #cabecera-nodo input {
-    min-width: 0;
-    max-width: 100%;
+/* ---------- La carcasa (ADR-0020) sobre el marco del spike ---------- */
+/* Las vistas que no son de un nodo no tienen columna derecha: la del centro llega al borde. */
+.marco[data-sin-derecha] {
+  grid-template-columns: var(--ancho-izq) minmax(0, 1fr) 0;
+}
+html.panel-izquierdo-oculto .marco[data-sin-derecha] {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+.marco[data-sin-derecha] :is(.sup-der, .col-der) {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+}
+/* El estado de la conexión, discreto en la fila superior; lo que falla, en su color. */
+/* Un estado largo («sin-conexion: …») parte sus líneas en su sitio: no empuja la sesión (sesion.spec.ts). */
+.estado-conexion {
+  flex: 0 1 16rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
+  overflow-wrap: anywhere;
+}
+.estado-conexion:is([data-estado="sin-conexion"], [data-estado="bloqueado"]) {
+  color: var(--aviso-failure);
+}
+.enlaces-kb {
+  display: flex;
+  gap: 1rem;
+  margin-left: auto;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+/* Arriba en la fila, no centrada: si el estado parte en dos líneas, «Entrar» no baja (sesion.spec.ts). */
+#zona-sesion {
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2em;
+  min-width: 0;
+  font-size: 0.9rem;
+}
+#mis-kbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--apagado);
+}
+#aviso:empty {
+  display: none;
+}
+#aviso {
+  color: var(--apagado);
+  font-size: 0.875rem;
+}
+/* El esquema: cada encabezado, un botón con aspecto de enlace del índice del sitio. */
+.esquema-entrada {
+  padding: 0.1rem 0;
+  border: 0;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.esquema-entrada:hover {
+  color: var(--acento);
+}
+/* La revisión de documentos ocupa el ancho de la columna: sus tablas lo necesitan. */
+.hoja.hoja-ancha {
+  max-width: none;
+}
+/* La barra de la sesión (src/editor/sesion.ts): sus botones, al final y en su primera línea; «Entrar»
+   no se mueve cuando cambian los textos que tiene delante (el estado de la conexión, el de la sesión,
+   su aviso). Un aviso largo parte sus líneas, no la barra. */
+#sesion {
+  margin-left: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 0.3em;
+}
+
+/* ---------- El modo y las paletas: el componente de MAE (themeControls) ----------
+   Copiado tal cual de MAE, shared/site/web/base/base.css en 67a1f550 (el commit de
+   vendor/mae-sitio/fijado.env): las reglas de .mae-theme y del menú, de «.mae-theme {» a «.mae-more». */
+.mae-theme {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
+/* The daemon ships the controls hidden; the router's behaviour shows them once
+   they work, so without JavaScript they are absent, never broken. */
+.mae-theme[hidden],
+.mae-menu[hidden] {
+  display: none;
+}
+
+.mae-theme button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: max(24px, 2rem);
+  padding: 0.25rem 0.625rem;
+  font: inherit;
+  border: 1px solid;
+  border-color: var(--ui-muted);
+  border-radius: 0.25rem;
+  background: var(--ui-panel);
+  color: var(--ui-foreground);
+  cursor: pointer;
+}
+
+/* The mode icon: a half-filled disc (decorative, aria-hidden). */
+.mae-mode-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid;
+  border-color: var(--ui-foreground);
+  border-radius: 50%;
+  box-shadow: inset 0.4375rem 0 0 0 var(--ui-foreground);
+}
+
+/* The palette menu and its accent submenus: placed by the router inside the
+   window (position fixed, left/top/max-height set on opening), scrolling
+   inside themselves when longer than the room (P-99). */
+.mae-menu {
+  position: fixed;
+  z-index: 10;
+  box-sizing: border-box;
+  min-width: 12rem;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem 0;
+  border: 1px solid;
+  border-color: var(--ui-muted);
+  border-radius: 0.25rem;
+  background: var(--ui-panel);
+  color: var(--ui-foreground);
+}
+
+.mae-submenu {
+  z-index: 11;
+}
+
+.mae-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: max(24px, 2rem);
+  padding: 0.25rem 0.75rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mae-menu-item:hover {
+  background: var(--ui-background);
+}
+
+.mae-theme button:focus-visible,
+.mae-menu-item:focus {
+  outline: 2px solid;
+  outline-color: var(--ui-link);
+  outline-offset: -2px;
+}
+
+.mae-menu-deco {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+/* The radio mark: a disc on the checked item, its room kept on the others. */
+.mae-check {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.25rem;
+  border-radius: 50%;
+}
+
+[aria-checked="true"] > .mae-menu-deco > .mae-check {
+  background: var(--ui-foreground);
+}
+
+/* A swatch: its colour is the palette's own, set by the router (CSSOM). */
+.mae-swatch {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 1px solid;
+  border-color: var(--ui-muted);
+}
+
+.mae-menu-label {
+  flex: 1;
+}
+
+/* An item with a submenu: a chevron after its name. */
+.mae-more {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-top: 2px solid;
+  border-right: 2px solid;
+  border-color: var(--ui-foreground);
+  transform: rotate(45deg);
+}
+/* En la columna de las páginas, los dos botones debajo del filtro, a lo ancho. */
+.fila-herramientas {
+  flex-wrap: wrap;
+}
+.fila-herramientas .filtro-caja {
+  flex: 1 1 100%;
+}
+.fila-herramientas .mae-theme {
+  margin-inline-start: 0;
+}
+/* Los rótulos de «Formato a la vista» y «Vista previa», solo si caben: con las dos columnas abiertas,
+   el centro no llega; el nombre sigue en aria-label y title. */
+@media (max-width: 1499px) {
+  .barra-vista .rotulo {
+    display: none;
   }
 }

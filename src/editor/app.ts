@@ -4,6 +4,9 @@
 // cliente de la pestaña, el worker de mae-org, la columna de las páginas y la cabecera. Cada ruta
 // monta su vista en <main> y la desmonta al irse, sin recargar: moverse entre las vistas de una KB no
 // abre otra sesión con el demonio.
+import { barraConTeclado, ponerIconos } from "../componentes/iconos.ts";
+import { columnasRecordadas, montarPestanas } from "../componentes/marco.ts";
+import { themeControls } from "../../vendor/mae-sitio/router.js";
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { clicPropio, enrutar } from "./enrutador.ts";
 import { identidad } from "./identidad.ts";
@@ -28,7 +31,23 @@ const porId = (id: string): HTMLElement => {
   return e;
 };
 
+// El marco (ADR-0019): las columnas plegadas que se recordaban, los iconos, las pestañas, el modo y
+// la paleta, antes de lo demás.
+columnasRecordadas();
+ponerIconos();
+const elMarco = porId("marco");
+montarPestanas(elMarco);
+// El modo y las paletas: el componente de MAE, el mismo que el del lector (ADR-0019).
+themeControls(window).init({ root: document });
+porId("atras").addEventListener("click", () => {
+  history.back();
+});
+porId("adelante").addEventListener("click", () => {
+  history.forward();
+});
+
 const elVista = porId("vista");
+const elDerecha = porId("col-der");
 const elEstado = porId("estado");
 const elLista = porId("nodos") as HTMLUListElement;
 const elAviso = porId("aviso");
@@ -50,6 +69,9 @@ const { editor, kb, url } = parametros;
 const elRutaKb = porId("ruta-kb") as HTMLAnchorElement;
 elRutaKb.href = enlace(parametros, { vista: "indice" });
 elRutaKb.textContent = kb;
+const elNombreKb = porId("nombre-kb") as HTMLAnchorElement;
+elNombreKb.href = enlace(parametros, { vista: "indice" });
+elNombreKb.textContent = kb;
 (porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
@@ -121,9 +143,9 @@ const pintarLista = () => {
       const titulo = document.createElement("bdi");
       titulo.textContent = n.titulo;
       a.append(titulo);
-      const id = document.createElement("code");
-      id.textContent = n.id;
-      li.append(a, " ", id);
+      // El id, para quien lo busque (el filtro también lo mira), sin ocupar la lista.
+      a.title = n.id;
+      li.append(a);
       return li;
     }),
   );
@@ -208,9 +230,20 @@ function pintar(r: Ruta): void {
   delete document.body.dataset["listo"];
   actual = r;
   pintarCabecera(r);
+  // La columna derecha es de la vista de un nodo: en las demás, vacía y fuera.
+  elDerecha.replaceChildren();
+  elMarco.toggleAttribute("data-sin-derecha", r.vista !== "nodo");
+  porId("plegar-der").hidden = r.vista !== "nodo";
   if (r.vista === "nodo") {
     elVista.replaceChildren(plantilla("t-nodo"));
-    desmontar = montarNodo(elVista, { cliente, maeOrg: elMaeOrg, alIndice, turno, lista }, r.nodo);
+    elDerecha.replaceChildren(plantilla("t-nodo-der"));
+    ponerIconos(elVista);
+    barraConTeclado(porId("barra"));
+    desmontar = montarNodo(
+      { centro: elVista, derecha: elDerecha },
+      { cliente, maeOrg: elMaeOrg, alIndice, turno, lista },
+      r.nodo,
+    );
     return;
   }
   if (r.vista === "revisiones") {

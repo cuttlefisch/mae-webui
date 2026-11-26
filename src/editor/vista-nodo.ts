@@ -2,6 +2,7 @@
 // La vista de un nodo en el editor (/_/editor/<kb>/nodo/<id>, ADR-0020): el texto con el resaltado de
 // mae-org, los campos de la cabecera, la barra de formato y la vista previa. Se monta en la carcasa
 // (app.ts) y se desmonta al ir a otra vista: el SharedWorker, su sesión y el worker de mae-org siguen.
+import { esquemaDe, pintarEsquema } from "../componentes/esquema.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import type { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { montarBarra } from "./barra.ts";
@@ -14,6 +15,21 @@ import type { NodoDelIndice } from "./mensajes.ts";
 import type { ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
 import { ControlVistaPrevia, pintorDeMarco } from "./vista-previa.ts";
+
+function leerRecordado(clave: string): string | null {
+  try {
+    return localStorage.getItem(clave);
+  } catch {
+    return null;
+  }
+}
+function recordar(clave: string, valor: string): void {
+  try {
+    localStorage.setItem(clave, valor);
+  } catch {
+    // Sin almacenamiento: solo esta vez.
+  }
+}
 
 export interface ContextoNodo {
   cliente: ClientePestana;
@@ -29,16 +45,27 @@ export interface ContextoNodo {
   lista(estado: "1" | "error"): void;
 }
 
-/** Monta el nodo `idNodo` en `raiz` (el contenido de la plantilla t-nodo); devuelve cómo desmontarlo. */
-export function montarNodo(raiz: HTMLElement, ctx: ContextoNodo, idNodo: string): () => void {
+/** La clave con que se recuerda si se ve la vista previa (en este navegador). */
+export const CLAVE_VISTA_PREVIA = "mae-web-vista-previa";
+
+/**
+ * Monta el nodo `idNodo`: en `centro`, la plantilla t-nodo (la barra, la hoja y la vista previa); en
+ * `derecha`, t-nodo-der (los campos y el esquema). Devuelve cómo desmontarlo.
+ */
+export function montarNodo(
+  raices: { centro: HTMLElement; derecha: HTMLElement },
+  ctx: ContextoNodo,
+  idNodo: string,
+): () => void {
   const buscar = (sel: string): HTMLElement => {
-    const e = raiz.querySelector<HTMLElement>(sel);
+    const e =
+      raices.centro.querySelector<HTMLElement>(sel) ??
+      raices.derecha.querySelector<HTMLElement>(sel);
     if (e === null) throw new Error(`la vista del nodo no tiene ${sel}`);
     return e;
   };
   const { cliente } = ctx;
   const elModo = buscar("#modo");
-  buscar("#nodo").textContent = idNodo;
   buscar("#titulo-vista").textContent = idNodo;
 
   // Lo cambia el desmontar (abajo), mientras se abre el nodo: se lee con sigueViva(), no se da por true.
@@ -58,6 +85,44 @@ export function montarNodo(raiz: HTMLElement, ctx: ContextoNodo, idNodo: string)
   al.push(() => {
     vistaPrevia.parar();
   });
+  // El esquema (columna derecha): los encabezados del texto, cada uno lleva a su línea. Se vuelve a
+  // pintar como mucho una vez por fotograma.
+  let esquemaPedido = 0;
+  const pintarElEsquema = () => {
+    esquemaPedido = 0;
+    const v = creada.vista;
+    if (v === undefined) return;
+    pintarEsquema(
+      buscar("#esquema"),
+      buscar("#n-esquema"),
+      esquemaDe(v.state.sliceDoc()),
+      (linea) => {
+        const l = v.state.doc.line(Math.min(linea, v.state.doc.lines));
+        v.dispatch({ selection: { anchor: l.from }, scrollIntoView: true });
+        v.focus();
+      },
+    );
+  };
+  const cambioElEsquema = () => {
+    if (esquemaPedido === 0) esquemaPedido = requestAnimationFrame(pintarElEsquema);
+  };
+  al.push(() => {
+    if (esquemaPedido !== 0) cancelAnimationFrame(esquemaPedido);
+  });
+  // La vista previa, al lado solo si se pide (y se recuerda): la hoja, sola, es como un documento.
+  const botonVistaPrevia = buscar("#ver-vista-previa");
+  const pintarVistaPrevia = (ver: boolean) => {
+    botonVistaPrevia.setAttribute("aria-pressed", String(ver));
+    buscar("#panel-vista-previa").hidden = !ver;
+    buscar("#zona-edicion").dataset["vista"] = ver ? "dividida" : "sola";
+  };
+  pintarVistaPrevia(leerRecordado(CLAVE_VISTA_PREVIA) === "1");
+  const alVistaPrevia = () => {
+    const ver = botonVistaPrevia.getAttribute("aria-pressed") !== "true";
+    pintarVistaPrevia(ver);
+    recordar(CLAVE_VISTA_PREVIA, ver ? "1" : "0");
+  };
+  botonVistaPrevia.addEventListener("click", alVistaPrevia);
   // Los nodos de la KB, para el buscador del enlace.
   const nodosIndice = fuenteDeNodos();
   const elegirNodo = () => abrirBuscador(document.body, nodosIndice);
@@ -73,6 +138,8 @@ export function montarNodo(raiz: HTMLElement, ctx: ContextoNodo, idNodo: string)
   const botonFormato = buscar("#modo-formato") as HTMLButtonElement;
   const pintarBotonFormato = () => {
     botonFormato.setAttribute("aria-pressed", String(preferencia.formato));
+    // El modo, en el editor: la hoja de estilo da la letra y los títulos de cada uno (estilos.css).
+    buscar("#editor").dataset["modo"] = preferencia.formato ? "formato" : "org";
   };
   pintarBotonFormato();
 
@@ -95,6 +162,7 @@ export function montarNodo(raiz: HTMLElement, ctx: ContextoNodo, idNodo: string)
           },
           () => {
             vistaPrevia.cambioElTexto();
+            cambioElEsquema();
           },
           { formatear: (t) => maeOrg.formato(t), inicial: () => preferencia.formato },
           elegirNodo,
@@ -117,6 +185,7 @@ export function montarNodo(raiz: HTMLElement, ctx: ContextoNodo, idNodo: string)
     const { nodo, estado } = abierto;
     const vista = crearVista(buscar("#editor"), nodo, estado);
     creada.vista = vista;
+    pintarElEsquema();
     al.push(() => {
       vista.destroy();
       cliente.cerrar(idNodo);

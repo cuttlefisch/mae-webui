@@ -1,9 +1,11 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- La carcasa del editor (ADR-0020): una sola página para todas las rutas de /_/editor/<kb>/ salvo la
-     de la clave. La columna de las páginas de la KB y la cabecera se quedan; en <main> se monta la
-     vista de la ruta (el índice, un nodo o la revisión de documentos), sin recargar. Las rutas de los
-     recursos van desde la raíz: la página se sirve en rutas de cualquier profundidad. -->
+<!-- La carcasa del editor (ADR-0020): una sola página para todas las rutas de la KB salvo la de la
+     clave. El marco es el del spike de UX (rama spike-ux-editor, ronda 2), el del sitio de
+     referencia (el de Quartz): una fila superior a la par en las tres columnas; a la izquierda la KB, el filtro, el
+     modo, la paleta y las páginas; en el centro la vista; a la derecha lo de esta página. Las columnas
+     se pliegan con sus pestañas (en pantalla estrecha, cajones). Las rutas de los recursos van desde la
+     raíz: la página se sirve en rutas de cualquier profundidad. -->
 <html lang="es">
   <head>
     <meta charset="utf-8" />
@@ -15,121 +17,263 @@
   </head>
   <body>
     <a class="saltar" href="#vista">Ir al contenido</a>
-    <header id="cabecera">
-      <a id="al-indice" class="marca-sitio" href="">mae-web</a>
-      <nav id="ruta" aria-label="Dónde estás">
-        <a id="ruta-kb" href=""></a>
-        <span id="ruta-sep" aria-hidden="true" hidden>›</span>
-        <span id="ruta-actual" aria-current="page"></span>
-      </nav>
-      <span id="estado" data-estado="conectando">conectando</span>
-      <nav id="enlaces-kb" aria-label="La KB">
-        <a id="a-revision" href="">Revisión</a>
-        <a id="a-clave" href="">Tu clave de MAE</a>
-      </nav>
-      <div id="zona-sesion"></div>
-    </header>
-    <div id="marco">
-      <nav id="paginas" aria-labelledby="h-paginas">
-        <h2 id="h-paginas">Páginas</h2>
-        <label class="oculto-visual" for="filtro">Filtrar páginas</label>
-        <input id="filtro" type="search" placeholder="Filtrar páginas…" autocomplete="off" />
+    <button
+      type="button"
+      class="pestana-panel izquierdo"
+      id="plegar-izq"
+      aria-controls="paginas"
+      aria-expanded="true"
+      aria-label="Ocultar las páginas"
+      hidden
+    ></button>
+    <button
+      type="button"
+      class="pestana-panel derecho"
+      id="plegar-der"
+      aria-controls="col-der"
+      aria-expanded="true"
+      aria-label="Ocultar el panel derecho"
+      hidden
+    ></button>
+    <div class="marco" id="marco">
+      <div class="sup-izq">
+        <a class="marca-sitio" id="al-indice" href="" data-icono="marca">
+          <span class="nombre">mae-web</span>
+        </a>
+      </div>
+      <header class="sup-centro" id="cabecera">
+        <nav class="historial" aria-label="Historial">
+          <button type="button" id="atras" data-icono="atras" aria-label="Atrás"></button>
+          <button type="button" id="adelante" data-icono="adelante" aria-label="Adelante"></button>
+        </nav>
+        <nav class="ruta" id="ruta" aria-label="Dónde estás">
+          <a id="ruta-kb" href=""></a>
+          <span id="ruta-sep" aria-hidden="true" hidden>›</span>
+          <span class="actual" id="ruta-actual" aria-current="page"></span>
+        </nav>
+        <span id="estado" class="estado-conexion" data-estado="conectando">conectando</span>
+        <nav class="enlaces-kb" id="enlaces-kb" aria-label="La KB">
+          <a id="a-revision" href="">Revisión</a>
+          <a id="a-clave" href="">Tu clave de MAE</a>
+        </nav>
+        <div id="zona-sesion"></div>
+      </header>
+      <div class="sup-der">
+        <h2 class="titulo-panel" id="titulo-panel">Esta página</h2>
+      </div>
+
+      <nav class="col-izq" id="paginas" aria-labelledby="h-paginas">
+        <h2 class="titulo-sitio"><a id="nombre-kb" href=""></a></h2>
+        <div class="fila-herramientas">
+          <div class="filtro-caja" data-icono="buscar">
+            <label class="oculto-visual" for="filtro">Filtrar páginas</label>
+            <input
+              id="filtro"
+              class="filtro"
+              type="search"
+              placeholder="Filtrar páginas…"
+              autocomplete="off"
+            />
+          </div>
+          <!-- El modo y las paletas: el componente de MAE (vendor/mae-sitio/router.js, themeControls), con
+               su marcado tal cual (docs/verification/fixtures/components/palette-menu/input-es-ES.html
+               de MAE). Sale oculto: lo enseña el componente cuando funciona. -->
+          <div
+            id="mae-theme"
+            class="mae-theme"
+            hidden
+            data-default-label="Predeterminado"
+            data-accent-red="Rojo"
+            data-accent-orange="Naranja"
+            data-accent-yellow="Amarillo"
+            data-accent-green="Verde"
+            data-accent-teal="Verde azulado"
+            data-accent-cyan="Cian"
+            data-accent-blue="Azul"
+            data-accent-violet="Violeta"
+            data-accent-magenta="Magenta"
+          >
+            <button type="button" id="mae-mode-toggle" aria-pressed="false">
+              <span class="mae-mode-icon" aria-hidden="true"></span>Modo oscuro
+            </button>
+            <button
+              type="button"
+              id="mae-palette-button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="mae-palette-menu"
+            >
+              Paleta de colores
+            </button>
+          </div>
+        </div>
+        <h2 class="titulo-explorador" id="h-paginas">Páginas</h2>
         <p id="aviso"></p>
-        <ul id="nodos"></ul>
+        <ul class="explorador" id="nodos"></ul>
       </nav>
-      <main id="vista" tabindex="-1"></main>
+
+      <main class="col-centro" id="vista" tabindex="-1"></main>
+
+      <aside class="col-der" id="col-der" aria-labelledby="titulo-panel"></aside>
     </div>
 
     <template id="t-indice">
-      <h1 id="titulo-vista">Índice</h1>
-      <p id="indice-resumen" role="status"></p>
-      <p class="ayuda">Elige una página de la columna para editarla.</p>
+      <div class="hoja-desplazable">
+        <article class="hoja">
+          <h1 id="titulo-vista">Índice</h1>
+          <p id="indice-resumen" role="status"></p>
+          <p class="ayuda">Elige una página en la columna de la izquierda para editarla.</p>
+        </article>
+      </div>
     </template>
 
     <template id="t-nodo">
-      <div id="barra-nodo">
-        <h1 id="titulo-vista" class="oculto-visual"></h1>
-        <span id="nodo"></span>
-        <span id="modo"></span>
-        <button id="modo-formato" type="button" aria-pressed="false" disabled>
-          Formato a la vista
-        </button>
+      <h1 id="titulo-vista" class="oculto-visual"></h1>
+      <span id="modo"></span>
+      <div class="barra" role="toolbar" aria-label="Barra del editor" id="barra">
         <div id="barra-formato" hidden></div>
+        <div class="barra-vista" role="group" aria-label="Vista">
+          <button
+            id="modo-formato"
+            type="button"
+            aria-pressed="false"
+            disabled
+            data-icono="formato"
+            aria-label="Formato a la vista"
+            title="Con el formato a la vista o como texto org"
+          >
+            <span class="rotulo">Formato a la vista</span>
+          </button>
+          <button
+            id="ver-vista-previa"
+            type="button"
+            aria-pressed="false"
+            data-icono="vista-previa"
+            aria-label="Vista previa"
+            title="La página como la verá el lector, al lado"
+          >
+            <span class="rotulo">Vista previa</span>
+          </button>
+        </div>
       </div>
-      <section id="cabecera-nodo" aria-label="Campos del nodo">
-        <div id="fila-titulo">
-          <label for="titulo">Título</label>
-          <input id="titulo" type="text" autocomplete="off" readonly />
+      <div class="zona-edicion" id="zona-edicion" data-vista="sola">
+        <div class="hoja-desplazable">
+          <article class="hoja">
+            <section id="cabecera-nodo" aria-label="Título del nodo">
+              <label class="oculto-visual" for="titulo">Título</label>
+              <input id="titulo" type="text" autocomplete="off" readonly />
+            </section>
+            <div id="editor"></div>
+          </article>
         </div>
-        <div id="fila-conjuntos">
-          <div id="etiquetas"></div>
-          <div id="alias"></div>
-          <div id="todo"></div>
-          <div id="prioridad"></div>
-        </div>
-        <div id="propiedades"></div>
-      </section>
-      <div id="paneles">
-        <div id="editor"></div>
-        <section id="panel-vista-previa" aria-label="Vista previa">
+        <section id="panel-vista-previa" aria-label="Vista previa" hidden>
           <div id="vista-previa-estado" data-estado="actualizando">actualizando…</div>
           <div id="vista-previa"></div>
         </section>
       </div>
     </template>
 
+    <!-- Lo de esta página, en la columna derecha (la vista de un nodo la monta y la desmonta). -->
+    <template id="t-nodo-der">
+      <details class="seccion" open>
+        <summary><h3>Estado y prioridad</h3></summary>
+        <div class="seccion-cuerpo">
+          <div class="fila-marcas">
+            <div id="todo"></div>
+            <div id="prioridad"></div>
+          </div>
+        </div>
+      </details>
+      <details class="seccion" open>
+        <summary><h3>Etiquetas y alias</h3></summary>
+        <div class="seccion-cuerpo">
+          <div id="etiquetas"></div>
+          <div id="alias"></div>
+        </div>
+      </details>
+      <details class="seccion" open>
+        <summary>
+          <h3>Propiedades</h3>
+          <span class="contador" id="n-propiedades"></span>
+        </summary>
+        <div class="seccion-cuerpo">
+          <div id="propiedades"></div>
+        </div>
+      </details>
+      <details class="seccion" open>
+        <summary>
+          <h3>Esquema</h3>
+          <span class="contador" id="n-esquema"></span>
+        </summary>
+        <div class="seccion-cuerpo">
+          <ul class="esquema" id="esquema"></ul>
+        </div>
+      </details>
+    </template>
+
     <template id="t-revisiones">
-      <div id="revision">
-        <h1 id="titulo-vista">Revisión de documentos</h1>
-        <p id="revision-estado" role="status" aria-live="polite"></p>
-        <p id="revision-error" role="alert"></p>
-        <section aria-labelledby="h-pendientes">
-          <h2 id="h-pendientes">Pendientes</h2>
-          <p id="pendientes-aviso"></p>
-          <div id="pendientes"></div>
-          <button id="pendientes-mas" type="button" hidden>Más</button>
-        </section>
-        <section id="seccion-en-vigor" aria-labelledby="h-en-vigor">
-          <h2 id="h-en-vigor">En vigor (lista maestra)</h2>
-          <p class="botones-lista">
-            <button id="en-vigor-csv" type="button" aria-label="Descargar CSV de la lista maestra">
+      <div class="hoja-desplazable">
+        <article class="hoja hoja-ancha" id="revision">
+          <h1 id="titulo-vista">Revisión de documentos</h1>
+          <p id="revision-estado" role="status" aria-live="polite"></p>
+          <p id="revision-error" role="alert"></p>
+          <section aria-labelledby="h-pendientes">
+            <h2 id="h-pendientes">Pendientes</h2>
+            <p id="pendientes-aviso"></p>
+            <div id="pendientes"></div>
+            <button id="pendientes-mas" type="button" hidden>Más</button>
+          </section>
+          <section id="seccion-en-vigor" aria-labelledby="h-en-vigor">
+            <h2 id="h-en-vigor">En vigor (lista maestra)</h2>
+            <p class="botones-lista">
+              <button
+                id="en-vigor-csv"
+                type="button"
+                aria-label="Descargar CSV de la lista maestra"
+              >
+                Descargar CSV
+              </button>
+              <button id="en-vigor-imprimir" type="button" aria-label="Imprimir la lista maestra">
+                Imprimir
+              </button>
+            </p>
+            <p id="en-vigor-error" class="error-lista" role="alert"></p>
+            <p id="en-vigor-aviso"></p>
+            <table id="en-vigor" class="tabla-lista">
+              <thead>
+                <tr></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <button id="en-vigor-mas" type="button" aria-label="Más documentos en vigor" hidden>
+              Más
+            </button>
+          </section>
+          <section id="seccion-historia" aria-labelledby="h-historia">
+            <h2 id="h-historia">Historia de una solicitud</h2>
+            <form id="historia-form">
+              <label for="historia-solicitud">Solicitud</label>
+              <input id="historia-solicitud" type="text" required autocomplete="off" />
+              <button type="submit">Ver la historia</button>
+            </form>
+            <p id="historia-error" class="error-lista" role="alert"></p>
+            <p id="historia-aviso"></p>
+            <table id="historia" class="tabla-lista" hidden>
+              <thead>
+                <tr></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <button
+              id="historia-csv"
+              type="button"
+              aria-label="Descargar CSV de la historia"
+              hidden
+            >
               Descargar CSV
             </button>
-            <button id="en-vigor-imprimir" type="button" aria-label="Imprimir la lista maestra">
-              Imprimir
-            </button>
-          </p>
-          <p id="en-vigor-error" class="error-lista" role="alert"></p>
-          <p id="en-vigor-aviso"></p>
-          <table id="en-vigor" class="tabla-lista">
-            <thead>
-              <tr></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-          <button id="en-vigor-mas" type="button" aria-label="Más documentos en vigor" hidden>
-            Más
-          </button>
-        </section>
-        <section id="seccion-historia" aria-labelledby="h-historia">
-          <h2 id="h-historia">Historia de una solicitud</h2>
-          <form id="historia-form">
-            <label for="historia-solicitud">Solicitud</label>
-            <input id="historia-solicitud" type="text" required autocomplete="off" />
-            <button type="submit">Ver la historia</button>
-          </form>
-          <p id="historia-error" class="error-lista" role="alert"></p>
-          <p id="historia-aviso"></p>
-          <table id="historia" class="tabla-lista" hidden>
-            <thead>
-              <tr></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-          <button id="historia-csv" type="button" aria-label="Descargar CSV de la historia" hidden>
-            Descargar CSV
-          </button>
-        </section>
+          </section>
+        </article>
       </div>
     </template>
 

@@ -24,6 +24,8 @@ vendor="$raiz/vendor/mae-sitio"
 # Lo que hay aquí, y de dónde sale en MAE ("-" si no sale de MAE).
 pares="palette.css:shared/site/web/palette/dist/palette.css
 publico/prepaint.js:shared/site/web/router/dist/prepaint.js
+router.js:shared/site/web/router/dist/router.js
+router.d.ts:-
 LICENSE-mae:LICENSE
 COPYING-GPL-3.0:-
 fijado.env:-
