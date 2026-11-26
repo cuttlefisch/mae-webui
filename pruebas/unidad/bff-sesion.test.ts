@@ -6,7 +6,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -140,6 +141,41 @@ async function entrar(): Promise<string> {
   expect(v.estado).toBe(200);
   return `${COOKIE_SESION}=${valor(cookies(v).get(COOKIE_SESION))}`;
 }
+
+/** La orden de la comprobación de salud del Dockerfile (HEALTHCHECK … CMD [...]), tal cual. */
+function ordenDeSalud(): string[] {
+  const dockerfile = readFileSync(new URL("../../Dockerfile", import.meta.url), "utf8");
+  const m = /^HEALTHCHECK[^\n]*\\\n\s*CMD (\[.*\])$/m.exec(dockerfile);
+  if (m?.[1] === undefined) throw new Error("el Dockerfile no tiene un HEALTHCHECK … CMD [...]");
+  return JSON.parse(m[1]) as string[];
+}
+
+/** La salida de la comprobación de salud contra el puerto `p` de 127.0.0.1. */
+function salud(p: number): Promise<number> {
+  const [orden, ...args] = ordenDeSalud();
+  expect(orden).toBe("node");
+  return new Promise((ok) => {
+    execFile(
+      process.execPath,
+      args,
+      { env: { PATH: process.env["PATH"] ?? "", MAE_WEB_PUERTO: String(p) }, timeout: 10_000 },
+      (e) => {
+        ok(e === null ? 0 : typeof e.code === "number" ? e.code : -1);
+      },
+    );
+  });
+}
+
+// La comprobación de salud de la imagen pide GET /_/ sin sesión. Lo que contesta /_/ es de este
+// servidor (sesion/rutas.ts), no de la imagen: aquí se ve en cada pull request, sin construir la
+// imagen (el trabajo imagen solo corre cuando cambia el Dockerfile). Pasó: /_/ pasó de 302 a la página
+// de entrar y la comprobación, que esperaba 302, dio la imagen por enferma.
+describe("la comprobación de salud del Dockerfile", () => {
+  it("da sano a este servidor sin sesión, y no a otro que contesta 200 con otra cosa", async () => {
+    expect(await salud(puerto)).toBe(0);
+    expect(await salud((demonio.address() as AddressInfo).port)).toBe(1);
+  });
+});
 
 describe("entrar", () => {
   it("la cookie de entrada (Lax, corta) y al proveedor; la vuelta da la de sesión (Strict) y un refresco", async () => {

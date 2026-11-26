@@ -29,10 +29,10 @@ docker build --build-arg MAE_WEB_VERSION="$(git rev-parse HEAD)" -t mae-web-serv
   ficheros raíz de solo lectura (=--read-only=), sin capacidades (=--cap-drop ALL=) y con
   =no-new-privileges=.
 - Escucha en HTTP, sin TLS, en =0.0.0.0:8080= (=EXPOSE 8080=). TLS lo pone el proxy de delante.
-- =HEALTHCHECK=: =GET /_/= sin sesión tiene que dar 302 (a =/_/entrar=). Lo contesta el propio
-  servidor, sin preguntar al proveedor ni al demonio. Pide a =127.0.0.1=: si =MAE_WEB_ESCUCHA= es otra
-  dirección que no sea la de todas (=0.0.0.0= o =::=), no llega. Un orquestador con sus propias sondas
-  puede usar la misma petición.
+- =HEALTHCHECK=: =GET /_/= sin sesión tiene que dar 200, la página de entrar, con su enlace a
+  =/_/entrar=. Lo contesta el propio servidor, sin preguntar al proveedor ni al demonio. Pide a
+  =127.0.0.1=: si =MAE_WEB_ESCUCHA= es otra dirección que no sea la de todas (=0.0.0.0= o =::=), no
+  llega. Un orquestador con sus propias sondas puede usar la misma petición.
 
 ** La imagen publicada
 La integración continua del proyecto la construye y la prueba en cada canalización de =main=, y la

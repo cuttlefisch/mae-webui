@@ -46,9 +46,9 @@ ENV NODE_ENV=production \
     MAE_WEB_PUERTO=8080 \
     MAE_WEB_VERSION=${MAE_WEB_VERSION}
 EXPOSE 8080
-# GET /_/ sin sesión: una redirección a /_/entrar (302), del propio servidor, sin preguntar al
-# proveedor ni al demonio. Si se cambia MAE_WEB_ESCUCHA a una dirección que no es la de todas, esto no
+# GET /_/ sin sesión: la página de entrar (200, con su enlace a /_/entrar), del propio servidor, sin
+# preguntar al proveedor ni al demonio. Si se cambia MAE_WEB_ESCUCHA a una dirección que no es la de todas, esto no
 # llega (docs/despliegue.org).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.MAE_WEB_PUERTO}/_/`, { redirect: 'manual' }).then((r) => process.exit(r.status === 302 ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.MAE_WEB_PUERTO}/_/`, { redirect: 'manual' }).then(async (r) => process.exit(r.status === 200 && (await r.text()).includes('href=\"/_/entrar\"') ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "src/servicio/bff/principal.ts"]
