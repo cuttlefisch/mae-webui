@@ -81,7 +81,8 @@ export function crearServidor(o: OpcionesServidor): {
   const sesiones = new Sesiones({ ...o.sesiones, ...conRegistro });
   const lector: OpcionesLector = {
     demonio: o.demonio,
-    entrar: "/_/entrar",
+    // Sin sesión, a la página de entrar (/_/), que dice con qué se entra antes de ir al proveedor.
+    entrar: "/_/",
     sesionDe: (req) => {
       const id = cookie(req, COOKIE_SESION);
       const s = sesiones.de(id);

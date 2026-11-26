@@ -17,7 +17,7 @@ import { CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
 import { PLAZO_CIERRE_MS } from "../../src/servicio/bff/ws.ts";
 import { NO_EXISTE } from "../../src/servicio/html.ts";
-import { COOKIE_ENTRADA, COOKIE_SESION } from "../../src/servicio/sesion/rutas.ts";
+import { COOKIE_ENTRADA, COOKIE_SESION, PAGINA_ENTRAR } from "../../src/servicio/sesion/rutas.ts";
 import {
   INACTIVA_MS,
   MAX_POR_PERSONA,
@@ -45,6 +45,7 @@ let puerto = 0;
 async function montar(
   topes: { maxSesiones?: number; maxEntradas?: number } = {},
   editor?: { origenes: readonly string[]; construccion?: string },
+  inicio?: string,
 ): Promise<void> {
   llegadas = [];
   p = new Proveedor();
@@ -66,6 +67,7 @@ async function montar(
       ...topes,
     },
     ...(editor === undefined ? {} : { editor }),
+    ...(inicio === undefined ? {} : { inicio }),
   });
   servidor = s.servidor;
   sesiones = s.sesiones;
@@ -221,13 +223,22 @@ describe("con sesión", () => {
     expect(p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token")).toHaveLength(1);
     expect(p.maxEnVuelo).toBe(1);
   });
+  it("sin sesión, /_/ es la página de entrar: con qué se entra, y el enlace a /_/entrar; sin cookie nueva", async () => {
+    const r = await pedir("/_/");
+    expect(r.estado).toBe(200);
+    expect(r.cuerpo).toBe(PAGINA_ENTRAR);
+    expect(r.cuerpo).toContain('href="/_/entrar"');
+    expect(r.cuerpo).toContain("Entrar con tu cuenta de producción");
+    expect(r.headers["set-cookie"]).toBeUndefined();
+    expect(r.headers["cache-control"]).toMatch(/no-store/);
+  });
   it("una renovación que ya no vale es como no tener sesión", async () => {
     const c = await entrar();
     p.ahora += 14 * 60_000;
     p.errorToken = { estado: 400, error: "invalid_grant" };
     const r = await pedir("/kb/k/n", { headers: { Cookie: c } });
     expect(r.estado).toBe(302);
-    expect(r.headers.location).toBe("/_/entrar");
+    expect(r.headers.location).toBe("/_/");
     expect(sesiones.cuantas).toBe(0);
   });
   it("15 minutos sin actividad: se acaba, y su renovación se revoca", async () => {
@@ -257,6 +268,21 @@ describe("con sesión", () => {
     });
     expect(otra.estado).toBe(302);
     expect(llegadas).toEqual([]);
+  });
+});
+
+describe("la página de la sesión", () => {
+  it("con MAE_WEB_INICIO, enlaza a él («Ir a la documentación»); sin él, no (el inicio es la misma página)", async () => {
+    const c = await entrar();
+    expect((await pedir("/_/", { headers: { Cookie: c } })).cuerpo).not.toContain(
+      "Ir a la documentación",
+    );
+    await desmontar();
+    await montar({}, undefined, "/kb/documentos/");
+    const c2 = await entrar();
+    expect((await pedir("/_/", { headers: { Cookie: c2 } })).cuerpo).toContain(
+      '<a href="/kb/documentos/">Ir a la documentación</a>',
+    );
   });
 });
 
@@ -389,7 +415,8 @@ describe("al arrancar", () => {
           ok({ estado: res.statusCode ?? 0, donde: res.headers.location });
         }).on("error", mal);
       });
-      expect(r).toEqual({ estado: 302, donde: "/_/entrar" });
+      // Sin sesión, la página de entrar (no una redirección).
+      expect(r).toEqual({ estado: 200, donde: undefined });
     } finally {
       await new Promise((ok) => s.close(ok));
     }
