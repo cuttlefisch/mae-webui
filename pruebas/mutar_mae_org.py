@@ -3198,11 +3198,30 @@ def _senal(grupos, senal):
 
 
 def _vivo(grupo):
+    """Si el grupo tiene algún proceso que no sea un zombi. killpg(grupo, 0) cuenta también los
+    zombis: en un contenedor cuyo PID 1 no recoge a los huérfanos (el de un trabajo de CI), un hijo
+    de la suite ya muerto seguiría «vivo» para siempre. Sin /proc, como killpg."""
     try:
         os.killpg(grupo, 0)
-        return True
     except ProcessLookupError:
         return False
+    try:
+        nombres = os.listdir("/proc")
+    except OSError:
+        return True
+    for d in nombres:
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat", encoding="utf-8", errors="replace") as fh:
+                stat = fh.read()
+        except OSError:
+            continue  # se fue mientras se miraba
+        # «pid (comm) estado ppid pgrp …»: comm puede llevar espacios y paréntesis.
+        campos = stat[stat.rfind(")") + 2:].split()
+        if len(campos) >= 3 and campos[2] == str(grupo) and campos[0] != "Z":
+            return True
+    return False
 
 
 def _podar():
