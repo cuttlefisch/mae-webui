@@ -25,6 +25,7 @@ import { ClientePestana } from "./pestana.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
 import { leerRuta, type Ruta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
+import { textoDeConexion } from "./estado-conexion.ts";
 import { montarClave } from "./clave-barra.ts";
 import { ClienteClave } from "./clave-trabajador.ts";
 import { montarNodo } from "./vista-nodo.ts";
@@ -72,10 +73,21 @@ const { editor, kb, url } = parametros;
 (porId("al-indice") as HTMLAnchorElement).href = enlace(parametros, { vista: "indice" });
 const elRutaKb = porId("ruta-kb") as HTMLAnchorElement;
 elRutaKb.href = enlace(parametros, { vista: "indice" });
-elRutaKb.textContent = kb;
 const elNombreKb = porId("nombre-kb") as HTMLAnchorElement;
 elNombreKb.href = enlace(parametros, { vista: "indice" });
-elNombreKb.textContent = kb;
+/** El título de la KB (de kb/query.my_kbs); hasta que llega, «la KB», nunca su identificador a la vista. */
+let tituloKb: string | undefined;
+const ponerNombreKb = () => {
+  const nombre = tituloKb ?? "la KB";
+  for (const el of [elRutaKb, elNombreKb]) {
+    el.textContent = nombre;
+    // El identificador, para quien lo busque, sin ocupar la cabecera.
+    el.title = kb;
+  }
+};
+ponerNombreKb();
+/** La barra de la sesión, si la hay (para pedir otra vez las KB al volver la conexión). */
+let barraSesion: { refrescarKbs: () => void } | undefined;
 (porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
@@ -88,7 +100,22 @@ const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
 // Con la sesión del servidor (la configuración, nunca la URL: identidad.ts): entrar, salir y quién
 // es, y las KB de quien entró. Sin ella (los tokens de desarrollo), no hay clave que vincular.
 if (identidad().tipo === "servidor") {
-  montarSesion(porId("zona-sesion"), new ClienteSesion(trabajador.port), { conKbs: true });
+  barraSesion = montarSesion(porId("zona-sesion"), new ClienteSesion(trabajador.port), {
+    conKbs: true,
+    kbActual: kb,
+    enlacesMenu: [
+      { id: "menu-revision", texto: "Revisión", href: enlace(parametros, { vista: "revisiones" }) },
+      { id: "menu-clave", texto: "Tu clave de MAE", href: enlace(parametros, { vista: "clave" }) },
+    ],
+    enlaceKb: (otra) => enlace({ ...parametros, kb: otra }, { vista: "indice" }),
+    alKbs: (kbs) => {
+      const titulo = kbs.find((k) => k.kb_id === kb)?.title ?? undefined;
+      if (titulo === undefined || titulo === tituloKb) return;
+      tituloKb = titulo;
+      ponerNombreKb();
+      pintarCabecera(actual);
+    },
+  });
   // La clave para editar, en el SharedWorker (clave-barra.ts): solo donde el editor firma.
   montarClave(porId("zona-sesion"), new ClienteClave(trabajador.port));
 } else {
@@ -170,9 +197,15 @@ cliente.alIndice = (nodos) => {
   pintarCabecera(actual);
   for (const f of suscritos) f(nodos);
 };
+let estadoAntes: string | undefined;
 cliente.alCambiarEstado = (e) => {
+  // La conexión vuelve: las KB, otra vez (la pertenencia pudo cambiar mientras).
+  if (e.estado === "en-linea" && estadoAntes === "sin-conexion") barraSesion?.refrescarKbs();
+  estadoAntes = e.estado;
   elEstado.dataset["estado"] = e.estado;
-  elEstado.textContent = e.detalle ? `${e.estado}: ${e.detalle}` : e.estado;
+  elEstado.textContent = textoDeConexion(e.estado, e.detalle);
+  // Entero en su title: en la cabecera se corta a una línea.
+  elEstado.title = elEstado.textContent;
   // La sesión terminó (ya no es miembro, otro con su identidad…): la lista ya no vale.
   if (e.estado === "bloqueado" || e.estado === "cerrado") {
     indice = undefined;
@@ -199,7 +232,7 @@ const nombreDe = (r: Ruta): string =>
 
 const pintarCabecera = (r: Ruta) => {
   const nombre = nombreDe(r);
-  document.title = `${nombre} · ${kb} · mae-web`;
+  document.title = `${nombre} · ${tituloKb ?? "la KB"} · mae-web`;
   porId("ruta-actual").textContent = r.vista === "indice" ? "" : nombre;
   porId("ruta-sep").hidden = r.vista === "indice";
   // «Ver»: lo mismo en el lector, si hay uno configurado.

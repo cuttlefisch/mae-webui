@@ -292,6 +292,211 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
   }
 });
 
+test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la KB, por su título; el panel derecho, cajón en pantalla mediana; la vista previa, con el tema de la página", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const d = elDemonio();
+  const editora = d.editora;
+  if (editora === undefined) throw new Error("el demonio no tiene huella editora");
+  const cuenta = await cuentaLector("usuario1");
+  await vincular(d, cuenta, editora);
+  try {
+    await entrar(page, "usuario1");
+    await page.goto(editorDe(PAGINAS_LECTOR.portada.id));
+    await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro");
+    await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea", {
+      timeout: 30_000,
+    });
+    // La KB, por su título (el de kb/query.my_kbs), nunca su identificador a la vista.
+    const titulo = await page.evaluate(async (kb) => {
+      const r = await fetch("/_/kb/query", {
+        method: "POST",
+        headers: { "X-Mae-Web": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs", params: {} }),
+      });
+      const j = (await r.json()) as { result: { kbs: { kb_id: string; title: string | null }[] } };
+      return j.result.kbs.find((k) => k.kb_id === kb)?.title ?? null;
+    }, KB_LECTOR);
+    await expect(page.locator("#nombre-kb")).toHaveText(titulo ?? "la KB");
+    await expect(page.locator("#ruta-kb")).toHaveText(titulo ?? "la KB");
+    await expect(page.locator("#nombre-kb")).toHaveAttribute("title", KB_LECTOR);
+    // El estado, en palabras.
+    await expect(page.locator("#estado")).toHaveText("Conectado");
+    await expect(page.locator("#sesion-estado")).toHaveText("Usuario 1 (pruebas)");
+
+    // En las dos clases de vista (el índice no tiene columna derecha), con la clave para editar a la
+    // vista (en una KB que firma está; esta no firma, así que se pone a mano: lo que se mide es su sitio).
+    for (const [vista, url] of [
+      ["el índice", `${ORIGEN}/_/editor/${KB_LECTOR}/`],
+      ["un nodo", editorDe(PAGINAS_LECTOR.portada.id)],
+    ] as const)
+      for (const [ancho, alto] of [
+        [1920, 1080],
+        [1366, 768],
+        [1024, 768],
+        [390, 844],
+      ] as const) {
+        if (page.url() !== url) {
+          await page.goto(url);
+          await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro");
+        }
+        await page.evaluate(() =>
+          document.getElementById("clave-editar")?.removeAttribute("hidden"),
+        );
+        await page.setViewportSize({ width: ancho, height: alto });
+        await page.waitForTimeout(200);
+        const m = await page.evaluate(() => {
+          const caja = (el: Element) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.left, y: r.top, d: r.right, b: r.bottom, w: r.width, h: r.height };
+          };
+          const visible = (el: Element) => {
+            const c = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return c.display !== "none" && c.visibility !== "hidden" && r.width > 0 && r.height > 0;
+          };
+          const cabecera = document.getElementById("cabecera") as HTMLElement;
+          const piezas = [
+            ...cabecera.querySelectorAll(
+              ":scope > *, #zona-sesion > #sesion > *, .ruta > *, #enlaces-kb > *",
+            ),
+          ].filter(visible);
+          const hojas = piezas.filter((el) => !piezas.some((o) => o !== el && el.contains(o)));
+
+          const pisan: string[] = [];
+          for (let i = 0; i < hojas.length; i++)
+            for (let j = i + 1; j < hojas.length; j++) {
+              const a = caja(hojas[i] as Element);
+              const b = caja(hojas[j] as Element);
+              const x = Math.min(a.d, b.d) - Math.max(a.x, b.x);
+              const y = Math.min(a.b, b.b) - Math.max(a.y, b.y);
+              if (x > 1 && y > 1)
+                pisan.push(
+                  `${(hojas[i] as Element).id || (hojas[i] as Element).className} / ${(hojas[j] as Element).id || (hojas[j] as Element).className}`,
+                );
+            }
+          // Las pestañas de plegar flotan encima (position: fixed): tampoco pueden pisar la cabecera.
+          const pestanas = [...document.querySelectorAll(".pestana-panel")].filter(visible);
+          for (const p of pestanas)
+            for (const h of hojas) {
+              const a = caja(p);
+              const b = caja(h);
+              if (
+                Math.min(a.d, b.d) - Math.max(a.x, b.x) > 1 &&
+                Math.min(a.b, b.b) - Math.max(a.y, b.y) > 1
+              )
+                pisan.push(`${p.className} / ${h.id || h.className}`);
+            }
+          const barra = document.getElementById("barra");
+          // Lo que se sale por la derecha (para decir qué, si la página se desborda de lado).
+          const ancho = document.documentElement.clientWidth;
+          const fuera = [...document.querySelectorAll("body *")]
+            .filter((el) => visible(el) && el.getBoundingClientRect().right > ancho + 1)
+            .filter((el, _i, todos) => !todos.some((o) => o !== el && o.contains(el)))
+            .slice(0, 8)
+            .map(
+              (el) =>
+                `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}.${[...el.classList].join(".")}`,
+            );
+          // Y, para saber por qué, el ancho de cada pieza de la cabecera y de la sesión.
+          const anchoDe = (el: Element) => String(Math.round(el.getBoundingClientRect().width));
+          const piezasAnchos = [
+            `cabecera ${anchoDe(cabecera)}`,
+            ...[...cabecera.querySelectorAll(":scope > *, #sesion > *")]
+              .filter(visible)
+              .map((el) => `${el.id || el.className} ${anchoDe(el)}`),
+          ].join(", ");
+          return {
+            desborde: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            fuera,
+            piezasAnchos,
+            anchoCabecera: caja(cabecera).w,
+            pisan,
+            bajoCabecera: hojas
+              .filter((el) => caja(el).b > caja(cabecera).b + 1)
+              .map((el) => el.id || el.className),
+            barraBajoCabecera:
+              barra === null || !visible(barra) || caja(barra).y >= caja(cabecera).b - 1,
+            derecho: visible(document.getElementById("col-der") as Element),
+          };
+        });
+        expect(
+          m.desborde,
+          `${vista}, ${String(ancho)} px: desborde de lado (${m.fuera.join(", ")}; ${m.piezasAnchos})`,
+        ).toBeLessThanOrEqual(0);
+        // En el teléfono, la lista de páginas es un cajón: la columna del centro, a todo el ancho.
+        if (ancho <= 760)
+          expect(
+            m.anchoCabecera,
+            `${vista}, ${String(ancho)} px: la cabecera, a todo el ancho`,
+          ).toBeGreaterThanOrEqual(ancho - 1);
+        expect(
+          m.pisan,
+          `${vista}, ${String(ancho)} px: piezas de la cabecera que se pisan`,
+        ).toEqual([]);
+        expect(
+          m.bajoCabecera,
+          `${vista}, ${String(ancho)} px: piezas que salen de la cabecera`,
+        ).toEqual([]);
+        expect(
+          m.barraBajoCabecera,
+          `${vista}, ${String(ancho)} px: la barra, bajo la cabecera`,
+        ).toBe(true);
+        // El panel derecho: columna en pantalla ancha, cajón cerrado en la mediana y en la estrecha.
+        expect(m.derecho, `${vista}, ${String(ancho)} px: el panel derecho a la vista`).toBe(
+          vista === "un nodo" && ancho >= 1280,
+        );
+      }
+
+    // Lo de la cabecera se puede pulsar (Playwright no pulsa lo que tapa otra cosa: así se vio el 27/11,
+    // «Abrir mi clave para editar» a la vista pero debajo de la columna del centro): la clave y el
+    // selector de las KB, abiertos y con lo de dentro pulsable, en pantalla ancha y en el teléfono.
+    for (const [ancho, alto] of [
+      [1920, 1080],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width: ancho, height: alto });
+      await page.evaluate(() => document.getElementById("clave-editar")?.removeAttribute("hidden"));
+      await page.locator("#clave-resumen").click({ timeout: 5000 });
+      await page.locator("#clave-abrir").click({ timeout: 5000 });
+      await expect(page.locator("#clave-copia")).toBeVisible();
+      await page.getByRole("button", { name: "Cancelar" }).click({ timeout: 5000 });
+      await page.locator("#clave-resumen").click({ timeout: 5000 });
+      await page.locator("#kb-actual").click({ timeout: 5000 });
+      await expect(page.locator(`#mis-kbs a[aria-current="page"]`)).toBeVisible();
+      await page.locator("#mis-kbs-otra-vez").click({ timeout: 5000 });
+      await page.locator("#kb-actual").click({ timeout: 5000 });
+    }
+
+    // La vista previa, con el tema de la página: el mismo fondo y el mismo texto, también al cambiar
+    // de modo, sin recargarla.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const verPrevia = page.locator("#ver-vista-previa");
+    if ((await verPrevia.getAttribute("aria-pressed")) !== "true") await verPrevia.click();
+    const marco = page.frameLocator("#vista-previa iframe");
+    await expect(marco.locator("body")).not.toBeEmpty({ timeout: 30_000 });
+    const colores = async () => {
+      const pagina = await page.evaluate(() => {
+        const c = getComputedStyle(document.body);
+        return [c.backgroundColor, c.color];
+      });
+      const suyo = await marco
+        .locator("body")
+        .evaluate((b) => [getComputedStyle(b).backgroundColor, getComputedStyle(b).color]);
+      return { pagina, suyo };
+    };
+    const antes = await colores();
+    expect(antes.suyo).toEqual(antes.pagina);
+    await page.locator("#mae-mode-toggle").click();
+    await expect.poll(async () => (await colores()).suyo).not.toEqual(antes.suyo);
+    const despues = await colores();
+    expect(despues.suyo).toEqual(despues.pagina);
+  } finally {
+    await desvincular(d, cuenta);
+  }
+});
+
 test("sin vincular, el editor termina con su mensaje (403 identity_not_bound), sin reconectar", async ({
   page,
 }) => {
@@ -303,7 +508,7 @@ test("sin vincular, el editor termina con su mensaje (403 identity_not_bound), s
   // El ticket de /_/ws/ticket lo rechaza el demonio, y el servidor pasa su negativa: reconectar no lo
   // arregla, y el editor termina.
   await expect(page.locator("#estado")).toHaveText(
-    `bloqueado: ${String(NEGATIVAS_TERMINALES["identity_not_bound"])} (/ws/ticket: 403 identity_not_bound)`,
+    `Detenido: ${String(NEGATIVAS_TERMINALES["identity_not_bound"])} (/ws/ticket: 403 identity_not_bound)`,
     { timeout: 30_000 },
   );
 });
@@ -318,7 +523,7 @@ test("usuario3, vinculada pero fuera del grupo del demonio: el editor termina co
     await entrar(page, "usuario3");
     await page.goto(editorDe(PAGINAS_LECTOR.portada.id));
     await expect(page.locator("#estado")).toHaveText(
-      `bloqueado: ${String(NEGATIVAS_TERMINALES["group_required"])} (/ws/ticket: 403 group_required)`,
+      `Detenido: ${String(NEGATIVAS_TERMINALES["group_required"])} (/ws/ticket: 403 group_required)`,
       { timeout: 30_000 },
     );
     // Y mis KB por /_/kb/query, también: la puerta del demonio está en cada ruta.

@@ -168,13 +168,49 @@ export function avisarCambiosDeTexto(alCambiar: () => void) {
 export const CSP_MARCO =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 
+/**
+ * Los colores del tema de la página que lleva el marco: sus variables (las del editor, resueltas) se
+ * copian en la raíz del marco al cargarlo y cada vez que cambian el modo o la paleta (temaDelMarco).
+ * Sin ellas (antes de la primera copia), los colores claros de siempre.
+ */
+export const VARIABLES_DEL_TEMA: Readonly<Record<string, string>> = {
+  "--marco-fondo": "--fondo",
+  "--marco-texto": "--texto",
+  "--marco-titulo": "--titulo",
+  "--marco-enlace": "--secondary",
+  "--marco-apagado": "--gray",
+  "--marco-borde": "--lightgray",
+  "--marco-codigo-fondo": "--codigo-fondo",
+  "--marco-codigo-texto": "--codigo-texto",
+};
+
 const ESTILO_MARCO = `
-body { margin: 0; padding: 1em 1.5em; font-family: system-ui, sans-serif; line-height: 1.5; }
-pre, code { font-family: ui-monospace, monospace; background: #f2f2f2; }
+body { margin: 0; padding: 1em 1.5em; font-family: system-ui, sans-serif; line-height: 1.5;
+  background: var(--marco-fondo, #fff); color: var(--marco-texto, #111); }
+h1, h2, h3, h4, h5, h6 { color: var(--marco-titulo, inherit); }
+a { color: var(--marco-enlace, #0645ad); }
+pre, code { font-family: ui-monospace, monospace; background: var(--marco-codigo-fondo, #f2f2f2);
+  color: var(--marco-codigo-texto, inherit); }
 pre { padding: 0.5em; overflow-x: auto; }
 table { border-collapse: collapse; }
-td, th { border: 1px solid #ccc; padding: 0.2em 0.5em; }
+td, th { border: 1px solid var(--marco-borde, #ccc); padding: 0.2em 0.5em; }
+blockquote { color: var(--marco-apagado, #555); border-left: 3px solid var(--marco-borde, #ccc);
+  margin-left: 0; padding-left: 1em; }
 `;
+
+/** Copia el tema de esta página (sus variables, resueltas) en la raíz del documento del marco. */
+export function temaDelMarco(
+  destino: HTMLElement,
+  origen: Element = document.documentElement,
+): void {
+  const c = getComputedStyle(origen);
+  for (const [suya, nuestra] of Object.entries(VARIABLES_DEL_TEMA)) {
+    const v = c.getPropertyValue(nuestra).trim();
+    if (v === "") destino.style.removeProperty(suya);
+    else destino.style.setProperty(suya, v);
+  }
+  destino.style.colorScheme = c.colorScheme;
+}
 
 /**
  * El documento del marco de la vista previa, vacío: el HTML de cada composición va a su cuerpo. Los
@@ -272,6 +308,14 @@ export function pintorDeMarco(
     const doc = marco.contentDocument;
     return doc?.URL === "about:srcdoc" ? doc : undefined;
   };
+  // El tema de la página, también cuando cambian el modo o la paleta (los atributos de <html>) o el
+  // modo del sistema: sin recargar el marco.
+  const retemar = () => {
+    const doc = suyo();
+    if (doc) temaDelMarco(doc.documentElement);
+  };
+  new MutationObserver(retemar).observe(document.documentElement, { attributes: true });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retemar);
   // Mientras el documento se carga, ya es el suyo pero aún sin cuerpo: entonces se espera a su load.
   const escribir = () => {
     const cuerpo = suyo()?.body as HTMLElement | null | undefined;
@@ -285,6 +329,7 @@ export function pintorDeMarco(
       marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia());
       return;
     }
+    temaDelMarco(doc.documentElement);
     const llevar = (ev: MouseEvent) => {
       const enlace = enlaceDelClic(ev.target);
       if (!enlace) return;

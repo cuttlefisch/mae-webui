@@ -39,13 +39,13 @@ for (const pagina of ["la carcasa"] as const) {
     await hacer(page, { t: "montar" });
     // El SharedWorker no ha contestado: el estado de la sesión, vacío; el de la conexión, el del HTML.
     await expect(page.locator("#sesion-estado")).toHaveText("");
-    await expect(page.locator("#estado")).toHaveText("conectando");
+    await expect(page.locator("#estado")).toHaveText("Conectando…");
     const antes = await cajaEntrar(page);
 
     // La primera respuesta: «fuera», con su aviso (el clic que caía en la cabecera, en Firefox).
     await hacer(page, { t: "contestar", estado: { estado: "fuera", mensaje: MENSAJE_FUERA } });
     await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
-    await expect(page.locator("#sesion-estado")).toHaveText("fuera");
+    await expect(page.locator("#sesion-estado")).toHaveText("No has entrado");
     expect(await cajaEntrar(page), "con «fuera»").toEqual(antes);
 
     // El estado de la conexión, que la página escribe delante, cuando le llega.

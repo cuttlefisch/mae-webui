@@ -19,9 +19,16 @@ const MOTIVOS: Record<MotivoOlvido, string> = {
 const corta = (huella: string) => `${huella.slice(0, 15)}…`;
 
 export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
-  const zona = document.createElement("div");
+  // Como el selector de las KB: en la cabecera, una línea («Clave cerrada» o «Clave abierta»); lo
+  // demás (el estado, abrirla, olvidarla), en un desplegable encima de la página.
+  const zona = document.createElement("details");
   zona.id = "clave-editar";
   zona.hidden = true;
+  const resumen = document.createElement("summary");
+  resumen.id = "clave-resumen";
+  resumen.textContent = "Clave cerrada";
+  const panel = document.createElement("div");
+  panel.id = "panel-clave";
   const estado = document.createElement("span");
   estado.id = "clave-estado";
   estado.setAttribute("role", "status");
@@ -61,8 +68,12 @@ export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
   cancelar.textContent = "Cancelar";
   formulario.append(etCopia, etFrase, enviar, cancelar);
 
-  zona.append(estado, abrir, olvidar, formulario);
-  donde.append(zona);
+  panel.append(estado, abrir, olvidar, formulario);
+  zona.append(resumen, panel);
+  // Delante de la barra de la sesión (#sesion), en la misma fila: la cabecera no crece.
+  const sesion = donde.querySelector("#sesion");
+  if (sesion) sesion.prepend(zona, " ");
+  else donde.append(zona);
 
   const borrar = () => {
     copia.value = "";
@@ -72,10 +83,13 @@ export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
     // Solo donde el editor firma (o aún no se sabe: entonces, como si sí).
     zona.hidden = m.firma === false;
     const e = m.estado;
+    resumen.textContent = e.abierta ? "Clave abierta" : "Clave cerrada";
+    resumen.title = e.abierta ? e.huella : "";
     if (e.abierta) {
       estado.textContent = `Clave abierta (${corta(e.huella)})`;
       formulario.hidden = true;
       borrar();
+      zona.open = false;
     } else {
       estado.textContent =
         e.motivo === undefined ? "Clave cerrada: lo que escribas espera." : MOTIVOS[e.motivo];
@@ -88,6 +102,8 @@ export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
   cliente.alError = (mensaje) => {
     estado.textContent = mensaje;
     zona.dataset["estado"] = "error";
+    // Que se vea: el desplegable, abierto.
+    zona.open = true;
   };
   if (cliente.estado) pintar(cliente.estado);
 

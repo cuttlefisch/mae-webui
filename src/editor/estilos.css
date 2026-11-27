@@ -1891,3 +1891,336 @@ html.panel-izquierdo-oculto .marco[data-sin-derecha] {
     display: none;
   }
 }
+
+/* ---------- La cabecera y la identidad (27/11) ----------
+   La KB por su título, sin cortar la cabecera: la ruta y el nombre del sitio, con puntos suspensivos;
+   el selector de las KB abre su lista encima de la página (la cabecera no crece ni pisa la barra). */
+.ruta > a,
+.titulo-sitio a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titulo-sitio a {
+  display: block;
+}
+#zona-sesion {
+  flex-direction: row;
+  align-items: center;
+}
+#sesion {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  align-items: center;
+}
+#sesion-estado {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#sesion-aviso:empty {
+  display: none;
+}
+#sesion-aviso {
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--aviso-failure);
+}
+#selector-kb {
+  position: relative;
+}
+#selector-kb[hidden] {
+  display: none;
+}
+#kb-actual {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  color: var(--apagado);
+  list-style-position: inside;
+}
+#kb-actual:hover {
+  color: var(--acento-2);
+}
+#menu-kb {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: calc(100% + 0.3rem);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  min-width: 16rem;
+  max-width: min(28rem, 90vw);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 8px;
+  background: var(--fondo);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+  white-space: normal;
+}
+#mis-kbs {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0.2rem;
+  max-height: 60vh;
+  overflow: auto;
+  color: var(--texto);
+}
+#mis-kbs li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+#mis-kbs a[aria-current="page"] {
+  font-weight: 600;
+}
+.rol-kb {
+  color: var(--apagado);
+  font-size: 0.85em;
+}
+#mis-kbs-otra-vez {
+  align-self: flex-end;
+}
+/* Las propiedades: la clave encima y el valor a todo el ancho (una clave larga ya no deja el valor en
+   cuatro letras); el ID, de solo lectura, se puede seleccionar y copiar entero. */
+.propiedades tr {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+.propiedades th {
+  grid-column: 1 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.propiedades td {
+  padding: 0;
+}
+.propiedades input[readonly] {
+  font-family: var(--fuente-mono);
+  font-size: 0.85em;
+  user-select: all;
+}
+.enlaces-menu-kb {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--borde-panel);
+}
+/* El estado de la conexión, en una línea (no parte la cabecera); el detalle, en su title. */
+.estado-conexion {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+/* La barra del editor: si no cabe, se desplaza de lado (ninguna orden se pierde ni parte la fila). */
+.barra {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* ---------- Pantallas medianas (761–1279 px; marco.ts, CAJON_HASTA): el panel derecho, como cajón ----------
+   Quedan la lista de páginas y el texto; el panel derecho se abre encima con su pestaña. Los enlaces de
+   la KB pasan al menú del selector. */
+@media (min-width: 761px) and (max-width: 1279px) {
+  .marco,
+  html.panel-derecho-oculto .marco {
+    grid-template-columns: var(--ancho-izq) minmax(0, 1fr) 0;
+  }
+  html.panel-izquierdo-oculto .marco,
+  html.panel-izquierdo-oculto.panel-derecho-oculto .marco {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+  }
+  .sup-der,
+  html.panel-derecho-oculto .sup-der {
+    visibility: hidden;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+  }
+  .sup-centro,
+  html.panel-izquierdo-oculto .sup-centro {
+    padding-right: calc(var(--pestana-margen) + var(--pestana-abierta) + 0.75rem);
+  }
+  .pestana-panel.derecho,
+  html.panel-derecho-oculto .pestana-panel.derecho {
+    right: var(--pestana-margen);
+  }
+  .col-der,
+  html.panel-derecho-oculto .col-der {
+    display: none;
+    visibility: visible;
+    position: fixed;
+    top: var(--alto-fila);
+    bottom: 0;
+    right: 0;
+    width: min(22rem, 88vw);
+    z-index: 10;
+    padding: var(--hueco-paneles) 1.25rem 1.5rem;
+    background: var(--light);
+    box-shadow: 0 0 30px rgb(0 0 0 / 0.3);
+    border-left: 1px solid var(--borde-panel);
+    overflow: auto;
+  }
+  .marco[data-der-movil="abierto"] .col-der {
+    display: flex;
+  }
+  #cabecera:has(#selector-kb:not([hidden])) .enlaces-kb {
+    display: none;
+  }
+  .historial {
+    display: none;
+  }
+}
+@media (min-width: 1500px) {
+  .enlaces-menu-kb {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  #cabecera:has(#selector-kb:not([hidden])) .enlaces-kb {
+    display: none;
+  }
+  #sesion-estado,
+  #kb-actual {
+    max-width: 8rem;
+  }
+}
+/* Hasta 1499 px, con las tres columnas, la cabecera no tiene sitio para los enlaces de la KB: van al
+   menú del selector (la prueba de la disposición lo vio a 1366 px: «›» pisaba el estado). Solo si el
+   selector está (con sesión): sin él, se quedarían sin ningún sitio (la prueba de las rutas lo vio). */
+@media (max-width: 1499px) {
+  #cabecera:has(#selector-kb:not([hidden])) .enlaces-kb {
+    display: none;
+  }
+  .enlaces-menu-kb {
+    display: flex;
+  }
+  #kb-actual {
+    max-width: 11rem;
+  }
+  #sesion-estado {
+    max-width: 9rem;
+  }
+}
+.ruta {
+  min-width: 6rem;
+  overflow: hidden;
+}
+/* En el teléfono, la cabecera solo tiene sitio para lo imprescindible: la KB (el selector, corto), el
+   estado de la conexión, corto, y Salir; el nombre de quien entró no (la prueba de la disposición lo
+   vio a 390 px: la página se desbordaba de lado). La ruta puede quedarse en nada. */
+@media (max-width: 760px) {
+  #sesion-estado {
+    display: none;
+  }
+  #kb-actual {
+    max-width: 7rem;
+  }
+  .ruta {
+    min-width: 0;
+  }
+  .estado-conexion {
+    flex: 0 1 6rem;
+  }
+}
+/* La clave para editar (clave-barra.ts): como el selector de las KB, una línea en la cabecera y lo
+   demás en un desplegable encima de la página. */
+#clave-editar {
+  position: relative;
+}
+#clave-editar[hidden] {
+  display: none;
+}
+#clave-resumen {
+  cursor: pointer;
+  color: var(--apagado);
+  white-space: nowrap;
+}
+#clave-editar[data-estado="cerrada"] > #clave-resumen,
+#clave-editar[data-estado="error"] > #clave-resumen {
+  color: var(--aviso-failure);
+}
+#panel-clave {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: calc(100% + 0.3rem);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  width: min(22rem, 90vw);
+  padding: 0.75rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 8px;
+  background: var(--fondo);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+  white-space: normal;
+}
+#panel-clave form:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 100%;
+}
+/* Las vistas sin columna derecha (el índice, la revisión) no tienen su pestaña: sin columna que
+   plegar, quedaba encima de la sesión (la captura del 27/11). */
+body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
+  display: none;
+}
+@media (max-width: 760px) {
+  #clave-resumen {
+    display: block;
+    max-width: 5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+/* La barra de la sesión cabe en el sitio que le deja la cabecera, en todos los anchos (la prueba de la
+   disposición lo vio en el índice a 1024 y 390 px: se salía por la derecha). Se acorta lo que se puede
+   acortar, en este orden: el aviso, el nombre de quien entró y el título de la KB; la clave, el estado y
+   Salir no (son lo que se pulsa). */
+#sesion {
+  min-width: 0;
+}
+#sesion > * {
+  flex-shrink: 0;
+}
+#sesion > #sesion-aviso {
+  flex-shrink: 100;
+  min-width: 0;
+}
+#sesion > #sesion-estado {
+  flex-shrink: 10;
+  min-width: 0;
+}
+#sesion > #selector-kb {
+  flex-shrink: 1;
+  min-width: 4rem;
+}
+/* Sin columna derecha, tampoco su pestaña (arriba): la cabecera no le guarda sitio a la derecha. */
+@media (max-width: 1279px) {
+  body:has(.marco[data-sin-derecha]) .sup-centro {
+    padding-right: 1rem;
+  }
+}
+/* En el teléfono, tampoco el índice guarda columna para la lista de páginas (es un cajón): la regla de
+   las vistas sin columna derecha (arriba, ADR-0020) va después de la del teléfono y le ganaba, y la
+   cabecera se quedaba en 234 de 390 px (la prueba de la disposición lo vio). */
+@media (max-width: 760px) {
+  .marco[data-sin-derecha],
+  html.panel-izquierdo-oculto .marco[data-sin-derecha] {
+    grid-template-columns: 0 minmax(0, 1fr) 0;
+  }
+}
