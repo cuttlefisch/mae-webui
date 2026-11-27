@@ -5,6 +5,8 @@
 //
 // La clave vive en la memoria de esta página (ClaveEnMemoria, clave.ts), en una instancia de
 // mae-crypto propia; el SharedWorker solo ve la huella, el reto y la prueba firmada.
+// Lo primero: las políticas de Trusted Types, antes de cualquier sumidero (confianza.ts).
+import "./confianza.ts";
 import wasmUrl from "../../vendor/mae-crypto/mae_crypto_wasm.wasm?url";
 import { cargarMaeCrypto } from "../mae-crypto/cargar.ts";
 import { ClaveEnMemoria } from "./clave.ts";

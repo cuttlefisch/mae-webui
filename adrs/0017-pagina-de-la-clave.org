@@ -386,9 +386,14 @@ Con mae-crypto 0.3.0 (=signOp=; el demonio fijado comprueba exactamente lo que f
   como edición los cambios del texto y de los campos que manda una pestaña; reaplicar lo no enviado
   tras un cambio de época, no.
 - *Si mae-crypto no firma una operación* (un campo que no vale), se para ese nodo, sin mandar nada.
-- *Antes de encender la firma en ninguna KB*: Trusted Types en la CSP del editor (la solicitud
-  siguiente), porque mientras la clave está abierta, un script inyectado podría hacer firmar
-  ediciones («Lo que queda», arriba).
+- *Trusted Types* (2026-11-27, antes de encender la firma en ninguna KB): la CSP del editor
+  (=CSP_EDITOR=) exige Trusted Types en todo sumidero de guion o de HTML y solo admite dos políticas
+  (=src/editor/confianza.ts=): «default», que solo deja cargar un guion del mismo origen (los
+  SharedWorker y Worker del editor, que Vite escribe sin poder envolverlos) y rechaza cualquier HTML o
+  guion en texto; y la de la vista previa, la única que escribe HTML (el de mae-org, en su marco con
+  sandbox). Mientras la clave está abierta, un script inyectado no puede escribir HTML ni cargar un
+  guion de otro sitio, ni crear otra política. Donde el navegador no tiene Trusted Types (Firefox, hoy)
+  la directiva no se aplica: queda la CSP de antes.
 
 Pruebas: =pruebas/unidad/llavero.test.ts= (con mae-crypto de verdad: la de otra cuenta, cada
 olvido con =forget= y =dispose=, los topes con un reloj de prueba, y el puerto, que nunca lleva la

@@ -15,7 +15,9 @@
 //   estilos propios y en línea ('unsafe-inline': CodeMirror pone los suyos en <style>, y el marco de la
 //   vista previa hereda esta CSP; un estilo inyectado no puede sacar nada, porque img-src, connect-src
 //   y lo demás solo dejan el propio origen);
-//   ningún marco, ninguna base, y los formularios solo al propio origen (salir, POST /_/salir);
+//   ningún marco, ninguna base, y los formularios solo al propio origen (salir, POST /_/salir); y
+//   Trusted Types en todo sumidero de guion o de HTML, con solo las dos políticas del editor
+//   (src/editor/confianza.ts): con la clave abierta, un script inyectado podría hacer firmar (ADR-0017);
 // - lo de /assets/ lleva su huella: inmutable; una página se vuelve a pedir siempre (no-cache).
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -26,7 +28,8 @@ import { entrarDesde, volverA } from "./volver.ts";
 export const CSP_EDITOR =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; " +
   "connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; " +
-  "form-action 'self'; frame-ancestors 'none'";
+  "form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; " +
+  "trusted-types default mae-web-vista-previa";
 
 /** Los tipos que se sirven, por extensión: ninguno más. */
 export const TIPOS: Readonly<Record<string, string>> = {

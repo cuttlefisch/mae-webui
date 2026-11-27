@@ -4,6 +4,8 @@
 // cliente de la pestaña, el worker de mae-org, la columna de las páginas y la cabecera. Cada ruta
 // monta su vista en <main> y la desmonta al irse, sin recargar: moverse entre las vistas de una KB no
 // abre otra sesión con el demonio.
+// Lo primero: las políticas de Trusted Types, antes de cualquier sumidero (confianza.ts).
+import "./confianza.ts";
 import { barraConTeclado, ponerIconos } from "../componentes/iconos.ts";
 import { columnasRecordadas, montarPestanas } from "../componentes/marco.ts";
 import { themeControls } from "../../vendor/mae-sitio/router.js";

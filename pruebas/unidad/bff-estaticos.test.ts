@@ -129,6 +129,9 @@ describe("lo que sirve", () => {
       "base-uri": "'none'",
       "form-action": "'self'",
       "frame-ancestors": "'none'",
+      // Trusted Types (ADR-0017, enmienda del 2026-11-21): solo las políticas del editor.
+      "require-trusted-types-for": "'script'",
+      "trusted-types": "default mae-web-vista-previa",
     });
   });
 
