@@ -14,6 +14,7 @@
 // la página: las notas y los encabezados, dentro del marco; lo demás, a otra pestaña sin opener.
 //
 // La lógica está en ControlVistaPrevia, sin DOM (la prueban las pruebas de Node).
+import { htmlDeVistaPrevia } from "./confianza.ts";
 import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { Composicion, Destino, EntradaComposicion } from "../mae-org/componer.ts";
 
@@ -263,7 +264,7 @@ export function pintorDeMarco(
   marco.title = "vista previa";
   marco.setAttribute("sandbox", SANDBOX_MARCO);
   marco.setAttribute("referrerpolicy", "no-referrer");
-  marco.srcdoc = documentoVistaPrevia();
+  marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia());
   let ultimo: string | undefined;
   // Solo en su documento (el de srcdoc, con su CSP): si el marco se fue a otra parte (un enlace que
   // escapó), ese no tiene la CSP, y lo de mae-org no se escribe ahí.
@@ -274,14 +275,14 @@ export function pintorDeMarco(
   // Mientras el documento se carga, ya es el suyo pero aún sin cuerpo: entonces se espera a su load.
   const escribir = () => {
     const cuerpo = suyo()?.body as HTMLElement | null | undefined;
-    if (cuerpo && ultimo !== undefined) cuerpo.innerHTML = ultimo;
+    if (cuerpo && ultimo !== undefined) cuerpo.innerHTML = htmlDeVistaPrevia(ultimo);
   };
   // Cada carga: si no es la suya, vuelve a su documento; si lo es, se llevan sus clics y vuelve a
   // tener lo último.
   marco.addEventListener("load", () => {
     const doc = suyo();
     if (!doc) {
-      marco.srcdoc = documentoVistaPrevia();
+      marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia());
       return;
     }
     const llevar = (ev: MouseEvent) => {

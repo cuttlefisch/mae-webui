@@ -219,7 +219,7 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
     const cspEditor: string[] = [];
     editor.on("console", (m) => {
       if (
-        /Content Security Policy|Content-Security-Policy|CSP/i.test(m.text()) &&
+        /Content Security Policy|Content-Security-Policy|CSP|Trusted ?Type/i.test(m.text()) &&
         !/favicon\.ico/.test(m.text())
       )
         cspEditor.push(m.text());
@@ -268,7 +268,24 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
     await expect(editor.locator("#panel-vista-previa")).toBeVisible();
     const marco = editor.frameLocator("#vista-previa iframe");
     await expect(marco.locator("body")).toHaveCSS("margin-top", "0px");
+    // Con Trusted Types (CSP_EDITOR; src/editor/confianza.ts): lo de mae-org entra en el marco por su
+    // política, y se ve.
+    await expect(marco.locator("body")).toContainText("Y después del tope.", { timeout: 30_000 });
     expect(cspEditor).toEqual([]);
+    // Y la CSP lo exige: HTML en texto en cualquier sumidero, no (donde el navegador tiene Trusted
+    // Types; Firefox, aún no).
+    if (test.info().project.name === "chromium") {
+      const r = await editor.evaluate(() => {
+        try {
+          document.body.insertAdjacentHTML("beforeend", "<b>inyectado</b>");
+          return "entró";
+        } catch (e) {
+          // La política «default» (confianza.ts) lo rechaza: un TypeError (el suyo, SumideroRechazado).
+          return e instanceof TypeError ? "rechazado" : "otro";
+        }
+      });
+      expect(r).toBe("rechazado");
+    }
     await editor.close();
   } finally {
     await desvincular(d, cuenta);
