@@ -169,6 +169,25 @@ function demonio() {
 }
 
 describe("pestañas y SharedWorker", () => {
+  it("hayPendiente: lo escrito y aún sin mandar, hasta que llega (con él, la pestaña entra en una ventana aparte: sesion.ts)", async () => {
+    const d = demonio();
+    const { despacho, pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n2");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    expect(despacho.hayPendiente).toBe(false);
+    // Sin conexión (la reconexión espera en kb/join): lo escrito se queda sin mandar.
+    let soltar: () => void = () => undefined;
+    d.retenerJoin = new Promise((r) => (soltar = r));
+    d.cortar(HB);
+    escribir(t, 3, " más");
+    await hasta(() => despacho.hayPendiente, 3000, "pendiente");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(despacho.hayPendiente).toBe(true);
+    d.retenerJoin = undefined;
+    soltar();
+    await hasta(() => !despacho.hayPendiente && d.texto("n2") === "dos más", 3000, "mandado");
+  });
+
   it("dos pestañas del mismo navegador escriben a la vez en un nodo y convergen con el demonio", async () => {
     const d = demonio();
     const { pestaña } = navegador(d);

@@ -7,10 +7,11 @@ import type { Duplex } from "node:stream";
 import { COOKIE_SESION, atenderSesion, cookie } from "../sesion/rutas.ts";
 import { Sesiones, type OpcionesSesiones } from "../sesion/sesiones.ts";
 import { atenderLector, comprobarLector, paginaClaveDe, type OpcionesLector } from "./lector.ts";
-import { crearEstaticos } from "./estaticos.ts";
+import { crearEstaticos, rutaDelEditor } from "./estaticos.ts";
 import { crearPasarela } from "./pasarela.ts";
 import { crearRevisiones } from "./pasarela-revisiones.ts";
 import { crearRegistro, type OpcionesRegistro } from "./registro.ts";
+import { RUTA_PROPIA, volverA } from "./volver.ts";
 import { PLAZO_CIERRE_MS, crearWs, rechazarSubida } from "./ws.ts";
 
 export interface OpcionesServidor {
@@ -43,11 +44,8 @@ export interface OpcionesServidor {
   registro?: OpcionesRegistro;
 }
 
-/**
- * Una ruta de este mismo servidor: empieza por «/», no por «//» ni «/\\» (que un navegador lee como
- * otro origen), y sin espacios ni controles (va en un Location y en un <meta http-equiv="refresh">).
- */
-export const RUTA_PROPIA = /^\/(?![/\\])[\x21-\x7e]*$/;
+/** Una ruta de este mismo servidor (volver.ts). */
+export { RUTA_PROPIA } from "./volver.ts";
 
 export function crearServidor(o: OpcionesServidor): {
   servidor: Server;
@@ -81,8 +79,10 @@ export function crearServidor(o: OpcionesServidor): {
   const sesiones = new Sesiones({ ...o.sesiones, ...conRegistro });
   const lector: OpcionesLector = {
     demonio: o.demonio,
-    // Sin sesión, a la página de entrar (/_/), que dice con qué se entra antes de ir al proveedor.
-    entrar: "/_/",
+    // Sin sesión, a entrar (al proveedor), con la página a la que se vuelve; si el demonio no acepta el
+    // token de una sesión viva, a la de la sesión.
+    entrar: "/_/entrar",
+    sesion: "/_/",
     sesionDe: (req) => {
       const id = cookie(req, COOKIE_SESION);
       const s = sesiones.de(id);
@@ -127,8 +127,14 @@ export function crearServidor(o: OpcionesServidor): {
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
           ...conRegistro,
         });
+  const conSesion = (req: IncomingMessage) => sesiones.de(cookie(req, COOKIE_SESION)) !== null;
   const estaticos =
-    o.editor?.construccion === undefined ? null : crearEstaticos(o.editor.construccion);
+    o.editor?.construccion === undefined
+      ? null
+      : crearEstaticos(o.editor.construccion, { conSesion, entrar: "/_/entrar" });
+  // La página a la que se vuelve al entrar: del lector, o del editor si este servidor sirve sus páginas.
+  const sirveEditor = estaticos !== null;
+  const volver = (a: string) => volverA(a, sirveEditor ? { editor: rutaDelEditor } : {});
   /** Las respuestas a medias: al parar, cierran su conexión (una keep-alive esperaría a su plazo, 5 s). */
   const enCurso = new Set<ServerResponse>();
   const atender = (req: IncomingMessage, res: ServerResponse) => {
@@ -141,7 +147,13 @@ export function crearServidor(o: OpcionesServidor): {
       if (pasarela?.atender(req, res) === true) return;
       if (revisiones?.atender(req, res) === true) return;
       if (estaticos?.atender(req, res) === true) return;
-      if (await atenderSesion({ sesiones, origen: o.origen, inicio, ...conRegistro }, req, res))
+      if (
+        await atenderSesion(
+          { sesiones, origen: o.origen, inicio, volverA: volver, ...conRegistro },
+          req,
+          res,
+        )
+      )
         return;
       await atenderLector(lector, req, res);
     })().catch((e: unknown) => {

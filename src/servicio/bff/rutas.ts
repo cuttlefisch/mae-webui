@@ -176,6 +176,15 @@ function tramos(r: Ruta): string[] {
 }
 
 /**
+ * La ruta de `r`, cada tramo codificado entero como uno solo: la misma aquí y en el demonio (el lector
+ * sirve sus rutas tal cual). La portada lleva la barra del final: /kb/<kb-id>/ (sin ella, no es una
+ * ruta del sitio).
+ */
+export function rutaDelLector(r: Ruta): string {
+  return "/" + tramos(r).map(encodeURIComponent).join("/") + (r.tipo === "portada" ? "/" : "");
+}
+
+/**
  * La URL de `r` en el demonio de `origen` (un origen http o https de la configuración). Cada tramo va
  * codificado entero como uno solo; lanza si la URL que arma el analizador de URL no es exactamente esa
  * (un tramo «.» o «..», o cualquier normalización), porque entonces no se manda.
@@ -183,9 +192,7 @@ function tramos(r: Ruta): string[] {
 export function urlAlDemonio(origen: URL, r: Ruta): URL {
   if (origen.protocol !== "http:" && origen.protocol !== "https:")
     throw new Error("el origen del demonio no es http ni https");
-  // La portada lleva la barra del final: /kb/<kb-id>/ (sin ella, no es una ruta del sitio).
-  const ruta =
-    "/" + tramos(r).map(encodeURIComponent).join("/") + (r.tipo === "portada" ? "/" : "");
+  const ruta = rutaDelLector(r);
   const u = new URL(ruta, origen.origin);
   if (u.origin !== origen.origin || u.pathname !== ruta || u.search !== "" || u.hash !== "")
     throw new Error("la ruta al demonio no es la que se armó");

@@ -2,8 +2,9 @@
 // La sesión entre las pestañas y el SharedWorker (ADR-0004, enmienda del 2026-11-15; ADR-0005,
 // enmienda del 2026-11-21): lo que se dicen por el mismo puerto que el editor (mensajes «sesion/…»,
 // aparte de los de mensajes.ts), el lado del SharedWorker (ControlSesion, con la sesión del servidor
-// de sesion-servidor.ts) y el de la pestaña (ClienteSesion, que abre la ventana para entrar y manda el
-// formulario para salir).
+// de sesion-servidor.ts) y el de la pestaña (ClienteSesion, que va a entrar, en ella misma o en una
+// ventana aparte si hay cambios sin mandar, ADR-0005 enmienda del 2026-11-27, y manda el formulario
+// para salir).
 //
 // El servidor es el cliente OIDC y guarda los tokens: en el navegador no hay ninguno. Lo del demonio
 // por HTTP (kb/query.*, /identity/*) va por las rutas /_/ del servidor, con la cookie de la sesión y
@@ -27,7 +28,8 @@ export interface KbDeLaLista {
 
 export type ASesion =
   | { t: "sesion/hola" }
-  | { t: "sesion/entrar" }
+  /** `volver`: la ruta de la pestaña, a la que se vuelve al entrar (el servidor la comprueba). */
+  | { t: "sesion/entrar"; volver?: string }
   | { t: "sesion/salir" }
   | { t: "sesion/mis-kbs" }
   | { t: "sesion/reto"; n: number; huella: string }
@@ -35,7 +37,11 @@ export type ASesion =
 
 export type DeSesion =
   | { t: "sesion/estado"; estado: Estado }
-  | { t: "sesion/autorizar"; url: string }
+  /**
+   * La URL de entrar. `pendiente`: hay cambios sin mandar en el SharedWorker, que se perderían si esta
+   * pestaña es la última y se va: entonces se entra en una ventana aparte.
+   */
+  | { t: "sesion/autorizar"; url: string; pendiente: boolean }
   /** `csrf`: salir por el servidor (POST /_/salir) con ese token; sin él, no hay sesión de la que salir. */
   | { t: "sesion/salida"; csrf?: string }
   | { t: "sesion/mis-kbs"; kbs: KbDeLaLista[] }
@@ -115,8 +121,8 @@ export interface SesionDelTrabajador {
   /** La audiencia del demonio, si la sesión la sabe (/_/yo): la que se firma con el reto. */
   readonly audiencia?: string | undefined;
   alCambiar(f: (e: Estado) => void): void;
-  /** La URL que abre la pestaña para entrar. */
-  iniciar(): Promise<string>;
+  /** La URL de entrar, que vuelve a `volver` (la ruta de la pestaña). */
+  iniciar(volver?: string): Promise<string>;
   /** Sale (la del servidor, nada aquí: sale la pestaña, con el formulario y `csrf`). */
   salir(): Promise<void>;
   /** Vuelve a mirar la sesión (cada vez que una pestaña saluda). */
@@ -373,6 +379,11 @@ export class ControlSesion {
   private readonly origen: string;
   private readonly pedir: PedirConsulta | undefined;
   private readonly puertos = new Set<PuertoSesion>();
+  /**
+   * Si hay cambios sin mandar (Despachador.hayPendiente, trabajador-compartido.ts). Sin decirlo, que
+   * sí: se entra en una ventana aparte, que no pierde nada.
+   */
+  hayPendiente: () => boolean = () => true;
 
   constructor(sesion: SesionDelTrabajador, origen: string, pedir?: PedirConsulta) {
     this.sesion = sesion;
@@ -428,9 +439,12 @@ export class ControlSesion {
           await this.sesion.refrescar?.();
           this.enviar(p, { t: "sesion/estado", estado: this.sesion.estado });
           return;
-        case "sesion/entrar":
-          this.enviar(p, { t: "sesion/autorizar", url: await this.sesion.iniciar() });
+        case "sesion/entrar": {
+          const volver = typeof m.volver === "string" ? m.volver : undefined;
+          const url = await this.sesion.iniciar(volver);
+          this.enviar(p, { t: "sesion/autorizar", url, pendiente: this.hayPendiente() });
           return;
+        }
         case "sesion/salir": {
           // Sale la pestaña (un formulario a /_/salir con el token anti-CSRF).
           const csrf = this.sesion.csrf;
@@ -527,11 +541,14 @@ export class ControlSesion {
 }
 
 const NOMBRE_VENTANA_SALIR = "mae-web-salir";
+const NOMBRE_VENTANA_ENTRAR = "mae-web-entrar";
 
 /** El lado de la pestaña. */
 export class ClienteSesion {
   private readonly puerto: PuertoSesion;
   private ventana: Window | null = null;
+  /** La ventana de entrar, si se abrió (con cambios sin mandar): se cierra al entrar. */
+  private ventanaEntrar: Window | null = null;
   estado: Estado | undefined;
   alEstado: (e: Estado) => void = () => undefined;
   alError: (que: string, mensaje: string) => void = () => undefined;
@@ -586,10 +603,15 @@ export class ClienteSesion {
     switch (m.t) {
       case "sesion/estado":
         this.estado = m.estado;
+        // Ya dentro: la ventana de entrar (con cambios sin mandar) sobra.
+        if (m.estado.estado === "dentro" && this.ventanaEntrar && !this.ventanaEntrar.closed) {
+          this.ventanaEntrar.close();
+          this.ventanaEntrar = null;
+        }
         this.alEstado(m.estado);
         return;
       case "sesion/autorizar":
-        if (this.ventana && !this.ventana.closed) this.ventana.location.href = m.url;
+        this.irAEntrar(m.url, m.pendiente);
         return;
       case "sesion/salida":
         if (m.csrf !== undefined) {
@@ -699,14 +721,49 @@ export class ClienteSesion {
     return this.pedirAlTrabajador({ t: "sesion/vincular", n: ++this.n, cuerpo }, senal);
   }
 
-  /** Abre la ventana para entrar (desde un clic: si no, el navegador la bloquea). */
+  /**
+   * Entra (ADR-0005, enmienda del 2026-11-27): pide al SharedWorker la URL de entrar, que vuelve a la
+   * ruta de esta pestaña. Sin cambios sin mandar, se va a entrar en esta misma pestaña, como en
+   * cualquier sitio. Con ellos, en una ventana aparte: si esta pestaña se fuera y era la última, el
+   * SharedWorker se cerraría y se perderían. Esa ventana vuelve a la misma página, que saluda al
+   * SharedWorker; él dice a todas que hay sesión, y esta la cierra (recibir, «sesion/estado»).
+   * La ventana se abre al llegar la respuesta, unos milisegundos después del clic: dentro de la
+   * activación del clic, que dura segundos (HTML, «transient activation»).
+   */
   entrar(): void {
-    this.ventana = open("about:blank", "mae-web-entrar", "popup,width=520,height=760");
-    if (this.ventana === null) {
-      this.alError("entrar", "el navegador no dejó abrir la ventana para entrar");
+    this.puerto.postMessage({ t: "sesion/entrar", volver: location.pathname } satisfies ASesion);
+  }
+
+  /** A la URL de entrar del SharedWorker, solo si es de este mismo origen. */
+  private irAEntrar(url: string, pendiente: boolean): void {
+    let u: URL | undefined;
+    try {
+      u = new URL(url);
+    } catch {
+      u = undefined;
+    }
+    if (u?.origin !== location.origin) {
+      this.alError("entrar", "la dirección para entrar no es de este sitio");
       return;
     }
-    this.puerto.postMessage({ t: "sesion/entrar" } satisfies ASesion);
+    if (!pendiente) {
+      location.assign(u.href);
+      return;
+    }
+    // En blanco primero, para cortar su opener antes de que vaya al proveedor (una página de otro
+    // sitio no podrá mover esta pestaña) y quedarse con la ventana para cerrarla (con «noopener», open
+    // no la devuelve).
+    const v = open("about:blank", NOMBRE_VENTANA_ENTRAR, "popup,width=520,height=760");
+    if (v === null) {
+      this.alError(
+        "entrar",
+        "el navegador no dejó abrir la ventana para entrar (hay cambios sin mandar: entrar aquí los perdería)",
+      );
+      return;
+    }
+    v.opener = null;
+    v.location.href = u.href;
+    this.ventanaEntrar = v;
   }
 
   /** Sale: el formulario de /_/salir (salirPorElServidor), en la ventana de salir. */

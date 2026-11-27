@@ -154,9 +154,14 @@ describe("SesionDelServidor", () => {
       expect(() => leerYo(malo), malo).toThrow(/forma/);
   });
 
-  it("entrar es /_/entrar del mismo origen", async () => {
+  it("entrar es /_/entrar del mismo origen, con la ruta de la pestaña en ?a= (codificada entera)", async () => {
     const { sesion } = servidor(dentro);
     expect(await sesion.iniciar()).toBe(`${ORIGEN}/_/entrar`);
+    const ruta = `/_/editor/kb/nodo/${encodeURIComponent("a/b?c#d")}`;
+    const u = new URL(await sesion.iniciar(ruta));
+    expect(u.origin + u.pathname).toBe(`${ORIGEN}/_/entrar`);
+    expect([...u.searchParams]).toEqual([["a", ruta]]);
+    expect(u.hash).toBe("");
   });
 });
 

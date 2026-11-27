@@ -17,6 +17,7 @@ import {
 
 const TOKEN = "token-de-prueba-de-la-persona";
 const ENTRAR = "/_/entrar";
+const SESION = "/_/";
 
 interface Llegada {
   url: string;
@@ -59,6 +60,7 @@ beforeAll(async () => {
     demonio: new URL(`http://127.0.0.1:${String(pd)}`),
     sesionDe: () => sesion,
     entrar: ENTRAR,
+    sesion: SESION,
     plazoMs: 2000,
   });
   await new Promise<void>((ok) => lector.listen(0, "127.0.0.1", ok));
@@ -110,6 +112,13 @@ const pagina = (
 });
 
 /** Lo que dice una respuesta, sin lo que cambia de una a otra (la fecha, la conexión). */
+/** La huella sin la Location: la de entrar lleva la página pedida como vuelta. */
+function sinVuelta(h: ReturnType<typeof huella>) {
+  const resto = { ...h.h };
+  delete resto.location;
+  return { ...h, h: resto };
+}
+
 function huella(r: { estado: number; headers: IncomingHttpHeaders; cuerpo: string }) {
   const h = { ...r.headers };
   delete h.date;
@@ -459,20 +468,36 @@ describe("las negativas no dicen si una página existe", () => {
     sesion = null;
     const a = huella(await pedir("/kb/k/site/changes"));
     expect(a.estado).toBe(302);
-    expect(a).toEqual(huella(await pedir("/kb/k/n")));
+    expect(a.h.location).toBe(`${ENTRAR}?a=${encodeURIComponent("/kb/k/site/changes")}`);
+    expect(sinVuelta(a)).toEqual(sinVuelta(huella(await pedir("/kb/k/n"))));
     expect(llegadas).toEqual([]);
   });
-  it("sin sesión: la misma redirección para una página que existe y otra que no, sin preguntar", async () => {
+  it("sin sesión: a entrar y de vuelta a la página pedida, la exista o no, sin preguntar al demonio", async () => {
     respuestas.set("/kb/k/existe", pagina());
     sesion = null;
     const a = huella(await pedir("/kb/k/existe"));
     const b = huella(await pedir("/kb/k/no-existe"));
     expect(llegadas).toEqual([]);
     expect(a.estado).toBe(302);
-    expect(a.h.location).toBe(ENTRAR);
-    expect(a).toEqual(b);
+    // La vuelta es la ruta que se pidió, en su forma canónica: nada de lo que hay en el demonio.
+    expect(a.h.location).toBe(`${ENTRAR}?a=${encodeURIComponent("/kb/k/existe")}`);
+    expect(b.h.location).toBe(`${ENTRAR}?a=${encodeURIComponent("/kb/k/no-existe")}`);
+    expect(sinVuelta(a)).toEqual(sinVuelta(b));
     expect(a.h.vary).toBe("Cookie");
     expect(a.h["cache-control"]).toBe("private, no-store");
+  });
+  it("sin sesión: la vuelta, en la forma canónica del lector; sin ella si la ruta no es una página", async () => {
+    sesion = null;
+    const loc = async (ruta: string) => (await pedir(ruta)).headers.location;
+    // Lo codificado de más, en su forma canónica; la consulta no vuelve.
+    expect(await loc("/kb/k/%6E?x=1")).toBe(`${ENTRAR}?a=${encodeURIComponent("/kb/k/n")}`);
+    expect(await loc("/kb/k/")).toBe(`${ENTRAR}?a=${encodeURIComponent("/kb/k/")}`);
+    expect(await loc("/kb/k/tags/t")).toBe(`${ENTRAR}?a=${encodeURIComponent("/kb/k/tags/t")}`);
+    // Ninguna página del lector (el JSON del explorador, una KB que no es un kb-id, un tramo de más):
+    // a entrar sin vuelta, igual que siempre.
+    for (const r of ["/kb/k/explorer.json", "/kb/K/n", "/kb/k/a/b/c", "/kb/k/%2e%2e"])
+      expect(await loc(r), r).toBe(ENTRAR);
+    expect(llegadas).toEqual([]);
   });
   it("un token que no se renueva es como no tener sesión", async () => {
     sesion = { token: () => Promise.resolve(null) };
@@ -597,11 +622,11 @@ describe("las negativas no dicen si una página existe", () => {
     });
     expect((await pedir("/kb/k/n")).estado).toBe(502);
   });
-  it("un 401 del demonio también", async () => {
+  it("un 401 del demonio con sesión: a la página de la sesión, no a entrar (sería un bucle)", async () => {
     respuestas.set("/kb/k/n", { estado: 401, cabeceras: { ...DE_PAGINA }, cuerpo: "" });
     const r = await pedir("/kb/k/n");
     expect(r.estado).toBe(302);
-    expect(r.headers.location).toBe(ENTRAR);
+    expect(r.headers.location).toBe(SESION);
   });
 });
 
@@ -641,11 +666,15 @@ describe("lo que cuida el servidor", () => {
     expect(r.estado).toBe(405);
     expect(llegadas).toEqual([]);
   });
-  it("sin sesión, toda ruta /kb/…, bien formada o no, es la misma redirección", async () => {
+  it("sin sesión, toda ruta /kb/…, bien formada o no, es la misma redirección (salvo su vuelta)", async () => {
     sesion = null;
     const bien = huella(await pedir("/kb/k/n"));
-    for (const ruta of ["/kb/k/a/b", "/kb/K/n", "/kb/k/..", "/kb/"])
-      expect(huella(await pedir(ruta)), ruta).toEqual(bien);
+    for (const ruta of ["/kb/k/a/b", "/kb/K/n", "/kb/k/..", "/kb/"]) {
+      const mal = huella(await pedir(ruta));
+      expect(sinVuelta(mal), ruta).toEqual(sinVuelta(bien));
+      // Una ruta que no es una página no vuelve: a entrar sin más.
+      expect(mal.h.location, ruta).toBe(ENTRAR);
+    }
     expect(bien.estado).toBe(302);
     expect(llegadas).toEqual([]);
   });
@@ -656,7 +685,13 @@ describe("lo que cuida el servidor", () => {
       "http://127.0.0.1:1/#a",
     ])
       expect(
-        () => crearLector({ demonio: new URL(d), sesionDe: () => null, entrar: ENTRAR }),
+        () =>
+          crearLector({
+            demonio: new URL(d),
+            sesionDe: () => null,
+            entrar: ENTRAR,
+            sesion: SESION,
+          }),
         d,
       ).toThrow();
   });
@@ -672,6 +707,7 @@ describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () =>
       demonio: new URL(`http://127.0.0.1:${String(pd)}`),
       sesionDe: () => sesion,
       entrar: ENTRAR,
+      sesion: SESION,
       plazoMs: 2000,
       paginaClave: CLAVE,
       origen: "https://servidor.example",

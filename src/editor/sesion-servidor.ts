@@ -4,8 +4,9 @@
 // (HttpOnly: este código no la ve). Lo que el SharedWorker sabe de la sesión sale de GET /_/yo: quién es,
 // el emisor (el iss que la pestaña firma con el reto de la vinculación) y el token anti-CSRF para salir.
 //
-// - Entrar: la pestaña abre /_/entrar en una ventana; al volver a la pestaña, saluda otra vez al
-//   SharedWorker, y este mira /_/yo (refrescar).
+// - Entrar: la pestaña va a /_/entrar?a=<su ruta> y el servidor la trae de vuelta (en ella misma; en
+//   una ventana aparte si hay cambios sin mandar: sesion.ts, ClienteSesion.entrar). Al volver, la
+//   pestaña saluda otra vez al SharedWorker, y este mira /_/yo (refrescar).
 // - Salir: la pestaña manda el formulario de /_/salir con el token anti-CSRF (sesion.ts).
 // - Lo del demonio por HTTP va por /_/ (sesion.ts, sin token); el WebSocket, con los tickets del
 //   servidor (transporte-c.ts, ticketsDelServidor).
@@ -166,8 +167,14 @@ export class SesionDelServidor implements SesionDelTrabajador {
     this.poner({ estado: "dentro", quien: yo.quien }, yo);
   }
 
-  iniciar(): Promise<string> {
-    return Promise.resolve(new URL(RUTA_ENTRAR, this.origen).href);
+  /**
+   * /_/entrar, con `volver` (la ruta de la pestaña) en ?a=: el servidor la comprueba y la guarda con la
+   * entrada (src/servicio/bff/volver.ts); aquí solo se codifica.
+   */
+  iniciar(volver?: string): Promise<string> {
+    const u = new URL(RUTA_ENTRAR, this.origen);
+    if (volver !== undefined) u.searchParams.set("a", volver);
+    return Promise.resolve(u.href);
   }
 
   /** Sale la pestaña, con el formulario (ControlSesion le da el token anti-CSRF). */
