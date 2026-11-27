@@ -30,6 +30,9 @@ const OPS = new Map([
   ['contentOpen', 15],
   ['contentWrap', 16],
   ['contentUnwrap', 17],
+  ['signOp', 18],
+  ['opCanonicalBytes', 19],
+  ['verifyOp', 20],
 ]);
 
 /**
@@ -195,6 +198,34 @@ export class MaeCrypto {
   }
   signChallenge({ key, issuer, subject, audience, challenge, now = nowSeconds() }) {
     return this.call('signChallenge', { key, issuer, subject, audience, challenge, now });
+  }
+
+  // Signs a KB content op (ADR-036): the module builds the signed message
+  // from these fields; the author is the key's own fingerprint. `epoch` is
+  // decimal text (a random u64, beyond a JavaScript number), `base_sv` and
+  // `update` base64, `issued_at` unix seconds (default: this host's clock).
+  // The result is the header: the top-level params of `kb/node_update`, or
+  // `params.content_header` of `sync/update`.
+  signOp({ key, kb_id, node_id, base_sv, epoch, update, issued_at = nowSeconds() }) {
+    return this.call('signOp', { key, kb_id, node_id, base_sv, epoch, issued_at, update });
+  }
+
+  // The exact bytes a content op signs (ADR-036 D1), for a key held OUTSIDE
+  // the module, such as a non-extractable WebCrypto Ed25519 key (ADR-098
+  // Amendment 2). The author is named by its public key; its fingerprint is
+  // derived, never claimed. Sign `canonical` (base64) with
+  // crypto.subtle.sign('Ed25519', key, bytes), then send the returned header
+  // fields (without `canonical`) plus `sig`, as signOp's result is sent.
+  opCanonicalBytes({ kb_id, node_id, base_sv, author_pubkey, epoch, update, issued_at = nowSeconds() }) {
+    return this.call('opCanonicalBytes', { kb_id, node_id, base_sv, author_pubkey, epoch, issued_at, update });
+  }
+
+  // Whether `sig` is the author's signature over the op, as the daemon checks
+  // it: `true` or `false`. A malformed request throws, as signOp's does.
+  verifyOp({ kb_id, node_id, base_sv, author_pubkey, epoch, update, issued_at, sig, author }) {
+    const req = { kb_id, node_id, base_sv, author_pubkey, epoch, issued_at, update, sig };
+    if (author !== undefined) req.author = author;
+    return this.call('verifyOp', req).valid;
   }
 
   // The key backup (envelope v1). The module NFC-normalises the passphrase

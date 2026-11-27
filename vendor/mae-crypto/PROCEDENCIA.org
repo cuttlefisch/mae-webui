@@ -41,13 +41,22 @@ de versión, junto con =fijado.env=. Si la huella no es la fijada, no copia nada
 La huella que fija =fijado.env= es la canónica: la de la toolchain oficial de Rust que registra la CI
 de MAE, del mensaje de la etiqueta.
 
-=mae-crypto-v0.1.0= (commit =767b171e=, la fusión de #919; objeto de etiqueta =4aa5b26f=, firmada con
-SSH): 475798 bytes y sha256 =4a8d0649…575618e627=, rustc 1.98.0 (=88d9e12ae= 2026-08-18), ejecución
-43835631886 (trabajo «mae-crypto WASM»). =scripts/construir-mae-crypto.sh= da esos mismos bytes con
-la imagen fijada (comprobado el 2026-11-17). El commit de la etiqueta está en la historia del
-=mae-daemon= que fija el entorno (0.14.170, =bdaa32d9=, en =desarrollo/fijado.env=).
+=mae-crypto-v0.3.0= (commit =002473f2=, con la fusión de #1040; objeto de etiqueta =858ed5eb=, firmada
+con SSH): 512451 bytes y sha256 =ebeffca8…7415174c=, rustc 1.98.0 (=88d9e12ae= 2026-08-18), ejecución
+45828440953 (trabajo «mae-crypto WASM»). =scripts/construir-mae-crypto.sh= da esos mismos bytes con
+la imagen fijada (comprobado el 2026-11-27). Trae =signOp= (la operación 18, de 0.2.0: firmar una
+operación de contenido, ADR-0017, enmienda del 2026-11-21) y, de 0.3.0, =opCanonicalBytes= y
+=verifyOp= (19 y 20).
 
-La versión del paquete (0.1.0, la que da =version=) es suya, no la del espacio de trabajo de MAE: una
+El =mae-daemon= que fija el entorno (=67a1f550=, en =desarrollo/fijado.env=) es anterior al commit de
+0.3.0, pero lleva el de 0.2.0 (=6dd910f5=) en su historia, y entre los dos no cambia nada de
+=shared/crypto/src= ni de =shared/sync/src/content_ops.rs=: el demonio comprueba exactamente lo que
+firma este =signOp= (comprobado el 2026-11-27). Lo fija también la prueba del vector de MAE
+(=pruebas/unidad/mae-crypto-firma.test.ts=).
+
+Antes: =mae-crypto-v0.1.0= (=767b171e=, 475798 bytes, sha256 =4a8d0649…575618e627=).
+
+La versión del paquete (0.3.0, la que da =version=) es suya, no la del espacio de trabajo de MAE: una
 versión nueva de MAE no cambia ni ese número ni los bytes del WASM.
 
 * Licencia
