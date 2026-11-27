@@ -112,6 +112,15 @@ class Imagen(unittest.TestCase):
             for b in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--network none"):
                 self.assertIn(b, " ".join(c.split()))
 
+    def test_el_contexto_lleva_todo_lo_de_vendor(self):
+        # La construcción del editor (COPY vendor/ vendor/) importa de vendor/: un directorio que falta
+        # en la lista cerrada no llega al contexto y la imagen no se construye. Pasó con
+        # vendor/mae-sitio (27/11): la solicitud no construye la imagen, así que solo falló en main.
+        reglas = {l.strip() for l in leer(".dockerignore").splitlines()}
+        for d in sorted(os.listdir(os.path.join(RAIZ, "vendor"))):
+            if os.path.isdir(os.path.join(RAIZ, "vendor", d)):
+                self.assertIn(f"!vendor/{d}/", reglas, f"vendor/{d}/ no está en .dockerignore")
+
     def test_contexto_en_lista_cerrada(self):
         lineas = [l.strip() for l in leer(".dockerignore").splitlines()]
         reglas = [l for l in lineas if l and not l.startswith("#")]
