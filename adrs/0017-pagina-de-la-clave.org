@@ -362,6 +362,42 @@ que firma quien los manda. Las otras dos formas no lo mejoran:
 Es código de identidad y de firma: la construcción lleva mutantes declarados para cada mecanismo y
 una revisión independiente al acabar.
 
+** Construida (2026-11-27)
+
+Con mae-crypto 0.3.0 (=signOp=; el demonio fijado comprueba exactamente lo que firma: ver
+=vendor/mae-crypto/PROCEDENCIA.org=). Lo que se decidió al construirla, dentro de lo de arriba:
+
+- *Dónde*: =src/editor/llavero.ts= (la clave, sus topes y cuándo se olvida),
+  =src/editor/clave-trabajador.ts= (los mensajes «clave/…» del puerto: hacia el SharedWorker, la
+  copia y la frase, u «olvidar»; hacia las pestañas, solo si está abierta, su huella y si se firma
+  en la KB) y =src/editor/clave-barra.ts= («Abrir mi clave para editar» y «Olvidar mi clave» en la
+  cabecera, solo donde se firma; la copia y la frase se borran de la página al mandarlas).
+- *En qué KB se firma*: =MAE_WEB_FIRMAR_KBS= del servidor, que va a las pestañas en =/_/yo=
+  («firmar»). Mientras el SharedWorker no lo sabe (no ha leído =/_/yo=), *firma*: lo escrito espera,
+  nunca sale sin firmar en una KB que firma.
+- *=base_sv=*: el vector de estado del =Y.Doc= justo antes de cada cambio local; un lote unido
+  (=Y.mergeUpdates=) firma con el del primero. El demonio solo lo usa dentro de lo firmado (MAE,
+  2026-11-27).
+- *Cuándo se olvida, en concreto*: un cierre 4401 (el del servidor de sesión al acabarla, o el del
+  demonio si no se pudo renovar) o 4403; la sesión del servidor =fuera=, =terminada= o
+  =sin-segundo-factor= (no =error=, que es no poder preguntar: un corte de red no la olvida); otro
+  principal en =session/hello=; «Olvidar» en cualquier pestaña; y los dos topes, que también se miran
+  al firmar (un portátil que se despierta pasado el tope no firma nada antes de olvidarla). Cuentan
+  como edición los cambios del texto y de los campos que manda una pestaña; reaplicar lo no enviado
+  tras un cambio de época, no.
+- *Si mae-crypto no firma una operación* (un campo que no vale), se para ese nodo, sin mandar nada.
+- *Antes de encender la firma en ninguna KB*: Trusted Types en la CSP del editor (la solicitud
+  siguiente), porque mientras la clave está abierta, un script inyectado podría hacer firmar
+  ediciones («Lo que queda», arriba).
+
+Pruebas: =pruebas/unidad/llavero.test.ts= (con mae-crypto de verdad: la de otra cuenta, cada
+olvido con =forget= y =dispose=, los topes con un reloj de prueba, y el puerto, que nunca lleva la
+copia, la frase ni la clave, y no tiene mensaje para firmar), =editor.test.ts= (cada
+=kb/node_update= firmado verifica; sin la clave, nada sale y el estado lo dice),
+=sesion-servidor.test.ts=, =bff-configuracion.test.ts=, =bff-pasarela.test.ts=, y contra el
+demonio de verdad (=pruebas/entorno/editor.test.ts=): firmado con la clave del editor, lo acepta;
+con otra, no.
+
 ** Lo que se miró y se dejó para después
 
 - *Una clave Ed25519 de WebCrypto, no extraíble*. Ya la tienen Chrome 137, Firefox 129 y Safari 17,

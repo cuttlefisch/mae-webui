@@ -103,6 +103,8 @@ export class DemonioFalso {
    */
   readonly fallarFetch = new Map<string, number>();
   readonly updates: { huella: string; nodo: string; bytes: number }[] = [];
+  /** Los parámetros de cada kb/node_update aceptado, tal cual (la cabecera de su firma, si la lleva). */
+  readonly paramsUpdate: Record<string, unknown>[] = [];
   /** Cada petición, apuntada cuando el proveedor la manda (en =enviar=, antes de que el demonio la
    * atienda): de qué huella, por qué conexión (1, 2, …), qué método y cuándo salió (=en=,
    * =performance.now()= al mandarla, no al llegar). */
@@ -760,6 +762,7 @@ export class DemonioFalso {
         }
         Y.applyUpdate(doc, update);
         this.updates.push({ huella: s.huella, nodo, bytes: update.length });
+        this.paramsUpdate.push({ ...p });
         this.repartir(`kbn:${this.kb}:${nodo}`, update, this.eco ? undefined : s);
         if (this.perderRespuestaUpdate) {
           this.perderRespuestaUpdate = false;

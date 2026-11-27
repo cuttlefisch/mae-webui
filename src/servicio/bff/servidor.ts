@@ -35,7 +35,12 @@ export interface OpcionesServidor {
    * bajo /_/. Con `construccion` (la carpeta de npm run construir:editor), el servidor sirve también
    * sus páginas (estaticos.ts), leídas al arrancar.
    */
-  editor?: { origenes: readonly string[]; construccion?: string };
+  editor?: {
+    origenes: readonly string[];
+    construccion?: string;
+    /** Las KB en las que el editor firma cada edición (/_/yo, «firmar»; ADR-0017). */
+    firmar?: readonly string[];
+  };
   /**
    * El registro de actividad (registro.ts): una línea JSON por evento en la salida
    * estándar. Sin esto, ninguna (el servidor de desarrollo, salvo que se pida). En producción, la
@@ -113,6 +118,7 @@ export function crearServidor(o: OpcionesServidor): {
           emisor: o.sesiones.oidc.emisor,
           audiencia: o.sesiones.oidc.audienciaDemonio,
           origenes: o.editor.origenes,
+          firmar: o.editor.firmar ?? [],
           sesiones,
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
           ...conRegistro,

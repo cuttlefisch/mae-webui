@@ -23,6 +23,8 @@ import { ClientePestana } from "./pestana.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
 import { leerRuta, type Ruta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
+import { montarClave } from "./clave-barra.ts";
+import { ClienteClave } from "./clave-trabajador.ts";
 import { montarNodo } from "./vista-nodo.ts";
 
 const porId = (id: string): HTMLElement => {
@@ -85,6 +87,8 @@ const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
 // es, y las KB de quien entró. Sin ella (los tokens de desarrollo), no hay clave que vincular.
 if (identidad().tipo === "servidor") {
   montarSesion(porId("zona-sesion"), new ClienteSesion(trabajador.port), { conKbs: true });
+  // La clave para editar, en el SharedWorker (clave-barra.ts): solo donde el editor firma.
+  montarClave(porId("zona-sesion"), new ClienteClave(trabajador.port));
 } else {
   aClave.hidden = true;
 }

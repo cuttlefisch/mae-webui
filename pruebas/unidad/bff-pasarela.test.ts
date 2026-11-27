@@ -65,6 +65,7 @@ async function montar(peticionesPorMinuto?: number): Promise<void> {
     emisor: "https://idp.example/o/mae-web/",
     audiencia: "https://demonio.example:9475",
     origenes: [ORIGEN],
+    firmar: ["kb-firma"],
     sesiones,
     idDeSesion: (req) => /(?:^|;\s*)s=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? null,
     ...(peticionesPorMinuto === undefined ? {} : { peticionesPorMinuto }),
@@ -425,6 +426,8 @@ describe("GET /_/yo: quién es la sesión", () => {
       sub: "persona-1",
       nombre: "Persona Uno",
       csrf: "csrf-de-persona-1",
+      // Las KB en las que el editor firma (MAE_WEB_FIRMAR_KBS; ADR-0017).
+      firmar: ["kb-firma"],
     });
     expect(r.cabeceras["cache-control"]).toBe("private, no-store");
     expect(r.cabeceras["cross-origin-resource-policy"]).toBe("same-origin");

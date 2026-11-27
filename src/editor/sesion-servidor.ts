@@ -40,6 +40,11 @@ export interface Yo {
   aud: string;
   quien: Quien;
   csrf: string;
+  /**
+   * Las KB en las que el editor firma cada edición (MAE_WEB_FIRMAR_KBS del servidor; ADR-0017). Sin el
+   * campo (un servidor que no lo dice), no se sabe: se firma en todas.
+   */
+  firmar?: string[];
 }
 
 /**
@@ -66,6 +71,7 @@ export function leerYo(texto: string): Yo {
   const csrf = o?.["csrf"];
   const nombre = o?.["nombre"];
   const usuario = o?.["usuario"];
+  const firmar = o?.["firmar"];
   if (
     typeof iss !== "string" ||
     !URL_DE_CONFIANZA.test(iss) ||
@@ -75,7 +81,10 @@ export function leerYo(texto: string): Yo {
     typeof csrf !== "string" ||
     !/^[A-Za-z0-9_-]{16,256}$/.test(csrf) ||
     (nombre !== undefined && !textoCorto(nombre)) ||
-    (usuario !== undefined && !textoCorto(usuario))
+    (usuario !== undefined && !textoCorto(usuario)) ||
+    (firmar !== undefined &&
+      (!Array.isArray(firmar) ||
+        !firmar.every((k) => typeof k === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(k))))
   ) {
     throw new Error("/_/yo no tiene su forma");
   }
@@ -83,6 +92,7 @@ export function leerYo(texto: string): Yo {
     iss,
     aud,
     csrf,
+    ...(firmar === undefined ? {} : { firmar: firmar as string[] }),
     quien: {
       sub,
       grupos: [],
@@ -114,6 +124,22 @@ export class SesionDelServidor implements SesionDelTrabajador {
   get audiencia(): string | undefined {
     return this.yo?.aud;
   }
+  /**
+   * Si el editor firma en `kb` (/_/yo, «firmar»), o undefined mientras no se sabe: entonces quien lo
+   * usa tiene que suponer que sí (trabajador-compartido.ts: lo escrito espera, nunca sale sin firmar).
+   */
+  firmaEn(kb: string): boolean | undefined {
+    return this.yo?.firmar === undefined ? undefined : this.yo.firmar.includes(kb);
+  }
+
+  /**
+   * Si lo que se escriba en `kb` tiene que salir firmado: lo dice /_/yo y, mientras no se sabe, que sí
+   * (lo escrito espera; nunca sale sin firmar en una KB que firma).
+   */
+  debeFirmar(kb: string): boolean {
+    return this.firmaEn(kb) ?? true;
+  }
+
   get csrf(): string | undefined {
     return this.yo?.csrf;
   }

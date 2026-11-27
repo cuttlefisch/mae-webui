@@ -7,7 +7,7 @@
 // por páginas (kb/join sin páginas cierra con 1011), y las demás siguen. Con `npm run test:entorno`.
 import { collab, getSyncedVersion, receiveUpdates, sendableUpdates } from "@codemirror/collab";
 import { ChangeSet, EditorState } from "@codemirror/state";
-import { randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import {
@@ -23,9 +23,13 @@ import { abrirWs, origenVite, pedirHttps, type SesionWs, token } from "../../des
 import { CampoInvalido, leerCampos } from "../../src/editor/campos.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import type { PresenciaMae } from "../../src/editor/presencia.ts";
-import { ProveedorMae } from "../../src/editor/proveedor.ts";
+import { ProveedorMae, type OpcionesProveedor } from "../../src/editor/proveedor.ts";
+import type { OperacionPorFirmar } from "../../src/editor/llavero.ts";
+import { instantiate } from "mae-crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Y from "yjs";
-import { abrirComo, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
+import { abrirComo, DIR_IDENTIDADES, huellaEditor, type Editor } from "../../desarrollo/entorno.ts";
 import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
 import { conectarPorC, fuenteDe } from "../comun/c-node.ts";
 
@@ -58,7 +62,11 @@ function cerrarDe(editor: Editor): void {
 
 function proveedor(
   editor: Editor,
-  extra: { topeCuerpoNodo?: number; kb?: string } = {},
+  extra: {
+    topeCuerpoNodo?: number;
+    kb?: string;
+    firma?: NonNullable<OpcionesProveedor["firma"]>;
+  } = {},
 ): ProveedorMae {
   const p = new ProveedorMae({
     ...extra,
@@ -200,6 +208,88 @@ async function compartir(id: string, nodos: NodoSemilla[]): Promise<void> {
 afterAll(async () => {
   for (const p of proveedores) p.cerrar();
   await pasarela.cerrar();
+});
+
+describe("las ediciones firmadas (ADR-0017, enmienda del 2026-11-21), contra el demonio de verdad", () => {
+  const WASM = readFileSync(
+    new URL("../../vendor/mae-crypto/mae_crypto_wasm.wasm", import.meta.url),
+  );
+  /** La semilla de la clave de un editor del entorno (Ed25519, PKCS#8: sus 32 últimos bytes). */
+  const semillaDe = (editor: Editor) => {
+    const der = createPrivateKey(
+      readFileSync(join(DIR_IDENTIDADES, `${editor}.key`), "utf8"),
+    ).export({ format: "der", type: "pkcs8" });
+    return Buffer.from(der.subarray(der.length - 32)).toString("base64");
+  };
+  const firmanteCon = (semilla: string) => {
+    const m = instantiate(WASM);
+    const k = m.importSeed(semilla);
+    return {
+      huella: k.fingerprint,
+      firmar: (o: OperacionPorFirmar) =>
+        m.signOp({
+          key: k.key,
+          kb_id: o.kb,
+          node_id: o.nodo,
+          base_sv: o.baseSv,
+          epoch: o.epoca.toString(),
+          update: o.update,
+        }),
+    };
+  };
+  const kbFirma = `firma-${randomBytes(4).toString("hex")}`;
+  const escribirAlFinal = (n: NodoCompartido, texto: string) =>
+    n.empujar(n.autoridad.version, [
+      {
+        changes: ChangeSet.of(
+          { from: n.autoridad.longitud, insert: texto },
+          n.autoridad.longitud,
+          "\n",
+        ),
+        clientID: "t",
+      },
+    ]);
+
+  beforeAll(async () => {
+    await compartir(kbFirma, [
+      { id: "f1", titulo: "Firmado", cuerpo: "uno", creado: "0" },
+      { id: "f2", titulo: "Otra clave", cuerpo: "dos", creado: "0" },
+    ]);
+  });
+
+  it("firmadas con la clave del editor: el demonio las verifica y las acepta", async () => {
+    const f = firmanteCon(semillaDe("editor-b"));
+    expect(f.huella).toBe(huellaEditor("editor-b"));
+    let firmadas = 0;
+    const p = proveedor("editor-b", {
+      kb: kbFirma,
+      firma: {
+        debe: () => true,
+        firmar: (o) => {
+          firmadas++;
+          return f.firmar(o);
+        },
+      },
+    });
+    const n = await p.abrirNodo("f1");
+    escribirAlFinal(n, " firmado");
+    await hasta(() => !n.hayPendiente);
+    expect(n.bloqueado).toBeUndefined();
+    expect(firmadas).toBeGreaterThan(0);
+    expect(await enElDemonio("f1", kbFirma)).toBe("uno firmado");
+  });
+
+  it("firmadas con otra clave que la de la sesión: el demonio no las acepta, y solo ese nodo se para", async () => {
+    const otra = firmanteCon(randomBytes(32).toString("base64"));
+    const p = proveedor("editor-b", {
+      kb: kbFirma,
+      firma: { debe: () => true, firmar: otra.firmar },
+    });
+    const n = await p.abrirNodo("f2");
+    escribirAlFinal(n, " ajeno");
+    await hasta(() => n.bloqueado !== undefined);
+    expect(await enElDemonio("f2", kbFirma)).toBe("dos");
+  });
 });
 
 describe("el núcleo del editor contra el demonio de verdad", () => {
