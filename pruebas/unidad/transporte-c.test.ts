@@ -22,6 +22,7 @@ import {
   ticketsConToken,
   ticketsDelServidor,
   urlTicket,
+  avisandoAlAcabar,
 } from "../../src/editor/transporte-c.ts";
 import { Proveedor } from "../comun/proveedor-oidc.ts";
 import { tokenDePrueba } from "../comun/token-de-prueba.ts";
@@ -623,6 +624,27 @@ describe("C con la sesión del servidor (ticketsDelServidor)", () => {
     };
     return { pedidos, tickets: ticketsDelServidor(ORIGEN, pedir) };
   }
+
+  it("avisandoAlAcabar: un 401 sin sesión o una negativa terminal avisan (para olvidar la clave); otro fallo o un ticket, no", async () => {
+    let avisos = 0;
+    const con = (r?: { status: number; cuerpo: string }) =>
+      avisandoAlAcabar(servidor(r).tickets, () => {
+        avisos++;
+      });
+    expect(await con().ticket()).toBe("1".repeat(43));
+    await con().renovacion();
+    expect(avisos).toBe(0);
+    await expect(con({ status: 502, cuerpo: "" }).ticket()).rejects.toThrow();
+    expect(avisos).toBe(0);
+    await expect(con({ status: 401, cuerpo: "" }).ticket()).rejects.toThrow(MENSAJE_SIN_SESION);
+    expect(avisos).toBe(1);
+    await expect(con({ status: 401, cuerpo: "" }).renovacion()).rejects.toThrow();
+    expect(avisos).toBe(2);
+    await expect(
+      con({ status: 403, cuerpo: JSON.stringify({ kind: "identity_not_bound" }) }).ticket(),
+    ).rejects.toThrow();
+    expect(avisos).toBe(3);
+  });
 
   it("el ticket: POST /_/ws/ticket del mismo origen, con la cookie y la cabecera propia, sin token", async () => {
     const { pedidos, tickets } = servidor();

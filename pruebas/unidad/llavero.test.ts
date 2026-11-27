@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La clave para editar en el SharedWorker (src/editor/llavero.ts; ADR-0017, enmienda del 2026-11-21),
+// con el mae-crypto de verdad (vendor/mae-crypto): solo se queda la de la cuenta de la sesión; firma lo
+// que verifica el demonio; se olvida (forget y dispose) en cada salida, a los 15 minutos sin editar y
+// a las 12 horas; y a quien escucha solo le llega si está abierta y su huella.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { instantiate, type MaeCrypto } from "mae-crypto";
+import {
+  INACTIVIDAD_MS,
+  Llavero,
+  MENSAJE_OTRA_CUENTA,
+  TOTAL_MS,
+  type CriptoDeFirma,
+  type EstadoLlavero,
+} from "../../src/editor/llavero.ts";
+import { ControlClave, MAX_COPIA, type DeClave } from "../../src/editor/clave-trabajador.ts";
+import type { PuertoSesion } from "../../src/editor/sesion.ts";
+
+const WASM = readFileSync(new URL("../../vendor/mae-crypto/mae_crypto_wasm.wasm", import.meta.url));
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+const FRASE = "una frase de prueba bastante larga";
+
+/** Una clave y su copia (con un KDF barato: es una prueba), hechas con otra instancia. */
+function copiaDePrueba(): { copia: string; huella: string; publica: string } {
+  const m = instantiate(WASM);
+  const k = m.generate();
+  const copia = m.backupSeal({ key: k.key, passphrase: FRASE, kdf: { m: 19456, t: 2, p: 1 } });
+  m.dispose();
+  return { copia, huella: k.fingerprint, publica: k.public_key };
+}
+const UNA = copiaDePrueba();
+const OTRA = copiaDePrueba();
+
+/** Un reloj y unos temporizadores de mentira. */
+function reloj() {
+  let t = 1_000_000;
+  const pendientes = new Map<number, { cuando: number; f: () => void }>();
+  let n = 0;
+  return {
+    ahora: () => t,
+    temporizar: (f: () => void, ms: number) => {
+      pendientes.set(++n, { cuando: t + ms, f });
+      return n;
+    },
+    cancelar: (id: unknown) => {
+      pendientes.delete(id as number);
+    },
+    avanzar(ms: number) {
+      t += ms;
+      for (const [id, p] of [...pendientes]) {
+        if (p.cuando <= t) {
+          pendientes.delete(id);
+          p.f();
+        }
+      }
+    },
+    saltar(ms: number) {
+      t += ms;
+    },
+  };
+}
+
+/** Un llavero con mae-crypto de verdad, contando forget y dispose de cada instancia. */
+function montar() {
+  const r = reloj();
+  const instancias: { m: MaeCrypto; forget: number; dispose: number }[] = [];
+  const ll = new Llavero({
+    cargar: () => {
+      const m = instantiate(WASM);
+      const i = { m, forget: 0, dispose: 0 };
+      instancias.push(i);
+      const c: CriptoDeFirma = {
+        backupOpen: (q) => m.backupOpen(q),
+        signOp: (q) => m.signOp(q),
+        forget: (k) => {
+          i.forget++;
+          m.forget(k);
+        },
+        dispose: () => {
+          i.dispose++;
+          m.dispose();
+        },
+      };
+      return Promise.resolve(c);
+    },
+    ahora: r.ahora,
+    temporizar: r.temporizar,
+    cancelar: r.cancelar,
+  });
+  const estados: EstadoLlavero[] = [];
+  ll.alCambiar((e) => estados.push(e));
+  return { ll, r, instancias, estados };
+}
+
+const OP = {
+  kb: "kb-alpha",
+  nodo: "concept:buffer",
+  baseSv: b64(Uint8Array.from([1, 2, 0, 255])),
+  epoca: 18446744073709551615n,
+  update: b64(Uint8Array.from([0, 1, 2, 3, 0, 9])),
+};
+
+describe("Llavero", () => {
+  it("abre la copia de la cuenta de la sesión y firma lo que verifica el demonio (la época, tal cual)", async () => {
+    const { ll, estados } = montar();
+    expect(ll.firmar(OP)).toBeNull();
+    expect(await ll.abrir(UNA.copia, FRASE, () => UNA.huella)).toEqual({
+      abierta: true,
+      huella: UNA.huella,
+    });
+    const h = ll.firmar(OP);
+    expect(h).not.toBeNull();
+    expect(h?.author).toBe(UNA.huella);
+    expect(h?.epoch).toBe("18446744073709551615");
+    const v = instantiate(WASM);
+    expect(
+      v.verifyOp({
+        kb_id: OP.kb,
+        node_id: OP.nodo,
+        base_sv: OP.baseSv,
+        epoch: h?.epoch ?? "",
+        update: OP.update,
+        issued_at: h?.issued_at ?? 0,
+        author_pubkey: h?.author_pubkey ?? "",
+        sig: h?.sig ?? "",
+      }),
+    ).toBe(true);
+    // A quien escucha: si está abierta y su huella, nada más.
+    expect(estados).toEqual([{ abierta: true, huella: UNA.huella }]);
+  });
+
+  it("la de otra cuenta no se queda: se olvida en el acto y lo dice", async () => {
+    const { ll, instancias, estados } = montar();
+    await expect(ll.abrir(OTRA.copia, FRASE, () => UNA.huella)).rejects.toThrow(
+      MENSAJE_OTRA_CUENTA,
+    );
+    expect(ll.estado).toEqual({ abierta: false, motivo: "otra-cuenta" });
+    expect(ll.firmar(OP)).toBeNull();
+    expect(instancias[0]).toMatchObject({ forget: 1, dispose: 1 });
+    expect(estados).toEqual([{ abierta: false, motivo: "otra-cuenta" }]);
+    // Sin principal (aún no hay session/hello), tampoco.
+    await expect(ll.abrir(UNA.copia, FRASE, () => undefined)).rejects.toThrow(MENSAJE_OTRA_CUENTA);
+    expect(ll.firmar(OP)).toBeNull();
+  });
+
+  it("una frase que no es la, nada abierto y la instancia vaciada", async () => {
+    const { ll, instancias } = montar();
+    await expect(
+      ll.abrir(UNA.copia, "otra frase bastante larga", () => UNA.huella),
+    ).rejects.toThrow();
+    expect(ll.estado.abierta).toBe(false);
+    expect(instancias[0]?.dispose).toBe(1);
+  });
+
+  it("olvidar: forget y dispose, y ya no firma; abrir otra vez olvida la de antes", async () => {
+    const { ll, instancias, estados } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    expect(instancias[0]).toMatchObject({ forget: 1, dispose: 1 });
+    ll.olvidar("pedido");
+    expect(instancias[1]).toMatchObject({ forget: 1, dispose: 1 });
+    expect(ll.firmar(OP)).toBeNull();
+    expect(estados.at(-1)).toEqual({ abierta: false, motivo: "pedido" });
+  });
+
+  it("15 minutos sin editar la olvidan; una edición antes los vuelve a contar", async () => {
+    const { ll, r, estados } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    r.avanzar(INACTIVIDAD_MS - 60_000);
+    ll.actividad();
+    r.avanzar(INACTIVIDAD_MS - 60_000);
+    expect(ll.estado.abierta).toBe(true);
+    r.avanzar(60_000);
+    expect(ll.estado).toEqual({ abierta: false, motivo: "inactividad" });
+    expect(estados.at(-1)).toEqual({ abierta: false, motivo: "inactividad" });
+  });
+
+  it("a las 12 horas se olvida aunque se siga editando", async () => {
+    const { ll, r } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    for (let t = 10 * 60_000; t < TOTAL_MS; t += 10 * 60_000) {
+      r.avanzar(10 * 60_000);
+      ll.actividad();
+    }
+    expect(ll.estado.abierta).toBe(true);
+    r.avanzar(10 * 60_000);
+    expect(ll.estado).toEqual({ abierta: false, motivo: "doce-horas" });
+  });
+
+  it("pasado un tope sin que llegue el temporizador (un portátil dormido), no firma: la olvida al pedirlo", async () => {
+    const { ll, r, instancias } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    r.saltar(INACTIVIDAD_MS);
+    expect(ll.firmar(OP)).toBeNull();
+    expect(ll.estado).toEqual({ abierta: false, motivo: "inactividad" });
+    expect(instancias[0]).toMatchObject({ forget: 1, dispose: 1 });
+  });
+
+  it("otro principal en la sesión la olvida; el mismo, no", async () => {
+    const { ll } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    ll.principal(UNA.huella);
+    expect(ll.estado.abierta).toBe(true);
+    ll.principal(OTRA.huella);
+    expect(ll.estado).toEqual({ abierta: false, motivo: "principal" });
+  });
+
+  it("abrir otra que no abre cierra la de antes, y lo dice (ninguna pestaña cree que sigue abierta)", async () => {
+    const { ll, estados } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    await expect(
+      ll.abrir(UNA.copia, "no es la frase de esta copia", () => UNA.huella),
+    ).rejects.toThrow();
+    expect(ll.estado.abierta).toBe(false);
+    expect(estados).toEqual([{ abierta: true, huella: UNA.huella }, { abierta: false }]);
+  });
+
+  it("el principal se mira después de abrirla: si cambió mientras se cargaba, no se queda", async () => {
+    const { ll } = montar();
+    let principal: string | undefined = UNA.huella;
+    const p = ll.abrir(UNA.copia, FRASE, () => principal);
+    principal = OTRA.huella;
+    await expect(p).rejects.toThrow(MENSAJE_OTRA_CUENTA);
+    expect(ll.estado.abierta).toBe(false);
+  });
+
+  it("olvidar mientras se abre la anula: no queda nada abierto", async () => {
+    const { ll, instancias } = montar();
+    const p = ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    ll.olvidar("sesion");
+    await expect(p).rejects.toThrow();
+    expect(ll.estado.abierta).toBe(false);
+    expect(ll.firmar(OP)).toBeNull();
+    expect(instancias[0]?.dispose).toBe(1);
+  });
+});
+
+describe("ControlClave: el puerto entre las pestañas y el SharedWorker", () => {
+  function puerto() {
+    const recibido: DeClave[] = [];
+    let oyente: ((e: MessageEvent) => void) | undefined;
+    const p: PuertoSesion = {
+      postMessage: (m) => recibido.push(m as DeClave),
+      addEventListener: (_t, f) => {
+        oyente = f;
+      },
+    };
+    const mandar = async (m: unknown) => {
+      oyente?.({ data: m } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    return { p, recibido, mandar };
+  }
+
+  it("abre con la copia y la frase; a las pestañas solo llega si está abierta y su huella, nunca la copia, la frase ni la clave", async () => {
+    const { ll } = montar();
+    let firma: boolean | undefined = undefined;
+    const c = new ControlClave(
+      ll,
+      () => UNA.huella,
+      () => firma,
+    );
+    const a = puerto();
+    const b = puerto();
+    c.conectar(a.p);
+    c.conectar(b.p);
+    await a.mandar({ t: "clave/hola" });
+    await b.mandar({ t: "clave/hola" });
+    expect(a.recibido).toEqual([
+      { t: "clave/estado", estado: { abierta: false }, firma: undefined },
+    ]);
+    firma = true;
+    await a.mandar({ t: "clave/abrir", copia: UNA.copia, frase: FRASE });
+    await hasta(() => ll.estado.abierta);
+    // Las dos pestañas se enteran.
+    for (const q of [a, b])
+      expect(q.recibido.at(-1)).toEqual({
+        t: "clave/estado",
+        estado: { abierta: true, huella: UNA.huella },
+        firma: true,
+      });
+    const todo = JSON.stringify([...a.recibido, ...b.recibido]);
+    expect(todo).not.toContain(FRASE);
+    // Lo cifrado de la copia (su cabecera, con la huella, es pública).
+    const cifrado = Object.values(JSON.parse(UNA.copia) as Record<string, unknown>)
+      .filter((v): v is string => typeof v === "string")
+      .sort((x, y) => y.length - x.length)[0];
+    expect(cifrado?.length).toBeGreaterThan(40);
+    expect(todo).not.toContain(cifrado?.slice(0, 40));
+    expect(todo).not.toContain(UNA.publica);
+    // Olvidar desde cualquiera.
+    await b.mandar({ t: "clave/olvidar" });
+    expect(ll.estado).toEqual({ abierta: false, motivo: "pedido" });
+    expect(a.recibido.at(-1)).toMatchObject({ estado: { abierta: false, motivo: "pedido" } });
+  });
+
+  it("los errores, en texto (sin la frase); una copia vacía, enorme o sin frase, ni se intenta", async () => {
+    const { ll, instancias } = montar();
+    const c = new ControlClave(
+      ll,
+      () => UNA.huella,
+      () => true,
+    );
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "clave/abrir", copia: UNA.copia, frase: "no es la frase de esta copia" });
+    const e = a.recibido.at(-1);
+    expect(e?.t).toBe("clave/error");
+    expect(JSON.stringify(e)).not.toContain("no es la frase");
+    const n = instancias.length;
+    for (const m of [
+      { t: "clave/abrir", copia: "", frase: FRASE },
+      { t: "clave/abrir", copia: "x".repeat(MAX_COPIA + 1), frase: FRASE },
+      { t: "clave/abrir", copia: UNA.copia, frase: "" },
+      { t: "clave/abrir", copia: 1, frase: FRASE },
+    ]) {
+      await a.mandar(m);
+      expect(a.recibido.at(-1)?.t).toBe("clave/error");
+    }
+    expect(instancias.length).toBe(n);
+    // La de otra cuenta, con su mensaje.
+    await a.mandar({ t: "clave/abrir", copia: OTRA.copia, frase: FRASE });
+    expect(a.recibido.some((m) => m.t === "clave/error" && m.mensaje === MENSAJE_OTRA_CUENTA)).toBe(
+      true,
+    );
+    expect(ll.estado.abierta).toBe(false);
+  });
+
+  it("no hay mensaje para firmar: lo que no es «clave/hola», «abrir» u «olvidar» no hace nada", async () => {
+    const { ll } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    const c = new ControlClave(
+      ll,
+      () => UNA.huella,
+      () => true,
+    );
+    const a = puerto();
+    c.conectar(a.p);
+    for (const t of ["clave/firmar", "clave/sign", "clave/clave", "firmar"])
+      await a.mandar({ t, bytes: "AAAA" });
+    expect(a.recibido).toEqual([]);
+  });
+});
+
+async function hasta(cond: () => boolean, ms = 3000): Promise<void> {
+  const fin = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > fin) throw new Error("no llegó a tiempo");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}

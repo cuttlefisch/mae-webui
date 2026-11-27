@@ -185,6 +185,24 @@ export class Despachador {
     this.tiempos = { ...TIEMPOS, ...tiempos };
   }
 
+  /** Una edición de una pestaña (cuenta para la inactividad de la clave: llavero.ts). */
+  alEditar: () => void = () => undefined;
+
+  /** La KB de este SharedWorker (la de la primera pestaña), si ya se sabe. */
+  get kb(): string | undefined {
+    return this.config?.kb;
+  }
+
+  /** El principal de la sesión con el demonio (session/hello), si ya se conectó. */
+  get principal(): string | undefined {
+    return this.proveedor?.principal;
+  }
+
+  /** Lo que esperaba la clave sale ya (ProveedorMae.mandarPendientes). */
+  mandarPendientes(): void {
+    this.proveedor?.mandarPendientes();
+  }
+
   /** Si hay cambios sin mandar en la KB de este SharedWorker (ProveedorMae.hayPendiente). */
   get hayPendiente(): boolean {
     return this.proveedor?.hayPendiente ?? false;
@@ -446,6 +464,7 @@ export class Despachador {
     this.pidiendoCampo = p;
     try {
       escribir(nodo);
+      this.alEditar();
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
       if (e instanceof NodoBloqueado || e instanceof NodoSoloLectura) {
@@ -485,6 +504,7 @@ export class Despachador {
         version,
         cambios.map((c) => ({ changes: ChangeSet.fromJSON(c.changes), clientID: c.clientID })),
       );
+      this.alEditar();
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
       // De solo lectura o parado: la pestaña guarda lo suyo y espera a que cambie el modo.

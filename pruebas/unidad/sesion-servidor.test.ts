@@ -121,6 +121,39 @@ describe("SesionDelServidor", () => {
     expect(pedidos).toHaveLength(2);
   });
 
+  it("debeFirmar: un /_/yo sin «firmar» (un servidor que no lo dice) no apaga la firma", async () => {
+    const { sesion } = servidor(dentro);
+    await sesion.refrescar();
+    expect(sesion.firmaEn("kb-a")).toBeUndefined();
+    expect(sesion.debeFirmar("kb-a")).toBe(true);
+  });
+
+  it("debeFirmar: mientras /_/yo no se sabe, que sí; después, lo que diga para esa KB", async () => {
+    const { sesion } = servidor(() => ({
+      status: 200,
+      cuerpo: JSON.stringify({ ...YO, firmar: ["kb-a"] }),
+    }));
+    expect(sesion.debeFirmar("kb-a")).toBe(true);
+    expect(sesion.debeFirmar("kb-b")).toBe(true);
+    expect(sesion.firmaEn("kb-b")).toBeUndefined();
+    await sesion.refrescar();
+    expect(sesion.debeFirmar("kb-a")).toBe(true);
+    expect(sesion.debeFirmar("kb-b")).toBe(false);
+  });
+
+  it("leerYo: las KB en las que se firma (sin el campo, no se sabe); una lista que no es de kb-id, no", () => {
+    // Sin el campo (un servidor que no lo dice), no se sabe: debeFirmar dirá que sí.
+    expect(leerYo(JSON.stringify(YO)).firmar).toBeUndefined();
+    expect(leerYo(JSON.stringify({ ...YO, firmar: ["kb-a", "b1"] })).firmar).toEqual([
+      "kb-a",
+      "b1",
+    ]);
+    for (const malo of ["kb-a", ["KB"], [1], [""], { kb: true }])
+      expect(() => leerYo(JSON.stringify({ ...YO, firmar: malo })), JSON.stringify(malo)).toThrow(
+        /forma/,
+      );
+  });
+
   it("leerYo: solo con su forma (un emisor https, un sujeto, un token anti-CSRF; el nombre, si está, texto corto)", () => {
     expect(leerYo(JSON.stringify(YO)).quien.sub).toBe("persona-1");
     expect(leerYo(JSON.stringify(YO)).aud).toBe(YO.aud);

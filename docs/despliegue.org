@@ -72,6 +72,7 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 | =MAE_WEB_PROXY_DE_CONFIANZA=   | Opcional: cuántos proxies de confianza hay delante (1 a 10).        | =1= (sin ella, ninguno)                      |
 | =MAE_WEB_VERSION=              | Opcional: la construcción, para el registro. La imagen la pone.     | el commit (sin ella, =desarrollo=)           |
 | =MAE_WEB_INICIO=               | Opcional: adónde va al entrar quien no venía de ninguna página.     | =/kb/<kb-id>/= (sin ella, =/_/=)               |
+| =MAE_WEB_FIRMAR_KBS=           | Opcional, con =MAE_WEB_EDITOR=: las KB en las que el editor firma.  | =kb-a,kb-b= (sin ella, en ninguna)             |
 | =NODE_EXTRA_CA_CERTS=          | Opcional: la autoridad del certificado del demonio, en PEM.         | =/run/ca/demonio.pem=                        |
 
 - *Entrar*: una página del lector o del editor sin sesión lleva al proveedor (por

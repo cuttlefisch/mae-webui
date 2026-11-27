@@ -131,6 +131,14 @@ export class NodoCompartido {
   private lector = false;
   private cuerpo: Y.Text;
   private readonly pendientes: Uint8Array[] = [];
+  /**
+   * El vector de estado del Y.Doc justo antes de cada cambio pendiente (el mismo índice): el base_sv de
+   * su firma (ADR-0017, enmienda del 2026-11-21; ADR-036 D1 de MAE, «el estado del autor al
+   * escribir»). Un lote firma con el del primero.
+   */
+  private readonly svAntes: Uint8Array[] = [];
+  /** El de la transacción local en curso, hasta su «update». */
+  private svDeLaTransaccion: Uint8Array | undefined;
   private bloqueo: NodoBloqueado | undefined;
   private readonly oyentes = new Set<(nuevos: readonly CambioAceptado[]) => void>();
   private readonly alBloquear = new Set<(e: NodoBloqueado) => void>();
@@ -161,8 +169,14 @@ export class NodoCompartido {
 
   /** Los oyentes del Y.Doc del nodo (el anterior, al reautorizar, se destruye: ya no cambia). */
   private ligar(doc: Y.Doc): void {
+    doc.on("beforeTransaction", (tr: Y.Transaction) => {
+      if (tr.origin === ORIGEN_LOCAL) this.svDeLaTransaccion = Y.encodeStateVector(doc);
+    });
     doc.on("update", (update: Uint8Array, origen: unknown) => {
-      if (origen === ORIGEN_LOCAL) this.pendientes.push(update);
+      if (origen !== ORIGEN_LOCAL) return;
+      this.pendientes.push(update);
+      this.svAntes.push(this.svDeLaTransaccion ?? Y.encodeStateVector(doc));
+      this.svDeLaTransaccion = undefined;
     });
     // Solo cambia por aplicarRemoto: si algo falla aquí, Yjs lo relanza desde applyUpdate y
     // aplicarRemoto bloquea el nodo.
@@ -476,6 +490,7 @@ export class NodoCompartido {
     this.cuerpo = cuerpoDe(nuevoDoc);
     this.ligar(nuevoDoc);
     this.pendientes.length = 0;
+    this.svAntes.length = 0;
     this.id = nuevo;
     this.idPorPoner = undefined;
     this.remotosDesdeLaEpoca.length = 0;
@@ -605,7 +620,9 @@ export class NodoCompartido {
    * menos uno), y cuántos recoge. Un solo cambio más grande que lo que acepta MAE no se puede mandar
    * nunca: el nodo se para (con el texto en las pestañas) en vez de reintentarlo para siempre.
    */
-  pendiente(maxBytes = 1024 * 1024): { update: Uint8Array; cuantos: number } | undefined {
+  pendiente(
+    maxBytes = 1024 * 1024,
+  ): { update: Uint8Array; cuantos: number; baseSv: Uint8Array } | undefined {
     // Parado, nada sale; con la época anterior, la valla lo rechazaría.
     if (this.bloqueo) return undefined;
     if (this.idPorPoner !== undefined) return undefined;
@@ -629,12 +646,23 @@ export class NodoCompartido {
       bytes += u.length;
       cuantos++;
     }
-    return { update: Y.mergeUpdates(this.pendientes.slice(0, cuantos)), cuantos };
+    const baseSv = this.svAntes[0];
+    if (baseSv === undefined || this.svAntes.length !== this.pendientes.length) {
+      this.bloquear(
+        new NodoBloqueado(
+          "incoherente",
+          "lo pendiente y sus vectores de estado no casan: no se firma",
+        ),
+      );
+      return undefined;
+    }
+    return { update: Y.mergeUpdates(this.pendientes.slice(0, cuantos)), cuantos, baseSv };
   }
 
   /** MAE confirmó los `cuantos` primeros cambios pendientes. */
   confirmar(cuantos: number): void {
     this.pendientes.splice(0, cuantos);
+    this.svAntes.splice(0, cuantos);
     // Lo que quedaba de la época anterior (un lote en vuelo al cambiar) se aceptó: ya no hay nada
     // que reautorizar.
     if (this.pendientes.length === 0 && this.idPorPoner !== undefined) {

@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// La clave para editar, en el SharedWorker (ADR-0017, enmienda del 2026-11-21): la que firma cada
+// operación de contenido que el editor manda al demonio (signOp de mae-crypto, ADR-036 de MAE).
+//
+// - Entra solo cuando se pide: una pestaña manda la copia y la frase; aquí se abren con la instancia
+//   de mae-crypto de este SharedWorker (backupOpen), y no se guardan en ninguna parte.
+// - Es la de la sesión: su huella tiene que ser la del principal de session/hello (la cuenta
+//   vinculada). Si no, se olvida en el acto: «esta clave no es la de tu cuenta».
+// - Nunca sale de aquí: hacia las pestañas solo va si está abierta y su huella. No hay ningún mensaje
+//   de «firma estos bytes»: solo firma lo que el proveedor de este SharedWorker manda al demonio.
+// - Se olvida (forget y dispose: la memoria del módulo, a cero) al salir o acabar la sesión, si cambia
+//   el principal, con «Olvidar» en cualquier pestaña, tras 15 minutos sin una edición y a las 12 horas
+//   de abrirla, aunque se siga editando (los topes de NIST SP 800-63B-4 para AAL3, como criterio). Lo
+//   escrito no se pierde: espera sin firmar hasta que se vuelve a abrir.
+//
+// Puro salvo por el reloj y los temporizadores, que se pasan (las pruebas ponen los suyos).
+import type { ContentOpHeader, KeyHandle, KeyInfo } from "mae-crypto";
+
+/** Lo que usa de mae-crypto: abrir la copia, firmar, y olvidar. */
+export interface CriptoDeFirma {
+  backupOpen(r: { envelope: string; passphrase: string }): KeyInfo;
+  signOp(r: {
+    key: KeyHandle;
+    kb_id: string;
+    node_id: string;
+    base_sv: string;
+    epoch: string;
+    update: string;
+    issued_at?: number;
+  }): ContentOpHeader;
+  forget(key: KeyHandle): void;
+  dispose(): void;
+}
+
+/** Sin una edición durante esto, se olvida (ADR-0017, enmienda del 2026-11-21). */
+export const INACTIVIDAD_MS = 15 * 60_000;
+/** Y a lo más esto después de abrirla, aunque se siga editando. */
+export const TOTAL_MS = 12 * 3_600_000;
+
+/** Por qué se olvidó: se dice a las pestañas. */
+export type MotivoOlvido =
+  "pedido" | "inactividad" | "doce-horas" | "sesion" | "principal" | "otra-cuenta";
+
+export type EstadoLlavero =
+  { abierta: false; motivo?: MotivoOlvido } | { abierta: true; huella: string };
+
+export const MENSAJE_OTRA_CUENTA = "Esta clave no es la de tu cuenta: no se ha abierto.";
+
+/** La copia abre una clave que no es la del principal de la sesión. */
+export class OtraCuenta extends Error {
+  override readonly name = "OtraCuenta";
+  constructor() {
+    super(MENSAJE_OTRA_CUENTA);
+  }
+}
+
+/** Lo que se pide para firmar una operación (lo binario, en base64; la época, como bigint). */
+export interface OperacionPorFirmar {
+  kb: string;
+  nodo: string;
+  baseSv: string;
+  epoca: bigint;
+  update: string;
+}
+
+export interface OpcionesLlavero {
+  /** Una instancia nueva de mae-crypto (cada clave abierta, la suya: dispose la vacía entera). */
+  cargar: () => Promise<CriptoDeFirma>;
+  ahora?: () => number;
+  temporizar?: (f: () => void, ms: number) => unknown;
+  cancelar?: (t: unknown) => void;
+  inactividadMs?: number;
+  totalMs?: number;
+}
+
+interface Abierta {
+  cripto: CriptoDeFirma;
+  info: KeyInfo;
+  desde: number;
+  ultimaEdicion: number;
+}
+
+export class Llavero {
+  private abierta: Abierta | undefined;
+  private motivo: MotivoOlvido | undefined;
+  private temporizador: unknown;
+  /** Abrir es asíncrono (cargar mae-crypto): uno a la vez, y olvidar en medio lo anula. */
+  private generacion = 0;
+  private readonly oyentes = new Set<(e: EstadoLlavero) => void>();
+  private readonly ahora: () => number;
+  private readonly temporizar: (f: () => void, ms: number) => unknown;
+  private readonly cancelar: (t: unknown) => void;
+  private readonly inactividadMs: number;
+  private readonly totalMs: number;
+
+  private readonly op: OpcionesLlavero;
+
+  constructor(op: OpcionesLlavero) {
+    this.op = op;
+    this.ahora = op.ahora ?? (() => Date.now());
+    this.temporizar = op.temporizar ?? ((f, ms) => setTimeout(f, ms));
+    this.cancelar =
+      op.cancelar ??
+      ((t) => {
+        clearTimeout(t as ReturnType<typeof setTimeout>);
+      });
+    this.inactividadMs = op.inactividadMs ?? INACTIVIDAD_MS;
+    this.totalMs = op.totalMs ?? TOTAL_MS;
+  }
+
+  get estado(): EstadoLlavero {
+    if (this.abierta) return { abierta: true, huella: this.abierta.info.fingerprint };
+    return this.motivo === undefined ? { abierta: false } : { abierta: false, motivo: this.motivo };
+  }
+
+  alCambiar(f: (e: EstadoLlavero) => void): () => void {
+    this.oyentes.add(f);
+    return () => this.oyentes.delete(f);
+  }
+
+  /**
+   * Abre la copia con la frase y se queda con la clave si es la del principal de la sesión
+   * (`principal()`, la huella de session/hello, mirada después de abrirla). Lanza el error de mae-crypto (la frase, la copia) o
+   * MENSAJE_OTRA_CUENTA; en los dos casos no queda nada abierto.
+   */
+  async abrir(
+    copia: string,
+    frase: string,
+    principal: () => string | undefined,
+  ): Promise<EstadoLlavero> {
+    const gen = ++this.generacion;
+    // La que hubiera se cierra ya, y se dice: si la nueva no abre, ninguna pestaña cree que sigue.
+    if (this.abierta !== undefined) {
+      this.olvidarSinAvisar();
+      this.motivo = undefined;
+      this.avisar();
+    }
+    const cripto = await this.op.cargar();
+    if (gen !== this.generacion) {
+      cripto.dispose();
+      throw new Error("se olvidó mientras se abría");
+    }
+    let info: KeyInfo;
+    try {
+      info = cripto.backupOpen({ envelope: copia, passphrase: frase });
+    } catch (e) {
+      cripto.dispose();
+      throw e;
+    }
+    // El principal de ahora (session/hello pudo cambiar mientras se cargaba mae-crypto).
+    const p = principal();
+    if (p === undefined || info.fingerprint !== p) {
+      try {
+        cripto.forget(info.key);
+      } finally {
+        cripto.dispose();
+      }
+      this.motivo = "otra-cuenta";
+      this.avisar();
+      throw new OtraCuenta();
+    }
+    const t = this.ahora();
+    this.abierta = { cripto, info, desde: t, ultimaEdicion: t };
+    this.motivo = undefined;
+    this.programar();
+    this.avisar();
+    return this.estado;
+  }
+
+  /** Una edición de quien escribe (en cualquier pestaña): cuenta para la inactividad. */
+  actividad(): void {
+    if (!this.abierta) return;
+    this.abierta.ultimaEdicion = this.ahora();
+  }
+
+  /**
+   * La cabecera firmada de la operación, o null si no hay clave abierta (o ya pasó de sus topes: se
+   * olvida aquí mismo, sin firmar). Lanza si mae-crypto no la firma (un campo que no vale).
+   */
+  firmar(o: OperacionPorFirmar): ContentOpHeader | null {
+    if (!this.abierta) return null;
+    if (this.caducada()) return null;
+    const { cripto, info } = this.abierta;
+    return cripto.signOp({
+      key: info.key,
+      kb_id: o.kb,
+      node_id: o.nodo,
+      base_sv: o.baseSv,
+      epoch: o.epoca.toString(),
+      update: o.update,
+    });
+  }
+
+  /** Olvida la clave (si hay una), con su motivo. Nunca falla. */
+  olvidar(motivo: MotivoOlvido): void {
+    this.generacion++;
+    const habia = this.abierta !== undefined;
+    this.olvidarSinAvisar();
+    if (!habia) return;
+    this.motivo = motivo;
+    this.avisar();
+  }
+
+  /** Si la sesión de session/hello pasa a ser de otro principal: la clave no es la suya. */
+  principal(huella: string | undefined): void {
+    if (this.abierta && huella !== this.abierta.info.fingerprint) this.olvidar("principal");
+  }
+
+  private caducada(): boolean {
+    const a = this.abierta;
+    if (!a) return true;
+    const t = this.ahora();
+    if (t - a.desde >= this.totalMs) {
+      this.olvidar("doce-horas");
+      return true;
+    }
+    if (t - a.ultimaEdicion >= this.inactividadMs) {
+      this.olvidar("inactividad");
+      return true;
+    }
+    return false;
+  }
+
+  /** El próximo tope (inactividad o total), comprobado al llegar; si no ha pasado, otra vez. */
+  private programar(): void {
+    if (this.temporizador !== undefined) this.cancelar(this.temporizador);
+    this.temporizador = undefined;
+    const a = this.abierta;
+    if (!a) return;
+    const t = this.ahora();
+    const falta = Math.max(
+      0,
+      Math.min(a.ultimaEdicion + this.inactividadMs, a.desde + this.totalMs) - t,
+    );
+    this.temporizador = this.temporizar(() => {
+      this.temporizador = undefined;
+      if (!this.caducada()) this.programar();
+    }, falta);
+  }
+
+  private olvidarSinAvisar(): void {
+    if (this.temporizador !== undefined) this.cancelar(this.temporizador);
+    this.temporizador = undefined;
+    const a = this.abierta;
+    this.abierta = undefined;
+    if (!a) return;
+    try {
+      a.cripto.forget(a.info.key);
+    } catch (e) {
+      console.error("no se pudo olvidar la clave en mae-crypto:", e instanceof Error ? e.name : e);
+    }
+    try {
+      a.cripto.dispose();
+    } catch (e) {
+      console.error("no se pudo vaciar mae-crypto:", e instanceof Error ? e.name : e);
+    }
+  }
+
+  private avisar(): void {
+    const e = this.estado;
+    for (const f of this.oyentes) {
+      try {
+        f(e);
+      } catch (err) {
+        console.error("un oyente del llavero falló:", err);
+      }
+    }
+  }
+}

@@ -35,6 +35,8 @@
 //   al menos un nodo en cada página, así que pasa si un nodo, o la colección con un nodo, no cabe en
 //   él) para esta KB sin reintentar: volver a unirse daría otra vez lo mismo. Cada KB tiene su
 //   proveedor (su SharedWorker): las demás siguen.
+import type { ContentOpHeader } from "mae-crypto";
+import type { OperacionPorFirmar } from "./llavero.ts";
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { datosDeError, tipoDeError } from "../demonio/errores.ts";
@@ -128,7 +130,28 @@ export interface OpcionesProveedor {
    * los nodos de la colección, salvo si la última petición falló: entonces, en el siguiente intento.
    */
   refrescoTitulosMs?: number;
+  /**
+   * La firma de las operaciones de contenido (ADR-0017, enmienda del 2026-11-21): si `debe()`, cada
+   * kb/node_update sale con la cabecera de `firmar`, y sin ella (la clave no está abierta: null) no
+   * sale nada; lo escrito espera, como sin conexión, hasta mandarPendientes. Sin esto, sin firmar.
+   */
+  firma?: {
+    debe: () => boolean;
+    firmar: (o: OperacionPorFirmar) => ContentOpHeader | null;
+    /**
+     * La sesión acabó o cambió de identidad (para olvidar la clave): un cierre 4401 (el servidor de
+     * sesión al acabarla, o el demonio cuando no se pudo renovar) o 4403 (otra identidad), o el
+     * principal de session/hello al conectar. Un corte sin trama de cierre no cuenta.
+     */
+    alCerrar?: (codigo: 4401 | 4403) => void;
+    /** El proveedor terminó (otra identidad, ya no es miembro, una negativa del demonio): se olvida. */
+    alTerminar?: () => void;
+    alPrincipal?: (huella: string) => void;
+  };
 }
+
+/** Lo que dice el estado mientras lo escrito espera la clave para firmarse. */
+export const MENSAJE_SIN_CLAVE = "abre tu clave para guardar: lo escrito espera, sin firmar";
 
 export class ErrorMae extends Error {
   override name = "ErrorMae";
@@ -226,7 +249,8 @@ export function epocaDe(estadoColeccion: string, huella: string): bigint {
 }
 
 export class ProveedorMae {
-  private readonly op: Required<OpcionesProveedor>;
+  private readonly op: Required<Omit<OpcionesProveedor, "firma">> &
+    Pick<OpcionesProveedor, "firma">;
   private conexion: Conexion | undefined;
   /**
    * La conexión actual terminó el saludo (identidad, kb/join, colección, estado de los nodos). Antes
@@ -247,6 +271,10 @@ export class ProveedorMae {
   private idCliente: number | undefined;
   private lector = false;
   private readonly nodos = new Map<string, NodoCompartido>();
+  /** La época de este principal en la KB (la de la colección): la que se firma. */
+  private epoca: bigint | undefined;
+  /** Algo no salió porque faltaba la clave para firmarlo (MENSAJE_SIN_CLAVE). */
+  private esperandoClave = false;
   /** Nodos con su estado traído en esta conexión: solo esos mandan. */
   private readonly alDia = new Set<string>();
   private readonly reintentos = new Map<string, { n: number; t: ReturnType<typeof setTimeout> }>();
@@ -520,9 +548,29 @@ export class ProveedorMae {
     for (const o of this.oyentesEstado) this.llamar(o);
   }
 
+  /** El principal de session/hello (la huella de la cuenta vinculada), si ya se conectó. */
+  get principal(): string | undefined {
+    return this.huella;
+  }
+
+  /**
+   * Manda lo que esperaba (la clave se acaba de abrir): cada nodo con algo pendiente, como si se
+   * acabara de escribir.
+   */
+  mandarPendientes(): void {
+    this.esperandoClave = false;
+    for (const [id, n] of this.nodos) if (n.hayPendiente) this.mandar(id);
+    this.estadoTrasCambio();
+  }
+
   private estadoTrasCambio(): void {
     if (!this.listo || this.terminado) return;
     const falta = [...this.nodos.values()].filter((n) => n.hayPendiente && !n.bloqueado);
+    if (falta.length === 0) this.esperandoClave = false;
+    if (falta.length > 0 && this.esperandoClave && !falta.every((n) => n.soloLectura)) {
+      this.ponerEstado("sincronizando", MENSAJE_SIN_CLAVE);
+      return;
+    }
     if (falta.length === 0) {
       this.ponerEstado(
         "en-linea",
@@ -568,6 +616,7 @@ export class ProveedorMae {
   /** Un error de la sesión: se deja de escribir en todos los nodos y se avisa. */
   private terminar(motivo: string): void {
     if (this.terminado) return;
+    this.op.firma?.alTerminar?.();
     this.terminado = new Error(motivo);
     this.ponerEstado("bloqueado", motivo);
     for (const n of this.nodos.values()) n.detener("detenido", motivo);
@@ -616,6 +665,13 @@ export class ProveedorMae {
       return;
     }
     this.idCliente = idClienteKb(this.huella, miembro.epoca);
+    const sinEpoca = this.epoca === undefined;
+    this.epoca = miembro.epoca;
+    // Lo que no salió por no saber aún la época (la firma la lleva), sale ahora.
+    if (sinEpoca && this.op.firma !== undefined)
+      queueMicrotask(() => {
+        if (!this.terminado) for (const [id, n] of this.nodos) if (n.hayPendiente) this.mandar(id);
+      });
     this.lector = !ROLES_QUE_ESCRIBEN.has(miembro.rol);
     for (const [id, nodo] of this.nodos) {
       if (nodo.bloqueado) continue;
@@ -788,6 +844,7 @@ export class ProveedorMae {
       if (typeof huella !== "string" || huella === "") {
         throw new Error("la conexión no dice el principal de la sesión (session/hello)");
       }
+      this.op.firma?.alPrincipal?.(huella);
       if (this.huella !== undefined && huella !== this.huella) {
         throw new Error("la sesión volvió con otra identidad");
       }
@@ -897,6 +954,7 @@ export class ProveedorMae {
 
   private perdida(c: Conexion | undefined, motivo: string, codigo?: number): void {
     if (c !== undefined && this.conexion !== c) return;
+    if (codigo === 4401 || codigo === 4403) this.op.firma?.alCerrar?.(codigo);
     // C (B3): la renovación traía otra identidad. Nunca se sigue como otro, ni se reconecta.
     if (codigo === 4403) {
       this.terminar(
@@ -1185,12 +1243,43 @@ export class ProveedorMae {
     if (nodo.soloLectura) return;
     const p = nodo.pendiente(this.bytesPorUpdate());
     if (!p) return;
+    const update = aBase64(p.update);
+    let cabecera: ContentOpHeader | undefined;
+    const firma = this.op.firma;
+    if (firma?.debe() === true) {
+      // Sin época no hay firma que valga (la valla la rechazaría): se espera a la colección.
+      if (this.epoca === undefined) return;
+      let h: ContentOpHeader | null;
+      try {
+        h = firma.firmar({
+          kb: this.op.kb,
+          nodo: nodoId,
+          baseSv: aBase64(p.baseSv),
+          epoca: this.epoca,
+          update,
+        });
+      } catch (e) {
+        nodo.detener(
+          "rechazado",
+          `no se pudo firmar un cambio: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        return;
+      }
+      if (h === null) {
+        // Sin la clave abierta: no sale, y espera (mandarPendientes, al abrirla).
+        this.esperandoClave = true;
+        this.estadoTrasCambio();
+        return;
+      }
+      cabecera = h;
+    }
     this.enVuelo.add(nodoId);
     this.actualizando.add(nodoId);
     this.pedir("kb/node_update", {
+      ...cabecera,
       kb_id: this.op.kb,
       node_id: nodoId,
-      update: aBase64(p.update),
+      update,
     }).then(
       () => {
         this.enVuelo.delete(nodoId);

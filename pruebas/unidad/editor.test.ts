@@ -3,7 +3,9 @@
 // demonio de mentira (pruebas/comun/demonio-falso.ts). Contra el de verdad, por C:
 // pruebas/entorno/editor.test.ts.
 import { ChangeSet } from "@codemirror/state";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { instantiate } from "mae-crypto";
 import * as Y from "yjs";
 import { aBase64 } from "../../src/comun/base64.ts";
 import { docNodo, estadoBase64, idClienteKb } from "../../src/demonio/kb.ts";
@@ -17,12 +19,14 @@ import {
 } from "../../src/editor/nodo.ts";
 import {
   epocaDe,
+  MENSAJE_SIN_CLAVE,
   leerColeccion,
   ProveedorMae,
   type Conexion,
   type EstadoProveedor,
   type OpcionesProveedor,
 } from "../../src/editor/proveedor.ts";
+import type { OperacionPorFirmar } from "../../src/editor/llavero.ts";
 import { DemonioFalso } from "../comun/demonio-falso.ts";
 
 const HA = "SHA256:huella-de-a";
@@ -446,6 +450,130 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
 
   const metodos = (d: DemonioFalso, conexion: number) =>
     d.peticiones.filter((x) => x.conexion === conexion).map((x) => x.metodo);
+
+  describe("la firma de las operaciones de contenido (ADR-0017, enmienda del 2026-11-21)", () => {
+    const WASM = readFileSync(
+      new URL("../../vendor/mae-crypto/mae_crypto_wasm.wasm", import.meta.url),
+    );
+    /** Una clave de verdad y un firmante que se puede cerrar (como el llavero sin la clave). */
+    function firmante() {
+      const m = instantiate(WASM);
+      const k = m.importSeed(aBase64(new Uint8Array(32).fill(0x5a)));
+      const estado = { abierta: true, firmadas: 0 };
+      const firmar = (o: OperacionPorFirmar) => {
+        if (!estado.abierta) return null;
+        estado.firmadas++;
+        return m.signOp({
+          key: k.key,
+          kb_id: o.kb,
+          node_id: o.nodo,
+          base_sv: o.baseSv,
+          epoch: o.epoca.toString(),
+          update: o.update,
+        });
+      };
+      const verifica = (q: Record<string, unknown>) =>
+        m.verifyOp({
+          kb_id: String(q["kb_id"]),
+          node_id: String(q["node_id"]),
+          base_sv: String(q["base_sv"]),
+          epoch: String(q["epoch"]),
+          update: String(q["update"]),
+          issued_at: Number(q["issued_at"]),
+          author_pubkey: String(q["author_pubkey"]),
+          sig: String(q["sig"]),
+        });
+      return { m, k, estado, firmar, verifica };
+    }
+
+    it("cada kb/node_update sale firmado: verifica, con la época de la colección y el base_sv de antes del lote", async () => {
+      const d = demonio();
+      d.ponerMiembro(HB, "editor", "18446744073709551615");
+      const f = firmante();
+      const { p } = montar(d, HB, { firma: { debe: () => true, firmar: f.firmar } });
+      const nodo = await p.abrirNodo("n2");
+      await hasta(() => p.estado === "en-linea");
+      const antes = aBase64(Y.encodeStateVector(nodo.doc));
+      escribir(nodo, 3, " uno");
+      escribir(nodo, 7, " dos");
+      await hasta(() => d.texto("n2") === "dos uno dos" && !nodo.hayPendiente);
+      expect(d.paramsUpdate.length).toBeGreaterThan(0);
+      for (const q of d.paramsUpdate) {
+        expect(f.verifica(q)).toBe(true);
+        expect(q["author"]).toBe(f.k.fingerprint);
+        expect(q["epoch"]).toBe("18446744073709551615");
+      }
+      expect(d.paramsUpdate[0]?.["base_sv"]).toBe(antes);
+    });
+
+    it("sin la clave no sale nada y el estado lo dice; al abrirla, sale firmado", async () => {
+      const d = demonio();
+      const f = firmante();
+      f.estado.abierta = false;
+      const { p, detalles } = montar(d, HB, { firma: { debe: () => true, firmar: f.firmar } });
+      const nodo = await p.abrirNodo("n2");
+      await hasta(() => p.estado === "en-linea");
+      escribir(nodo, 3, " espera");
+      await hasta(() => detalles.includes(MENSAJE_SIN_CLAVE), 2000, "el aviso");
+      await new Promise((r) => setTimeout(r, 50));
+      expect(d.updates).toEqual([]);
+      expect(nodo.hayPendiente).toBe(true);
+      f.estado.abierta = true;
+      p.mandarPendientes();
+      await hasta(() => d.texto("n2") === "dos espera" && !nodo.hayPendiente);
+      expect(d.paramsUpdate.every((q) => f.verifica(q))).toBe(true);
+      await hasta(() => p.estado === "en-linea");
+    });
+
+    it("sin la firma encendida para la KB, sale sin cabecera, como siempre", async () => {
+      const d = demonio();
+      const f = firmante();
+      const { p } = montar(d, HB, { firma: { debe: () => false, firmar: f.firmar } });
+      const nodo = await p.abrirNodo("n2");
+      escribir(nodo, 3, " libre");
+      await hasta(() => d.texto("n2") === "dos libre");
+      expect(f.estado.firmadas).toBe(0);
+      for (const q of d.paramsUpdate)
+        expect(Object.keys(q).sort()).toEqual(["kb_id", "node_id", "update"]);
+    });
+
+    it("si el proveedor termina (deja de ser miembro), lo dice: la clave se olvida", async () => {
+      const d = demonio();
+      const f = firmante();
+      let terminado = 0;
+      const { p } = montar(d, HB, {
+        firma: {
+          debe: () => true,
+          firmar: f.firmar,
+          alTerminar: () => {
+            terminado++;
+          },
+        },
+      });
+      await p.abrirNodo("n2");
+      await hasta(() => p.estado === "en-linea");
+      expect(terminado).toBe(0);
+      d.quitarMiembro(HB);
+      await hasta(() => terminado > 0, 3000, "terminar");
+    });
+
+    it("si no se puede firmar, se para solo ese nodo, sin mandar nada", async () => {
+      const d = demonio();
+      const { p } = montar(d, HB, {
+        firma: {
+          debe: () => true,
+          firmar: () => {
+            throw new Error("nul-in-field");
+          },
+        },
+      });
+      const nodo = await p.abrirNodo("n2");
+      escribir(nodo, 3, " x");
+      await hasta(() => nodo.bloqueado !== undefined);
+      expect(nodo.bloqueado?.message).toMatch(/no se pudo firmar/);
+      expect(d.updates).toEqual([]);
+    });
+  });
 
   it("quien pide los nodos cuando ya se conocen los tiene enseguida, y luego cada cambio", async () => {
     const d = demonio();

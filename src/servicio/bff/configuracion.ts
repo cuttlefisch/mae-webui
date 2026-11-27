@@ -66,6 +66,7 @@ export const VARIABLES = {
   proxies: "MAE_WEB_PROXY_DE_CONFIANZA",
   version: "MAE_WEB_VERSION",
   inicio: "MAE_WEB_INICIO",
+  firmar: "MAE_WEB_FIRMAR_KBS",
 } as const;
 
 /** La autoridad extra de Node (la del demonio, si no es de una pública): Node la lee al arrancar. */
@@ -280,6 +281,21 @@ export function leerConfiguracion(
   if (construccion !== undefined && !isAbsolute(construccion))
     problemas.push(`${V.editor}: tiene que ser una ruta absoluta (la carpeta de la construcción)`);
 
+  // Las KB en las que el editor firma cada edición (ADR-0017, enmienda del 2026-11-21): kb-id
+  // separados por comas. Solo con el editor; sin la variable, en ninguna.
+  const textoFirmar = opcional(V.firmar);
+  const firmar = textoFirmar === undefined ? [] : textoFirmar.split(",").map((k) => k.trim());
+  if (textoFirmar !== undefined) {
+    if (
+      firmar.some((k) => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(k)) ||
+      new Set(firmar).size !== firmar.length
+    )
+      problemas.push(
+        `${V.firmar}: kb-id distintos, separados por comas (minúsculas, cifras y «-»)`,
+      );
+    if (construccion === undefined) problemas.push(`${V.firmar}: solo con ${V.editor}`);
+  }
+
   const plazoMs = entero(V.plazo, TOPES.plazo);
   const maxSesiones = entero(V.maxSesiones, TOPES.maxSesiones);
   const maxEntradas = entero(V.maxEntradas, TOPES.maxEntradas);
@@ -371,7 +387,9 @@ export function leerConfiguracion(
     },
     ...(plazoMs === undefined ? {} : { plazoMs }),
     // El editor, solo desde el propio origen: sus páginas las sirve este mismo servidor.
-    ...(construccion === undefined ? {} : { editor: { origenes: [origen], construccion } }),
+    ...(construccion === undefined
+      ? {}
+      : { editor: { origenes: [origen], construccion, ...(firmar.length > 0 ? { firmar } : {}) } }),
     ...(registro === "0" ? {} : { registro: { version, proxies } }),
     ...(inicio === undefined ? {} : { inicio }),
   };
@@ -386,6 +404,7 @@ export function resumen(c: Configuracion): string {
     `servidor: http://${dir}:${String(c.escucha.puerto)} para ${o.origen}; ` +
     `demonio ${o.demonio.origin}; emisor ${o.sesiones.oidc.emisor}; ` +
     `editor ${o.editor === undefined ? "no" : "sí"}; ` +
+    `firma en ${o.editor?.firmar === undefined ? "ninguna KB" : o.editor.firmar.join(", ")}; ` +
     `registro de actividad ${o.registro === undefined ? "no" : "sí"}`
   );
 }

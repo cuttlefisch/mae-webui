@@ -87,6 +87,8 @@ export interface OpcionesPasarela {
    */
   audiencia: string;
   origenes: readonly string[];
+  /** Las KB en las que el editor firma cada edición: van en /_/yo («firmar»). */
+  firmar?: readonly string[];
   sesiones: FuenteDeSesiones;
   idDeSesion(req: IncomingMessage): string | null;
   peticionesPorMinuto?: number;
@@ -156,6 +158,7 @@ export function crearPasarela(o: OpcionesPasarela): {
       ...(q.nombre === undefined ? {} : { nombre: q.nombre }),
       ...(q.usuario === undefined ? {} : { usuario: q.usuario }),
       csrf: sesion.csrf,
+      firmar: [...(o.firmar ?? [])],
     });
   };
 

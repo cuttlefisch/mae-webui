@@ -243,6 +243,34 @@ describe("con todo en orden", () => {
   });
 });
 
+describe("MAE_WEB_FIRMAR_KBS: las KB en las que el editor firma (ADR-0017)", () => {
+  it("kb-id separados por comas (con espacios alrededor), al editor", () => {
+    const c = leer({ MAE_WEB_EDITOR: "/app/dist-editor", MAE_WEB_FIRMAR_KBS: "kb-a, kb-b" });
+    expect(c.opciones.editor?.firmar).toEqual(["kb-a", "kb-b"]);
+    expect(resumen(c)).toContain("firma en kb-a, kb-b");
+    // Sin la variable, en ninguna (y nada en las opciones).
+    const sin = leer({ MAE_WEB_EDITOR: "/app/dist-editor" });
+    expect(sin.opciones.editor).toStrictEqual({
+      origenes: ["https://servidor.example"],
+      construccion: "/app/dist-editor",
+    });
+    expect(resumen(sin)).toContain("firma en ninguna KB");
+  });
+  it.each([
+    ["una que no es un kb-id", "kb-a,KB-B"],
+    ["una vacía", "kb-a,,kb-b"],
+    ["repetida", "kb-a,kb-a"],
+    ["vacía del todo", " "],
+  ])("%s: no arranca", (_n, v) => {
+    expect(() => leer({ MAE_WEB_EDITOR: "/app/dist-editor", MAE_WEB_FIRMAR_KBS: v })).toThrow(
+      ConfiguracionInvalida,
+    );
+  });
+  it("sin el editor no tiene sentido: no arranca", () => {
+    expect(() => leer({ MAE_WEB_FIRMAR_KBS: "kb-a" })).toThrow(ConfiguracionInvalida);
+  });
+});
+
 describe("lo que falta", () => {
   const obligatorias = [
     VARIABLES.origen,
@@ -498,7 +526,7 @@ describe("el secreto no sale", () => {
     expect(l).not.toContain(RUTA_SECRETO);
     expect(l).toBe(
       "servidor: http://0.0.0.0:8080 para https://servidor.example; demonio https://mae.example:8443; " +
-        "emisor https://idp.example/application/o/mae-web/; editor sí; registro de actividad sí",
+        "emisor https://idp.example/application/o/mae-web/; editor sí; firma en ninguna KB; registro de actividad sí",
     );
   });
 });

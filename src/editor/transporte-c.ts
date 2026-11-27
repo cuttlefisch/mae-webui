@@ -40,6 +40,25 @@ export interface FuenteDeToken {
  * De dónde salen los tickets de /ws y con qué se renueva la sesión. Cada ticket, de un solo uso: uno
  * por conexión y otro por renovación.
  */
+/** El servidor dijo 401 al pedir un ticket: no hay sesión (o ya no vale). */
+export class SinSesionDelServidor extends Error {
+  override readonly name = "SinSesionDelServidor";
+}
+
+/**
+ * `f`, avisando con `alAcabar` cada vez que un ticket dice que la sesión ya no está: un 401 del
+ * servidor (SinSesionDelServidor) o una negativa terminal (SesionRechazada). Para olvidar la clave
+ * para editar (llavero.ts): «un 401 en una petición» (ADR-0017, enmienda del 2026-11-21).
+ */
+export function avisandoAlAcabar(f: FuenteDeTicket, alAcabar: () => void): FuenteDeTicket {
+  const mirar = <T>(p: Promise<T>): Promise<T> =>
+    p.catch((e: unknown) => {
+      if (e instanceof SinSesionDelServidor || e instanceof SesionRechazada) alAcabar();
+      throw e;
+    });
+  return { ticket: () => mirar(f.ticket()), renovacion: () => mirar(f.renovacion()) };
+}
+
 export interface FuenteDeTicket {
   ticket(): Promise<string>;
   /** Los params de session/renew: un ticket nuevo (MAE, renovar con ticket) o un token nuevo. */
@@ -232,7 +251,7 @@ async function pedirTicket(url: string, token: string | null, pedir: PedirHttp):
       );
     }
     // Del servidor, un 401 es que no hay sesión (o su token ya no vale): se reconecta, y entrará.
-    if (token === null && r.status === 401) throw new Error(MENSAJE_SIN_SESION);
+    if (token === null && r.status === 401) throw new SinSesionDelServidor(MENSAJE_SIN_SESION);
     throw new Error(`/ws/ticket: ${String(r.status)}${que}`);
   }
   const ticket = o["ticket"];
