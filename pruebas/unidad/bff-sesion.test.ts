@@ -398,6 +398,45 @@ describe("con sesión", () => {
   });
 });
 
+describe("la raíz (/)", () => {
+  it("sin sesión, a entrar; entrar sin página vuelve a la de inicio", async () => {
+    await desmontar();
+    await montar({}, undefined, "/kb/k/");
+    for (const [ruta, metodo] of [
+      ["/", "GET"],
+      ["/?x=1", "GET"],
+      ["/", "HEAD"],
+    ] as const) {
+      const r = await pedir(ruta, { metodo });
+      expect(r.estado, `${metodo} ${ruta}`).toBe(302);
+      expect(r.headers.location, `${metodo} ${ruta}`).toBe("/_/entrar");
+      // Depende de la cookie: ninguna caché la guarda para otro.
+      expect(r.headers["cache-control"]).toBe("private, no-store");
+      expect(r.headers.vary).toBe("Cookie");
+    }
+    expect(refresco(await vueltaDe("/_/entrar"))).toBe("/kb/k/");
+    // Con una cookie que no es de ninguna sesión, igual.
+    const otra = await pedir("/", { headers: { Cookie: `${COOKIE_SESION}=${"x".repeat(43)}` } });
+    expect(otra.headers.location).toBe("/_/entrar");
+  });
+  it("con sesión, a la de inicio (MAE_WEB_INICIO, o /_/ sin ella)", async () => {
+    const c = await entrar();
+    expect((await pedir("/", { headers: { Cookie: c } })).headers.location).toBe("/_/");
+    await desmontar();
+    await montar({}, undefined, "/kb/k/");
+    const c2 = await entrar();
+    const r = await pedir("/", { headers: { Cookie: c2 } });
+    expect(r.estado).toBe(302);
+    expect(r.headers.location).toBe("/kb/k/");
+    expect(r.headers.vary).toBe("Cookie");
+  });
+  it("solo GET y HEAD: lo demás, como cualquier otra ruta", async () => {
+    const r = await pedir("/", { metodo: "POST" });
+    expect(r.estado).not.toBe(302);
+    expect(r.headers.location).toBeUndefined();
+  });
+});
+
 describe("la página de la sesión", () => {
   it("con MAE_WEB_INICIO, enlaza a él («Ir a la documentación»); sin él, no (el inicio es la misma página)", async () => {
     const c = await entrar();

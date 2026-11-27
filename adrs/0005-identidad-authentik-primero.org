@@ -200,6 +200,8 @@ toma como su paso 2.
   página de la sesión (=/_/=), no a entrar: entrar otra vez daría un token igual y la vuelta, la misma
   página, sin fin (el refresco de la vuelta no cuenta como redirección para el navegador). Una
   renovación rechazada sí lleva a entrar: acaba la sesión, y la nueva trae otra renovación.
+- *La raíz (=/=)*: con sesión, a la de inicio (=MAE_WEB_INICIO=, o =/_/=); sin ella, a entrar, cuya
+  vuelta sin página lleva a la de inicio. Antes era la 404. Depende de la cookie, como lo siguiente.
 - *Las páginas del editor dependen de la cookie*: con =Vary: Cookie=, y la redirección con
   =Cache-Control: private, no-store=. Lo de =/assets/= no cambia.
 - *«Entrar» en el editor* (la sesión acabó con la página abierta): en la misma pestaña, salvo si hay
