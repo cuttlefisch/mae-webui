@@ -185,6 +185,11 @@ export class Despachador {
     this.tiempos = { ...TIEMPOS, ...tiempos };
   }
 
+  /** Si hay cambios sin mandar en la KB de este SharedWorker (ProveedorMae.hayPendiente). */
+  get hayPendiente(): boolean {
+    return this.proveedor?.hayPendiente ?? false;
+  }
+
   conectar(puerto: Puerto): void {
     const p: Pestana = { puerto, nodos: new Map(), abriendo: new Set() };
     this.pestanas.add(p);

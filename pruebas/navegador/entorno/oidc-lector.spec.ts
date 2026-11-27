@@ -247,6 +247,20 @@ async function lectoraDentro(page: Page): Promise<void> {
   await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
 }
 
+test("sin sesión, una página del lector lleva a authentik y, al entrar, vuelve a ella (en la misma pestaña)", async ({
+  page,
+  context,
+}) => {
+  const { otra } = PAGINAS_LECTOR;
+  await vincular(elDemonio(), await cuenta("usuario1"), elDemonio().lectora);
+  await page.goto(pagina(otra.id));
+  await expect(page).toHaveURL(new RegExp(`^${AUTHENTIK}/`), { timeout: 30_000 });
+  await rellenarEntrada(page, "usuario1", true);
+  await expect(page).toHaveURL(pagina(otra.id), { timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(otra.titulo);
+  expect(context.pages()).toEqual([page]);
+});
+
 test("usuario1, vinculada y lectora, ve las páginas: el título del sitio, los recursos, y el enlace sin recargar", async ({
   page,
   context,

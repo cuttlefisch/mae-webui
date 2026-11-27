@@ -16,6 +16,7 @@ import { get as httpsGet } from "node:https";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import { CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
+import { VOLVER_MAX } from "../../src/servicio/bff/volver.ts";
 import { PLAZO_CIERRE_MS } from "../../src/servicio/bff/ws.ts";
 import { NO_EXISTE } from "../../src/servicio/html.ts";
 import { COOKIE_ENTRADA, COOKIE_SESION, PAGINA_ENTRAR } from "../../src/servicio/sesion/rutas.ts";
@@ -142,6 +143,39 @@ async function entrar(): Promise<string> {
   return `${COOKIE_SESION}=${valor(cookies(v).get(COOKIE_SESION))}`;
 }
 
+/** De `inicio` (una ruta de /_/entrar) a la vuelta, con `mas` añadido a la URL de la vuelta. */
+async function vueltaDe(inicio: string, mas = ""): Promise<Respuesta> {
+  const e = await pedir(inicio);
+  expect(e.estado).toBe(302);
+  const { code, state } = p.autorizar(e.headers.location ?? "");
+  return pedir(`/_/vuelta?code=${code}&state=${state}${mas}`, {
+    headers: { Cookie: `${COOKIE_ENTRADA}=${valor(cookies(e).get(COOKIE_ENTRADA))}` },
+  });
+}
+
+/** Adónde lleva el refresco de la página de la vuelta, descodificado de su HTML (y su enlace, igual). */
+function refresco(v: Respuesta): string {
+  const des = (t: string) =>
+    t
+      .replace(/&#39;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&");
+  const meta = /<meta http-equiv="refresh" content="0;url=([^"]*)">/.exec(v.cuerpo)?.[1];
+  const enlace = /<a href="([^"]*)">Seguir<\/a>/.exec(v.cuerpo)?.[1];
+  expect(enlace).toBe(meta);
+  return des(meta ?? "");
+}
+
+/** Una construcción del editor de prueba (una sola página); se borra al acabar. */
+function construccionDePrueba(): string {
+  const dir = mkdtempSync(join(tmpdir(), "mae-web-construccion-"));
+  mkdirSync(join(dir, "src", "editor"), { recursive: true });
+  writeFileSync(join(dir, "src", "editor", "app.html"), "<!doctype html><p>editor</p>");
+  return dir;
+}
+
 /** La orden de la comprobación de salud del Dockerfile (HEALTHCHECK … CMD [...]), tal cual. */
 function ordenDeSalud(): string[] {
   const dockerfile = readFileSync(new URL("../../Dockerfile", import.meta.url), "utf8");
@@ -223,6 +257,62 @@ describe("entrar", () => {
     expect(otra.estado).toBe(400);
     expect(sesiones.cuantas).toBe(1);
   });
+  it("/_/entrar?a=<una página del lector>: la vuelta lleva a ella, en su forma canónica y escapada", async () => {
+    for (const [a, destino] of [
+      ["/kb/k/n", "/kb/k/n"],
+      ["/kb/k/%6E", "/kb/k/n"],
+      ["/kb/k/", "/kb/k/"],
+      ["/kb/k/a'b", "/kb/k/a'b"],
+    ] as const) {
+      const v = await vueltaDe(`/_/entrar?a=${encodeURIComponent(a)}`);
+      expect(v.estado, a).toBe(200);
+      expect(refresco(v), a).toBe(destino);
+      expect(v.cuerpo, a).not.toContain("a'b");
+    }
+  });
+  it("una vuelta que no es nuestra no se toma: a la de inicio", async () => {
+    for (const a of [
+      "//otro.example/x",
+      "https://otro.example/",
+      "/\\otro.example",
+      "javascript:alert(1)",
+      "/_/salir",
+      "/_/vuelta",
+      "/_/entrar",
+      "/kb/k/n?x=1",
+      "/kb/k/n#x",
+      "/kb/k/%2e%2e",
+      "/kb/k/n\n",
+      "/kb/k/ n",
+      "/kb/k/explorer.json",
+      "/site-assets/palette-0000000000000000.css",
+      `/kb/k/${"n".repeat(VOLVER_MAX)}`,
+      "",
+    ]) {
+      const v = await vueltaDe(`/_/entrar?a=${encodeURIComponent(a)}`);
+      expect(v.estado, a).toBe(200);
+      expect(refresco(v), a).toBe("/_/");
+    }
+  });
+  it("adónde se vuelve sale solo de /_/entrar, guardado con la entrada: el ?a= de la vuelta no cuenta", async () => {
+    const v = await vueltaDe("/_/entrar", `&a=${encodeURIComponent("/kb/k/n")}`);
+    expect(refresco(v)).toBe("/_/");
+  });
+  it("una ruta del editor como vuelta, solo si este servidor sirve sus páginas", async () => {
+    const ruta = `/_/editor/demo/nodo/${encodeURIComponent("a/b")}`;
+    expect(refresco(await vueltaDe(`/_/entrar?a=${encodeURIComponent(ruta)}`))).toBe("/_/");
+    const dir = construccionDePrueba();
+    try {
+      await desmontar();
+      await montar({}, { origenes: [ORIGEN], construccion: dir });
+      expect(refresco(await vueltaDe(`/_/entrar?a=${encodeURIComponent(ruta)}`))).toBe(ruta);
+      // Lo codificado de más, en la forma de rutaDe (src/editor/rutas.ts).
+      const larga = "/_/editor/demo/nodo/%61%2Fb";
+      expect(refresco(await vueltaDe(`/_/entrar?a=${encodeURIComponent(larga)}`))).toBe(ruta);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("sin segundo factor no hay sesión", async () => {
     p.amr = ["pwd"];
     const e = await pedir("/_/entrar");
@@ -268,13 +358,14 @@ describe("con sesión", () => {
     expect(r.headers["set-cookie"]).toBeUndefined();
     expect(r.headers["cache-control"]).toMatch(/no-store/);
   });
-  it("una renovación que ya no vale es como no tener sesión", async () => {
+  it("una renovación que ya no vale es como no tener sesión: a entrar, y de vuelta a la página", async () => {
     const c = await entrar();
     p.ahora += 14 * 60_000;
     p.errorToken = { estado: 400, error: "invalid_grant" };
     const r = await pedir("/kb/k/n", { headers: { Cookie: c } });
     expect(r.estado).toBe(302);
-    expect(r.headers.location).toBe("/_/");
+    // La sesión se acabó: entrar otra vez da otra, con su renovación (no es el bucle de un 401).
+    expect(r.headers.location).toBe(`/_/entrar?a=${encodeURIComponent("/kb/k/n")}`);
     expect(sesiones.cuantas).toBe(0);
   });
   it("15 minutos sin actividad: se acaba, y su renovación se revoca", async () => {
@@ -611,12 +702,45 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
       expect(r0.cuerpo).not.toContain("editor</p>");
       await desmontar();
       await montar({}, { origenes: [ORIGEN], construccion: dir });
+      const cookie = await entrar();
       llegadas = [];
-      const r = await pedir("/_/editor/demo/?editor=a");
+      const r = await pedir("/_/editor/demo/?editor=a", { headers: { Cookie: cookie } });
       expect(r.estado).toBe(200);
+      expect(r.headers.vary).toBe("Cookie");
       expect(r.cuerpo).toBe("<!doctype html><p>editor</p>");
       expect(r.headers["content-security-policy"]).toBe(CSP_EDITOR);
       expect(llegadas).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sin sesión, una página del editor lleva a entrar y de vuelta a ella; lo de /assets/, no", async () => {
+    const dir = construccionDePrueba();
+    try {
+      mkdirSync(join(dir, "assets"));
+      writeFileSync(join(dir, "assets", "app-abc.js"), "1");
+      await desmontar();
+      await montar({}, { origenes: [ORIGEN], construccion: dir });
+      llegadas = [];
+      const ruta = `/_/editor/demo/nodo/${encodeURIComponent("a b")}`;
+      for (const metodo of ["GET", "HEAD"]) {
+        const r = await pedir(`${ruta}?editor=a`, { metodo });
+        expect(r.estado, metodo).toBe(302);
+        expect(r.headers.location, metodo).toBe(`/_/entrar?a=${encodeURIComponent(ruta)}`);
+        // Depende de la cookie: ninguna caché la guarda para otro.
+        expect(r.headers["cache-control"], metodo).toBe("private, no-store");
+        expect(r.headers.vary, metodo).toBe("Cookie");
+        expect(r.cuerpo, metodo).toBe("");
+      }
+      // Con una cookie que no es de ninguna sesión, igual.
+      const otra = await pedir(ruta, { headers: { Cookie: `${COOKIE_SESION}=${"x".repeat(43)}` } });
+      expect(otra.estado).toBe(302);
+      const a = await pedir("/assets/app-abc.js");
+      expect(a.estado).toBe(200);
+      expect(llegadas).toEqual([]);
+      // Y de punta a punta: entrar desde ahí vuelve a esa misma página.
+      expect(refresco(await vueltaDe(`/_/entrar?a=${encodeURIComponent(ruta)}`))).toBe(ruta);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

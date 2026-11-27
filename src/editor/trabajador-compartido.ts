@@ -47,6 +47,10 @@ const despacho = new Despachador(
     }),
 );
 
+// Con cambios sin mandar, la pestaña entra en una ventana aparte: si se fuera ella, y era la última,
+// el SharedWorker se cerraría con ellos (sesion.ts, ClienteSesion.entrar).
+if (control !== undefined) control.hayPendiente = () => despacho.hayPendiente;
+
 (self as unknown as { onconnect: (e: MessageEvent) => void }).onconnect = (e) => {
   const puerto = e.ports[0];
   if (!puerto) return;

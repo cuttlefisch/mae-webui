@@ -173,3 +173,43 @@ con su revisión independiente.
 
 Fuentes: RFC 10017, https://www.ietf.org/ietf-ftp/rfc/rfc10017.html; NIST SP 800-63B-4, gestión de
 sesiones, https://pages.nist.gov/800-63-4/sp800-63b/session.
+
+* Enmienda 2026-11-27: entrar en la misma pestaña, y de vuelta a la página /(decidida)/
+
+Tras probar la entrada en la instancia de pruebas, se pidió el flujo de entrada al que la gente
+está acostumbrada: abrir una página sin sesión lleva al proveedor y, al
+entrar, de vuelta a esa misma página. También salió un defecto: «Entrar» en el editor abría una
+ventana para el proveedor que, al acabar, se quedaba abierta en la página de inicio, una pestaña del
+lector de más. Decidido (2026-11-27); el diseño de las rutas de varias KB (un ADR por escribir) lo
+toma como su paso 2.
+
+- *Sin sesión, al proveedor.* Una página del lector (=/kb/…=) o del editor (=/_/editor/…=) sin
+  sesión redirige a =/_/entrar?a=<su ruta>=, que lleva al proveedor. =/_/= sigue siendo la página de
+  entrar para quien va a ella; ya no es adonde lleva el lector.
+- *La vuelta se guarda en el servidor, con la entrada* (=src/servicio/sesion/sesiones.ts=), nunca en
+  la URL de la vuelta: =/_/vuelta= lleva (con su refresco) a la página guardada, o a =MAE_WEB_INICIO=
+  si no hay ninguna.
+- *Solo una página nuestra* (=src/servicio/bff/volver.ts=). Lo que llega en =?a== lo escribe
+  cualquiera (un enlace de otro sitio), así que no se cree: una ruta de este servidor (empieza por
+  =/=, no por =//= ni =/\=; sin espacios, controles, consulta ni ancla; 2048 caracteres como mucho),
+  que lea el analizador del lector o el del editor (si este servidor sirve sus páginas), en la forma
+  que ese analizador arma de nuevo (no la que llegó), y que el analizador de URL deja igual. Es solo
+  sintáctico: no pregunta al demonio si la página existe, así que la redirección no dice nada de lo
+  que hay. Una ruta que no vale lleva a entrar sin vuelta.
+- *Sin bucles.* Si el demonio no acepta el token de una sesión viva (su 401), el lector lleva a la
+  página de la sesión (=/_/=), no a entrar: entrar otra vez daría un token igual y la vuelta, la misma
+  página, sin fin (el refresco de la vuelta no cuenta como redirección para el navegador). Una
+  renovación rechazada sí lleva a entrar: acaba la sesión, y la nueva trae otra renovación.
+- *Las páginas del editor dependen de la cookie*: con =Vary: Cookie=, y la redirección con
+  =Cache-Control: private, no-store=. Lo de =/assets/= no cambia.
+- *«Entrar» en el editor* (la sesión acabó con la página abierta): en la misma pestaña, salvo si hay
+  cambios sin mandar. Esos cambios viven en el SharedWorker, y si la pestaña se fuera y era la última,
+  se cerraría con ellos; entonces se entra en una ventana aparte, que vuelve a la misma página, y la
+  pestaña la cierra en cuanto hay sesión. El SharedWorker dice si hay cambios sin mandar; sin saberlo,
+  que sí (la ventana no pierde nada).
+- *Supuesto:* una sola instancia del servidor, porque las sesiones y las entradas están en su memoria
+  (como hasta ahora). Con varias detrás de un balanceador sin afinidad, la vuelta podría no encontrar
+  la sesión y llevar a entrar otra vez.
+
+Es código de identidad: con sus mutantes (=pruebas/mutar_mae_org.py=) y su revisión independiente
+antes de fusionar.

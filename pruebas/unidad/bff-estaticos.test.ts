@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fc from "fast-check";
-import { leerRuta } from "../../src/editor/rutas.ts";
+import { leerRuta, rutaDe } from "../../src/editor/rutas.ts";
 import {
   CSP_EDITOR,
   crearEstaticos,
@@ -17,6 +17,7 @@ import {
   PAGINA_CARCASA,
   PAGINA_CLAVE,
   paginaDelEditor,
+  rutaDelEditor,
 } from "../../src/servicio/bff/estaticos.ts";
 import { veces } from "../comun/casos.ts";
 
@@ -191,6 +192,24 @@ describe("lo que sirve", () => {
         const esperada =
           vista === null ? null : vista.vista === "clave" ? PAGINA_CLAVE : PAGINA_CARCASA;
         expect(pagina, ruta).toBe(esperada);
+      }),
+      { numRuns: veces(2000) },
+    );
+  });
+});
+
+describe("la forma canónica de una ruta del editor (la vuelta al entrar)", () => {
+  it("propiedad: es la que arma el editor (rutaDe de lo que lee leerRuta), y null donde él no lee nada", () => {
+    const tramo = fc.oneof(
+      fc.constantFrom("nodo", "clave", "revisiones", "demo", "", "%2F", "%61", "a%20b", ".", "%2e"),
+      fc.string({ maxLength: 6 }).map(encodeURIComponent),
+      fc.string({ maxLength: 4, unit: "binary" }),
+    );
+    fc.assert(
+      fc.property(fc.array(tramo, { maxLength: 5 }), (tramos) => {
+        const ruta = `/_/editor/${tramos.join("/")}`;
+        const vista = leerRuta(ruta);
+        expect(rutaDelEditor(ruta), ruta).toBe(vista === null ? null : rutaDe(vista));
       }),
       { numRuns: veces(2000) },
     );

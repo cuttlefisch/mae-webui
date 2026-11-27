@@ -36,6 +36,7 @@ const lector = crearLector({
   demonio: new URL(arg("demonio")),
   sesionDe: () => ({ token: () => Promise.resolve(token) }),
   entrar: "/_/entrar",
+  sesion: "/_/",
 });
 lector.listen(puerto, "127.0.0.1", () => {
   console.log(`lector: http://127.0.0.1:${String(puerto)}`);

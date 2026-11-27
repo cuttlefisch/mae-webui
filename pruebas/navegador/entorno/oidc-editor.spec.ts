@@ -144,6 +144,26 @@ const editorDe = (nodo: string) =>
 const boton = (page: Page, nombre: string) =>
   page.getByRole("button", { name: nombre, exact: true });
 
+test("sin sesión, el enlace de un nodo del editor lleva a authentik y, al entrar, vuelve a él en la misma pestaña", async ({
+  page,
+  context,
+}) => {
+  // Como el enlace «Editar» del lector: sin ?editor= (eso es de las pruebas, no de producción).
+  const ruta = `/_/editor/${KB_LECTOR}/nodo/${encodeURIComponent(PAGINAS_LECTOR.portada.id)}`;
+  const r = await page.request.get(`${ORIGEN}${ruta}`, { maxRedirects: 0 });
+  expect(r.status()).toBe(302);
+  expect(r.headers()["location"]).toBe(`/_/entrar?a=${encodeURIComponent(ruta)}`);
+  await page.goto(`${ORIGEN}${ruta}`);
+  await expect(page).toHaveURL(new RegExp(`^${AUTHENTIK}/`), { timeout: 30_000 });
+  await rellenarEntrada(page, "usuario1", true);
+  await expect(page).toHaveURL(`${ORIGEN}${ruta}`, { timeout: 30_000 });
+  await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro", {
+    timeout: 30_000,
+  });
+  // Ninguna ventana de más (antes, la de entrar se quedaba abierta en la página de inicio).
+  expect(context.pages()).toEqual([page]);
+});
+
 test("usuario1 entra por el servidor: el índice, servido por él, dice quién es; ningún token en la página ni aviso de la CSP", async ({
   page,
   context,

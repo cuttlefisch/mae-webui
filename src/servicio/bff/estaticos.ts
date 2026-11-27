@@ -20,6 +20,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, relative, sep } from "node:path";
+import { entrarDesde, volverA } from "./volver.ts";
 
 /** La CSP de lo que sirve el editor. */
 export const CSP_EDITOR =
@@ -60,6 +61,17 @@ export function paginaDelEditor(ruta: string): string | null {
     }
   }
   return ruta.endsWith("/clave") && nodo === undefined ? PAGINA_CLAVE : PAGINA_CARCASA;
+}
+
+/**
+ * La forma canónica de una ruta del editor, la que arma src/editor/rutas.ts (rutaDe): el id del nodo,
+ * descodificado y codificado entero otra vez. null si no es una ruta del editor (paginaDelEditor).
+ */
+export function rutaDelEditor(ruta: string): string | null {
+  if (paginaDelEditor(ruta) === null) return null;
+  const nodo = RUTA_EDITOR.exec(ruta)?.[1];
+  if (nodo === undefined) return ruta;
+  return ruta.slice(0, ruta.length - nodo.length) + encodeURIComponent(decodeURIComponent(nodo));
 }
 
 /** La carpeta de lo que lleva huella en el nombre. */
@@ -111,8 +123,20 @@ export interface Estaticos {
   atender(req: IncomingMessage, res: ServerResponse): boolean;
 }
 
-export function crearEstaticos(dir: string): Estaticos {
+export interface OpcionesEstaticos {
+  /**
+   * Si la petición trae una sesión viva. Con esto, una página del editor sin sesión no se sirve: se va
+   * a entrar (`entrar`, /_/entrar) con esa misma página como vuelta, y la respuesta de una página
+   * depende de la cookie (Vary). Sin esto (el servidor de Vite), las páginas se sirven siempre.
+   */
+  conSesion?: (req: IncomingMessage) => boolean;
+  entrar?: string;
+}
+
+export function crearEstaticos(dir: string, op: OpcionesEstaticos = {}): Estaticos {
   const ficheros = leerConstruccion(dir);
+  const { conSesion } = op;
+  const entrar = op.entrar ?? "/_/entrar";
   return {
     atender(req, res) {
       const url = req.url ?? "";
@@ -138,11 +162,25 @@ export function crearEstaticos(dir: string): Estaticos {
         res.end();
         return true;
       }
+      // Una página sin sesión: a entrar, y de vuelta aquí (volver.ts, por la forma canónica).
+      const segunSesion = pagina !== null && conSesion !== undefined;
+      if (segunSesion && !conSesion(req)) {
+        res.writeHead(302, {
+          ...comunes,
+          Location: entrarDesde(entrar, volverA(ruta, { editor: rutaDelEditor })),
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie",
+          "Content-Length": "0",
+        });
+        res.end();
+        return true;
+      }
       res.writeHead(200, {
         ...comunes,
         "Content-Type": f.tipo,
         "Content-Length": String(f.cuerpo.length),
         "Cache-Control": f.inmutable ? "public, max-age=31536000, immutable" : "no-cache",
+        ...(segunSesion ? { Vary: "Cookie" } : {}),
       });
       res.end(req.method === "HEAD" ? undefined : f.cuerpo);
       return true;

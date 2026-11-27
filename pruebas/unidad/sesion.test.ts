@@ -4,10 +4,11 @@
 // (/_/kb/query, con la cookie y X-Mae-Web: 1, sin Authorization). Y la configuración de la identidad
 // (src/editor/identidad.ts): de dónde salen los tokens, nunca de la URL, y sin OIDC propio del editor
 // (la sesión del servidor, en sesion-servidor.test.ts).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { desdeEntorno, leerIdentidad } from "../../src/editor/identidad.ts";
 import type { Estado } from "../../src/editor/oidc.ts";
 import {
+  ClienteSesion,
   consultarKb,
   ControlSesion,
   type DeSesion,
@@ -88,9 +89,11 @@ describe("ControlSesion", () => {
       { t: "sesion/estado", estado: { estado: "fuera", mensaje: "fuera" } },
     ]);
     await a.mandar({ t: "sesion/entrar" });
+    // Sin saber si hay cambios sin mandar (hayPendiente sin poner), que sí: a una ventana aparte.
     expect(a.recibido.at(-1)).toEqual({
       t: "sesion/autorizar",
       url: "https://mae-web.example/_/entrar",
+      pendiente: true,
     });
     entrar();
     expect(a.recibido.at(-1)).toEqual({
@@ -117,6 +120,33 @@ describe("ControlSesion", () => {
       method: "kb/query.my_kbs",
       params: {},
     });
+  });
+
+  it("entrar: la URL vuelve a la ruta de la pestaña, y dice si hay cambios sin mandar", async () => {
+    const { s } = sesionFalsa();
+    const volveres: (string | undefined)[] = [];
+    s.iniciar = (volver?: string) => {
+      volveres.push(volver);
+      return Promise.resolve(
+        `https://mae-web.example/_/entrar?a=${encodeURIComponent(volver ?? "")}`,
+      );
+    };
+    const c = new ControlSesion(s, "https://mae-web.example");
+    let pendiente = false;
+    c.hayPendiente = () => pendiente;
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/entrar", volver: "/_/editor/kb/nodo/n" });
+    expect(a.recibido.at(-1)).toEqual({
+      t: "sesion/autorizar",
+      url: `https://mae-web.example/_/entrar?a=${encodeURIComponent("/_/editor/kb/nodo/n")}`,
+      pendiente: false,
+    });
+    pendiente = true;
+    // Una vuelta que no es texto no se pasa.
+    await a.mandar({ t: "sesion/entrar", volver: 1 });
+    expect(a.recibido.at(-1)).toMatchObject({ t: "sesion/autorizar", pendiente: true });
+    expect(volveres).toEqual(["/_/editor/kb/nodo/n", undefined]);
   });
 
   it("la vuelta OIDC de antes (sesion/vuelta) ya no hace nada: ni una respuesta ni una petición", async () => {
@@ -304,5 +334,118 @@ describe("la configuración de la identidad", () => {
       expect(t, f).not.toMatch(/searchParams\.get\(["'](oidc|identidad|fuente|token)/);
       expect(t, f).not.toMatch(/location\.(search|hash)[\s\S]{0,80}(oidc|identidad|fuente)/);
     }
+  });
+});
+
+describe("entrar desde la pestaña (ClienteSesion)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Una pestaña en `ruta` de https://mae-web.example, con su puerto, sus idas y sus ventanas. */
+  function pestana(ruta = "/_/editor/kb/nodo/n") {
+    vi.stubGlobal("addEventListener", () => undefined);
+    const idas: string[] = [];
+    const ventanas: { url: string; nombre: string; cerrada: boolean; opener: unknown }[] = [];
+    let abrir = true;
+    vi.stubGlobal("location", {
+      pathname: ruta,
+      origin: "https://mae-web.example",
+      assign: (u: string) => idas.push(u),
+    });
+    vi.stubGlobal("open", (url: string, nombre: string) => {
+      if (!abrir) return null;
+      const v = { url, nombre, cerrada: false, opener: "esta pestaña" as unknown };
+      ventanas.push(v);
+      return {
+        get closed() {
+          return v.cerrada;
+        },
+        close: () => {
+          v.cerrada = true;
+        },
+        set opener(o: unknown) {
+          v.opener = o;
+        },
+        // Lo que vale al ir a otra URL: la ventana ya sin opener (se cortó antes).
+        location: {
+          set href(h: string) {
+            v.url = v.opener === null ? h : `${h} (con opener)`;
+          },
+        },
+      };
+    });
+    const mandados: unknown[] = [];
+    let oyente: ((e: MessageEvent) => void) | undefined;
+    const c = new ClienteSesion({
+      postMessage: (m) => mandados.push(m),
+      addEventListener: (_t, f) => {
+        oyente = f;
+      },
+    });
+    const errores: string[] = [];
+    c.alError = (_que, m) => errores.push(m);
+    const llegar = (m: DeSesion) => oyente?.({ data: m } as MessageEvent);
+    return {
+      c,
+      idas,
+      ventanas,
+      mandados,
+      errores,
+      llegar,
+      bloquear: () => {
+        abrir = false;
+      },
+    };
+  }
+  const URL_ENTRAR = `https://mae-web.example/_/entrar?a=${encodeURIComponent("/_/editor/kb/nodo/n")}`;
+  const DENTRO: Estado = { estado: "dentro", quien: { sub: "s", grupos: [] } };
+
+  it("pide entrar con su ruta; sin cambios sin mandar, va en esta misma pestaña, sin ventana", () => {
+    const t = pestana();
+    t.c.entrar();
+    expect(t.mandados.at(-1)).toEqual({ t: "sesion/entrar", volver: "/_/editor/kb/nodo/n" });
+    t.llegar({ t: "sesion/autorizar", url: URL_ENTRAR, pendiente: false });
+    expect(t.idas).toEqual([URL_ENTRAR]);
+    expect(t.ventanas).toEqual([]);
+  });
+
+  it("con cambios sin mandar, en una ventana aparte (esta pestaña no se va), que se cierra al entrar", () => {
+    const t = pestana();
+    t.c.entrar();
+    t.llegar({ t: "sesion/autorizar", url: URL_ENTRAR, pendiente: true });
+    expect(t.idas).toEqual([]);
+    // Sin opener antes de ir al proveedor: una página de otro sitio no puede mover esta pestaña.
+    expect(t.ventanas).toEqual([
+      { url: URL_ENTRAR, nombre: "mae-web-entrar", cerrada: false, opener: null },
+    ]);
+    t.llegar({ t: "sesion/estado", estado: { estado: "fuera", mensaje: "fuera" } });
+    expect(t.ventanas[0]?.cerrada).toBe(false);
+    t.llegar({ t: "sesion/estado", estado: DENTRO });
+    expect(t.ventanas[0]?.cerrada).toBe(true);
+  });
+
+  it("una ventana bloqueada lo dice (y no se va de la pestaña: perdería los cambios)", () => {
+    const t = pestana();
+    t.bloquear();
+    t.c.entrar();
+    t.llegar({ t: "sesion/autorizar", url: URL_ENTRAR, pendiente: true });
+    expect(t.idas).toEqual([]);
+    expect(t.errores).toHaveLength(1);
+    expect(t.errores[0]).toMatch(/cambios sin mandar/);
+  });
+
+  it("una URL de entrar de otro origen, o que no es una URL, no se sigue, y se dice", () => {
+    const t = pestana();
+    const urls = ["https://otro.example/_/entrar", "no es una url", "javascript:alert(1)"];
+    for (const url of urls) {
+      t.llegar({ t: "sesion/autorizar", url, pendiente: false });
+      t.llegar({ t: "sesion/autorizar", url, pendiente: true });
+    }
+    expect(t.idas).toEqual([]);
+    expect(t.ventanas).toEqual([]);
+    expect(t.errores).toEqual(
+      urls.flatMap(() => Array<string>(2).fill("la dirección para entrar no es de este sitio")),
+    );
   });
 });

@@ -47,6 +47,11 @@ interface Entrada {
   desde: number;
   /** El state de su URL de autorización: una vuelta con otro no la gasta. */
   state: string;
+  /**
+   * Adónde se vuelve al entrar: una ruta ya comprobada (bff/volver.ts), guardada aquí y no en la URL
+   * de la vuelta, que escribe cualquiera.
+   */
+  volver?: string;
 }
 
 /** Cuando ya hay demasiadas entradas a medias: se rechaza la nueva, no se echa a otra. */
@@ -110,11 +115,12 @@ export class Sesiones {
   }
 
   /**
-   * Empieza una entrada: su identificador (para la cookie de entrada) y la URL de autorización. Lanza
+   * Empieza una entrada (`volver`: adónde se vuelve, ya comprobado): su identificador (para la cookie
+   * de entrada) y la URL de autorización. Lanza
    * Lleno si ya hay demasiadas a medias (sin sesión, cualquiera puede empezar una: echar a la más
    * vieja dejaría a otro sin poder terminar la suya).
    */
-  async empezar(): Promise<{ id: string; url: string }> {
+  async empezar(volver?: string): Promise<{ id: string; url: string }> {
     if (this.entradas.size >= (this.o.maxEntradas ?? 1000)) this.barrer();
     if (this.entradas.size >= (this.o.maxEntradas ?? 1000)) throw new Lleno();
     const oidc = this.nuevaOidc();
@@ -124,6 +130,7 @@ export class Sesiones {
       oidc,
       desde: this.ahora(),
       state: new URL(url).searchParams.get("state") ?? "",
+      ...(volver === undefined ? {} : { volver }),
     });
     return { id, url };
   }
@@ -138,7 +145,8 @@ export class Sesiones {
     idEntrada: string,
     vuelta: { code?: string; state?: string; error?: string },
   ): Promise<
-    { id: string; quien: Quien } | { mensaje: string; motivo: MotivoEntradaFallida; quien?: Quien }
+    | { id: string; quien: Quien; volver?: string }
+    | { mensaje: string; motivo: MotivoEntradaFallida; quien?: Quien }
   > {
     const e = this.entradas.get(idEntrada);
     if (e === undefined)
@@ -177,7 +185,7 @@ export class Sesiones {
       ultima: ahora,
       csrf: nuevoId(),
     });
-    return { id, quien: estado.quien };
+    return { id, quien: estado.quien, ...(e.volver === undefined ? {} : { volver: e.volver }) };
   }
 
   /** La sesión viva de `id`, o null (no existe, o caducó: entonces se borra). Cuenta como actividad. */

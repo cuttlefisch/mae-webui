@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Las rutas de la sesión, bajo /_/ (ADR-0005, enmienda del 2026-11-21):
-// - GET /_/entrar: empieza una entrada (la cookie de entrada, SameSite=Lax porque la vuelta llega del
-//   proveedor, de otro sitio) y lleva al proveedor.
+// Las rutas de la sesión, bajo /_/ (ADR-0005, enmiendas del 2026-11-21 y del 2026-11-27):
+// - GET /_/entrar[?a=<ruta>]: empieza una entrada (la cookie de entrada, SameSite=Lax porque la vuelta
+//   llega del proveedor, de otro sitio) y lleva al proveedor. `a`, la página a la que se vuelve, si es
+//   una de las nuestras (volverA), se guarda con la entrada.
 // - GET /_/vuelta: la completa. Si hay sesión, su cookie (SameSite=Strict) y una página que lleva
-//   adentro con un refresco: una redirección de aquí seguiría siendo de otro sitio (la navegación
-//   empezó en el proveedor) y el navegador no mandaría una cookie Strict.
+//   adentro (a la página guardada con la entrada, o a la de inicio) con un refresco: una redirección
+//   de aquí seguiría siendo de otro sitio (la navegación empezó en el proveedor) y el navegador no
+//   mandaría una cookie Strict.
 // - GET /_/: quién ha entrado, y el botón de salir.
 // - POST /_/salir: con el Origin exacto, Sec-Fetch-Site (si lo manda el navegador) y el token
 //   anti-CSRF de la sesión. Borra la sesión, revoca su renovación y lleva a salir del proveedor (con
@@ -39,8 +41,13 @@ export interface OpcionesRutasSesion {
   sesiones: Sesiones;
   /** El origen de este servidor, exacto (https://…): el único Origin que se admite en un POST. */
   origen: string;
-  /** Adónde se va al entrar: una ruta propia. */
+  /** Adónde se va al entrar si no se pidió volver a ninguna página: una ruta propia. */
   inicio: string;
+  /**
+   * La página a la que se vuelve al entrar (/_/entrar?a=<ruta>), comprobada (bff/volver.ts): su forma
+   * canónica, o null si no es una de las nuestras (entonces, a `inicio`). Sin esto, siempre a `inicio`.
+   */
+  volverA?: (a: string) => string | null;
   /** El registro de actividad (bff/registro.ts): entrada, entrada_fallida y salida. */
   registro?: Registro;
 }
@@ -126,9 +133,12 @@ export async function atenderSesion(
   const metodo = req.method ?? "GET";
 
   if (ruta === "/_/entrar" && metodo === "GET") {
+    // Adónde se vuelve: solo de aquí, comprobado, y guardado con la entrada (nunca de la vuelta).
+    const a = u.searchParams.get("a");
+    const volver = a === null ? null : (o.volverA?.(a) ?? null);
     let empezada;
     try {
-      empezada = await o.sesiones.empezar();
+      empezada = await o.sesiones.empezar(volver ?? undefined);
     } catch (e) {
       if (!(e instanceof Lleno)) throw e;
       enviar(res, 503, { "Retry-After": "60" }, pagina("Prueba dentro de un momento", ""));
@@ -180,14 +190,16 @@ export async function atenderSesion(
       estado: 200,
     });
     // Un refresco desde esta página: la navegación siguiente ya es de este sitio, y lleva la cookie.
+    // A la página desde la que se fue a entrar (guardada con la entrada), o a la de inicio.
+    const destino = r.volver ?? o.inicio;
     enviar(
       res,
       200,
       { "Set-Cookie": [ponerSesion(r.id), quitarEntrada] },
       pagina(
         "Dentro",
-        `<p><a href="${escapar(o.inicio)}">Seguir</a></p>`,
-        `<meta http-equiv="refresh" content="0;url=${escapar(o.inicio)}">`,
+        `<p><a href="${escapar(destino)}">Seguir</a></p>`,
+        `<meta http-equiv="refresh" content="0;url=${escapar(destino)}">`,
       ),
     );
     return true;

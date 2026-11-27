@@ -27,7 +27,8 @@ import {
   type Registro,
   type Resultado,
 } from "./registro.ts";
-import { leerRuta, urlAlDemonio, type Ruta } from "./rutas.ts";
+import { leerRuta, rutaDelLector, urlAlDemonio, type Ruta } from "./rutas.ts";
+import { entrarDesde, RUTA_PROPIA, volverA } from "./volver.ts";
 
 /** La sesión de una persona, para el lector. */
 export interface SesionLector {
@@ -43,8 +44,18 @@ export interface OpcionesLector {
   demonio: URL;
   /** La sesión de quien pide, o null si no hay. */
   sesionDe(req: IncomingMessage): SesionLector | null;
-  /** Adónde se redirige sin sesión: una ruta propia, fija, sin nada de la petición. */
+  /**
+   * Adónde se redirige sin sesión: la ruta propia de entrar (/_/entrar), a la que se añade la página
+   * a la que se vuelve (volver.ts), si es una página del lector.
+   */
   entrar: string;
+  /**
+   * Adónde se redirige si el demonio no acepta el token de una sesión viva (su 401): la página de la
+   * sesión (/_/), no la de entrar. Entrar otra vez daría otro token igual, y la vuelta llevaría a esta
+   * misma página: un bucle sin fin (el refresco de la vuelta no cuenta como redirección). Una ruta
+   * propia, fija.
+   */
+  sesion: string;
   /** Cuánto se espera al demonio (ms). */
   plazoMs?: number;
   /** El cuerpo más grande que se acepta del demonio (bytes). */
@@ -325,9 +336,18 @@ async function hoja(o: OpcionesLector, r: Recurso, req: IncomingMessage, res: Se
   );
 }
 
-/** La redirección a la entrada: la misma para toda ruta /kb/… sin sesión. */
-function aEntrar(o: OpcionesLector, req: IncomingMessage, res: ServerResponse): void {
-  enviar(req, res, 302, { ...PROPIAS, Location: o.entrar }, Buffer.alloc(0));
+/**
+ * La redirección a la entrada, sin sesión: con la página a la que se vuelve después, si es una página
+ * del lector (bff/volver.ts: solo por su forma, sin preguntar al demonio si existe).
+ */
+function aEntrar(
+  o: OpcionesLector,
+  r: Ruta | null,
+  req: IncomingMessage,
+  res: ServerResponse,
+): void {
+  const volver = r === null ? null : volverA(rutaDelLector(r));
+  enviar(req, res, 302, { ...PROPIAS, Location: entrarDesde(o.entrar, volver) }, Buffer.alloc(0));
 }
 
 async function deLaPersona(
@@ -336,7 +356,8 @@ async function deLaPersona(
   req: IncomingMessage,
   res: ServerResponse,
 ) {
-  // Sin sesión, la misma redirección para toda ruta /kb/…, bien formada o no, sin preguntar al demonio.
+  // Sin sesión, a entrar para toda ruta /kb/…, bien formada o no, sin preguntar al demonio (la de una
+  // página bien formada, con su vuelta).
   const sesion = o.sesionDe(req);
   let token;
   try {
@@ -348,7 +369,7 @@ async function deLaPersona(
     return;
   }
   if (token === null) {
-    aEntrar(o, req, res);
+    aEntrar(o, r, req, res);
     return;
   }
   if (r === null || r.tipo === "hoja" || r.tipo === "componente") {
@@ -379,9 +400,9 @@ async function deLaPersona(
     anotar("error", 502);
     return;
   }
-  // El token ya no vale para el demonio: como sin sesión.
+  // El token ya no vale para el demonio: a la página de la sesión (no a entrar: OpcionesLector.sesion).
   if (d.estado === 401) {
-    aEntrar(o, req, res);
+    enviar(req, res, 302, { ...PROPIAS, Location: o.sesion }, Buffer.alloc(0));
     anotar("denegado", 302);
     return;
   }
@@ -491,8 +512,9 @@ export async function atenderLector(
 
 /** Comprueba las opciones al arrancar: lanza si no valen. */
 export function comprobarLector(o: OpcionesLector): void {
-  if (!o.entrar.startsWith("/") || o.entrar.startsWith("//"))
-    throw new Error("entrar tiene que ser una ruta propia");
+  if (!RUTA_PROPIA.test(o.entrar) || o.entrar.includes("?"))
+    throw new Error("entrar tiene que ser una ruta propia, sin consulta");
+  if (!RUTA_PROPIA.test(o.sesion)) throw new Error("sesion tiene que ser una ruta propia");
   // Un origen, sin ruta: urlAlDemonio arma sobre el origen, y una ruta se perdería sin avisar.
   if (o.demonio.pathname !== "/" || o.demonio.search !== "" || o.demonio.hash !== "")
     throw new Error("el demonio es un origen, sin ruta, consulta ni ancla");

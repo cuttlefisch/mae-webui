@@ -306,6 +306,15 @@ export class ProveedorMae {
     return this.estadoActual;
   }
 
+  /**
+   * Si algún nodo tiene cambios sin mandar, también uno parado: se perderían si se cierra el
+   * SharedWorker (al irse a entrar la última pestaña, sesion.ts).
+   */
+  get hayPendiente(): boolean {
+    for (const n of this.nodos.values()) if (n.hayPendiente) return true;
+    return false;
+  }
+
   alCambiarEstado(oyente: (e: EstadoProveedor, detalle?: string) => void): () => void {
     this.oyentesEstado.add(oyente);
     this.llamar(oyente);
