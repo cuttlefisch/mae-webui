@@ -168,16 +168,25 @@ export function abrirBuscador(
     resolver = r;
   });
   let elegido: NodoEnlazable | null = null;
-  const cerrar = (nodo: NodoEnlazable | null) => {
-    elegido = nodo;
-    dialogo.close();
-  };
   const dejarDeOir = fuente.oir(pintar);
-  dialogo.addEventListener("close", () => {
+  let acabado = false;
+  const acabar = () => {
+    if (acabado) return;
+    acabado = true;
     dejarDeOir();
     dialogo.remove();
     resolver(elegido);
-  });
+  };
+  // Al cerrarlo nosotros, se acaba en el acto: quien espera (abrirEnlace) vuelve a la selección del
+  // editor antes de que llegue otra tecla. El «close» del <dialog> llega en otra tarea (Chromium), y
+  // el foco ya está de vuelta en el editor: lo que se escribiera entretanto quedaba detrás del cursor
+  // al volver la selección (27/11). El «close», solo si se cierra de otra forma.
+  const cerrar = (nodo: NodoEnlazable | null) => {
+    elegido = nodo;
+    dialogo.close();
+    acabar();
+  };
+  dialogo.addEventListener("close", acabar);
   entrada.addEventListener("input", () => {
     activo = 0;
     pintar();
