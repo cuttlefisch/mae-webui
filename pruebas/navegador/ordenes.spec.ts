@@ -324,6 +324,38 @@ test("enlace: tras «[[», Escape deja los «[[» como estaban y el foco vuelve 
   await expect.poll(() => texto(page)).toBe("Ver [[https://ejemplo.org]]\n");
 });
 
+test("enlace: tras Escape, la selección vuelve antes de la tecla siguiente (no al aviso de cierre del <dialog>, que llega en otra tarea)", async ({
+  page,
+}) => {
+  await montar(page, "Ver \n");
+  await ponerNodos(page, VEHICULOS);
+  await seleccionar(page, 4, 4);
+  await page.keyboard.type("[[");
+  const dialogo = page.getByRole("dialog", { name: "Enlazar a otra página" });
+  await expect(dialogo.getByRole("combobox")).toBeFocused();
+  // Escape y, en la misma tarea (antes de cualquier aviso del navegador), lo que haría la tecla
+  // siguiente: escribir donde esté el cursor. Pasó (27/11): la selección volvía con el «close» del
+  // <dialog>, una tarea después, y las primeras letras quedaban detrás del cursor.
+  const dentro = await page.evaluate(async () => {
+    const g = globalThis as unknown as Global;
+    const cuadro = document.querySelector('dialog [role="combobox"]') as HTMLElement;
+    cuadro.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    const v = g.ed.vista;
+    const en = v.state.selection.main.head;
+    v.dispatch({ changes: { from: en, insert: "ht" }, selection: { anchor: en + 2 } });
+    return en;
+  });
+  expect(dentro).toBe(6);
+  await expect(dialogo).toHaveCount(0);
+  // Pasado el aviso de cierre, el cursor sigue detrás de lo escrito.
+  await page.waitForTimeout(100);
+  expect(await texto(page)).toBe("Ver [[ht\n");
+  expect(await seleccion(page)).toEqual([8, 8]);
+});
+
 test("enlace: con «[[», el editor vuelve a la selección de cuando se abrió el buscador, y el enlace cambia los «[[» donde estén, aunque el navegador mueva la selección del editor", async ({
   page,
 }) => {
