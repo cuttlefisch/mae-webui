@@ -135,6 +135,24 @@ export function crearServidor(o: OpcionesServidor): {
   // La página a la que se vuelve al entrar: del lector, o del editor si este servidor sirve sus páginas.
   const sirveEditor = estaticos !== null;
   const volver = (a: string) => volverA(a, sirveEditor ? { editor: rutaDelEditor } : {});
+  /**
+   * «/»: con sesión, a la de inicio (MAE_WEB_INICIO, o /_/); sin ella, a entrar, cuya vuelta sin página
+   * lleva a la de inicio. Depende de la cookie: ninguna caché la guarda.
+   */
+  const raiz = (req: IncomingMessage, res: ServerResponse): boolean => {
+    if (req.method !== "GET" && req.method !== "HEAD") return false;
+    if ((req.url ?? "").split("?")[0] !== "/") return false;
+    res.writeHead(302, {
+      Location: conSesion(req) ? inicio : "/_/entrar",
+      "Cache-Control": "private, no-store",
+      Vary: "Cookie",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "0",
+    });
+    res.end();
+    return true;
+  };
   /** Las respuestas a medias: al parar, cierran su conexión (una keep-alive esperaría a su plazo, 5 s). */
   const enCurso = new Set<ServerResponse>();
   const atender = (req: IncomingMessage, res: ServerResponse) => {
@@ -155,6 +173,7 @@ export function crearServidor(o: OpcionesServidor): {
         )
       )
         return;
+      if (raiz(req, res)) return;
       await atenderLector(lector, req, res);
     })().catch((e: unknown) => {
       console.error("servidor:", e instanceof Error ? e.name : "error");

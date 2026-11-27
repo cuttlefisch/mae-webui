@@ -76,11 +76,12 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 
 - *Entrar*: una página del lector o del editor sin sesión lleva al proveedor (por
   =/_/entrar?a=<su ruta>=) y, al entrar, de vuelta a ella; quien no venía de ninguna página va a
-  =MAE_WEB_INICIO=. Solo se vuelve a una página de este servidor, comprobada y guardada con la
-  entrada (ADR-0005, enmienda del 2026-11-27). Sin sesión, =/_/= es una página de mae-web que dice con
-  qué cuenta se entra (la de producción) y qué pedirá el proveedor, con el botón «Entrar con tu cuenta
-  de producción» (=/_/entrar=). Con sesión, =/_/= dice quién es, enlaza a =MAE_WEB_INICIO= si se puso,
-  y deja salir. Las sesiones están en la memoria del servidor: una sola instancia.
+  =MAE_WEB_INICIO=; =/=, con sesión, lleva a =MAE_WEB_INICIO=, y sin ella a entrar. Solo se vuelve a
+  una página de este servidor, comprobada y guardada con la entrada (ADR-0005, enmienda del
+  2026-11-27). Sin sesión, =/_/= es una página de mae-web que dice con qué cuenta se entra (la de
+  producción) y qué pedirá el proveedor, con el botón «Entrar con tu cuenta de producción»
+  (=/_/entrar=). Con sesión, =/_/= dice quién es, enlaza a =MAE_WEB_INICIO= si se puso, y deja salir.
+  Las sesiones están en la memoria del servidor: una sola instancia.
 
 - *Exactos*: los orígenes, el emisor y la audiencia se comparan como cadenas, así que se escriben como
   los escribe el analizador de URL: sin espacios ni saltos de línea, el nombre en minúsculas, sin =\=
