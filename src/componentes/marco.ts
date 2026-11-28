@@ -88,11 +88,22 @@ export function montarPestanas(
       }
       for (const p of pintores) p();
     };
+    // En el cajón (pantalla estrecha), seguir un enlace de dentro lo cierra: lo que se abre (una
+    // página, el índice) queda a la vista, no debajo del cajón.
+    const alSeguirEnlace = (e: MouseEvent) => {
+      if (!movil.matches || marco.dataset[clave] !== "abierto") return;
+      const objetivo = e.target instanceof Element ? e.target : null;
+      if (!objetivo?.closest("a[href]") || !objetivo.closest(`.col-${lado}`)) return;
+      Reflect.deleteProperty(marco.dataset, clave);
+      for (const p of pintores) p();
+    };
     boton.addEventListener("click", alClic);
+    marco.addEventListener("click", alSeguirEnlace);
     movil.addEventListener("change", pintar);
     pintar();
     quitar.push(() => {
       boton.removeEventListener("click", alClic);
+      marco.removeEventListener("click", alSeguirEnlace);
       movil.removeEventListener("change", pintar);
     });
   }

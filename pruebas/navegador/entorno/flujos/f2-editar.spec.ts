@@ -42,7 +42,9 @@ test.afterAll(async () => {
 const { portada, otra } = PAGINAS_LECTOR;
 /** Una palabra del título de una página y de ninguna otra de la KB: el filtro la deja sola. */
 const PALABRA = otra.titulo.split(" ").find((p) => !portada.titulo.includes(p)) ?? otra.titulo;
-const lista = (page: import("@playwright/test").Page) => page.locator("#nodos li:visible");
+// Las páginas del centro del índice (con su filtro): a la vista en todos los anchos, también en el
+// teléfono, donde la columna de las páginas es un cajón cerrado.
+const lista = (page: import("@playwright/test").Page) => page.locator("#indice-paginas li:visible");
 
 probarFlujo<null>({
   id: "Flujo 2",
@@ -68,9 +70,7 @@ probarFlujo<null>({
     {
       nombre: "filtrar por una palabra del título",
       hacer: async ({ page }) => {
-        // En el teléfono, la lista está en su cajón.
-        if (!(await page.locator("#filtro").isVisible())) await page.locator("#plegar-izq").click();
-        await page.locator("#filtro").fill(PALABRA);
+        await page.locator("#filtro-indice").fill(PALABRA);
       },
       esperar: async ({ page }) => {
         await expect(lista(page)).toHaveCount(1);
