@@ -850,7 +850,7 @@ html.panel-derecho-oculto .sup-centro {
 /* Campos: cada uno en su fila, con su nombre encima. */
 .conjunto-nombre,
 .marca label,
-.propiedades > .conjunto-nombre {
+.propiedades > .conjunto-nombre:not(.oculto-visual) {
   display: block;
   width: 100%;
   font-size: 0.78em;
@@ -2424,4 +2424,42 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   margin: 0.5rem 0 0;
   font-size: 0.85rem;
   color: var(--apagado);
+}
+/* La página de la clave, en una columna que se lee: a lo ancho de la pantalla, las líneas no se
+   seguían (a 1920 px, de un borde al otro y pegadas al izquierdo). */
+#cabecera-clave {
+  padding: 0.5rem 1rem;
+}
+#clave {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem 3rem;
+}
+/* El nombre del fichero elegido, junto a su botón (file-picker.ts). */
+.fichero-elegido {
+  color: var(--apagado);
+  overflow-wrap: anywhere;
+}
+/* El valor de una propiedad que pone MAE (el id): texto entero, que parte línea. */
+.propiedades .valor-de-mae {
+  display: block;
+  padding: 0.25rem 0;
+  font-family: var(--fuente-mono);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+/* La cabecera del editor: lo guardado se ve siempre, en cualquier ancho. La ruta cede primero (se corta
+   con puntos suspensivos hasta desaparecer; el título de la página ya está en la página), el estado no
+   se corta (con un tope, y su detalle entero en su title). En el teléfono, sin la ruta. */
+.sup-centro > .ruta {
+  flex: 1 1 0;
+}
+.sup-centro > .estado-conexion {
+  flex: 0 0 auto;
+  max-width: 55%;
+}
+@media (max-width: 760px) {
+  .sup-centro > .ruta {
+    display: none;
+  }
 }

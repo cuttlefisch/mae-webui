@@ -5,6 +5,7 @@
 // Todo con textContent: nada se lee como marcado.
 import { type ClienteClave, type DeClave, MAX_COPIA } from "./clave-trabajador.ts";
 import type { MotivoOlvido } from "./llavero.ts";
+import { mountFilePicker } from "./file-picker.ts";
 import { huellaCorta, pareceCopia, TEXTOS_CLAVE as T } from "./textos-clave.ts";
 
 const MOTIVOS: Record<MotivoOlvido, string> = {
@@ -118,6 +119,12 @@ export function montarClave(
   otroFichero.className = "boton-texto";
   otroFichero.textContent = T.usarOtroFichero;
   const cajaCopia = campo(copia, T.etiquetaCopia, T.ayudaCopia).caja;
+  // El botón en español en lugar del control nativo (file-picker.ts): el foco va a él.
+  const elegirCopia = mountFilePicker(copia, { choose: T.elegirCopia, none: T.ningunFichero });
+  elegirCopia.button.setAttribute(
+    "aria-describedby",
+    `${copia.id}-ayuda ${elegirCopia.button.getAttribute("aria-describedby") ?? ""}`.trim(),
+  );
   const recordar = document.createElement("input");
   recordar.type = "checkbox";
   recordar.id = "clave-recordar";
@@ -168,10 +175,11 @@ export function montarClave(
 
   const borrar = () => {
     copia.value = "";
+    elegirCopia.refresh();
     frase.value = "";
   };
   /** El error, en el formulario (si está a la vista) y con el foco en el campo que lo arregla. */
-  const decir = (mensaje: string, foco?: HTMLInputElement) => {
+  const decir = (mensaje: string, foco?: HTMLElement) => {
     if (formulario.hidden) {
       estado.textContent = mensaje;
     } else {
@@ -254,13 +262,13 @@ export function montarClave(
     abrir.hidden = true;
     callar();
     pintarFormulario();
-    (recordada && !conFichero ? frase : copia).focus();
+    (recordada && !conFichero ? frase : elegirCopia.button).focus();
   });
   otroFichero.addEventListener("click", () => {
     conFichero = true;
     callar();
     pintarFormulario();
-    copia.focus();
+    elegirCopia.button.focus();
   });
   olvidarCopia.addEventListener("click", () => {
     conFichero = false;
@@ -286,7 +294,7 @@ export function montarClave(
     const soloFrase = recordada && !conFichero;
     const fichero = copia.files?.[0];
     if (!soloFrase && fichero === undefined) {
-      decir(T.faltaCopia, copia);
+      decir(T.faltaCopia, elegirCopia.button);
       return;
     }
     const f = frase.value;
@@ -310,7 +318,7 @@ export function montarClave(
     }
     const fallo = (mensaje: string) => {
       terminar();
-      decir(mensaje, copia);
+      decir(mensaje, elegirCopia.button);
     };
     // Lo que no puede ser una copia por su tamaño no se lee (un fichero enorme colgaría la página).
     if (fichero.size > MAX_COPIA) {

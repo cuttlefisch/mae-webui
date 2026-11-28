@@ -19,6 +19,8 @@ import {
   vigilarSalidas,
   type VistaDeClave,
 } from "./clave.ts";
+import { mountFilePicker } from "./file-picker.ts";
+import { TEXTOS_CLAVE } from "./textos-clave.ts";
 
 export interface OpcionesVista {
   /** La sesión del SharedWorker para vincular; sin ella (con los tokens de desarrollo), no se puede. */
@@ -156,6 +158,11 @@ export function montarClave(
   const olvidar = boton(raiz, "clave-olvidar");
   const descartar = boton(raiz, "clave-descartar");
   const fichero = entrada(raiz, "clave-fichero");
+  // El botón en español en lugar del control nativo (file-picker.ts).
+  const elegirFichero = mountFilePicker(fichero, {
+    choose: TEXTOS_CLAVE.elegirCopia,
+    none: TEXTOS_CLAVE.ningunFichero,
+  });
   const fraseAbrir = entrada(raiz, "clave-frase-abrir");
   const abrir = boton(raiz, "clave-abrir");
   const bajar = op.descargar ?? descargarFichero;
@@ -202,7 +209,7 @@ export function montarClave(
       !op.vinculador;
     vinculacion.textContent =
       v?.vinculada !== undefined
-        ? `Vinculada a tu cuenta (${v.vinculada.bound_by}, ${v.vinculada.kind}).`
+        ? "Vinculada a tu cuenta."
         : op.vinculador === undefined
           ? "Vincular necesita la entrada con tu cuenta (la sesión del servidor)."
           : !dentro
@@ -286,9 +293,9 @@ export function montarClave(
       const v = op.vinculador;
       if (v === undefined) return undefined;
       decir("Vinculando la clave a tu cuenta…");
-      const hecha = await clave.vincular(v);
+      await clave.vincular(v);
       decir(
-        `Clave vinculada a tu cuenta (${hecha.bound_by}). Para editar en una KB, su propietario tiene que darte de alta como editora o editor; después, en el editor, abre tu clave con su copia.`,
+        `Clave vinculada a tu cuenta. Para editar en una KB, su propietario tiene que darte de alta como editora o editor; después, en el editor, abre tu clave con su copia.`,
       );
       return "h-listo";
     });
@@ -368,6 +375,7 @@ export function montarClave(
       if (!vigente()) return undefined;
       const v = await clave.abrir(texto, f);
       fichero.value = "";
+      elegirFichero.refresh();
       decir(`Copia abierta. La huella de la clave es ${v.huella}.`);
       return "h-olvidar";
     });
