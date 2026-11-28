@@ -2,6 +2,7 @@
 // La vista de un nodo en el editor (/_/editor/<kb>/nodo/<id>, ADR-0020): el texto con el resaltado de
 // mae-org, los campos de la cabecera, la barra de formato y la vista previa. Se monta en la carcasa
 // (app.ts) y se desmonta al ir a otra vista: el SharedWorker, su sesión y el worker de mae-org siguen.
+import { montarFilaRevision } from "./vista-fila-revision.ts";
 import { nombreDeCopia, textoDeModo, textoDePresentes } from "./estado-conexion.ts";
 import { cursoresDe } from "./presencia-cm.ts";
 import { type EditorState, StateEffect } from "@codemirror/state";
@@ -47,8 +48,10 @@ export interface ContextoNodo {
   turno(id: string): Promise<() => void>;
   /** Cuando la vista está lista (o no se pudo abrir el nodo). */
   lista(estado: "1" | "error"): void;
-  /** La KB (para reconocer las direcciones de sus páginas al pegar o soltar). */
+  /** La KB (para reconocer las direcciones de sus páginas al pegar o soltar) y la dirección de sus
+   * revisiones (la fila del estado de la revisión). */
   kb: string;
+  revisiones: string;
   /** La dirección del índice de la KB (para volver desde un nodo parado). */
   indice: string;
 }
@@ -87,6 +90,10 @@ export function montarNodo(
       titulosDelIndice.clear();
       for (const n of nodos) titulosDelIndice.set(n.id, n.titulo);
     }),
+  );
+  // El estado de la revisión de la página, en «Estado y prioridad».
+  al.push(
+    montarFilaRevision(raices.derecha, { kb: ctx.kb, nodo: idNodo, revisiones: ctx.revisiones }),
   );
   const maeOrg = ctx.maeOrg();
 

@@ -22,6 +22,7 @@ export interface Pruebas {
       titulos: Record<string, string>,
     ): { vista: EditorView; pegar(t: string): void; soltar(url: string, pos: number): void };
   };
+  filaRevision: { montar(respuesta: unknown): void };
   formato: {
     montar(
       texto: string,

@@ -2,6 +2,7 @@
 // Página de pruebas: crea el Worker de mae-org como lo hará el editor y lo expone a Playwright. Y
 // un CodeMirror con el formato a la vista cuyo análisis contesta la prueba cuando quiere.
 import { enlacesAlPegar } from "../../src/editor/enlaces-pegar-cm";
+import { montarFilaRevision } from "../../src/editor/vista-fila-revision";
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
@@ -173,10 +174,35 @@ function montarEnlaces(texto: string, titulos: Record<string, string>) {
   return { vista, pegar, soltar };
 }
 
+/** La fila del estado de la revisión con un transporte de mentira: `respuesta`, el cuerpo JSON-RPC (o un 503). */
+function montarFilaRevisionPrueba(respuesta: unknown) {
+  const raiz = document.createElement("div");
+  const fila = document.createElement("p");
+  fila.id = "fila-revision";
+  fila.hidden = true;
+  raiz.append(fila);
+  document.body.append(raiz);
+  montarFilaRevision(raiz, {
+    kb: "kb1",
+    nodo: "n1",
+    revisiones: "/_/editor/kb1/revisiones",
+    pedir: () =>
+      Promise.resolve(
+        respuesta === null
+          ? new Response("", { status: 503 })
+          : new Response(JSON.stringify(respuesta), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+      ),
+  });
+}
+
 Object.assign(globalThis, {
   pruebas: {
     tablas: { montar: montarTablas },
     enlaces: { montar: montarEnlaces },
+    filaRevision: { montar: montarFilaRevisionPrueba },
     cliente,
     cargarAlterado,
     pintorDeMarco,

@@ -2419,3 +2419,9 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   color: var(--aviso-failure);
   font-size: 0.85rem;
 }
+/* La fila del estado de la revisión (vista-fila-revision.ts). */
+.fila-revision {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
+}

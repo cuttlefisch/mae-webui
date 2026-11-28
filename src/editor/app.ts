@@ -378,6 +378,7 @@ function pintar(r: Ruta): void {
         lista,
         indice: enlace(parametros, { vista: "indice" }),
         kb,
+        revisiones: enlace(parametros, { vista: "revisiones" }),
       },
       r.nodo,
     );
