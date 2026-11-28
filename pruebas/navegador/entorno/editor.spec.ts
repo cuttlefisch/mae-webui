@@ -22,7 +22,12 @@ import { abrirComo, huellaEditor, puertoVite, type Editor } from "../../../desar
 import { componer } from "../../../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
 import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
-import { SE_GUARDARA, TODO_GUARDADO, textoDeModo } from "../../../src/editor/estado-conexion.ts";
+import {
+  guardadoHace,
+  SE_GUARDARA,
+  TODO_GUARDADO,
+  textoDeModo,
+} from "../../../src/editor/estado-conexion.ts";
 import { maeOrgNode } from "../comun.ts";
 import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
 import {
@@ -267,6 +272,15 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   // Lo escrito espera, y se dice; irse ahora lo perdería (es la única pestaña): el navegador pregunta.
   await expect(page.locator("#estado")).toHaveText(SE_GUARDARA);
   await expect(page.locator("#estado")).toHaveAttribute("data-pendiente", "true");
+  // Y se puede guardar una copia (el texto de ahora, con lo no mandado), en un fichero .org.
+  const guardarCopia = page.getByRole("button", { name: "Guardar una copia" });
+  await expect(guardarCopia).toBeVisible();
+  const bajada = page.waitForEvent("download");
+  await guardarCopia.click();
+  const copia = await bajada;
+  expect(copia.suggestedFilename()).toBe("Dos.org");
+  const ruta = await copia.path();
+  expect(readFileSync(ruta, "utf8")).toContain("[sin red]");
   const preguntas: string[] = [];
   page.once("dialog", (d) => {
     preguntas.push(d.type());
@@ -296,8 +310,10 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   await expect.poll(() => enElDemonio(nombre, "n2")).toBe("* Dos\n [sin red]");
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
   expect(await textoDe(page)).toBe("* Dos\n [sin red]");
-  // Todo guardado: irse ya no pregunta nada.
+  // Todo guardado: irse ya no pregunta nada; la copia ya no hace falta; y se dice cuándo se guardó.
   await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO);
+  await expect(guardarCopia).toBeHidden();
+  await expect(page.locator("#guardado")).toHaveText(guardadoHace(0));
   page.once("dialog", (d) => {
     preguntas.push(d.type());
     void d.dismiss();

@@ -2,9 +2,11 @@
 
 * Estado
 
-Propuesta, 2026-11-18; enmienda del 2026-11-21 (firmar las operaciones), decidida el mismo día. Las decisiones de «Decisión» que llevan /(decidido)/ se tomaron
-con la revisión de MAE; lo demás es la propuesta de cómo se construye. Enmienda
-ADR-0005 (la clave de recuperación) en lo que dice «Qué cambia de lo de antes».
+Propuesta, 2026-11-18; enmienda del 2026-11-21 (firmar las operaciones), decidida el mismo día;
+enmienda del 2026-11-28 (la copia antes de vincular; la copia recordada en el dispositivo), decidida
+ese día. Las decisiones de «Decisión» que llevan /(decidido)/ se tomaron con la revisión de MAE; lo
+demás es la propuesta de cómo se construye. Enmienda ADR-0005 (la clave de recuperación) en lo que
+dice «Qué cambia de lo de antes».
 
 * Contexto
 
@@ -417,3 +419,57 @@ con otra, no.
 - Por qué un SharedWorker no aísla la clave de un script del mismo origen: OWASP, HTML5 Security
   Cheat Sheet, y la lista de WebCrypto del W3C (2012).
 - Ed25519 en WebCrypto: las notas de Igalia sobre las curvas seguras en producción web.
+
+* Enmienda 2026-11-28: la copia antes de vincular, y recordada en el dispositivo
+
+** Por qué
+
+El 2026-11-28 el equipo de desarrollo preparó su clave en la instancia de pruebas y no pudo
+firmar: la vinculó (paso 2) antes de guardar la copia (paso 3), la clave se olvidó al cerrar la
+página y la copia nunca se descargó. La cuenta quedó vinculada a una clave que ya no existe: solo un
+administrador puede desvincularla. Y abrir la clave cada día pedía buscar un fichero.
+
+** La copia antes de vincular /(decidido)/
+
+En la página de la clave, «Vincular a mi cuenta» se puede solo con la copia guardada y confirmada (o
+con una clave abierta desde su copia): una clave vinculada tiene siempre su copia. Los pasos, en ese
+orden: crearla, guardar su copia, vincularla. Es una guarda de la página, para quien la usa, no de seguridad: el
+demonio acepta una vinculación de cualquier cliente.
+
+** La copia recordada en este dispositivo /(decidido: el equipo de desarrollo, 2026-11-28)/
+
+Se guarda en el navegador la *copia cifrada* (el sobre v1 de mae-crypto, el mismo fichero que se
+descarga), nunca la clave ni la frase. Cada día se abre con la frase sola; el fichero queda para
+otro navegador u otro dispositivo.
+
+- *Dónde*: IndexedDB del origen de mae-web, en una base propia, que solo abre el SharedWorker (el
+  llavero); por cuenta (emisor y sujeto de la sesión) y huella. Otra cuenta en el mismo navegador
+  no ve la copia de la primera.
+- *Cuándo*: al confirmar que se guardó la copia (en la página de la clave) y al abrir la clave desde
+  un fichero (en el editor), con una casilla «Recordar la copia en este navegador», marcada; su
+  texto dice que en un ordenador compartido no se marque.
+- *Solo la de su clave*: si se sabe la huella vinculada, el SharedWorker solo recuerda una copia de
+  esa clave (otra página del mismo origen no puede cambiarla por la de otra clave), y bajo la cuenta
+  de la sesión cuando se pidió (si cambia mientras, no se guarda).
+- *Olvidarla*: «Olvidar la copia en este navegador», en la página de la clave y en el desplegable
+  del editor. Salir de la sesión no la borra (es del dispositivo, no de la sesión).
+- *Lo que cambia de antes*: hasta ahora ni la página ni el editor tocaban ningún almacén del
+  navegador (lo comprueban las pruebas). Desde esta enmienda, solo esa base, solo con la copia
+  cifrada, y la prueba lo dice así.
+
+** Qué se arriesga, y por qué se acepta
+
+- Un guion inyectado en el origen puede leer la copia cifrada y probar frases fuera de línea. Lo
+  frenan la CSP con Trusted Types (sin guiones de fuera ni HTML en texto), el suelo de 12 caracteres
+  de la frase y Argon2id con 64 MiB y 3 pasadas por intento. El mismo guion, con la página abierta,
+  ya podía pedir firmas a la clave abierta: lo que añade es el ataque a la frase.
+- Quien use el mismo perfil del navegador ve que hay una copia, no la clave: le falta la frase.
+- El navegador puede borrar la base (falta de espacio, «borrar datos del sitio»): se abre otra vez
+  con el fichero. El fichero sigue siendo la copia de verdad.
+
+** Pruebas (cuando se construya)
+
+Que la base solo tenga la copia cifrada (ni la frase ni la semilla); que otra cuenta no la vea; que
+«Olvidar la copia» la borre; que sin la casilla no se guarde nada; y, en el flujo 3, abrir con la
+frase sola el segundo día. Revisión independiente antes de fusionar.
+

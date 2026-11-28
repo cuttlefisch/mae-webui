@@ -25,6 +25,11 @@ export interface OpcionesVista {
   vinculador?: Vinculador;
   /** Cómo se descarga la copia (las pruebas pueden poner lo suyo). */
   descargar?: (c: Copia) => void;
+  /**
+   * Recordar la copia en este navegador (el SharedWorker: ADR-0017, enmienda del 2026-11-28). Sin
+   * esto (los tokens de desarrollo), la casilla no está.
+   */
+  recordar?: (copia: string) => void;
 }
 
 export interface Vista {
@@ -98,6 +103,18 @@ function el(raiz: ParentNode, id: string): HTMLElement {
   return e;
 }
 
+/**
+ * El foco al encabezado del paso siguiente, con el paso arriba de la ventana: con el desplazamiento
+ * que hace el navegador al dar el foco, el encabezado queda justo en el borde de abajo, y lo que la
+ * página escribe después encima (que este navegador recuerda la copia) lo saca de la vista (el flujo 13,
+ * a 1920 px).
+ */
+function irAlPaso(raiz: ParentNode, id: string): void {
+  const h = el(raiz, id);
+  h.focus({ preventScroll: true });
+  h.scrollIntoView({ block: "start" });
+}
+
 function entrada(raiz: ParentNode, id: string): HTMLInputElement {
   const e = el(raiz, id);
   if (!(e instanceof HTMLInputElement)) throw new Error(`#${id} no es un campo`);
@@ -129,6 +146,13 @@ export function montarClave(
   const fraseOtra = entrada(raiz, "clave-frase-otra");
   const descargar = boton(raiz, "clave-descargar");
   const guardada = entrada(raiz, "clave-guardada");
+  const recordarAqui = raiz.querySelector("#clave-recordar-pagina");
+  if (op.recordar === undefined && recordarAqui instanceof HTMLElement) {
+    recordarAqui.parentElement?.setAttribute("hidden", "");
+    raiz.querySelector("#clave-recordar-pagina-ayuda")?.setAttribute("hidden", "");
+  }
+  /** La última copia descargada, hasta que se confirma (para recordarla) o se olvida la clave. */
+  let ultimaCopia: string | undefined;
   const olvidar = boton(raiz, "clave-olvidar");
   const descartar = boton(raiz, "clave-descartar");
   const fichero = entrada(raiz, "clave-fichero");
@@ -165,8 +189,17 @@ export function montarClave(
     publica.textContent = v?.publica ?? "";
     etiqueta.disabled = ocupada || v !== undefined;
     generar.disabled = ocupada || v !== undefined;
+    // Se vincula después de guardar la copia, nunca antes: una clave vinculada sin copia que se pierde
+    // (al cerrar la página, a los diez minutos) deja la cuenta sin poder firmar hasta que un
+    // administrador la desvincule (lo que pasó el 25/11).
+    const conCopia = v !== undefined && (v.guardada || v.origen === "abierta");
     vincular.disabled =
-      ocupada || v === undefined || v.vinculada !== undefined || !dentro || !op.vinculador;
+      ocupada ||
+      v === undefined ||
+      !conCopia ||
+      v.vinculada !== undefined ||
+      !dentro ||
+      !op.vinculador;
     vinculacion.textContent =
       v?.vinculada !== undefined
         ? `Vinculada a tu cuenta (${v.vinculada.bound_by}, ${v.vinculada.kind}).`
@@ -174,7 +207,9 @@ export function montarClave(
           ? "Vincular necesita la entrada con tu cuenta (la sesión del servidor)."
           : !dentro
             ? "Entra con tu cuenta para vincular."
-            : "";
+            : v !== undefined && !conCopia
+              ? "Primero guarda su copia (el paso 2): sin ella, perder la clave vinculada deja tu cuenta sin poder firmar."
+              : "";
     frase.disabled = ocupada || v === undefined;
     fraseOtra.disabled = ocupada || v === undefined;
     descargar.disabled = ocupada || v === undefined;
@@ -211,7 +246,7 @@ export function montarClave(
         pintar();
       }
     }
-    if (destino !== undefined && vigente()) el(raiz, destino).focus();
+    if (destino !== undefined && vigente()) irAlPaso(raiz, destino);
   };
 
   /** Lo en curso, cancelado (la clave se olvidó): ya no pinta nada, y los controles, activos. */
@@ -223,6 +258,7 @@ export function montarClave(
 
   /** Olvidar o descartar, cuando lo pide quien la usa: sin esperar a lo que esté en curso. */
   const olvidarAhora = (sinCopia: boolean) => {
+    ultimaCopia = undefined;
     let olvidada: VistaDeClave | undefined;
     try {
       olvidada = clave.olvidar({ sinCopia });
@@ -233,15 +269,15 @@ export function montarClave(
     }
     soltar();
     decir(avisoAlOlvidar(olvidada, sinCopia));
-    el(raiz, "h-generar").focus();
+    irAlPaso(raiz, "h-generar");
   };
 
   generar.addEventListener("click", () => {
     void accion(async () => {
       decir("Generando la clave…");
       const v = await clave.generar(etiqueta.value.trim());
-      decir(`Clave generada. Su huella es ${v.huella}.`);
-      return op.vinculador !== undefined && dentro ? "h-vincular" : "h-copia";
+      decir(`Clave generada. Su huella es ${v.huella}. Ahora, guarda su copia.`);
+      return "h-copia";
     });
   });
 
@@ -251,8 +287,10 @@ export function montarClave(
       if (v === undefined) return undefined;
       decir("Vinculando la clave a tu cuenta…");
       const hecha = await clave.vincular(v);
-      decir(`Clave vinculada a tu cuenta (${hecha.bound_by}). Guarda ahora su copia.`);
-      return "h-copia";
+      decir(
+        `Clave vinculada a tu cuenta (${hecha.bound_by}). Para editar en una KB, su propietario tiene que darte de alta como editora o editor; después, en el editor, abre tu clave con su copia.`,
+      );
+      return "h-listo";
     });
   });
 
@@ -265,8 +303,9 @@ export function montarClave(
       decir("Cifrando la copia…");
       const copia = await clave.guardar(f, otra);
       bajar(copia);
+      ultimaCopia = copia.texto;
       decir(
-        `Copia descargada (${copia.nombre}). Comprueba que el fichero está donde lo guardaste y confírmalo.`,
+        `Copia descargada: ${copia.nombre} (en tu carpeta de descargas). Muévela a un sitio seguro y tuyo (ver arriba), comprueba que está y confírmalo.`,
       );
       return "clave-guardada";
     });
@@ -279,11 +318,25 @@ export function montarClave(
     }
     try {
       clave.confirmarGuardada();
-      decir("Copia guardada. Ya puedes olvidar la clave.");
+      if (
+        op.recordar !== undefined &&
+        ultimaCopia !== undefined &&
+        recordarAqui instanceof HTMLInputElement &&
+        recordarAqui.checked
+      )
+        op.recordar(ultimaCopia);
+      ultimaCopia = undefined;
+      decir(
+        op.vinculador !== undefined && dentro && clave.vista?.vinculada === undefined
+          ? "Copia guardada. Ahora, vincula la clave a tu cuenta (el paso 3)."
+          : "Copia guardada. Ya puedes olvidar la clave.",
+      );
     } catch (e) {
       fallar(e);
     }
     pintar();
+    if (op.vinculador !== undefined && dentro && clave.vista?.vinculada === undefined)
+      irAlPaso(raiz, "h-vincular");
   });
 
   olvidar.addEventListener("click", () => {

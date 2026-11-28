@@ -13,6 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { huellaDeLinea } from "../../desarrollo/entorno";
+import { guardarCopia } from "./clave-pasos";
 import { DemonioDeVinculacion } from "../comun/vinculacion-falsa";
 import { AUDIENCIA, SESION } from "./clave-comun";
 
@@ -89,7 +90,7 @@ async function abrir(page: Page): Promise<void> {
 const boton = (page: Page, nombre: string) =>
   page.getByRole("button", { name: nombre, exact: true });
 
-test("generar, vincular, guardar la copia, olvidar y abrirla, con el teclado; nada en los almacenes", async ({
+test("generar, guardar la copia, vincular (solo con la copia guardada), olvidar y abrirla, con el teclado; nada en los almacenes", async ({
   page,
 }, info) => {
   await espiarAlmacenes(page);
@@ -109,19 +110,13 @@ test("generar, vincular, guardar la copia, olvidar y abrirla, con el teclado; na
   const publica = (await page.locator("#clave-publica").textContent()) ?? "";
   expect(publica).toMatch(/^mae-ed25519 [A-Za-z0-9+/]{43}= portatil$/);
   expect(huellaDeLinea(publica)).toBe(huella);
-  // El foco, al paso siguiente; y sin copia no se olvida.
-  await expect(page.locator("#h-vincular")).toBeFocused();
+  // El foco, al paso siguiente (la copia); sin copia no se olvida ni se vincula (y se dice por qué).
+  await expect(page.locator("#h-copia")).toBeFocused();
   await expect(boton(page, "Olvidar la clave")).toBeDisabled();
   await expect(boton(page, "Generar la clave")).toBeDisabled();
-
-  // Vincular: el demonio de mentira comprueba la firma sobre el texto del reto.
-  await boton(page, "Vincular a mi cuenta").focus();
-  await page.keyboard.press("Enter");
-  await expect(estado).toContainText("Clave vinculada");
-  expect(d.vinculadas.get(`${SESION.iss} ${SESION.sub}`)).toBe(huella);
   await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
-  // Vinculada, no se descarta sin copia.
-  await expect(boton(page, "Descartar la clave sin copia")).toBeHidden();
+  await expect(page.locator("#clave-vinculacion")).toContainText("Primero guarda su copia");
+  expect(d.vinculadas.size).toBe(0);
 
   // La frase: con menos del suelo, o sin coincidir, no hay copia; los campos se vacían igual.
   let descargas = 0;
@@ -162,11 +157,26 @@ test("generar, vincular, guardar la copia, olvidar y abrirla, con el teclado; na
   await expect(frase).toHaveValue("");
   await expect(otra).toHaveValue("");
 
-  // Confirmar que se guardó (con el teclado), y olvidar.
+  // Confirmar que se guardó (con el teclado): el foco, a vincular.
   const guardada = page.getByLabel("He guardado la copia y sé su frase");
   await expect(guardada).toBeFocused();
   await page.keyboard.press("Space");
   await expect(guardada).toBeChecked();
+  await expect(estado).toContainText("Ahora, vincula la clave a tu cuenta");
+  await expect(page.locator("#h-vincular")).toBeFocused();
+
+  // Vincular: el demonio de mentira comprueba la firma sobre el texto del reto.
+  await boton(page, "Vincular a mi cuenta").focus();
+  await page.keyboard.press("Enter");
+  await expect(estado).toContainText("Clave vinculada");
+  await expect(estado).toContainText("su propietario tiene que darte de alta");
+  expect(d.vinculadas.get(`${SESION.iss} ${SESION.sub}`)).toBe(huella);
+  await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
+  await expect(page.locator("#h-listo")).toBeFocused();
+  // Vinculada (y con copia), no se descarta sin copia.
+  await expect(boton(page, "Descartar la clave sin copia")).toBeHidden();
+
+  // Olvidar.
   await expect(boton(page, "Olvidar la clave")).toBeEnabled();
   await boton(page, "Olvidar la clave").click();
   await expect(estado).toContainText("Clave olvidada");
@@ -194,16 +204,22 @@ test("generar, vincular, guardar la copia, olvidar y abrirla, con el teclado; na
   await expect(page.locator("#clave-huella")).toHaveText(huella);
   await expect(alerta).toHaveText("");
 
-  // Rebind: otra clave para la misma cuenta, el conflicto del demonio, dicho.
+  // Rebind: otra clave (con su copia guardada) para la misma cuenta, el conflicto del demonio, dicho.
   await boton(page, "Olvidar la clave").click();
   await boton(page, "Generar la clave").click();
   await expect(estado).toContainText("Clave generada");
+  await frase.fill(FRASE);
+  await otra.fill(FRASE);
+  const segunda = page.waitForEvent("download");
+  await boton(page, "Descargar la copia").click();
+  await segunda;
+  await guardada.check();
   await boton(page, "Vincular a mi cuenta").click();
   await expect(alerta).toContainText(
     "Tu cuenta ya está vinculada a otra clave: la tiene que desvincular un administrador antes. (409 binding_conflict)",
   );
-  await boton(page, "Descartar la clave sin copia").click();
-  await expect(estado).toContainText("Clave descartada");
+  await boton(page, "Olvidar la clave").click();
+  await expect(estado).toContainText("Clave olvidada");
 
   // Los almacenes: nadie los tocó, y están vacíos.
   expect(
@@ -218,13 +234,13 @@ test("generar, vincular, guardar la copia, olvidar y abrirla, con el teclado; na
     })),
   ).toEqual({ local: 0, sesion: 0, bases: 0, caches: 0 });
   expect(await page.context().cookies()).toEqual([]);
-  expect(descargas).toBe(1);
-  // Al salir de la página, el enlace de la copia, revocado.
+  expect(descargas).toBe(2);
+  // Al salir de la página, los enlaces de las copias, revocados.
   expect(await revocados()).toEqual([]);
   await page.evaluate(() =>
     dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
   );
-  expect(await revocados()).toHaveLength(1);
+  expect(await revocados()).toHaveLength(2);
 });
 
 test("el enlace de la copia se revoca pasado VIDA_ENLACE_COPIA_MS, no antes", async ({ page }) => {
@@ -247,7 +263,7 @@ test("el enlace de la copia se revoca pasado VIDA_ENLACE_COPIA_MS, no antes", as
   expect(await revocados()).toHaveLength(1);
 });
 
-test("olvidar y descartar con la vinculación colgada: se puede, la cancela, y después se genera otra", async ({
+test("descartar sin copia (sin poder vincular) y olvidar con la vinculación colgada: se puede, la cancela, y después se genera otra", async ({
   page,
 }) => {
   // El demonio no contesta nunca al reto.
@@ -255,11 +271,10 @@ test("olvidar y descartar con la vinculación colgada: se puede, la cancela, y d
   await abrir(page);
   const estado = page.getByRole("status");
 
-  // Descartar (sin copia, sin vincular) mientras se vincula.
+  // Descartar (sin copia): se puede; vincular sin copia, no (la vinculación va tras la copia).
   await boton(page, "Generar la clave").click();
   await expect(estado).toContainText("Clave generada");
-  await boton(page, "Vincular a mi cuenta").click();
-  await expect(estado).toContainText("Vinculando");
+  await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
   await expect(boton(page, "Descartar la clave sin copia")).toBeEnabled();
   await boton(page, "Descartar la clave sin copia").click();
   await expect(estado).toContainText("Clave descartada");
@@ -287,7 +302,7 @@ test("olvidar y descartar con la vinculación colgada: se puede, la cancela, y d
   await expect(estado).toContainText("Clave generada");
 });
 
-test("descartar con la vinculación ya presentada y sin respuesta: se dice que pudo hacerse", async ({
+test("olvidar con la vinculación ya presentada y sin respuesta: se dice que pudo hacerse", async ({
   page,
 }) => {
   const d = new DemonioDeVinculacion(SESION.iss, SESION.sub, AUDIENCIA);
@@ -304,11 +319,16 @@ test("descartar con la vinculación ya presentada y sin respuesta: se dice que p
   const estado = page.getByRole("status");
   await boton(page, "Generar la clave").click();
   await expect(estado).toContainText("Clave generada");
+  await page.getByLabel("Frase de la copia").fill(FRASE);
+  await page.getByLabel("Repite la frase").fill(FRASE);
+  await boton(page, "Descargar la copia").click();
+  await expect(estado).toContainText("Copia descargada");
+  await page.getByLabel("He guardado la copia y sé su frase").check();
   await boton(page, "Vincular a mi cuenta").click();
   await expect.poll(() => presentada).toBe(true);
-  await boton(page, "Descartar la clave sin copia").click();
+  await boton(page, "Olvidar la clave").click();
   await expect(estado).toHaveText(
-    `Clave descartada sin copia. La vinculación no tuvo respuesta: ${SI_SE_VINCULO}.`,
+    `Clave olvidada: ya no está en esta página. La vinculación no tuvo respuesta: ${SI_SE_VINCULO}.`,
   );
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
 });
@@ -377,6 +397,7 @@ test("un reto malicioso (otra audiencia) o caducado: no se firma, no se presenta
   await abrir(page);
   await boton(page, "Generar la clave").click();
   await expect(page.getByRole("status")).toContainText("Clave generada");
+  await guardarCopia(page, FRASE);
   d.retoDado = { aud: "https://otro-demonio.example" };
   await boton(page, "Vincular a mi cuenta").click();
   await expect(page.getByRole("alert")).toContainText("El reto es para otro demonio");

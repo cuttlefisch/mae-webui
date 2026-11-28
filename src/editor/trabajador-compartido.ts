@@ -7,6 +7,7 @@
 // La fuente de los tickets la elige la configuración (identidad.ts), nunca la URL: con «servidor», la
 // sesión del servidor (sesion-servidor.ts: su cookie; los tickets de /_/ws/ticket y /ws, sin token en
 // el navegador); si no, la de desarrollo (el servidor de Vite), que solo existe al servir.
+import { copiasDelNavegador } from "./copias-dispositivo.ts";
 import wasmUrl from "../../vendor/mae-crypto/mae_crypto_wasm.wasm?url";
 import { cargarMaeCrypto } from "../mae-crypto/cargar.ts";
 import { ControlClave } from "./clave-trabajador.ts";
@@ -105,6 +106,7 @@ if (llavero !== undefined && sesion !== undefined) {
   ll.alCambiar((e) => {
     if (e.abierta) despacho.mandarPendientes();
   });
+  const almacenCopias = copiasDelNavegador();
   controlClave = new ControlClave(
     ll,
     () => despacho.principal,
@@ -112,6 +114,9 @@ if (llavero !== undefined && sesion !== undefined) {
       const kb = despacho.kb;
       return kb === undefined ? undefined : s.firmaEn(kb);
     },
+    // La copia recordada en este dispositivo (ADR-0017, enmienda del 2026-11-28), por cuenta; sin
+    // almacén en este navegador, sin ella.
+    almacenCopias === undefined ? undefined : { almacen: almacenCopias, cuenta: () => s.cuenta },
   );
   const cc = controlClave;
   s.alCambiar((e) => {

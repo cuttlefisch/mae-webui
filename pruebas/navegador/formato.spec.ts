@@ -247,3 +247,40 @@ test("formato: una composición (tecla muerta o IME) junto a un marcador oculto 
   await expect(linea(page, 1)).toHaveText("x negritaéá y enlaceó z");
   await expect(linea(page, 0)).toHaveText("ñTítulo");
 });
+
+test("formato: las palabras clave y los cajones de propiedades no se ven (los bytes, iguales); lo que se escribe o se pega al principio del cuerpo tras un cajón va detrás de su :END:; lo que llega de otro, donde llega", async ({
+  page,
+}) => {
+  const texto = "#+title: Nota\n* Uno\n:PROPERTIES:\n:ID: abc\n:END:\nCuerpo\n";
+  const cajon = texto.indexOf(":PROPERTIES:");
+  const tras = texto.indexOf("Cuerpo");
+  const doc = () =>
+    page.evaluate(() => (globalThis as unknown as Global).ed.vista.state.doc.toString());
+  await montar(page, true, texto);
+  await contestar(page, 0);
+  const contenido = page.locator(".cm-content");
+  await expect(contenido).toContainText("Cuerpo");
+  await expect(contenido).not.toContainText("#+title");
+  await expect(contenido).not.toContainText(":PROPERTIES:");
+  await expect(contenido).not.toContainText(":ID:");
+  expect(await doc()).toBe(texto);
+  // Con el teclado, como una persona: el cursor al principio de «Cuerpo» (donde se ve el principio del
+  // cuerpo) y una letra. Va detrás de :END:, no entre el encabezado y su cajón.
+  await page.getByText("Cuerpo").click({ position: { x: 1, y: 5 } });
+  await page.keyboard.press("Home");
+  await page.keyboard.type("x");
+  expect(await doc()).toBe(texto.slice(0, tras) + "x" + texto.slice(tras));
+  // Pegado (sin el portapapeles: el mismo evento de quien edita) justo al principio del cajón: igual.
+  await page.evaluate((desde) => {
+    (globalThis as unknown as Global).ed.vista.dispatch({
+      changes: { from: desde, insert: "p" },
+      userEvent: "input.paste",
+    });
+  }, cajon);
+  expect(await doc()).toBe(texto.slice(0, tras) + "px" + texto.slice(tras));
+  // Un cambio de otro (sin evento de quien edita: la coedición) no se mueve.
+  await escribir(page, cajon, "r");
+  expect(await doc()).toBe(
+    texto.slice(0, cajon) + "r" + texto.slice(cajon, tras) + "px" + texto.slice(tras),
+  );
+});

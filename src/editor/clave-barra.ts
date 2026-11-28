@@ -91,7 +91,8 @@ export function montarClave(
   const frase = document.createElement("input");
   frase.type = "password";
   frase.id = "clave-frase";
-  frase.autocomplete = "off";
+  // Un gestor de contraseñas puede rellenarla (es donde la página de la clave aconseja guardarla).
+  frase.autocomplete = "current-password";
   const error = document.createElement("p");
   error.id = "clave-error";
   error.setAttribute("role", "alert");
@@ -105,9 +106,44 @@ export function montarClave(
   const botones = document.createElement("div");
   botones.className = "clave-botones";
   botones.append(enviar, " ", cancelar);
+  // La copia recordada en este dispositivo (ADR-0017, enmienda del 2026-11-28): con ella, la frase
+  // sola; sin ella, el fichero y la casilla para recordarla.
+  const conRecordada = document.createElement("p");
+  conRecordada.id = "clave-con-recordada";
+  conRecordada.className = "clave-ayuda";
+  conRecordada.textContent = T.abrirConFrase;
+  const otroFichero = document.createElement("button");
+  otroFichero.type = "button";
+  otroFichero.id = "clave-otro-fichero";
+  otroFichero.className = "boton-texto";
+  otroFichero.textContent = T.usarOtroFichero;
+  const cajaCopia = campo(copia, T.etiquetaCopia, T.ayudaCopia).caja;
+  const recordar = document.createElement("input");
+  recordar.type = "checkbox";
+  recordar.id = "clave-recordar";
+  recordar.checked = true;
+  const etRecordar = document.createElement("label");
+  etRecordar.htmlFor = recordar.id;
+  etRecordar.textContent = T.recordar;
+  const ayudaRecordar = document.createElement("p");
+  ayudaRecordar.className = "clave-ayuda";
+  ayudaRecordar.id = "clave-recordar-ayuda";
+  ayudaRecordar.textContent = T.ayudaRecordar;
+  recordar.setAttribute("aria-describedby", ayudaRecordar.id);
+  const cajaRecordar = document.createElement("div");
+  cajaRecordar.className = "clave-recordar";
+  cajaRecordar.append(recordar, " ", etRecordar, ayudaRecordar);
+  const olvidarCopia = document.createElement("button");
+  olvidarCopia.type = "button";
+  olvidarCopia.id = "clave-olvidar-copia";
+  olvidarCopia.className = "boton-texto";
+  olvidarCopia.textContent = T.olvidarCopia;
+  botones.append(" ", otroFichero, " ", olvidarCopia);
   formulario.append(
-    campo(copia, T.etiquetaCopia, T.ayudaCopia).caja,
+    conRecordada,
+    cajaCopia,
     campo(frase, T.etiquetaFrase, T.ayudaFrase).caja,
+    cajaRecordar,
     error,
     botones,
   );
@@ -155,6 +191,17 @@ export function montarClave(
     zona.dataset["estado"] = estadoClave;
   };
   /** Mientras se abre: el botón, desactivado; con un plazo, por si no llega respuesta. */
+  /** Si este navegador recuerda la copia (lo dice el SharedWorker), y si se eligió otro fichero. */
+  let recordada = false;
+  let conFichero = false;
+  const pintarFormulario = () => {
+    const soloFrase = recordada && !conFichero;
+    conRecordada.hidden = !soloFrase;
+    cajaCopia.hidden = soloFrase;
+    cajaRecordar.hidden = soloFrase;
+    otroFichero.hidden = !soloFrase;
+    olvidarCopia.hidden = !recordada;
+  };
   let abriendo = false;
   let plazo: ReturnType<typeof setTimeout> | undefined;
   /** Se acabó de abrir (bien, mal o sin respuesta): el botón otra vez, y el estado como estaba. */
@@ -185,6 +232,9 @@ export function montarClave(
       terminar();
       zona.open = false;
     }
+    recordada = m.recordada === true;
+    if (!recordada) conFichero = false;
+    pintarFormulario();
     queEs.hidden = e.abierta;
     sinClave.hidden = e.abierta || paginaClave === undefined;
     abrir.hidden = e.abierta || !formulario.hidden;
@@ -203,7 +253,20 @@ export function montarClave(
     formulario.hidden = false;
     abrir.hidden = true;
     callar();
+    pintarFormulario();
+    (recordada && !conFichero ? frase : copia).focus();
+  });
+  otroFichero.addEventListener("click", () => {
+    conFichero = true;
+    callar();
+    pintarFormulario();
     copia.focus();
+  });
+  olvidarCopia.addEventListener("click", () => {
+    conFichero = false;
+    callar();
+    cliente.olvidarCopia();
+    estado.textContent = T.copiaOlvidada;
   });
   cancelar.addEventListener("click", () => {
     borrar();
@@ -220,8 +283,9 @@ export function montarClave(
     ev.preventDefault();
     if (abriendo) return;
     callar();
+    const soloFrase = recordada && !conFichero;
     const fichero = copia.files?.[0];
-    if (fichero === undefined) {
+    if (!soloFrase && fichero === undefined) {
       decir(T.faltaCopia, copia);
       return;
     }
@@ -231,6 +295,19 @@ export function montarClave(
       return;
     }
     frase.value = "";
+    if (soloFrase || fichero === undefined) {
+      // Con la copia recordada: la frase sola.
+      abriendo = true;
+      enviar.disabled = true;
+      estado.textContent = T.abriendo;
+      plazo = setTimeout(() => {
+        if (!abriendo) return;
+        terminar();
+        decir(T.sinRespuesta, frase);
+      }, PLAZO_ABRIR_MS);
+      cliente.abrirRecordada(f);
+      return;
+    }
     const fallo = (mensaje: string) => {
       terminar();
       decir(mensaje, copia);
@@ -255,7 +332,7 @@ export function montarClave(
           fallo(T.noEsCopia);
           return;
         }
-        cliente.abrir(texto, f);
+        cliente.abrir(texto, f, recordar.checked);
       },
       () => {
         fallo(T.noSeLee);

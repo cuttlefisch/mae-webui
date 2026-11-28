@@ -61,8 +61,11 @@ describe("problemasDe", () => {
     });
     expect(p.pisan).toEqual(["#menu a / #menu b"]);
   });
-  it("el desborde de lado, en píxeles", () => {
-    expect(problemasDe({ ...base, anchoDocumento: 1040, elementos: [] }).desborde).toBe(40);
+  it("el desborde de lado, en píxeles, y qué se sale (solo si hay desborde)", () => {
+    const p = problemasDe({ ...base, anchoDocumento: 1040, elementos: [], fuera: ["header «x»"] });
+    expect(p.desborde).toBe(40);
+    expect(p.desbordan).toEqual(["header «x»"]);
+    expect(problemasDe({ ...base, elementos: [], fuera: ["header «x»"] }).desbordan).toEqual([]);
   });
   it("un control tapado (el botón de la clave, el 27/11) y uno sin nombre", () => {
     const p = problemasDe({

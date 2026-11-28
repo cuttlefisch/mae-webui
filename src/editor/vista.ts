@@ -9,7 +9,9 @@ import { formatoALaVista, type OpcionesFormato } from "./formato-cm.ts";
 import { atajoEnlace, atajosFormato, type NodoEnlazable } from "./ordenes-cm.ts";
 import type { NodoEnPestana } from "./pestana.ts";
 import { resaltado, type Resaltador } from "./resaltado-cm.ts";
+import { tablas } from "./tablas-cm.ts";
 import { avisarCambiosDeTexto } from "./vista-previa.ts";
+import { enlacesAlPegar, type OpcionesEnlaces } from "./enlaces-pegar-cm.ts";
 
 /**
  * Lo que se añade al estado de un nodo en la vista (se da al abrir, ClientePestana.abrir).
@@ -21,15 +23,18 @@ export function extensionesDeVista(
   alCambiarTexto?: () => void,
   formato?: OpcionesFormato,
   elegirNodo?: () => Promise<NodoEnlazable | null>,
+  enlaces?: OpcionesEnlaces,
 ) {
   return [
     history(),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,
     resaltado(resaltar),
+    tablas(),
     ...(formato ? [formatoALaVista(formato), atajosFormato] : []),
     ...(formato && elegirNodo ? [atajoEnlace(elegirNodo)] : []),
     ...(alCambiarTexto ? [avisarCambiosDeTexto(alCambiarTexto)] : []),
+    ...(enlaces ? [enlacesAlPegar(enlaces)] : []),
   ];
 }
 

@@ -3,7 +3,8 @@
 // con el mae-crypto de verdad (vendor/mae-crypto): solo se queda la de la cuenta de la sesión; firma lo
 // que verifica el demonio; se olvida (forget y dispose) en cada salida, a los 15 minutos sin editar y
 // a las 12 horas; y a quien escucha solo le llega si está abierta y su huella.
-import { huellaCorta } from "../../src/editor/textos-clave.ts";
+import { huellaCorta, TEXTOS_CLAVE } from "../../src/editor/textos-clave.ts";
+import { almacenEnMemoria } from "../../src/editor/copias-dispositivo.ts";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { instantiate, type MaeCrypto } from "mae-crypto";
@@ -353,3 +354,105 @@ async function hasta(cond: () => boolean, ms = 3000): Promise<void> {
     await new Promise((r) => setTimeout(r, 5));
   }
 }
+
+describe("ControlClave: la copia recordada en este dispositivo (ADR-0017, enmienda del 2026-11-28)", () => {
+  function puerto() {
+    const recibido: DeClave[] = [];
+    let oyente: ((e: MessageEvent) => void) | undefined;
+    const p: PuertoSesion = {
+      postMessage: (m) => recibido.push(m as DeClave),
+      addEventListener: (_t, f) => {
+        oyente = f;
+      },
+    };
+    const mandar = (m: unknown) => {
+      oyente?.({ data: m } as MessageEvent);
+    };
+    return { p, recibido, mandar };
+  }
+  const ultimoEstado = (r: DeClave[]) =>
+    r.filter((m): m is Extract<DeClave, { t: "clave/estado" }> => m.t === "clave/estado").at(-1);
+  const errores = (r: DeClave[]) =>
+    r.filter((m): m is Extract<DeClave, { t: "clave/error" }> => m.t === "clave/error");
+
+  function montarConCopias(cuenta: () => string | undefined) {
+    const { ll } = montar();
+    const almacen = almacenEnMemoria();
+    const c = new ControlClave(
+      ll,
+      () => UNA.huella,
+      () => true,
+      { almacen, cuenta },
+    );
+    const a = puerto();
+    c.conectar(a.p);
+    a.mandar({ t: "clave/hola" });
+    return { ll, almacen, a };
+  }
+
+  it("al abrir con «recordar», se guarda la copia tal cual (ni la frase ni nada más) para la cuenta, y se dice", async () => {
+    const { ll, almacen, a } = montarConCopias(() => "emisor\u0000ana");
+    await hasta(() => ultimoEstado(a.recibido)?.recordada === false);
+    a.mandar({ t: "clave/abrir", copia: UNA.copia, frase: FRASE, recordar: true });
+    await hasta(() => ultimoEstado(a.recibido)?.recordada === true, 10_000);
+    expect(ll.estado.abierta).toBe(true);
+    expect([...almacen.datos.entries()]).toEqual([
+      ["emisor\u0000ana", { huella: UNA.huella, copia: UNA.copia }],
+    ]);
+    expect(JSON.stringify([...almacen.datos.values()]).includes(FRASE)).toBe(false);
+  });
+
+  it("sin «recordar», con una frase que no es o con algo que no es una copia, no se guarda nada", async () => {
+    const { almacen, a } = montarConCopias(() => "emisor\u0000ana");
+    a.mandar({
+      t: "clave/abrir",
+      copia: UNA.copia,
+      frase: "no es la frase de esta copia",
+      recordar: true,
+    });
+    await hasta(() => errores(a.recibido).length === 1, 10_000);
+    a.mandar({ t: "clave/recordar", copia: "-----BEGIN PGP " + "PRIVATE " + "KEY BLOCK-----" });
+    a.mandar({ t: "clave/abrir", copia: UNA.copia, frase: FRASE });
+    await hasta(() => ultimoEstado(a.recibido)?.estado.abierta === true, 10_000);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(almacen.datos.size).toBe(0);
+  });
+
+  it("otro día: se abre con la frase sola; otra cuenta en el mismo navegador no la ve; olvidarla la borra", async () => {
+    let cuenta = "emisor\u0000ana";
+    const { ll, almacen, a } = montarConCopias(() => cuenta);
+    await almacen.guardar("emisor\u0000ana", { huella: UNA.huella, copia: UNA.copia });
+    a.mandar({ t: "clave/abrir-recordada", frase: FRASE });
+    await hasta(() => ll.estado.abierta, 10_000);
+    ll.olvidar("pedido");
+    // Otra cuenta: no hay copia para ella, y se dice.
+    cuenta = "emisor\u0000carla";
+    a.mandar({ t: "clave/abrir-recordada", frase: FRASE });
+    await hasta(() => errores(a.recibido).length === 1);
+    expect(errores(a.recibido)[0]?.mensaje).toBe(TEXTOS_CLAVE.sinRecordada);
+    expect(ll.estado.abierta).toBe(false);
+    // Olvidar la copia (la de la cuenta de ahora).
+    cuenta = "emisor\u0000ana";
+    a.mandar({ t: "clave/olvidar-copia" });
+    await hasta(() => almacen.datos.size === 0);
+    await hasta(() => ultimoEstado(a.recibido)?.recordada === false);
+  });
+
+  it("otra página no puede cambiar la copia recordada por la de otra clave: solo la de la vinculada", async () => {
+    const { almacen, a } = montarConCopias(() => "emisor\u0000ana");
+    a.mandar({ t: "clave/recordar", copia: OTRA.copia });
+    await hasta(() => errores(a.recibido).length === 1);
+    expect(errores(a.recibido)[0]?.mensaje).toBe(TEXTOS_CLAVE.noEsLaVinculada);
+    expect(almacen.datos.size).toBe(0);
+    a.mandar({ t: "clave/recordar", copia: UNA.copia });
+    await hasta(() => almacen.datos.size === 1);
+  });
+
+  it("sin sesión (sin cuenta), nada se lee ni se guarda", async () => {
+    const { almacen, a } = montarConCopias(() => undefined);
+    a.mandar({ t: "clave/recordar", copia: UNA.copia });
+    a.mandar({ t: "clave/abrir-recordada", frase: FRASE });
+    await hasta(() => errores(a.recibido).length === 1);
+    expect(almacen.datos.size).toBe(0);
+  });
+});

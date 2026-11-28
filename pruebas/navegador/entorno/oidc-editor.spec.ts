@@ -32,6 +32,7 @@ import { TODO_GUARDADO } from "../../../src/editor/estado-conexion.ts";
 import { montarEntornoServidor, type EntornoServidor } from "./entorno-servidor.ts";
 import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
+import { guardarCopia } from "../clave-pasos.ts";
 
 test.describe.configure({ mode: "serial", timeout: 240_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
@@ -158,6 +159,8 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
     await expect(estado).toContainText("Clave generada");
     const huella = (await page.locator("#clave-huella").textContent()) ?? "";
     expect(huella).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
+    // Vincular va tras guardar la copia.
+    await guardarCopia(page, "una frase de prueba bastante larga");
     await boton(page, "Vincular a mi cuenta").click();
     await expect(estado).toContainText("Clave vinculada", { timeout: 30_000 });
     expect(

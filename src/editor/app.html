@@ -52,6 +52,7 @@
           <span class="actual" id="ruta-actual" aria-current="page"></span>
         </nav>
         <span id="estado" class="estado-conexion" data-estado="conectando">Conectando…</span>
+        <span id="guardado" class="guardado"></span>
         <nav class="enlaces-kb" id="enlaces-kb" aria-label="La KB">
           <a id="a-revision" href="">Revisión</a>
           <a id="a-clave" href="">Tu clave de MAE</a>
@@ -141,7 +142,9 @@
     <template id="t-nodo">
       <h1 id="titulo-vista" class="oculto-visual"></h1>
       <span id="modo"></span>
+      <button type="button" id="guardar-copia" hidden>Guardar una copia</button>
       <span id="presentes" aria-live="polite"></span>
+      <span id="aviso-enlace" class="aviso-enlace" role="status"></span>
       <div class="barra" role="toolbar" aria-label="Barra del editor" id="barra">
         <div id="barra-formato" hidden></div>
         <div class="barra-vista" role="group" aria-label="Vista">
@@ -194,6 +197,7 @@
             <div id="todo"></div>
             <div id="prioridad"></div>
           </div>
+          <p id="fila-revision" class="fila-revision" hidden></p>
         </div>
       </details>
       <details class="seccion" open>

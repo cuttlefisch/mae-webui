@@ -10,6 +10,8 @@ import "./confianza.ts";
 import wasmUrl from "../../vendor/mae-crypto/mae_crypto_wasm.wasm?url";
 import { cargarMaeCrypto } from "../mae-crypto/cargar.ts";
 import { ClaveEnMemoria } from "./clave.ts";
+import { ClienteClave } from "./clave-trabajador.ts";
+import { TEXTOS_CLAVE } from "./textos-clave.ts";
 import { montarClave } from "./clave-vista.ts";
 import { identidad } from "./identidad.ts";
 import { enlaceIndice, exigirKbValida, leerParametros, nombreTrabajador } from "./parametros.ts";
@@ -55,8 +57,25 @@ if (identidad().tipo === "servidor") {
   // Con addEventListener, el puerto no entrega nada hasta start() (en el índice y el editor lo hace
   // ClientePestana; aquí no hay).
   trabajador.port.start();
-  const vista = montarClave(document, clave, { vinculador: cliente });
-  montarSesion(document.querySelector("header") as HTMLElement, cliente, { conKbs: false });
+  // Recordar la copia en este navegador: lo guarda el SharedWorker, por la cuenta de la sesión.
+  const claveDelTrabajador = new ClienteClave(trabajador.port);
+  // Si recordarla falló (sin espacio, otra clave), se dice; si la recuerda, también.
+  const estadoCopia = document.getElementById("clave-estado-copia");
+  claveDelTrabajador.alError = (mensaje) => {
+    if (estadoCopia) estadoCopia.textContent = `${TEXTOS_CLAVE.noSeRecordo}: ${mensaje}`;
+  };
+  claveDelTrabajador.alEstado = (e) => {
+    if (estadoCopia && e.recordada === true) estadoCopia.textContent = TEXTOS_CLAVE.recordadaAqui;
+  };
+  const vista = montarClave(document, clave, {
+    vinculador: cliente,
+    recordar: (copia) => {
+      claveDelTrabajador.recordar(copia);
+    },
+  });
+  montarSesion(document.getElementById("cabecera-clave") as HTMLElement, cliente, {
+    conKbs: false,
+  });
   const barra = cliente.alEstado;
   cliente.alEstado = (e) => {
     barra(e);

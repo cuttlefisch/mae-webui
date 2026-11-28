@@ -49,3 +49,31 @@ export function textoDePresentes(nombres: readonly string[]): string {
   );
   return unicos.length === 0 ? "" : `En esta página: ${unicos.join(", ")}`;
 }
+
+/**
+ * Cuánto hace que se guardó, en palabras («Guardado hace un momento», «… hace 3 min», «… hace 2 h»),
+ * para la cabecera, como «Guardado» de un documento compartido. `ms`: los milisegundos desde entonces.
+ */
+export function guardadoHace(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 45) return "Guardado hace un momento";
+  const min = Math.round(s / 60);
+  if (min < 60) return `Guardado hace ${String(Math.max(1, min))} min`;
+  return `Guardado hace ${String(Math.floor(min / 60))} h`;
+}
+
+/** Cada cuánto se vuelve a decir cuánto hace (ms). */
+export const CADA_GUARDADO_MS = 30_000;
+
+/** El nombre de la copia que se guarda sin conexión: el título, sin lo que no cabe en un fichero. */
+export function nombreDeCopia(titulo: string, id: string): string {
+  const limpio = titulo
+    .normalize("NFC")
+    // Los de control, a propósito: un nombre de fichero no los lleva.
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  return `${limpio === "" || /^\.+$/.test(limpio) ? id : limpio}.org`;
+}

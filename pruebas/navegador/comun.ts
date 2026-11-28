@@ -15,6 +15,14 @@ export interface Pruebas {
   cliente: ClienteMaeOrg;
   cargarAlterado(): Promise<string>;
   pintorDeMarco: typeof pintorDeMarco;
+  tablas: { montar(texto: string): { vista: EditorView } };
+  enlaces: {
+    montar(
+      texto: string,
+      titulos: Record<string, string>,
+    ): { vista: EditorView; pegar(t: string): void; soltar(url: string, pos: number): void };
+  };
+  filaRevision: { montar(respuesta: unknown): void };
   formato: {
     montar(
       texto: string,

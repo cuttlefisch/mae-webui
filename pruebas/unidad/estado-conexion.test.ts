@@ -11,6 +11,8 @@ import {
   textoDeConexion,
   textoDeModo,
   textoDePresentes,
+  guardadoHace,
+  nombreDeCopia,
 } from "../../src/editor/estado-conexion.ts";
 import { MENSAJE_SIN_CLAVE } from "../../src/editor/proveedor.ts";
 
@@ -60,5 +62,27 @@ describe("textoDePresentes", () => {
       "En esta página: Usuario 1, Usuario 2",
     );
     expect(textoDePresentes([])).toBe("");
+  });
+});
+
+describe("guardadoHace", () => {
+  it("en palabras: un momento, minutos, horas", () => {
+    expect(guardadoHace(0)).toBe("Guardado hace un momento");
+    expect(guardadoHace(44_999)).toBe("Guardado hace un momento");
+    expect(guardadoHace(45_000)).toBe("Guardado hace 1 min");
+    expect(guardadoHace(3 * 60_000)).toBe("Guardado hace 3 min");
+    expect(guardadoHace(59 * 60_000)).toBe("Guardado hace 59 min");
+    expect(guardadoHace(60 * 60_000)).toBe("Guardado hace 1 h");
+    expect(guardadoHace(-5)).toBe("Guardado hace un momento");
+  });
+});
+
+describe("nombreDeCopia", () => {
+  it("el título, sin lo que no cabe en un fichero; sin título (o solo puntos), el id", () => {
+    expect(nombreDeCopia("Plan de copias", "n1")).toBe("Plan de copias.org");
+    expect(nombreDeCopia('a/b\\c:d*e?"f<g>h|i', "n1")).toBe("abcdefghi.org");
+    expect(nombreDeCopia("  ", "n1")).toBe("n1.org");
+    expect(nombreDeCopia("..", "n1")).toBe("n1.org");
+    expect(nombreDeCopia("x".repeat(200), "n1")).toBe(`${"x".repeat(80)}.org`);
   });
 });

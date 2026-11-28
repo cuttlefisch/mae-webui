@@ -180,8 +180,8 @@ M = {
         '  nodosIndice.poner(nodos);\n',
         ''),
     'enlace: sin Ctrl+K en la página': ('src/editor/vista-nodo.ts',
-        '          elegirNodo,\n        ),',
-        '        ),'),
+        '          elegirNodo,\n          {\n            origen: location.origin,',
+        '          undefined,\n          {\n            origen: location.origin,'),
     # la barra de formato en la página del editor
     'barra: el botón de formato no la pinta': ('src/editor/vista-nodo.ts',
         '      pintarBotonFormato();\n      pintarBarra();\n',

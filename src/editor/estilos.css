@@ -2247,7 +2247,9 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 .clave-campo input {
   max-width: 100%;
 }
-#clave-error:not([hidden]) {
+/* Solo con algo que decir: la página de la clave tiene su #clave-error siempre, vacío si no hay error
+   (sin esto, una raya roja sola bajo el estado). */
+#clave-error:not([hidden]):not(:empty) {
   margin: 0;
   padding: 0.4rem 0.6rem;
   border-left: 3px solid var(--aviso-failure);
@@ -2298,4 +2300,128 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 #indice-aviso:empty {
   display: none;
+}
+/* La página de la clave: para qué es, el aviso de la copia, y lo obligatorio a la vista. */
+.clave-intro p {
+  max-width: 42rem;
+}
+.clave-aviso {
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--aviso-failure);
+}
+.clave-paso .obligatorio {
+  font-weight: 400;
+  color: var(--apagado);
+}
+/* «Termina de preparar tu cuenta» (app.ts, el flujo 13): arriba del centro, con su botón. */
+.preparar-cuenta {
+  margin: 1rem 2rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--borde-panel);
+  border-left: 4px solid var(--acento);
+  border-radius: 6px;
+  background: var(--fondo);
+}
+.preparar-cuenta h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.1rem;
+}
+.preparar-cuenta p {
+  margin: 0 0 0.5rem;
+  max-width: 40rem;
+}
+.boton-enlace {
+  display: inline-block;
+  padding: 0.3rem 0.8rem;
+  border: 1px solid var(--acento);
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .preparar-cuenta {
+    margin: 0.75rem 0.75rem 0;
+  }
+}
+/* La copia recordada en el desplegable de la clave: la casilla con su ayuda, y los botones de texto. */
+.clave-recordar {
+  width: 100%;
+}
+.boton-texto {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--acento);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+}
+/* Lo que se oculta con «hidden» y tiene su propio display (los campos del desplegable de la clave):
+   el display de arriba le ganaba al atributo (el flujo 3 lo vio: el fichero, a la vista con la copia
+   recordada). */
+.clave-campo[hidden],
+.clave-recordar[hidden],
+.clave-botones [hidden] {
+  display: none;
+}
+/* La huella y la clave pública de la página de la clave se parten donde haga falta: en el teléfono
+   se salían de lado (el flujo 13 lo vio a 390 px). */
+#clave-datos code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+/* La cabecera de la página de la clave (clave.html, #cabecera-clave; no la del editor): sus piezas y
+   la barra de la sesión parten línea en el teléfono (la regla de una línea es para la del editor; aquí
+   se salía de lado, el flujo 13 lo vio a 390 px). Por su id: «body > header» también era la cabecera
+   del editor montada sola (pruebas/navegador/pagina-sesion.ts), y la partía. */
+#cabecera-clave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+#cabecera-clave #zona-sesion,
+#cabecera-clave #sesion {
+  min-width: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+/* El estado y los errores de la página de la clave dicen la huella (SHA256:… sin espacios): se parte
+   donde haga falta (el flujo 13, a 390 px: el texto se salía de su párrafo). */
+#clave-estado,
+#clave-error,
+#clave-vinculacion {
+  overflow-wrap: anywhere;
+}
+/* «Guardado hace …», junto al estado de la conexión: discreto; solo donde la cabecera tiene sitio. */
+.guardado {
+  color: var(--apagado);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.guardado:empty {
+  display: none;
+}
+@media (max-width: 1499px) {
+  .guardado {
+    display: none;
+  }
+}
+#guardar-copia {
+  margin-left: 0.5rem;
+}
+/* Por qué un enlace no cayó donde se soltó o se pegó (enlaces-pegar-cm.ts). */
+.aviso-enlace:empty {
+  display: none;
+}
+.aviso-enlace {
+  color: var(--aviso-failure);
+  font-size: 0.85rem;
+}
+/* La fila del estado de la revisión (vista-fila-revision.ts). */
+.fila-revision {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
 }

@@ -548,3 +548,92 @@ describe("moverElementos: lo que un cambio deja vacío", () => {
     expect(moverElementos(es, cambio)).toEqual([]);
   });
 });
+
+describe("lo que es del archivo, oculto: las palabras clave y los cajones de propiedades", () => {
+  const TEXTO =
+    "#+title: Inicio\n#+language: es\n\nUn párrafo.\n\n* Si pasa algo\n:PROPERTIES:\n:CUSTOM_ID: 071d22bb\n:END:\n- uno\n* Solo su ancla\n:PROPERTIES:\n:CUSTOM_ID: 3f2d9b68\n:END:\nDos.\n";
+  const cajones = (t: string) => {
+    const r: { desde: number; hasta: number }[] = [];
+    for (let i = t.indexOf(":PROPERTIES:"); i >= 0; i = t.indexOf(":PROPERTIES:", i + 1))
+      r.push({ desde: i, hasta: t.indexOf(":END:\n", i) + ":END:\n".length });
+    return r;
+  };
+  const estado = (sel = 0, texto = TEXTO) =>
+    EditorState.create({
+      doc: texto,
+      selection: { anchor: sel },
+      extensions: [formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => true })],
+    }).update({ effects: ponerElementos.of(formato(maeOrg, texto)) }).state;
+
+  it("se ocultan enteros, con su salto de línea: las dos palabras clave y los dos cajones", () => {
+    const s = estado(TEXTO.indexOf("Un párrafo"));
+    const o = ocultos(estadoFormato(s)?.decoraciones ?? Decoration.none, TEXTO);
+    expect(o).toEqual(
+      expect.arrayContaining([
+        "0:#+title: Inicio\n",
+        "16:#+language: es\n",
+        ...cajones(TEXTO).map((c) => `${String(c.desde)}:${TEXTO.slice(c.desde, c.hasta)}`),
+      ]),
+    );
+  });
+
+  it("con el cursor dentro, se ve; en su borde (el principio del cuerpo, tras el cajón), no", () => {
+    const [c] = cajones(TEXTO);
+    if (!c) throw new Error("sin cajón");
+    const dentro = estado(c.desde + 3);
+    expect(ocultos(estadoFormato(dentro)?.decoraciones ?? Decoration.none, TEXTO)).not.toContain(
+      `${String(c.desde)}:${TEXTO.slice(c.desde, c.hasta)}`,
+    );
+    const borde = estado(c.hasta);
+    expect(ocultos(estadoFormato(borde)?.decoraciones ?? Decoration.none, TEXTO)).toContain(
+      `${String(c.desde)}:${TEXTO.slice(c.desde, c.hasta)}`,
+    );
+  });
+
+  for (const ev of ["input.type", "input.paste", "input.drop", "move.drop"] as const) {
+    it(`lo que cae al principio de un cajón oculto (${ev}) va detrás de su :END:, y el cajón queda igual, byte a byte`, () => {
+      for (const c of cajones(TEXTO)) {
+        const s = estado(TEXTO.indexOf("Un párrafo"));
+        const t = s.update({
+          changes: { from: c.desde, insert: "[[id:abc][Enlace]]" },
+          userEvent: ev,
+        });
+        expect(t.state.sliceDoc(c.desde, c.hasta)).toBe(TEXTO.slice(c.desde, c.hasta));
+        expect(t.state.sliceDoc(c.hasta, c.hasta + 18)).toBe("[[id:abc][Enlace]]");
+        expect(t.state.selection.main.head).toBe(c.hasta + 18);
+      }
+    });
+  }
+
+  it("un cursor puesto al principio de un cajón oculto se va detrás de su :END:", () => {
+    const [c] = cajones(TEXTO);
+    if (!c) throw new Error("sin cajón");
+    const s = estado(TEXTO.indexOf("Un párrafo"));
+    const t = s.update({ selection: { anchor: c.desde }, userEvent: "select.pointer" });
+    expect(t.state.selection.main.head).toBe(c.hasta);
+  });
+
+  it("un cambio que no es de quien edita (de otro, o del programa) no se mueve; ni lo que no cae en el principio", () => {
+    const [c] = cajones(TEXTO);
+    if (!c) throw new Error("sin cajón");
+    const s = estado(TEXTO.indexOf("Un párrafo"));
+    const remoto = s.update({ changes: { from: c.desde, insert: "x" } });
+    expect(remoto.state.sliceDoc(c.desde, c.desde + 1)).toBe("x");
+    const enOtroSitio = s.update({
+      changes: { from: c.desde - 1, insert: "y" },
+      userEvent: "input.type",
+    });
+    expect(enOtroSitio.state.sliceDoc(c.desde - 1, c.desde)).toBe("y");
+  });
+
+  it("sin el formato a la vista, nada se oculta ni se mueve", () => {
+    const [c] = cajones(TEXTO);
+    if (!c) throw new Error("sin cajón");
+    const s = EditorState.create({
+      doc: TEXTO,
+      extensions: [formatoALaVista({ formatear: () => Promise.resolve([]), inicial: () => false })],
+    }).update({ effects: ponerElementos.of(formato(maeOrg, TEXTO)) }).state;
+    const t = s.update({ changes: { from: c.desde, insert: "z" }, userEvent: "input.type" });
+    expect(t.state.sliceDoc(c.desde, c.desde + 1)).toBe("z");
+  });
+});

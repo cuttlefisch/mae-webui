@@ -5,6 +5,8 @@
 // monta su vista en <main> y la desmonta al irse, sin recargar: moverse entre las vistas de una KB no
 // abre otra sesión con el demonio.
 // Lo primero: las políticas de Trusted Types, antes de cualquier sumidero (confianza.ts).
+import { NEGATIVAS_TERMINALES } from "./transporte-c.ts";
+import { TEXTOS_CUENTA } from "./textos-clave.ts";
 import "./confianza.ts";
 import { barraConTeclado, ponerIconos } from "../componentes/iconos.ts";
 import { columnasRecordadas, montarPestanas } from "../componentes/marco.ts";
@@ -25,7 +27,7 @@ import { ClientePestana } from "./pestana.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
 import { leerRuta, type Ruta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
-import { textoDeConexion } from "./estado-conexion.ts";
+import { textoDeConexion, CADA_GUARDADO_MS, guardadoHace } from "./estado-conexion.ts";
 import { montarClave } from "./clave-barra.ts";
 import { ClienteClave } from "./clave-trabajador.ts";
 import { montarNodo } from "./vista-nodo.ts";
@@ -225,7 +227,66 @@ addEventListener("beforeunload", (ev) => {
   // Los navegadores que aún lo piden para preguntar (el tipo de TypeScript lo da por booleano).
   (ev as unknown as { returnValue: string }).returnValue = "";
 });
+// «Termina de preparar tu cuenta» (el flujo 13): si el demonio no deja entrar porque la cuenta no
+// tiene clave vinculada, un aviso arriba del centro, con el porqué y el camino a la página de la clave
+// (antes, solo una línea en la cabecera). Se vuelve a poner tras pintar cada vista.
+let sinClaveVinculada = false;
+function pintarAvisoCuenta(): void {
+  const viejo = document.getElementById("preparar-cuenta");
+  if (!sinClaveVinculada) {
+    viejo?.remove();
+    return;
+  }
+  if (viejo) return;
+  const aviso = document.createElement("section");
+  aviso.id = "preparar-cuenta";
+  aviso.className = "preparar-cuenta";
+  aviso.setAttribute("aria-labelledby", "h-preparar-cuenta");
+  const h = document.createElement("h2");
+  h.id = "h-preparar-cuenta";
+  h.textContent = TEXTOS_CUENTA.titulo;
+  const p = document.createElement("p");
+  p.textContent = TEXTOS_CUENTA.porque;
+  const a = document.createElement("a");
+  a.className = "boton-enlace";
+  a.href = enlace(parametros, { vista: "clave" });
+  a.textContent = TEXTOS_CUENTA.ir;
+  aviso.append(h, p, a);
+  elVista.prepend(aviso);
+}
+// «Guardado hace …» (como un documento compartido): desde la última vez que lo escrito llegó (lo
+// pendiente pasó a nada con la conexión en línea); se vuelve a decir cada CADA_GUARDADO_MS.
+const elGuardado = porId("guardado");
+let ultimoGuardado: number | undefined;
+let estadoGuardado: { estado: string; pendiente: boolean } = { estado: "", pendiente: false };
+const pintarGuardado = () => {
+  const al = estadoGuardado.estado === "en-linea" && !estadoGuardado.pendiente;
+  elGuardado.textContent =
+    al && ultimoGuardado !== undefined ? guardadoHace(Date.now() - ultimoGuardado) : "";
+};
+setInterval(pintarGuardado, CADA_GUARDADO_MS);
+/** Sin conexión (o parado) con algo sin mandar: «Guardar una copia» en la vista del nodo. */
+function pintarGuardarCopia(): void {
+  const copia = document.getElementById("guardar-copia");
+  if (copia)
+    copia.hidden = !(
+      estadoGuardado.pendiente &&
+      estadoGuardado.estado !== "en-linea" &&
+      estadoGuardado.estado !== "sincronizando"
+    );
+}
 cliente.alCambiarEstado = (e) => {
+  const antes = sinClaveVinculada;
+  // El detalle es el texto de la negativa seguido de su código (transporte-c.ts, SesionRechazada).
+  const sinVincular = NEGATIVAS_TERMINALES["identity_not_bound"];
+  sinClaveVinculada = sinVincular !== undefined && (e.detalle?.startsWith(sinVincular) ?? false);
+  if (antes !== sinClaveVinculada) pintarAvisoCuenta();
+  const pendienteAntes = estadoGuardado.pendiente;
+  estadoGuardado = { estado: e.estado, pendiente: e.pendiente === true };
+  if (e.estado === "en-linea" && e.pendiente !== true && pendienteAntes)
+    ultimoGuardado = Date.now();
+  pintarGuardado();
+  pintarGuardarCopia();
   // La conexión vuelve: las KB, otra vez (la pertenencia pudo cambiar mientras).
   if (e.estado === "en-linea" && estadoAntes === "sin-conexion") barraSesion?.refrescarKbs();
   estadoAntes = e.estado;
@@ -316,6 +377,8 @@ function pintar(r: Ruta): void {
         turno,
         lista,
         indice: enlace(parametros, { vista: "indice" }),
+        kb,
+        revisiones: enlace(parametros, { vista: "revisiones" }),
       },
       r.nodo,
     );
@@ -356,6 +419,8 @@ function pintar(r: Ruta): void {
 const claveDe = (r: Ruta) => (r.vista === "nodo" ? `nodo/${r.nodo}` : r.vista);
 
 pintar(inicial);
+pintarAvisoCuenta();
+pintarGuardarCopia();
 enrutar({
   esDeAqui(u) {
     const r = leerRuta(u.pathname);
@@ -375,6 +440,8 @@ enrutar({
     }
     if (claveDe(r) === claveDe(actual)) return;
     pintar(r);
+    pintarAvisoCuenta();
+    pintarGuardarCopia();
     if (como === "clic") {
       // El foco, al contenido nuevo (quien usa un lector de pantalla oye dónde está), y arriba.
       elVista.focus({ preventScroll: true });

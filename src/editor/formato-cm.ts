@@ -178,6 +178,16 @@ export function tocaLaSeleccion(seleccion: EditorSelection, desde: number, hasta
   return seleccion.ranges.some((r) => dentro(r.anchor) || dentro(r.head));
 }
 
+/** Si un extremo de la selección está dentro de [desde, hasta], sin contar los bordes. */
+export function dentroDeLaSeleccion(
+  seleccion: EditorSelection,
+  desde: number,
+  hasta: number,
+): boolean {
+  const dentro = (p: number) => p > desde && p < hasta;
+  return seleccion.ranges.some((r) => dentro(r.anchor) || dentro(r.head));
+}
+
 export interface Decorado {
   /** Lo que se pinta: el formato de cada elemento y lo que se oculta. */
   decoraciones: DecorationSet;
@@ -235,6 +245,10 @@ export function decorar(
     } else if (e.tipo === "termino") {
       formato.push(Decoration.mark({ class: "cm-fmt-termino" }).range(e.desde, e.hasta));
       continue;
+    } else if (e.tipo === "metadatos") {
+      // Entero, salvo con un extremo de la selección DENTRO (no en sus bordes): el principio del cuerpo
+      // tras un cajón (su borde final) no lo revela.
+      revelado = dentroDeLaSeleccion(seleccion, e.desde, e.hasta);
     } else if (e.tipo === "vineta") {
       if (!enSuLinea(e)) ocultos.push(VINETA.range(e.desde, e.hasta));
       continue;
@@ -369,6 +383,53 @@ export function estadoFormato(estado: EditorState): Readonly<EstadoFormato> | un
   return estado.field(campo, false);
 }
 
+/** Lo que escribe quien edita (y no un cambio de otro, que llega sin estos eventos). */
+const DE_QUIEN_EDITA = ["input", "paste", "drop", "move"] as const;
+
+/**
+ * Con el formato a la vista, un cajón de propiedades oculto no es un sitio donde caiga nada: el
+ * principio del cuerpo tras un encabezado está a la vista justo donde empieza el cajón, y lo que se
+ * escribiera, pegara o soltara ahí quedaría entre el encabezado y su cajón (que dejaría de serlo). Un
+ * solo cambio que inserta justo al principio de un cajón oculto va detrás de su =:END:=; un cursor que
+ * se pone ahí, también. Lo demás, tal cual. Devuelve la transacción nueva, o null si no hay que tocarla.
+ */
+export function detrasDelCajon(tr: Transaction): TransactionSpec | null {
+  const e = tr.startState.field(campo, false);
+  if (!e?.activo) return null;
+  const cajones = e.elementos.filter(
+    (x): x is Extract<ElementoFormato, { tipo: "metadatos" }> =>
+      x.tipo === "metadatos" &&
+      x.cajon &&
+      !dentroDeLaSeleccion(tr.startState.selection, x.desde, x.hasta),
+  );
+  if (cajones.length === 0) return null;
+  const cajonEn = (p: number) => cajones.find((c) => c.desde === p);
+  if (tr.docChanged) {
+    if (!DE_QUIEN_EDITA.some((ev) => tr.isUserEvent(ev))) return null;
+    const cambios: { desde: number; hasta: number; texto: string }[] = [];
+    tr.changes.iterChanges((desde, hasta, _a, _b, texto) => {
+      cambios.push({ desde, hasta, texto: texto.toString() });
+    });
+    const unico = cambios[0];
+    if (cambios.length !== 1 || unico === undefined || unico.desde !== unico.hasta) return null;
+    const c = cajonEn(unico.desde);
+    if (!c) return null;
+    const evento = DE_QUIEN_EDITA.find((ev) => tr.isUserEvent(ev)) ?? "input";
+    return {
+      changes: { from: c.hasta, insert: unico.texto },
+      selection: { anchor: c.hasta + unico.texto.length },
+      userEvent: evento,
+      scrollIntoView: tr.scrollIntoView,
+    };
+  }
+  if (tr.selection !== undefined) {
+    const r = tr.selection.main;
+    const c = r.empty ? cajonEn(r.head) : undefined;
+    if (c && tr.selection.ranges.length === 1) return { selection: { anchor: c.hasta } };
+  }
+  return null;
+}
+
 /** El modo de formato a la vista: el campo con su estado y el plugin que pide los elementos. */
 export function formatoALaVista(opciones: OpcionesFormato): Extension {
   const plugin = ViewPlugin.fromClass(
@@ -407,7 +468,12 @@ export function formatoALaVista(opciones: OpcionesFormato): Extension {
       }
     },
   );
-  return [modoInicial.of(opciones.inicial), campo, plugin];
+  return [
+    modoInicial.of(opciones.inicial),
+    campo,
+    plugin,
+    EditorState.transactionFilter.of((tr) => detrasDelCajon(tr) ?? tr),
+  ];
 }
 
 /** Dónde se recuerda el modo, por navegador. */

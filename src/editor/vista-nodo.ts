@@ -2,7 +2,8 @@
 // La vista de un nodo en el editor (/_/editor/<kb>/nodo/<id>, ADR-0020): el texto con el resaltado de
 // mae-org, los campos de la cabecera, la barra de formato y la vista previa. Se monta en la carcasa
 // (app.ts) y se desmonta al ir a otra vista: el SharedWorker, su sesión y el worker de mae-org siguen.
-import { textoDeModo, textoDePresentes } from "./estado-conexion.ts";
+import { montarFilaRevision } from "./vista-fila-revision.ts";
+import { nombreDeCopia, textoDeModo, textoDePresentes } from "./estado-conexion.ts";
 import { cursoresDe } from "./presencia-cm.ts";
 import { type EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -47,6 +48,10 @@ export interface ContextoNodo {
   turno(id: string): Promise<() => void>;
   /** Cuando la vista está lista (o no se pudo abrir el nodo). */
   lista(estado: "1" | "error"): void;
+  /** La KB (para reconocer las direcciones de sus páginas al pegar o soltar) y la dirección de sus
+   * revisiones (la fila del estado de la revisión). */
+  kb: string;
+  revisiones: string;
   /** La dirección del índice de la KB (para volver desde un nodo parado). */
   indice: string;
 }
@@ -78,6 +83,18 @@ export function montarNodo(
   let vivo = true;
   const sigueViva = () => vivo;
   const al: (() => void)[] = [];
+  // Los títulos del índice (lo que quien edita ya puede leer): el texto de un enlace pegado o soltado.
+  const titulosDelIndice = new Map<string, string>();
+  al.push(
+    ctx.alIndice((nodos) => {
+      titulosDelIndice.clear();
+      for (const n of nodos) titulosDelIndice.set(n.id, n.titulo);
+    }),
+  );
+  // El estado de la revisión de la página, en «Estado y prioridad».
+  al.push(
+    montarFilaRevision(raices.derecha, { kb: ctx.kb, nodo: idNodo, revisiones: ctx.revisiones }),
+  );
   const maeOrg = ctx.maeOrg();
 
   // La vista previa: la página tal como la compondrá el lector, con el mapa de enlaces de la KB.
@@ -172,6 +189,16 @@ export function montarNodo(
           },
           { formatear: (t) => maeOrg.formato(t), inicial: () => preferencia.formato },
           elegirNodo,
+          {
+            origen: location.origin,
+            kb: ctx.kb,
+            actual: () => idNodo,
+            titulo: (pagina) => titulosDelIndice.get(pagina),
+            avisar: (texto) => {
+              const el = buscar("#aviso-enlace");
+              el.textContent = texto;
+            },
+          },
         ),
       );
     } catch (e) {
@@ -190,6 +217,17 @@ export function montarNodo(
     }
     const { nodo, estado } = abierto;
     const vista = crearVista(buscar("#editor"), nodo, estado);
+    // Sin conexión y con algo sin mandar, «Guardar una copia» (app.ts la enseña): el texto de ahora,
+    // con lo no mandado, en un fichero .org que guarda quien edita. Nada se guarda en el navegador.
+    const guardarCopia = buscar("#guardar-copia");
+    const alGuardarCopia = () => {
+      const titulo = document.getElementById("ruta-actual")?.textContent ?? "";
+      descargarTexto(nombreDeCopia(titulo, idNodo), vista.state.doc.toString());
+    };
+    guardarCopia.addEventListener("click", alGuardarCopia);
+    al.push(() => {
+      guardarCopia.removeEventListener("click", alGuardarCopia);
+    });
     creada.vista = vista;
     // Quién más está en esta página (sus cursores, con su nombre: presencia-cm.ts), en una línea.
     const elPresentes = buscar("#presentes");
@@ -285,4 +323,22 @@ export function montarNodo(
     vivo = false;
     for (const f of al.reverse()) f();
   };
+}
+
+/**
+ * Descarga `texto` como `nombre`: un enlace a un Blob, pulsado y quitado; el Blob, revocado al minuto
+ * (revocarlo en seguida cancela la descarga en algunos navegadores; clave-vista.ts igual).
+ */
+function descargarTexto(nombre: string, texto: string): void {
+  const url = URL.createObjectURL(new Blob([texto], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombre;
+  a.hidden = true;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }
