@@ -211,7 +211,11 @@ export function probarFlujo<E>(f: Flujo<E>): void {
                   join(DIR_FLUJOS, "contraste.jsonl"),
                   `${JSON.stringify({ flujo: f.id, paso: i + 1, combinacion, ...audit })}\n`,
                 );
-                expect(audit.fallos, "contraste (WCAG 1.4.3 / 1.4.11)").toEqual([]);
+                // Blando: cada fallo queda apuntado y el flujo sigue, para medir todos sus pasos en
+                // una pasada (la prueba falla al final con todos).
+                expect
+                  .soft(audit.fallos, `contraste en el paso ${String(i + 1)} (WCAG 1.4.3 / 1.4.11)`)
+                  .toEqual([]);
               }
             });
           }
