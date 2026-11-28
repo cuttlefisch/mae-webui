@@ -2394,3 +2394,20 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 #clave-vinculacion {
   overflow-wrap: anywhere;
 }
+/* «Guardado hace …», junto al estado de la conexión: discreto; solo donde la cabecera tiene sitio. */
+.guardado {
+  color: var(--apagado);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.guardado:empty {
+  display: none;
+}
+@media (max-width: 1499px) {
+  .guardado {
+    display: none;
+  }
+}
+#guardar-copia {
+  margin-left: 0.5rem;
+}
