@@ -159,39 +159,51 @@ let actual: Ruta = inicial;
 /** Para el filtro: sin mayúsculas ni acentos. */
 const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
 
-const pintarLista = () => {
-  if (indice === undefined) return;
-  const filtro = plano(elFiltro.value.trim());
-  // Por título, y a igual título por identificador: siempre en el mismo orden.
-  const orden = [...indice]
+/**
+ * Las páginas del índice que tienen `filtro` en el título o en el id, por título (y a igual título por
+ * id: siempre en el mismo orden), cada una un enlace a su vista; y el aviso si no hay ninguna. Lo
+ * usan la columna de las páginas y el centro del índice.
+ */
+function paginasDe(
+  nodos: readonly NodoDelIndice[],
+  texto: string,
+): { filas: HTMLLIElement[]; aviso: string } {
+  const filtro = plano(texto.trim());
+  const orden = [...nodos]
     .sort((a, b) => a.titulo.localeCompare(b.titulo) || a.id.localeCompare(b.id))
     .filter(
       (n) => filtro === "" || plano(n.titulo).includes(filtro) || plano(n.id).includes(filtro),
     );
   // Solo texto (textContent): un título nunca se lee como marcado.
-  elLista.replaceChildren(
-    ...orden.map((n) => {
-      const li = document.createElement("li");
-      li.dataset["nodo"] = n.id;
-      const a = document.createElement("a");
-      a.href = enlace(parametros, { vista: "nodo", nodo: n.id });
-      if (actual.vista === "nodo" && actual.nodo === n.id) a.setAttribute("aria-current", "page");
-      // Aislado (bdi): un título con texto de derecha a izquierda no descoloca lo de al lado.
-      const titulo = document.createElement("bdi");
-      titulo.textContent = n.titulo;
-      a.append(titulo);
-      // El id, para quien lo busque (el filtro también lo mira), sin ocupar la lista.
-      a.title = n.id;
-      li.append(a);
-      return li;
-    }),
-  );
-  elAviso.textContent =
-    indice.length === 0
-      ? "esta KB no tiene nodos"
+  const filas = orden.map((n) => {
+    const li = document.createElement("li");
+    li.dataset["nodo"] = n.id;
+    const a = document.createElement("a");
+    a.href = enlace(parametros, { vista: "nodo", nodo: n.id });
+    if (actual.vista === "nodo" && actual.nodo === n.id) a.setAttribute("aria-current", "page");
+    // Aislado (bdi): un título con texto de derecha a izquierda no descoloca lo de al lado.
+    const titulo = document.createElement("bdi");
+    titulo.textContent = n.titulo;
+    a.append(titulo);
+    // El id, para quien lo busque (el filtro también lo mira), sin ocupar la lista.
+    a.title = n.id;
+    li.append(a);
+    return li;
+  });
+  const aviso =
+    nodos.length === 0
+      ? "esta KB no tiene páginas"
       : orden.length === 0
         ? "ninguna página tiene eso en el título"
         : "";
+  return { filas, aviso };
+}
+
+const pintarLista = () => {
+  if (indice === undefined) return;
+  const { filas, aviso } = paginasDe(indice, elFiltro.value);
+  elLista.replaceChildren(...filas);
+  elAviso.textContent = aviso;
 };
 elFiltro.addEventListener("input", pintarLista);
 cliente.alIndice = (nodos) => {
@@ -319,9 +331,23 @@ function pintar(r: Ruta): void {
     return;
   }
   elVista.replaceChildren(plantilla("t-indice"));
+  // El centro del índice: sus páginas, con su filtro (en el teléfono la columna de las páginas es un
+  // cajón cerrado: sin esto, el índice no enseñaba ninguna).
   const resumen = porId("indice-resumen");
+  const filtroIndice = porId("filtro-indice") as HTMLInputElement;
+  const paginas = porId("indice-paginas");
+  const avisoIndice = porId("indice-aviso");
+  let ultimos: readonly NodoDelIndice[] = [];
+  const pintarIndice = () => {
+    const { filas, aviso } = paginasDe(ultimos, filtroIndice.value);
+    paginas.replaceChildren(...filas);
+    avisoIndice.textContent = aviso;
+  };
+  filtroIndice.addEventListener("input", pintarIndice);
   desmontar = alIndice((nodos) => {
+    ultimos = nodos;
     resumen.textContent = `${String(nodos.length)} ${nodos.length === 1 ? "página" : "páginas"}`;
+    pintarIndice();
     lista("1");
   });
 }
