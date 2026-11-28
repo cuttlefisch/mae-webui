@@ -13,6 +13,9 @@ export const TEXTOS_CLAVE = {
     "En esta KB, lo que escribes se firma con tu clave: así se sabe que lo escribiste tú. " +
     "Ábrela con la copia que guardaste al crearla y su frase.",
   etiquetaCopia: "La copia de tu clave",
+  /** El botón que abre el selector de ficheros (file-picker.ts), y lo que dice sin ninguno. */
+  elegirCopia: "Elegir el fichero de la copia",
+  ningunFichero: "Ningún fichero elegido",
   ayudaCopia:
     "El fichero clave-mae-….json que descargaste al crear la clave (suele estar en Descargas).",
   etiquetaFrase: "Su frase",

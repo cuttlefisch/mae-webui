@@ -15,7 +15,8 @@ export const TEXTO_CONEXION: Readonly<Record<EstadoProveedor, string>> = {
   cerrado: "Cerrado",
 };
 
-export const TODO_GUARDADO = "Conectado · todo guardado";
+// Corto: es lo que se tiene que ver en cualquier ancho (con la conexión, que se da por dicha).
+export const TODO_GUARDADO = "Todo guardado";
 export const SE_GUARDARA = "Sin conexión · lo escrito se guardará al volver";
 export const ABRE_TU_CLAVE = "Abre tu clave para guardar";
 

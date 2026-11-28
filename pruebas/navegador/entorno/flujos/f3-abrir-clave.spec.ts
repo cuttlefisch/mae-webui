@@ -130,7 +130,10 @@ probarFlujo<Estado>({
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-que-es")).toHaveText(TEXTOS_CLAVE.queEs);
-        await expect(page.locator("#clave-copia")).toBeFocused();
+        await expect(page.locator("#clave-copia-elegir")).toBeFocused();
+        // En español, no el control del navegador («Choose File», «No file chosen»).
+        await expect(page.locator("#clave-copia-elegir")).toHaveText(TEXTOS_CLAVE.elegirCopia);
+        await expect(page.locator("#clave-copia-elegido")).toHaveText(TEXTOS_CLAVE.ningunFichero);
         await expect(page.getByLabel(TEXTOS_CLAVE.etiquetaCopia)).toHaveAttribute(
           "aria-describedby",
           "clave-copia-ayuda",
@@ -148,7 +151,7 @@ probarFlujo<Estado>({
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-error")).toHaveText(TEXTOS_CLAVE.noEsCopia);
-        await expect(page.locator("#clave-copia")).toBeFocused();
+        await expect(page.locator("#clave-copia-elegir")).toBeFocused();
         await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
       },
     },
@@ -249,7 +252,7 @@ probarFlujo<Estado>({
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-con-recordada")).toHaveText(TEXTOS_CLAVE.abrirConFrase);
-        await expect(page.locator("#clave-copia")).toBeHidden();
+        await expect(page.locator("#clave-copia-elegir")).toBeHidden();
         await expect(page.locator("#clave-frase")).toBeFocused();
       },
     },
@@ -275,7 +278,7 @@ probarFlujo<Estado>({
         await page.locator("#clave-olvidar-copia").click();
       },
       esperar: async ({ page }) => {
-        await expect(page.locator("#clave-copia")).toBeVisible();
+        await expect(page.locator("#clave-copia-elegir")).toBeVisible();
         await expect(page.locator("#clave-con-recordada")).toBeHidden();
         await expect(page.locator("#clave-olvidar-copia")).toBeHidden();
       },

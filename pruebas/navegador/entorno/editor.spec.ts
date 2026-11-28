@@ -1344,7 +1344,9 @@ test("las propiedades: se añaden con su clave y su valor, se cambian en su camp
     // En una KB org-literal-v1: ID es de MAE (sin quitar ni cambiar); una nueva va al orden.
     await abrir(pa, "editor-a", nombre, "n5");
     await expect(filas(pa)).toHaveText(["ID"]);
-    await expect(pa.getByLabel("Valor de ID")).toHaveAttribute("readonly", "");
+    // Su valor, como texto entero (no un campo: no se edita, y un id no cabía en él).
+    await expect(pa.getByLabel("Valor de ID")).toHaveCount(0);
+    await expect(pa.locator("#propiedades .valor-de-mae")).toHaveText(/^[0-9a-f-]{36}$/);
     await expect(pa.getByRole("button", { name: "Quitar la propiedad ID" })).toBeHidden();
     await pa.getByLabel("Clave de la propiedad nueva").fill("Nota");
     await pa.getByRole("button", { name: "Añadir la propiedad" }).click();

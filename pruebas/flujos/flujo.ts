@@ -14,6 +14,18 @@ import { join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { problemasDe, type Problemas } from "./geometria.ts";
 import { medir } from "./medir.ts";
+import { auditar } from "../paridad/contraste.ts";
+
+/**
+ * La pasada de contraste (npm run test:flujos:contraste; MAE_WEB_FLUJOS_CONTRASTE=1, con PARIDAD_AXE):
+ * los mismos flujos, en Chromium a 390 y 1366 px, claro y oscuro, y en cada paso, además de lo demás,
+ * la auditoría de contraste de la lista de paridad (pruebas/paridad/contraste.ts: el texto a 4,5:1 o
+ * 3:1 si es grande, los bordes de los controles y el foco a 3:1). Para meter axe en la página se
+ * salta la CSP en esta pasada (el contraste no depende de ella), y por eso no se mira la consola: la
+ * pasada normal lo hace.
+ */
+const contrastPass = process.env["MAE_WEB_FLUJOS_CONTRASTE"] === "1";
+const CONTRAST_WIDTHS = new Set([390, 1366]);
 
 export interface Combinacion {
   ancho: number;
@@ -102,8 +114,13 @@ const nombreCombinacion = (c: Combinacion) => `${String(c.ancho)}-${c.modo}`;
 /** Las pruebas de un flujo: una por combinación (el navegador, el del proyecto). */
 export function probarFlujo<E>(f: Flujo<E>): void {
   test.describe(`${f.id} — ${f.titulo}`, () => {
-    for (const combinacion of f.combinaciones ?? MATRIZ) {
+    if (contrastPass) test.use({ bypassCSP: true });
+    const combinaciones = (f.combinaciones ?? MATRIZ).filter(
+      (c) => !contrastPass || CONTRAST_WIDTHS.has(c.ancho),
+    );
+    for (const combinacion of combinaciones) {
       test(nombreCombinacion(combinacion), async ({ page, context }, info) => {
+        test.skip(contrastPass && info.project.name !== "chromium", "el contraste, en Chromium");
         test.setTimeout(f.plazo ?? 180_000);
         await page.emulateMedia({ colorScheme: combinacion.modo === "oscuro" ? "dark" : "light" });
         await page.setViewportSize({ width: combinacion.ancho, height: combinacion.alto });
@@ -163,9 +180,10 @@ export function probarFlujo<E>(f: Flujo<E>): void {
                 ...(p.sinInvariantes === undefined ? {} : { sinInvariantes: p.sinInvariantes }),
               };
               appendFileSync(join(DIR_FLUJOS, "manifiesto.jsonl"), `${JSON.stringify(entrada)}\n`);
-              expect(errores, "errores en la consola o avisos de la CSP / Trusted Types").toEqual(
-                [],
-              );
+              if (!contrastPass)
+                expect(errores, "errores en la consola o avisos de la CSP / Trusted Types").toEqual(
+                  [],
+                );
               if (p.sinInvariantes === undefined) {
                 expect(problemas.pisan, "se pisan").toEqual([]);
                 expect(
@@ -177,6 +195,27 @@ export function probarFlujo<E>(f: Flujo<E>): void {
                 expect(problemas.h1, "h1 en la página").toBe(1);
                 expect(problemas.focoOculto, "el foco, fuera de la vista o tapado").toBeNull();
                 expect(problemas.cortados, "fuera de la ventana por un lado").toEqual([]);
+              }
+              if (contrastPass) {
+                // Un desplegable o un diálogo abierto tapa a propósito lo de debajo: no se mide.
+                const overlay = await page.evaluate(
+                  () =>
+                    document.querySelector(
+                      "details[open] > :not(summary), dialog[open], :popover-open",
+                    ) !== null,
+                );
+                const audit = await auditar(page, {
+                  ...(overlay ? { superposicion: "un desplegable o un diálogo abierto" } : {}),
+                });
+                appendFileSync(
+                  join(DIR_FLUJOS, "contraste.jsonl"),
+                  `${JSON.stringify({ flujo: f.id, paso: i + 1, combinacion, ...audit })}\n`,
+                );
+                // Blando: cada fallo queda apuntado y el flujo sigue, para medir todos sus pasos en
+                // una pasada (la prueba falla al final con todos).
+                expect
+                  .soft(audit.fallos, `contraste en el paso ${String(i + 1)} (WCAG 1.4.3 / 1.4.11)`)
+                  .toEqual([]);
               }
             });
           }

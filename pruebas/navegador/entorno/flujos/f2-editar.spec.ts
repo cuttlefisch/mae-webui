@@ -78,9 +78,14 @@ probarFlujo<null>({
       },
     },
     {
-      nombre: "abrir la página",
+      nombre: "abrir la página con el teclado: del filtro, Tab e Intro",
       hacer: async ({ page }) => {
-        await lista(page).first().getByRole("link").click();
+        // Como quien no usa el ratón: desde el filtro (donde acaba de escribir), Tab llega a la primera
+        // página de la lista, e Intro la abre.
+        await page.locator("#filtro-indice").focus();
+        await page.keyboard.press("Tab");
+        await expect(lista(page).first().getByRole("link")).toBeFocused();
+        await page.keyboard.press("Enter");
       },
       esperar: async ({ page }) => {
         await expect(page).toHaveURL(new RegExp(`/_/editor/${KB_LECTOR}/nodo/`));

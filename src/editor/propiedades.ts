@@ -15,6 +15,8 @@ interface Fila {
   valor: HTMLInputElement;
   quitar: HTMLButtonElement;
   deMae: boolean;
+  /** El valor de una que pone MAE, como texto (parte línea: un id entero no cabía en el campo). */
+  fixedText: HTMLSpanElement | undefined;
   /** Lo escrito en el valor aún sin confirmar (o que no se pudo poner): pintar no lo pisa. */
   sucio: boolean;
 }
@@ -23,7 +25,9 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
   const doc = raiz.ownerDocument;
   raiz.classList.add("propiedades");
   const nombre = doc.createElement("span");
-  nombre.className = "conjunto-nombre";
+  // Solo para el lector de pantalla (nombra la tabla): a la vista ya lo dice el título de la sección,
+  // «Propiedades», justo encima.
+  nombre.className = "conjunto-nombre oculto-visual";
   nombre.id = `${raiz.id}-nombre`;
   nombre.textContent = "Propiedades";
   const tabla = doc.createElement("table");
@@ -102,14 +106,20 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
     quitar.textContent = "×";
     const tdQuitar = doc.createElement("td");
     tdQuitar.append(quitar);
-    td.append(valor);
-    tr.append(th, td, tdQuitar);
+    let fixedText: HTMLSpanElement | undefined;
     if (p.deMae) {
+      // Las que pone MAE no se editan: su valor, como texto, entero (un campo lo cortaba).
       valor.readOnly = true;
-      valor.title = "la pone MAE";
+      fixedText = doc.createElement("span");
+      fixedText.className = "valor-de-mae";
+      fixedText.title = "la pone MAE";
+      td.append(fixedText);
       quitar.hidden = true;
+    } else {
+      td.append(valor);
     }
-    const fila: Fila = { tr, nombre: th, valor, quitar, deMae: p.deMae, sucio: false };
+    tr.append(th, td, tdQuitar);
+    const fila: Fila = { tr, nombre: th, valor, quitar, deMae: p.deMae, fixedText, sucio: false };
     // Sale al confirmarlo (Intro o salir del campo), no a cada letra. No con "change": Firefox no lo
     // da si lo escrito es igual a lo del último "change", aunque otro lo cambiara entretanto.
     const confirmar = () => {
@@ -176,6 +186,7 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
         f.valor.value = p.valor;
         f.sucio = false;
       }
+      if (f.fixedText) f.fixedText.textContent = p.valor;
       if (!p.deMae) f.valor.readOnly = cerrado;
       f.quitar.disabled = cerrado;
       // En su sitio, sin mover la fila si ya está (moverla le quitaría el foco).

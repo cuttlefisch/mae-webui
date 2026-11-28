@@ -39,7 +39,7 @@ Para: cambiar el texto de una página y saber que está guardado.
 2. Filtrar por una palabra del título → solo las que la tienen.
 3. Abrir una → el editor, con el formato a la vista (sin las marcas de org, sin los cajones ni las
    palabras clave), la barra y el panel de la página (estado, etiquetas, propiedades, esquema).
-4. Escribir → la cabecera dice «Guardando…» y luego «Conectado · todo guardado».
+4. Escribir → la cabecera dice «Guardando…» y luego «Todo guardado».
 5. Volver al índice y abrir otra → sin recargar la página (la misma sesión con el demonio).
 
 Estados: una KB vacía («esta KB no tiene páginas»), un título muy largo (cortado con puntos
@@ -65,7 +65,7 @@ editar («Clave olvidada tras 15 minutos sin editar»).
 1. Con una página abierta, se cae la conexión → «Sin conexión».
 2. Escribir → «Sin conexión · lo escrito se guardará al volver»; irse de la página → el navegador
    pregunta antes.
-3. Vuelve la conexión → lo escrito llega; «Conectado · todo guardado»; irse ya no pregunta.
+3. Vuelve la conexión → lo escrito llega; «Todo guardado»; irse ya no pregunta.
 
 * Flujo 5 — Dos a la vez en la misma página
 
