@@ -10,6 +10,7 @@
 // - Salir: la pestaña manda el formulario de /_/salir con el token anti-CSRF (sesion.ts).
 // - Lo del demonio por HTTP va por /_/ (sesion.ts, sin token); el WebSocket, con los tickets del
 //   servidor (transporte-c.ts, ticketsDelServidor).
+import { cuentaDe } from "./copias-dispositivo.ts";
 import type { Estado, Quien } from "./oidc.ts";
 import type { SesionDelTrabajador } from "./sesion.ts";
 
@@ -123,6 +124,15 @@ export class SesionDelServidor implements SesionDelTrabajador {
   }
   get audiencia(): string | undefined {
     return this.yo?.aud;
+  }
+  /**
+   * La cuenta de la sesión (el emisor y el sujeto, cuentaDe), o undefined fuera de ella: la clave de la
+   * copia recordada en este dispositivo (copias-dispositivo.ts).
+   */
+  get cuenta(): string | undefined {
+    return this.yo === undefined || this.actual.estado !== "dentro"
+      ? undefined
+      : cuentaDe(this.yo.iss, this.yo.quien.sub);
   }
   /**
    * Si el editor firma en `kb` (/_/yo, «firmar»), o undefined mientras no se sabe: entonces quien lo

@@ -232,5 +232,53 @@ probarFlujo<Estado>({
           .toContain(estado.texto.trim());
       },
     },
+    {
+      nombre: "olvidar la clave (al acabar el día)",
+      hacer: async ({ page }) => {
+        await page.locator("#clave-resumen").click();
+        await page.locator("#clave-olvidar").click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
+      },
+    },
+    {
+      nombre: "otro día: este navegador recuerda la copia; basta la frase",
+      hacer: async ({ page }) => {
+        await page.locator("#clave-abrir").click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#clave-con-recordada")).toHaveText(TEXTOS_CLAVE.abrirConFrase);
+        await expect(page.locator("#clave-copia")).toBeHidden();
+        await expect(page.locator("#clave-frase")).toBeFocused();
+      },
+    },
+    {
+      nombre: "abrirla con la frase sola",
+      hacer: async ({ page }) => {
+        await page.locator("#clave-frase").fill(FRASE);
+        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#clave-resumen")).toHaveText("Clave abierta", {
+          timeout: 30_000,
+        });
+      },
+    },
+    {
+      nombre: "olvidar la copia en este navegador: vuelve el fichero",
+      hacer: async ({ page }) => {
+        await page.locator("#clave-resumen").click();
+        await page.locator("#clave-olvidar").click();
+        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
+        await page.locator("#clave-abrir").click();
+        await page.locator("#clave-olvidar-copia").click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#clave-copia")).toBeVisible();
+        await expect(page.locator("#clave-con-recordada")).toBeHidden();
+        await expect(page.locator("#clave-olvidar-copia")).toBeHidden();
+      },
+    },
   ],
 });

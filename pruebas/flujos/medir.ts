@@ -179,11 +179,33 @@ export function medir(): Medida {
         (hit === activo || activo.contains(hit) || hit.contains(activo)),
     };
   }
+  // Lo que se sale por la derecha (lo de más arriba de cada rama), para decir qué desborda.
+  const sale = [...document.querySelectorAll("body *")].filter((el) => {
+    const c = getComputedStyle(el);
+    return c.display !== "none" && el.getBoundingClientRect().right > ancho + 1;
+  });
+  // Y el texto que se sale de una caja que cabe (una palabra larga sin dónde partirse): la caja es
+  // la culpable, aunque no se salga ella.
+  const desbordaTexto = [...document.querySelectorAll("body *")].filter((el) => {
+    const c = getComputedStyle(el);
+    if (c.display === "none" || c.overflowX !== "visible") return false;
+    const r = el.getBoundingClientRect();
+    return r.right <= ancho + 1 && r.left + el.scrollWidth > ancho + 1;
+  });
+  // Lo que sale: lo de más arriba de cada rama. El texto que se sale: lo de más adentro (sus
+  // contenedores también «se salen» por él).
+  const fuera = [
+    ...sale.filter((el) => !sale.some((o) => o !== el && o.contains(el))),
+    ...desbordaTexto.filter((el) => !desbordaTexto.some((o) => o !== el && el.contains(o))),
+  ]
+    .slice(0, 6)
+    .map(quien);
   return {
     anchoVentana: ancho,
     anchoDocumento: document.documentElement.scrollWidth,
     elementos,
     h1,
     foco,
+    fuera,
   };
 }

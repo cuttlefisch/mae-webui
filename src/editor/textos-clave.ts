@@ -31,6 +31,20 @@ export const TEXTOS_CLAVE = {
   sinRespuesta:
     "No hubo respuesta al abrir la clave. Vuelve a probar; si sigue, recarga la página.",
   abriendo: "Abriendo la clave…",
+  sinRecordada:
+    "Este navegador ya no tiene la copia recordada: ábrela con su fichero (clave-mae-….json).",
+  recordar: "Recordar la copia en este navegador",
+  noEsLaVinculada: "Esa copia no es la de la clave vinculada a tu cuenta: no se recuerda.",
+  olvidaLaRecordada:
+    "Olvida la copia de este navegador («Olvidar la copia en este navegador») y abre la buena desde su fichero.",
+  recordadaAqui: "Este navegador recuerda la copia: en el editor, basta con la frase.",
+  noSeRecordo: "Este navegador no pudo recordar la copia",
+  ayudaRecordar:
+    "Así, otro día, basta con la frase. Se guarda la copia cifrada, nunca la frase. No lo marques en un ordenador compartido.",
+  abrirConFrase: "Abre tu clave con su frase: este navegador recuerda su copia.",
+  usarOtroFichero: "Usar otro fichero",
+  olvidarCopia: "Olvidar la copia en este navegador",
+  copiaOlvidada: "Este navegador ya no recuerda la copia.",
   sinClave: "¿Aún no tienes clave, o perdiste su copia?",
   prepararla: "Prepárala en «Tu clave de MAE»",
 } as const;
@@ -64,3 +78,12 @@ export function pareceCopia(texto: string): boolean {
   const o = v as Record<string, unknown>;
   return o["v"] === 1 && typeof o["fingerprint"] === "string";
 }
+
+/** El aviso del editor cuando la cuenta no tiene clave vinculada (el flujo 13, paso 1). */
+export const TEXTOS_CUENTA = {
+  titulo: "Termina de preparar tu cuenta",
+  porque:
+    "Para editar aquí, lo que escribes se firma con tu clave, y tu cuenta aún no tiene ninguna. " +
+    "Prepárala en unos minutos (crearla, guardar su copia y vincularla) y vuelve.",
+  ir: "Preparar mi clave",
+} as const;

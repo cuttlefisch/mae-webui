@@ -502,6 +502,17 @@ describe("nunca se guardan ni salen", () => {
     expect(tocado).toEqual([]);
   });
 
+  it("el único almacenamiento del SharedWorker es el de la copia recordada (copias-dispositivo.ts), y solo guarda la copia", () => {
+    const texto = readFileSync(
+      new URL("../../src/editor/copias-dispositivo.ts", import.meta.url),
+      "utf8",
+    );
+    expect(texto).not.toMatch(/localStorage|sessionStorage|document\.cookie|caches\.|cookieStore/);
+    // Lo que se pone en la base: la huella y la copia, nada más.
+    expect(texto.match(/\.put\(/g)?.length).toBe(1);
+    expect(texto).toContain("t.put({ huella: c.huella, copia: c.copia }, cuenta)");
+  });
+
   it("el código de oidc.ts y de sesion.ts no nombra ningún almacenamiento", () => {
     for (const f of ["oidc.ts", "sesion.ts", "sesion-servidor.ts", "trabajador-compartido.ts"]) {
       const texto = readFileSync(new URL(`../../src/editor/${f}`, import.meta.url), "utf8")

@@ -28,7 +28,9 @@ const problemasEn = (e: Entrada): string[] => [
     ? [
         ...e.problemas.pisan.map((p) => `se pisan: ${p}`),
         ...(e.problemas.desborde > 0
-          ? [`desborde de lado: ${String(e.problemas.desborde)} px`]
+          ? [
+              `desborde de lado: ${String(e.problemas.desborde)} px (${e.problemas.desbordan.join(", ")})`,
+            ]
           : []),
         ...e.problemas.noPulsables.map((p) => `tapado: ${p}`),
         ...e.problemas.sinNombre.map((p) => `sin nombre: ${p}`),

@@ -168,7 +168,10 @@ export function probarFlujo<E>(f: Flujo<E>): void {
               );
               if (p.sinInvariantes === undefined) {
                 expect(problemas.pisan, "se pisan").toEqual([]);
-                expect(problemas.desborde, "desborde de lado (px)").toBe(0);
+                expect(
+                  problemas.desborde,
+                  `desborde de lado (px): ${problemas.desbordan.join(", ")}`,
+                ).toBe(0);
                 expect(problemas.noPulsables, "a la vista pero tapados").toEqual([]);
                 expect(problemas.sinNombre, "controles sin nombre accesible").toEqual([]);
                 expect(problemas.h1, "h1 en la página").toBe(1);

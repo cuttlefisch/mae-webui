@@ -119,16 +119,21 @@ no), una URL del sitio como =[[id:…]]=, el enlace como el que se escribe a man
 * Flujo 13 — Preparar mi cuenta para editar en una KB que firma
 
 Para: quien entra por primera vez donde se firma, dejar su cuenta lista sin saber nada de claves.
-Se diseña con «Mi cuenta» (la página de la cuenta); hasta entonces, el texto de abajo es el objetivo.
 
-1. Entrar y abrir una página de una KB que firma, sin clave vinculada → un aviso claro, «Termina de
-   preparar tu cuenta para editar», con el porqué en una frase y un botón a «Mi cuenta».
-2. En «Mi cuenta» → qué es la clave y para qué sirve (firma lo que escribes: se sabe que es tuyo),
-   los pasos que faltan, en orden, y cuáles están hechos.
-3. Crear la clave y elegir su frase (los campos obligatorios, marcados; la frase, con su mínimo a la
-   vista) → la copia se descarga, con su nombre y dónde guardarla; recordada en este dispositivo.
-4. Vincularla a la cuenta → hecho; si la KB aún no te tiene como editora, quién te da de alta.
-5. Volver a la página → la clave, abierta con la frase; lo que se escriba sale firmado.
+1. Abrir una KB que firma sin clave vinculada → arriba, «Termina de preparar tu cuenta», con el
+   porqué en una frase y «Preparar mi clave», que lleva a «Tu clave de MAE».
+2. En «Tu clave de MAE» → para qué es la clave (firma lo que escribes: se sabe que es tuyo), los
+   pasos en orden y el aviso de guardar la copia y su frase.
+3. Crear la clave → el paso siguiente es guardar su copia; vincular, aún no (y se dice por qué).
+4. La frase (obligatoria, con su mínimo a la vista) dos veces y descargar → la copia se descarga, con
+   su nombre (=clave-mae-<etiqueta>.json=) y dónde guardarla.
+5. Confirmar que se guardó → ahora, vincular.
+6. Vincularla → hecho, y qué falta para editar (que el propietario de la KB te dé de alta) y cómo
+   abrirla en el editor.
 
-Estados: la cuenta ya vinculada a otra clave (cuál, y qué hacer si se perdió); la copia sin
-descargar (no se sigue sin confirmarla); otro dispositivo (abrir con el fichero de la copia).
+Estados: la cuenta ya vinculada a otra clave (se dice, y que la tiene que desvincular un
+administrador); sin sesión (no se vincula, y se dice).
+
+Lo que falta (siguientes cambios): la copia recordada en este dispositivo (solo la frase cada día;
+ADR-0017, enmienda del 2026-11-28); y, con la pertenencia en vivo de MAE, editar con la clave nueva al
+acabar.

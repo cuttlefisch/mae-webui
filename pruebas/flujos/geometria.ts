@@ -34,6 +34,8 @@ export interface Medida {
   elementos: Medido[];
   /** Cuántos h1 hay a la vista o para un lector de pantalla (no display: none). */
   h1: number;
+  /** Lo de más arriba que se sale por la derecha (para decir qué, si hay desborde). */
+  fuera?: string[];
   /** Lo que tiene el foco (null: nada, o el body) y si se ve: en la ventana y sin nada encima. */
   foco: { quien: string; aLaVista: boolean } | null;
 }
@@ -60,6 +62,8 @@ export function sePisan(a: Caja, b: Caja, tolerancia = TOLERANCIA_PX): boolean {
 export interface Problemas {
   pisan: string[];
   desborde: number;
+  /** Qué se sale por la derecha, si hay desborde. */
+  desbordan: string[];
   noPulsables: string[];
   sinNombre: string[];
   h1: number;
@@ -88,6 +92,7 @@ export function problemasDe(m: Medida): Problemas {
   return {
     pisan,
     desborde: Math.max(0, m.anchoDocumento - m.anchoVentana),
+    desbordan: m.anchoDocumento > m.anchoVentana ? (m.fuera ?? []) : [],
     noPulsables: es.filter((e) => e.control && e.pulsable === false).map((e) => e.quien),
     sinNombre: es.filter((e) => e.control && e.nombre.trim() === "").map((e) => e.quien),
     h1: m.h1,
