@@ -462,7 +462,15 @@ export async function arrancarDemonioLector(
     puerto?: number;
     puertoAuthentik?: number;
     /** Con el editor a través del servidor (configuracionLector). */
-    editor?: { origen: string; topeSesionS: number };
+    editor?: {
+      origen: string;
+      topeSesionS: number;
+      /**
+       * Huellas editoras de KB_LECTOR de más (claves de verdad, con su parte privada en quien las da:
+       * los flujos que firman, pruebas/flujos/clave-prueba.ts), dadas de alta antes de arrancar.
+       */
+      editoras?: readonly string[];
+    };
     /**
      * Con componentes del lector: true, los del ejemplo de MAE (componentesLector); o los ficheros que
      * se den (nombre → texto), como los de los documentos (componentesDe("componentes/documentos")).
@@ -591,17 +599,8 @@ export async function arrancarDemonioLector(
     let editora: string | undefined;
     if (o.editor !== undefined) {
       editora = huellaNueva();
-      await cli([
-        "kb",
-        "member",
-        "add",
-        "--kb-id",
-        KB_LECTOR,
-        "--member",
-        editora,
-        "--role",
-        "editor",
-      ]);
+      for (const h of [editora, ...(o.editor.editoras ?? [])])
+        await cli(["kb", "member", "add", "--kb-id", KB_LECTOR, "--member", h, "--role", "editor"]);
     }
 
     hijo = spawn(bin, [], { env, cwd: dir, stdio: ["ignore", "ignore", "ignore"] });

@@ -19,6 +19,7 @@
 //   Olvidar no falla: si forget o dispose fallan, la clave ya no está en el módulo igual, y se dice.
 // - Una vinculación que se presentó y no tuvo respuesta (cancelada al olvidar, o sin respuesta a
 //   tiempo) pudo hacerse: la vista lo dice (vinculacionIncierta), y la página también.
+import { TEXTOS_CLAVE } from "./textos-clave.ts";
 import { MaeCryptoError, type KeyInfo, type MaeCrypto } from "mae-crypto";
 import {
   ErrorDelDemonio,
@@ -96,10 +97,10 @@ function negativaCierta(e: unknown): boolean {
 
 const MENSAJES_CRIPTO: Partial<Record<string, string>> = {
   "passphrase-weak": `La frase tiene que tener al menos ${String(MINIMO_FRASE)} caracteres.`,
-  open: "La frase no abre esta copia, o la copia está alterada.",
+  open: TEXTOS_CLAVE.fraseNoAbre,
   "fingerprint-mismatch":
     "La clave de la copia no es la que dice su cabecera: la copia está alterada.",
-  "not-an-envelope": "El fichero no es una copia de una clave de MAE.",
+  "not-an-envelope": TEXTOS_CLAVE.noEsCopia,
   "unknown-version": "La copia es de una versión que esta página no sabe abrir.",
   "unknown-kdf": "La copia usa una derivación de la frase que esta página no sabe abrir.",
   "kdf-params": "Los parámetros de la copia no son admisibles.",

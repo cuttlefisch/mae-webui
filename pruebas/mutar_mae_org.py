@@ -601,11 +601,11 @@ M = {
     # La clave para editar en el SharedWorker y la firma de cada edición (ADR-0017, enmienda del
     # 2026-11-21): llavero.test.ts, editor.test.ts, sesion-servidor.test.ts, bff-configuracion.test.ts.
     "llavero: la de otra cuenta se queda": ("src/editor/llavero.ts",
-        "if (p === undefined || info.fingerprint !== p) {",
+        'if (p === undefined || p === "" || info.fingerprint !== p) {',
         "if (false) {"),
     "llavero: sin principal se queda": ("src/editor/llavero.ts",
-        "if (p === undefined || info.fingerprint !== p) {",
-        "if (p !== undefined && info.fingerprint !== p) {"),
+        'if (p === undefined || p === "" || info.fingerprint !== p) {',
+        'if (p !== undefined && p !== "" && info.fingerprint !== p) {'),
     "llavero: olvidar sin forget": ("src/editor/llavero.ts",
         "      a.cripto.forget(a.info.key);\n",
         ""),

@@ -26,3 +26,4 @@ de MAE son ADR de MAE, no de aquí ([[file:0011-mae-como-fuente-externa.org][ADR
 | [[file:0018-sandbox-publico.org][0018]] | Un sandbox público: aprender MAE y las notas moleculares, leyendo y editando una copia propia que no dura | Propuesta |
 | [[file:0019-sistema-de-diseno-compartido.org][0019]] | Un sistema de diseño compartido por el lector y el editor: contrato de marcado, CSS sobre tokens y comportamiento | Propuesta |
 | [[file:0020-rutas-del-editor.org][0020]] | Las rutas del editor: una carcasa y un enrutador (sin recargar entre las vistas de una KB) | Decidida |
+| [[file:0021-flujos-de-uso.org][0021]] | Los flujos de uso: definidos, probados en local en una matriz y revisados en capturas | Decidida |

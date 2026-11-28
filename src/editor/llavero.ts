@@ -14,6 +14,7 @@
 //   escrito no se pierde: espera sin firmar hasta que se vuelve a abrir.
 //
 // Puro salvo por el reloj y los temporizadores, que se pasan (las pruebas ponen los suyos).
+import { textoOtraCuenta } from "./textos-clave.ts";
 import type { ContentOpHeader, KeyHandle, KeyInfo } from "mae-crypto";
 
 /** Lo que usa de mae-crypto: abrir la copia, firmar, y olvidar. */
@@ -46,11 +47,14 @@ export type EstadoLlavero =
 
 export const MENSAJE_OTRA_CUENTA = "Esta clave no es la de tu cuenta: no se ha abierto.";
 
-/** La copia abre una clave que no es la del principal de la sesión. */
+/**
+ * La copia abre una clave que no es la del principal de la sesión: el mensaje lo dice con las dos
+ * huellas (o que aún no se sabe la vinculada) y qué hacer; empieza por MENSAJE_OTRA_CUENTA.
+ */
 export class OtraCuenta extends Error {
   override readonly name = "OtraCuenta";
-  constructor() {
-    super(MENSAJE_OTRA_CUENTA);
+  constructor(deLaCopia: string, vinculada: string | undefined) {
+    super(textoOtraCuenta(MENSAJE_OTRA_CUENTA, deLaCopia, vinculada));
   }
 }
 
@@ -149,7 +153,7 @@ export class Llavero {
     }
     // El principal de ahora (session/hello pudo cambiar mientras se cargaba mae-crypto).
     const p = principal();
-    if (p === undefined || info.fingerprint !== p) {
+    if (p === undefined || p === "" || info.fingerprint !== p) {
       try {
         cripto.forget(info.key);
       } finally {
@@ -157,7 +161,7 @@ export class Llavero {
       }
       this.motivo = "otra-cuenta";
       this.avisar();
-      throw new OtraCuenta();
+      throw new OtraCuenta(info.fingerprint, p === "" ? undefined : p);
     }
     const t = this.ahora();
     this.abierta = { cripto, info, desde: t, ultimaEdicion: t };

@@ -117,7 +117,11 @@ if (identidad().tipo === "servidor") {
     },
   });
   // La clave para editar, en el SharedWorker (clave-barra.ts): solo donde el editor firma.
-  montarClave(porId("zona-sesion"), new ClienteClave(trabajador.port));
+  montarClave(
+    porId("zona-sesion"),
+    new ClienteClave(trabajador.port),
+    enlace(parametros, { vista: "clave" }),
+  );
 } else {
   aClave.hidden = true;
 }
