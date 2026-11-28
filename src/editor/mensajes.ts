@@ -19,6 +19,9 @@ export interface CambioSerial {
 }
 
 /** Cómo está un nodo para las pestañas. */
+/** El detalle del estado mientras lo escrito espera la clave para firmarse (proveedor.ts). */
+export const MENSAJE_SIN_CLAVE = "abre tu clave para guardar: lo escrito espera, sin firmar";
+
 export interface ModoNodo {
   soloLectura: boolean;
   /** Si el nodo dejó de escribir: por qué (MotivoBloqueo) y el mensaje. */
@@ -70,7 +73,8 @@ export type DePestana =
   | { t: "adios" };
 
 export type DeTrabajador =
-  | { t: "estado"; estado: string; detalle?: string }
+  /** `pendiente`: hay cambios sin mandar en el SharedWorker (se pierden si se cierra la última pestaña). */
+  | { t: "estado"; estado: string; detalle?: string; pendiente?: boolean }
   | {
       t: "abierto";
       nodo: string;

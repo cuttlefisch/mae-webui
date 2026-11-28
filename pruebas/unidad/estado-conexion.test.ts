@@ -1,21 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El estado de la conexión en la cabecera (src/editor/estado-conexion.ts): en palabras, nunca el nombre
-// interno del estado.
+// El estado de la conexión y de lo escrito en la cabecera, y el de un nodo que no se puede editar
+// (src/editor/estado-conexion.ts): en palabras, nunca el nombre interno del estado; si hay algo sin
+// mandar, se dice.
 import { describe, expect, it } from "vitest";
-import { TEXTO_CONEXION, textoDeConexion } from "../../src/editor/estado-conexion.ts";
+import {
+  ABRE_TU_CLAVE,
+  SE_GUARDARA,
+  TEXTO_CONEXION,
+  TODO_GUARDADO,
+  textoDeConexion,
+  textoDeModo,
+  textoDePresentes,
+} from "../../src/editor/estado-conexion.ts";
+import { MENSAJE_SIN_CLAVE } from "../../src/editor/proveedor.ts";
 
 describe("textoDeConexion", () => {
   it("cada estado del proveedor, en palabras (ninguno es su nombre interno)", () => {
     for (const [estado, texto] of Object.entries(TEXTO_CONEXION)) {
       expect(texto, estado).not.toBe(estado);
       expect(texto, estado).not.toMatch(/-/);
-      expect(textoDeConexion(estado)).toBe(texto);
     }
   });
-  it("con su detalle, detrás", () => {
+  it("en línea: todo guardado, o guardando si queda algo sin mandar", () => {
+    expect(textoDeConexion("en-linea")).toBe(TODO_GUARDADO);
+    expect(textoDeConexion("en-linea", undefined, false)).toBe(TODO_GUARDADO);
+    expect(textoDeConexion("en-linea", undefined, true)).toBe("Guardando…");
+    expect(textoDeConexion("sincronizando")).toBe("Guardando…");
+  });
+  it("sin conexión: si hay algo escrito, que se guardará al volver", () => {
+    expect(textoDeConexion("sin-conexion", undefined, true)).toBe(SE_GUARDARA);
+    expect(textoDeConexion("sin-conexion")).toBe("Sin conexión");
+  });
+  it("sin la clave para firmar, que se abra", () => {
+    expect(textoDeConexion("sincronizando", MENSAJE_SIN_CLAVE, true)).toBe(ABRE_TU_CLAVE);
+  });
+  it("parado, con su porqué detrás", () => {
     expect(textoDeConexion("bloqueado", "la clave no está vinculada")).toBe(
       "Detenido: la clave no está vinculada",
     );
-    expect(textoDeConexion("en-linea", "")).toBe("Conectado");
+  });
+});
+
+describe("textoDeModo", () => {
+  it("retirado, parado por otra cosa, de solo lectura, o nada", () => {
+    expect(textoDeModo({ soloLectura: false, parado: { motivo: "retirado", mensaje: "x" } })).toBe(
+      "Esta página ya no está en la KB.",
+    );
+    expect(
+      textoDeModo({ soloLectura: false, parado: { motivo: "rechazado", mensaje: "no cabe" } }),
+    ).toBe("Esta página está parada: no cabe");
+    expect(textoDeModo({ soloLectura: true })).toBe("Solo lectura: puedes leerla, no cambiarla.");
+    expect(textoDeModo({ soloLectura: false })).toBeNull();
+  });
+});
+
+describe("textoDePresentes", () => {
+  it("por su nombre, sin repetir (dos pestañas de la misma persona), en orden; sin nadie, nada", () => {
+    expect(textoDePresentes(["Usuario 2", "Usuario 1", "Usuario 2", " "])).toBe(
+      "En esta página: Usuario 1, Usuario 2",
+    );
+    expect(textoDePresentes([])).toBe("");
   });
 });

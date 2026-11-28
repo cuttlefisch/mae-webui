@@ -32,6 +32,7 @@ import {
   type DemonioLector,
 } from "../../../desarrollo/demonio-lector.ts";
 import { RAIZ } from "../../../desarrollo/entorno.ts";
+import { TODO_GUARDADO } from "../../../src/editor/estado-conexion.ts";
 import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
@@ -322,7 +323,7 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
     await expect(page.locator("#ruta-kb")).toHaveText(titulo ?? "la KB");
     await expect(page.locator("#nombre-kb")).toHaveAttribute("title", KB_LECTOR);
     // El estado, en palabras.
-    await expect(page.locator("#estado")).toHaveText("Conectado");
+    await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO);
     await expect(page.locator("#sesion-estado")).toHaveText("Usuario 1 (pruebas)");
 
     // En las dos clases de vista (el índice no tiene columna derecha), con la clave para editar a la

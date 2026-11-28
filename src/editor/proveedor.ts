@@ -44,6 +44,7 @@ import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
 import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
 import { SesionRechazada, TramaDemasiadoGrande } from "./conexion.ts";
+import { MENSAJE_SIN_CLAVE } from "./mensajes.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import { UnionImposible, unirsePorPaginas } from "./union-paginada.ts";
 import {
@@ -150,8 +151,8 @@ export interface OpcionesProveedor {
   };
 }
 
-/** Lo que dice el estado mientras lo escrito espera la clave para firmarse. */
-export const MENSAJE_SIN_CLAVE = "abre tu clave para guardar: lo escrito espera, sin firmar";
+/** Lo que dice el estado mientras lo escrito espera la clave para firmarse (en mensajes.ts). */
+export { MENSAJE_SIN_CLAVE };
 
 export class ErrorMae extends Error {
   override name = "ErrorMae";

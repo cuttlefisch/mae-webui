@@ -187,6 +187,22 @@ export class Despachador {
 
   /** Una edición de una pestaña (cuenta para la inactividad de la clave: llavero.ts). */
   alEditar: () => void = () => undefined;
+  /** Lo último que se dijo a las pestañas de si hay cambios sin mandar. */
+  private ultimoPendiente: boolean | undefined;
+
+  /** El estado, con si hay cambios sin mandar, a cada pestaña (las rechazadas, no). */
+  private difundirEstado(): void {
+    const pendiente = this.hayPendiente;
+    this.ultimoPendiente = pendiente;
+    for (const q of this.pestanas) {
+      if (q.rechazada === undefined) this.enviar(q, { t: "estado", ...this.estado, pendiente });
+    }
+  }
+
+  /** Tras una edición: si cambió si hay algo sin mandar (sin conexión no cambia el estado), se dice. */
+  private quizaPendiente(): void {
+    if (this.hayPendiente !== this.ultimoPendiente) this.difundirEstado();
+  }
 
   /** La KB de este SharedWorker (la de la primera pestaña), si ya se sabe. */
   get kb(): string | undefined {
@@ -271,9 +287,7 @@ export class Despachador {
             if (estado === "bloqueado" || estado === "cerrado") this.listaNodos = undefined;
 
             this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
-            for (const q of this.pestanas) {
-              if (q.rechazada === undefined) this.enviar(q, { t: "estado", ...this.estado });
-            }
+            this.difundirEstado();
           });
         } else if (
           this.config.editor !== config.editor ||
@@ -286,7 +300,7 @@ export class Despachador {
           this.enviar(p, { t: "estado", estado: "bloqueado", detalle: p.rechazada });
           return;
         }
-        this.enviar(p, { t: "estado", ...this.estado });
+        this.enviar(p, { t: "estado", ...this.estado, pendiente: this.hayPendiente });
         return;
       }
       case "abrir":
@@ -465,6 +479,7 @@ export class Despachador {
     try {
       escribir(nodo);
       this.alEditar();
+      this.quizaPendiente();
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
       if (e instanceof NodoBloqueado || e instanceof NodoSoloLectura) {
@@ -505,6 +520,7 @@ export class Despachador {
         cambios.map((c) => ({ changes: ChangeSet.fromJSON(c.changes), clientID: c.clientID })),
       );
       this.alEditar();
+      this.quizaPendiente();
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
       // De solo lectura o parado: la pestaña guarda lo suyo y espera a que cambie el modo.

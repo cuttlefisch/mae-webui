@@ -198,12 +198,25 @@ cliente.alIndice = (nodos) => {
   for (const f of suscritos) f(nodos);
 };
 let estadoAntes: string | undefined;
+/**
+ * Si hay algo sin mandar (lo dice el SharedWorker): entonces, antes de irse de la página, el navegador
+ * pregunta. Si esta pestaña es la última, el SharedWorker se cierra con ella y se perdería.
+ */
+let hayPendiente = false;
+addEventListener("beforeunload", (ev) => {
+  if (!hayPendiente) return;
+  ev.preventDefault();
+  // Los navegadores que aún lo piden para preguntar (el tipo de TypeScript lo da por booleano).
+  (ev as unknown as { returnValue: string }).returnValue = "";
+});
 cliente.alCambiarEstado = (e) => {
   // La conexión vuelve: las KB, otra vez (la pertenencia pudo cambiar mientras).
   if (e.estado === "en-linea" && estadoAntes === "sin-conexion") barraSesion?.refrescarKbs();
   estadoAntes = e.estado;
   elEstado.dataset["estado"] = e.estado;
-  elEstado.textContent = textoDeConexion(e.estado, e.detalle);
+  hayPendiente = e.pendiente === true;
+  elEstado.dataset["pendiente"] = String(hayPendiente);
+  elEstado.textContent = textoDeConexion(e.estado, e.detalle, e.pendiente);
   // Entero en su title: en la cabecera se corta a una línea.
   elEstado.title = elEstado.textContent;
   // La sesión terminó (ya no es miembro, otro con su identidad…): la lista ya no vale.
@@ -280,7 +293,14 @@ function pintar(r: Ruta): void {
     barraConTeclado(porId("barra"));
     desmontar = montarNodo(
       { centro: elVista, derecha: elDerecha },
-      { cliente, maeOrg: elMaeOrg, alIndice, turno, lista },
+      {
+        cliente,
+        maeOrg: elMaeOrg,
+        alIndice,
+        turno,
+        lista,
+        indice: enlace(parametros, { vista: "indice" }),
+      },
       r.nodo,
     );
     return;
