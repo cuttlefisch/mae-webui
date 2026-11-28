@@ -100,6 +100,12 @@ html,
 body {
   height: 100%;
 }
+/* El fondo, también en html: en una página más alta que la ventana (la de la clave), por debajo de
+   body solo queda html, y su fondo era el que el navegador le pasa de body (una regla de propagación
+   que la auditoría de contraste no supone, con razón: medía el texto sobre blanco en oscuro). */
+html {
+  background: var(--fondo);
+}
 body {
   margin: 0;
   font-family: var(--bodyFont);
