@@ -211,13 +211,19 @@ probarFlujo<Estado>({
       },
     },
     {
-      nombre: "la copia y su frase",
+      nombre: "la copia y su frase; recordarla viene marcado, y su ayuda dice cuándo desmarcarlo",
       hacer: async ({ page }) => {
         await page.locator("#clave-copia").setInputFiles(laClave().fichero);
         await page.locator("#clave-frase").fill(FRASE);
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-frase")).toHaveValue(FRASE);
+        // Marcado por omisión (se elige desmarcarlo): cambiarlo es una decisión, y esta prueba lo dice.
+        await expect(page.getByLabel("Recordar la copia en este navegador")).toBeChecked();
+        await expect(page.locator("#clave-recordar-ayuda")).toHaveText(TEXTOS_CLAVE.ayudaRecordar);
+        await expect(page.locator("#clave-recordar-ayuda")).toContainText(
+          "Desmárcalo si este ordenador es compartido",
+        );
       },
     },
     {

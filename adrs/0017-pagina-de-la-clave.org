@@ -446,8 +446,10 @@ otro navegador u otro dispositivo.
   llavero); por cuenta (emisor y sujeto de la sesión) y huella. Otra cuenta en el mismo navegador
   no ve la copia de la primera.
 - *Cuándo*: al confirmar que se guardó la copia (en la página de la clave) y al abrir la clave desde
-  un fichero (en el editor), con una casilla «Recordar la copia en este navegador», marcada; su
-  texto dice que en un ordenador compartido no se marque.
+  un fichero (en el editor), con una casilla «Recordar la copia en este navegador», marcada por
+  omisión (el equipo de desarrollo, 2026-11-28: «Ticked, opt out»); su ayuda dice que se
+  desmarque en un ordenador compartido: la copia queda cifrada con la frase, pero otra persona de ese
+  navegador podría intentar abrirla. Una prueba fija que viene marcada.
 - *Solo la de su clave*: si se sabe la huella vinculada, el SharedWorker solo recuerda una copia de
   esa clave (otra página del mismo origen no puede cambiarla por la de otra clave), y bajo la cuenta
   de la sesión cuando se pidió (si cambia mientras, no se guarda).

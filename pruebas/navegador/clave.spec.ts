@@ -288,6 +288,12 @@ test("descartar sin copia (sin poder vincular) y olvidar con la vinculación col
   await page.getByLabel("Repite la frase").fill(FRASE);
   await boton(page, "Descargar la copia").click();
   await expect(estado).toContainText("Copia descargada");
+  // Recordar la copia: marcado por omisión, y su ayuda dice cuándo desmarcarlo (una decisión: esta
+  // prueba la fija).
+  await expect(page.getByLabel("Recordar la copia en este navegador")).toBeChecked();
+  await expect(page.locator("#clave-recordar-pagina-ayuda")).toContainText(
+    "Desmárcalo si este ordenador es compartido",
+  );
   await page.getByLabel("He guardado la copia y sé su frase").check();
   await boton(page, "Vincular a mi cuenta").click();
   await expect(estado).toContainText("Vinculando");
