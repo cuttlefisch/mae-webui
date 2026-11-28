@@ -43,7 +43,7 @@ export const TEXTOS_CLAVE = {
   recordadaAqui: "Este navegador recuerda la copia: en el editor, basta con la frase.",
   noSeRecordo: "Este navegador no pudo recordar la copia",
   ayudaRecordar:
-    "Así, otro día, basta con la frase. Se guarda la copia cifrada, nunca la frase. No lo marques en un ordenador compartido.",
+    "Así, otro día, basta con la frase. Se guarda la copia cifrada, nunca la frase. Desmárcalo si este ordenador es compartido: la copia queda cifrada con tu frase, pero otra persona de este navegador podría intentar abrirla.",
   abrirConFrase: "Abre tu clave con su frase: este navegador recuerda su copia.",
   usarOtroFichero: "Usar otro fichero",
   olvidarCopia: "Olvidar la copia en este navegador",

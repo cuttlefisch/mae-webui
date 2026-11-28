@@ -128,6 +128,8 @@ export function montarClave(
   const recordar = document.createElement("input");
   recordar.type = "checkbox";
   recordar.id = "clave-recordar";
+  // Marcada por omisión (decisión del equipo de desarrollo, 2026-11-28: «Ticked, opt out»): se
+  // desmarca en un ordenador compartido, como dice su ayuda. Una prueba fija el valor.
   recordar.checked = true;
   const etRecordar = document.createElement("label");
   etRecordar.htmlFor = recordar.id;
