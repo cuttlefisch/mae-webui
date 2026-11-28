@@ -44,7 +44,21 @@ export type ElementoFormato =
   | ({ tipo: "casilla"; ocultos: Tramo[] } & Tramo)
   | ({ tipo: "termino"; ocultos: Tramo[] } & Tramo)
   | ElementoFila
-  | ({ tipo: "barra"; ocultos: Tramo[] } & Tramo);
+  | ({ tipo: "barra"; ocultos: Tramo[] } & Tramo)
+  | ElementoMetadatos;
+
+/**
+ * Lo que es del archivo, no del texto que se lee: una línea de palabra clave (=#+title:=,
+ * =#+language:=…, el tramo KEYWORD) o el cajón de propiedades de un encabezado (de =:PROPERTIES:= a
+ * =:END:=, el tramo PROPERTY_DRAWER). Su tramo lleva el salto de línea del final: oculto, la línea
+ * siguiente ocupa su sitio. Se ocultan enteros (las propiedades se editan en el panel); `cajon`: un
+ * cajón de propiedades (lo que se escriba en su principio va detrás de su =:END:=, formato-cm.ts).
+ */
+export type ElementoMetadatos = {
+  tipo: "metadatos";
+  cajon: boolean;
+  ocultos: Tramo[];
+} & Tramo;
 
 /**
  * Una fila de una tabla, sin su salto de línea: la regla (=|---+---|=), una de cabecera (antes de la
@@ -225,6 +239,13 @@ export function formato(maeOrg: MaeOrg, texto: string): ElementoFormato[] {
       });
     } else if (t.tipo === "TABLE") {
       elementos.push(...filas(t, i));
+    } else if (t.tipo === "KEYWORD" || t.tipo === "PROPERTY_DRAWER") {
+      elementos.push({
+        tipo: "metadatos",
+        cajon: t.tipo === "PROPERTY_DRAWER",
+        ...tramo(t.inicio, t.fin),
+        ocultos: [tramo(t.inicio, t.fin)],
+      });
     } else if (t.tipo === "ITEM_TAG_CONTENT") {
       elementos.push({ tipo: "termino", ...tramo(t.inicio, t.fin), ocultos: [] });
     } else if (t.tipo === "STARS") {
