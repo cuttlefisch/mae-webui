@@ -1,0 +1,94 @@
+#+title: ADR-0021 — Los flujos de uso: definidos, probados en local en una matriz y revisados en capturas
+
+* Estado
+
+Decidida por el equipo de desarrollo el 2026-11-27.
+
+* Contexto
+
+El 2026-11-27 llegaron a la instancia de pruebas tres defectos que ninguna prueba vio: el botón
+«Abrir mi clave para editar» a la vista pero tapado por la columna del centro (ni un clic ni Vimium
+llegaban a él), la pestaña del panel derecho encima de la sesión en el índice, y la cabecera encima de
+sí misma a 940 px. Cada uno se encontró mirando la instancia, tras un despliegue, y cada arreglo pedía
+otro. Las pruebas que había no podían verlos:
+
+- la KB de las pruebas tiene una docena de nodos cortos; las de verdad, más de mil, con títulos largos,
+  cajones y palabras clave;
+- ninguna prueba corría con la firma encendida (la barra de la clave, oculta);
+- las de la disposición medían solo lo de dentro de la cabecera (lo que flota, no) y solo la vista de
+  un nodo;
+- nadie pulsaba los controles como una persona: lo tapado no falla hasta que se pulsa.
+
+El equipo de desarrollo pidió (2026-11-27) definir los flujos de uso y probarlos con fiabilidad y
+automatizados, sin esperar a varios despliegues seguidos, y construirlo con cuidado y para durar:
+reutilizable, no una prueba más por defecto encontrado.
+
+* Decisión
+
+1. *Los flujos, escritos* (=docs/flujos.org=): cada uno es el recorrido de una persona con un fin
+   («entrar desde un enlace compartido», «abrir mi clave y editar en una KB que firma»…), en pasos
+   numerados, cada paso con lo que se espera, y los estados que tiene que soportar (sin conexión, sesión
+   caducada, de solo lectura…). El catálogo es la fuente: cada flujo tiene su prueba con su mismo
+   nombre, y un cambio de la interfaz que cambia un flujo cambia su texto y su prueba en la misma
+   solicitud.
+2. *El entorno de flujos, como el desplegado*: el servidor de verdad (=crearServidor=, con la
+   construcción del editor, la que sirve la imagen), el demonio fijado y el authentik de desarrollo; una
+   *KB sintética* con la forma de las de verdad (cientos de páginas, títulos largos, cajones,
+   =CUSTOM_ID=, palabras clave, encabezados hondos), generada de forma determinista y sin ningún texto
+   de la empresa; y las dos configuraciones de la firma (encendida en una KB, apagada en otra). Todo
+   arranca, corre y se para en un solo trabajo de la cola.
+3. *La matriz*: cada flujo en los anchos 1920, 1366, 1024 y 390 px, en modo claro y oscuro, en
+   Chromium y en Firefox, y con el papel que le toca (editora, lectora).
+4. *Las invariantes de cada paso* (las mismas para todos los flujos: las mide la página,
+   =pruebas/flujos/medir.ts=, y las cuentas son puras y con sus unitarias, =pruebas/flujos/geometria.ts=),
+   además de lo que el paso espera:
+   - nada visible se pisa, tampoco lo que flota (=position: fixed=), y nada sale de la cabecera;
+   - ningún desborde de lado;
+   - todo control visible se puede pulsar: el punto central de su caja es suyo
+     (=elementFromPoint=), no de algo encima;
+   - ningún error en la consola, ni avisos de la CSP o de Trusted Types;
+   - lo básico de la accesibilidad: cada control con nombre accesible, un solo =h1=, el foco a la
+     vista.
+5. *Las capturas*: cada paso, en cada combinación, deja su captura; una página las junta por flujo y
+   paso (la galería), y se revisa *antes de fusionar*, no en la instancia tras desplegar. La galería es
+   para mirar; lo que gatea son las invariantes y las expectativas de cada paso (nada de comparar
+   píxeles con una referencia: cambia con las fuentes y no dice qué está mal).
+6. *Reutilizable*: un flujo es datos y pasos con un API pequeño (=probarFlujo= con su =Flujo= y sus
+   =Paso=, =pruebas/flujos/flujo.ts=), el entorno es uno para todos
+   (=pruebas/navegador/entorno/entorno-servidor.ts=), y las invariantes y la matriz son de todos. Una pantalla nueva añade pasos a
+   un flujo (o un flujo al catálogo), nunca otra infraestructura.
+7. *Dónde corre*: en local, por la cola (los ejecutores de la integración continua son
+   compartidos): en cada solicitud, los flujos que toca su cambio; la matriz entera antes de pedir un
+   despliegue.
+
+* Consecuencias
+
+- Lo que hoy se veía en la instancia se ve en la rama: la solicitud lleva sus capturas.
+- El catálogo de flujos es además la especificación de la experiencia: lo que el equipo puede esperar
+  de cada pantalla, en palabras.
+- Más tiempo de prueba en local (una matriz por flujo); por eso, en cada solicitud solo los flujos
+  que toca, y la matriz entera antes de desplegar.
+- Los textos de la interfaz que las pruebas buscan salen de los mismos módulos que la interfaz (no
+  copiados en la prueba): un cambio de texto, o de idioma, no rompe los flujos.
+
+* Alternativas descartadas
+
+- *Comparar capturas con unas de referencia*: frágil (fuentes, suavizado, el sistema), y una diferencia
+  no dice qué está mal. Las capturas son para que una persona las mire; lo que se comprueba, en código.
+- *Probar en la instancia de pruebas*: es lo que había, y es lo que costaba varios despliegues.
+- *Una herramienta de accesibilidad externa* (axe-core): un paquete más en la cadena de suministro;
+  las comprobaciones de arriba cubren lo que se ha visto fallar, y se puede añadir si hace falta.
+
+* Supuestos de los que depende
+
+- El servidor de desarrollo (=desarrollo/bff.ts=) sirve lo mismo que la imagen (el mismo
+  =crearServidor= y la misma construcción): lo que la imagen añade (su contexto, su arranque) lo prueba
+  =scripts/probar-imagen.sh=.
+- La forma de la KB sintética se parece a la de las KB de verdad; se revisa cuando cambie la de
+  verdad (con cuentas, nunca con su texto).
+
+* Qué la haría revisar
+
+- Un defecto de la interfaz que llega a la instancia sin que un flujo lo vea: o falta un flujo, o falta
+  una invariante.
+- Que la matriz pase del presupuesto de pruebas en local.

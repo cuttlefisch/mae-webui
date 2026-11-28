@@ -1,0 +1,134 @@
+#+title: Los flujos de uso
+
+El catálogo de los recorridos que una persona hace en mae-web, paso a paso, con lo que tiene que ver
+en cada uno (ADR-0021). Cada flujo tiene su prueba, del mismo nombre, en =pruebas/flujos/=, que lo
+recorre en la matriz (1920, 1366, 1024 y 390 px; claro y oscuro; Chromium y Firefox) con las
+invariantes de cada paso: nada se pisa ni se sale, todo lo visible se puede pulsar, ningún error en la
+consola, lo básico de la accesibilidad. Cada paso deja su captura en la galería.
+
+Un cambio de la interfaz que cambia un flujo cambia aquí su texto y, en la misma solicitud, su prueba.
+
+* Quiénes
+
+- *Usuario 1*: editora de la KB (vinculada a su clave, con la copia y la frase a mano).
+- *Usuario 2*: otro editor de la misma KB (para lo que hacen dos a la vez).
+- *Usuario 3*: lectora de la KB (puede leer, no cambiar).
+- Las KB: *la que firma* (la firma de las ediciones encendida, MAE_WEB_FIRMAR_KBS) y *la que no*; las
+  dos con la forma de la KB sintética (cientos de páginas, títulos largos, cajones, palabras clave).
+
+* Flujo 1 — Entrar desde un enlace compartido
+
+Para: llegar a una página concreta desde un enlace (un correo, un chat) sin haber entrado.
+
+1. Abrir el enlace de una página del editor sin sesión → se va al proveedor, sin pasar por otra
+   página de mae-web.
+2. Entrar (usuario, contraseña, segundo factor) → de vuelta a *esa* página, en la misma pestaña, ya
+   con la sesión: la cabecera dice quién es y la KB por su título.
+3. Lo mismo con el enlace de una página del lector → de vuelta a esa página del lector.
+4. Abrir la raíz (=/=) sin sesión → al proveedor; al volver, a la página de inicio.
+
+Estados: un enlace a algo que no existe (tras entrar, la página de «no existe», la misma que para lo
+que no se puede leer); un enlace malformado (al proveedor sin vuelta; al volver, al inicio).
+
+* Flujo 2 — Abrir una página y editarla
+
+Para: cambiar el texto de una página y saber que está guardado.
+
+1. En el índice de la KB → la lista de sus páginas, por su título, con el filtro; el número de
+   páginas.
+2. Filtrar por una palabra del título → solo las que la tienen.
+3. Abrir una → el editor, con el formato a la vista (sin las marcas de org, sin los cajones ni las
+   palabras clave), la barra y el panel de la página (estado, etiquetas, propiedades, esquema).
+4. Escribir → la cabecera dice «Guardando…» y luego «Conectado · todo guardado».
+5. Volver al índice y abrir otra → sin recargar la página (la misma sesión con el demonio).
+
+Estados: una KB vacía («esta KB no tiene páginas»), un título muy largo (cortado con puntos
+suspensivos, entero en su title).
+
+* Flujo 3 — Abrir la clave y editar en una KB que firma
+
+Para: editar donde cada cambio sale firmado por quien lo hace.
+
+1. Abrir una página de la KB que firma → en la cabecera, «Clave cerrada».
+2. Escribir sin la clave → no se guarda; la cabecera dice «Abre tu clave para guardar».
+3. Abrir el desplegable de la clave → «Abrir mi clave para editar»; elegir la copia y escribir la
+   frase → «Clave abierta»; lo escrito sale firmado y la cabecera dice «todo guardado».
+4. «Olvidar mi clave» → «Clave cerrada»; lo siguiente que se escriba espera.
+
+Estados: una frase que no es (el desplegable abierto, con el porqué); la copia de otra cuenta («Esta
+clave no es la de tu cuenta», con la huella de la vinculada y qué hacer); un fichero que no es una
+copia (una clave PGP, otro JSON: se dice qué fichero es el bueno, =clave-mae-….json=); 15 minutos sin
+editar («Clave olvidada tras 15 minutos sin editar»).
+
+* Flujo 4 — Sin conexión y de vuelta
+
+1. Con una página abierta, se cae la conexión → «Sin conexión».
+2. Escribir → «Sin conexión · lo escrito se guardará al volver»; irse de la página → el navegador
+   pregunta antes.
+3. Vuelve la conexión → lo escrito llega; «Conectado · todo guardado»; irse ya no pregunta.
+
+* Flujo 5 — Dos a la vez en la misma página
+
+1. Usuario 1 y Usuario 2 abren la misma página → cada uno ve «En esta página: …» con el otro.
+2. Escriben a la vez → el texto converge en las dos y en el demonio; cada una ve el cursor de la otra
+   con su nombre.
+
+* Flujo 6 — La sesión acaba con algo sin guardar
+
+1. Con algo sin mandar, la sesión del servidor acaba → la cabecera lo dice; «Entrar» con cambios sin
+   mandar abre una ventana aparte (esta pestaña no se va) y, al entrar, la cierra; lo escrito sale.
+2. Sin cambios sin mandar → «Entrar» va al proveedor en la misma pestaña y vuelve a la página.
+
+* Flujo 7 — Del lector al editor y de vuelta
+
+1. En una página del lector → «Editar» → esa página en el editor.
+2. En el editor → «Ver» → esa página en el lector.
+
+* Flujo 8 — Cambiar de KB
+
+1. El selector de la cabecera → «título de la KB · su papel»; abierto, las KB de quien entró por su
+   título, y (en pantalla mediana) «Revisión» y «Tu clave de MAE».
+2. Elegir otra → su índice; el título y el selector, los de la nueva.
+3. Un acceso nuevo (otra KB) aparece solo: al volver a la pestaña o a los 5 minutos.
+
+* Flujo 9 — Poner y mover enlaces
+
+Ver las reglas a–g de «Enlaces al pegar y arrastrar»: el marcador donde se suelta, pegar en el
+cursor, mover en un paso que se deshace en uno, nunca dentro de otro enlace ni de un cajón (oculto o
+no), una URL del sitio como =[[id:…]]=, el enlace como el que se escribe a mano.
+
+* Flujo 10 — De solo lectura
+
+1. Usuario 3 abre una página → «Solo lectura: puedes leerla, no cambiarla»; ni la barra ni el texto
+   cambian nada; sin la clave en la cabecera.
+
+* Flujo 11 — La página se quita mientras está abierta
+
+1. Otra persona quita la página → «Esta página ya no está en la KB.» con «Volver al índice»; lo
+   escrito sigue a la vista, de solo lectura.
+
+* Flujo 12 — La revisión de documentos
+
+1. Pedir la revisión de un conjunto → su estado y quién tiene que actuar.
+2. Aprobar (con su segundo factor reciente) → el estado; la propia, con la confirmación de
+   autoaprobación y su motivo.
+3. Subir el PDF firmado → en vigor.
+
+(Se detalla con la fila del estado de la revisión, la solicitud siguiente de la revisión.)
+
+* Flujo 13 — Preparar mi cuenta para editar en una KB que firma
+
+Para: quien entra por primera vez donde se firma, dejar su cuenta lista sin saber nada de claves.
+Se diseña con «Mi cuenta» (la página de la cuenta); hasta entonces, el texto de abajo es el objetivo.
+
+1. Entrar y abrir una página de una KB que firma, sin clave vinculada → un aviso claro, «Termina de
+   preparar tu cuenta para editar», con el porqué en una frase y un botón a «Mi cuenta».
+2. En «Mi cuenta» → qué es la clave y para qué sirve (firma lo que escribes: se sabe que es tuyo),
+   los pasos que faltan, en orden, y cuáles están hechos.
+3. Crear la clave y elegir su frase (los campos obligatorios, marcados; la frase, con su mínimo a la
+   vista) → la copia se descarga, con su nombre y dónde guardarla; recordada en este dispositivo.
+4. Vincularla a la cuenta → hecho; si la KB aún no te tiene como editora, quién te da de alta.
+5. Volver a la página → la clave, abierta con la frase; lo que se escriba sale firmado.
+
+Estados: la cuenta ya vinculada a otra clave (cuál, y qué hacer si se perdió); la copia sin
+descargar (no se sigue sin confirmarla); otro dispositivo (abrir con el fichero de la copia).

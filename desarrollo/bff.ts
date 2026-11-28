@@ -8,6 +8,7 @@
 //   node desarrollo/bff.ts            # https://127.0.0.1:<MAE_WEB_PUERTO_LECTOR> (9477 por omisión)
 //   node desarrollo/bff.ts --editor   # y el editor construido (npm run construir:editor), con su
 //                                     # demonio con /ws (node desarrollo/demonio-lector.ts --editor)
+//       [--firmar=<kb>,<kb>]          # y firmando cada edición en esas KB (MAE_WEB_FIRMAR_KBS)
 //   node desarrollo/bff.ts --registro # con el registro de actividad (por omisión, no: la salida,
 //                                     # solo las líneas de estado)
 //
@@ -40,7 +41,7 @@ export const origenLector = () => `https://127.0.0.1:${String(puertoLector())}`;
  * registro de actividad en la salida (sin proxy delante: la dirección, la del socket).
  */
 export function opcionesDesarrollo(
-  o: { construccion?: string; registro?: boolean } = {},
+  o: { construccion?: string; registro?: boolean; firmar?: readonly string[] } = {},
 ): OpcionesServidor {
   const origen = origenLector();
   const demonio = `https://127.0.0.1:${String(puertoDemonioLector())}`;
@@ -63,7 +64,13 @@ export function opcionesDesarrollo(
     tls: { key: clave, cert: certificado },
     ...(o.construccion === undefined
       ? {}
-      : { editor: { origenes: [origen], construccion: o.construccion } }),
+      : {
+          editor: {
+            origenes: [origen],
+            construccion: o.construccion,
+            ...(o.firmar === undefined || o.firmar.length === 0 ? {} : { firmar: o.firmar }),
+          },
+        }),
     ...(o.registro === true ? { registro: { version: VERSION_DESARROLLO, proxies: 0 } } : {}),
   };
 }
@@ -71,10 +78,18 @@ export function opcionesDesarrollo(
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
   // Con --editor, el editor construido (npm run construir:editor, en dist-editor/).
   const conEditor = process.argv.includes("--editor");
+  // Con --firmar=<kb>,<kb>, el editor firma cada edición en esas KB (como MAE_WEB_FIRMAR_KBS).
+  const firmar = process.argv
+    .find((a) => a.startsWith("--firmar="))
+    ?.slice("--firmar=".length)
+    .split(",")
+    .map((k) => k.trim())
+    .filter((k) => k !== "");
   const { servidor } = crearServidor(
     opcionesDesarrollo({
       ...(conEditor ? { construccion: join(RAIZ, "dist-editor") } : {}),
       registro: process.argv.includes("--registro"),
+      ...(firmar === undefined ? {} : { firmar }),
     }),
   );
   servidor.listen(puertoLector(), "127.0.0.1", () => {

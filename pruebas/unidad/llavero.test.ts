@@ -3,6 +3,7 @@
 // con el mae-crypto de verdad (vendor/mae-crypto): solo se queda la de la cuenta de la sesión; firma lo
 // que verifica el demonio; se olvida (forget y dispose) en cada salida, a los 15 minutos sin editar y
 // a las 12 horas; y a quien escucha solo le llega si está abierta y su huella.
+import { huellaCorta } from "../../src/editor/textos-clave.ts";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { instantiate, type MaeCrypto } from "mae-crypto";
@@ -319,11 +320,13 @@ describe("ControlClave: el puerto entre las pestañas y el SharedWorker", () => 
       expect(a.recibido.at(-1)?.t).toBe("clave/error");
     }
     expect(instancias.length).toBe(n);
-    // La de otra cuenta, con su mensaje.
+    // La de otra cuenta, con su mensaje: empieza igual y dice la huella de la copia.
     await a.mandar({ t: "clave/abrir", copia: OTRA.copia, frase: FRASE });
-    expect(a.recibido.some((m) => m.t === "clave/error" && m.mensaje === MENSAJE_OTRA_CUENTA)).toBe(
-      true,
+    const otra = a.recibido.find(
+      (m): m is { t: "clave/error"; mensaje: string } =>
+        m.t === "clave/error" && m.mensaje.startsWith(MENSAJE_OTRA_CUENTA),
     );
+    expect(otra?.mensaje).toContain(huellaCorta(OTRA.huella));
     expect(ll.estado.abierta).toBe(false);
   });
 

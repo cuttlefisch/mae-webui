@@ -22,13 +22,19 @@ const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
 // los tokens de desarrollo).
 const oidc = process.env["MAE_WEB_OIDC"] === "1";
 const PRUEBAS_OIDC = /\/oidc-(vinculada|lector|componentes|documentos|editor)\.spec\.ts$/;
+// Con MAE_WEB_FLUJOS=1 además (npm run test:flujos), solo los flujos de uso (ADR-0021,
+// pruebas/navegador/entorno/flujos/): entran con OIDC como las de arriba, de uno en uno.
+const flujos = oidc && process.env["MAE_WEB_FLUJOS"] === "1";
+const PRUEBAS_FLUJOS = /\/flujos\/[^/]+\.spec\.ts$/;
 
 export default defineConfig({
   testDir: entorno ? "pruebas/navegador/entorno" : "pruebas/navegador",
   ...(entorno
-    ? oidc
-      ? { testMatch: PRUEBAS_OIDC }
-      : { testIgnore: PRUEBAS_OIDC }
+    ? flujos
+      ? { testMatch: PRUEBAS_FLUJOS }
+      : oidc
+        ? { testMatch: PRUEBAS_OIDC }
+        : { testIgnore: [PRUEBAS_OIDC, PRUEBAS_FLUJOS] }
     : { testIgnore: "entorno/**" }),
   fullyParallel: !oidc,
   // Los navegadores a la vez, de lo que tiene el trabajo (núcleos y memoria), no de la máquina:

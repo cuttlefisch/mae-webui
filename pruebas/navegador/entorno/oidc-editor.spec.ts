@@ -16,13 +16,10 @@
 // huella, edita, y lo escrito se ve en el lector, por el mismo servidor. La sesión pasa del tope del demonio
 // renovando con ticket (MAE #1006), sin desconectarse. Sin vincular, o fuera del grupo del demonio, el
 // editor termina con su mensaje.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { Usuario } from "../../../desarrollo/authentik.ts";
 import { origenLector } from "../../../desarrollo/bff.ts";
 import {
-  arrancarDemonioLector,
   cuentaLector,
   desvincular,
   filas,
@@ -31,8 +28,8 @@ import {
   vincular,
   type DemonioLector,
 } from "../../../desarrollo/demonio-lector.ts";
-import { RAIZ } from "../../../desarrollo/entorno.ts";
 import { TODO_GUARDADO } from "../../../src/editor/estado-conexion.ts";
+import { montarEntornoServidor, type EntornoServidor } from "./entorno-servidor.ts";
 import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
@@ -50,59 +47,18 @@ test.use({
 const ORIGEN = origenLector();
 /** El tope de una sesión con token del proveedor en el demonio: la renovación se ve en un minuto. */
 const TOPE_S = 75;
-let demonio: DemonioLector | undefined;
-let servidor: ChildProcess | undefined;
+let entorno: EntornoServidor | undefined;
 function elDemonio(): DemonioLector {
-  if (demonio === undefined) throw new Error("el demonio no arrancó");
-  return demonio;
+  if (entorno === undefined) throw new Error("el demonio no arrancó");
+  return entorno.demonio;
 }
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  // La construcción del editor, como la sirve el servidor.
-  execFileSync("npx", ["--no-install", "vite", "build", "--logLevel", "warn"], {
-    cwd: RAIZ,
-    // Sin las del OIDC del propio editor (las pone scripts/entorno.sh con MAE_WEB_OIDC=1 para Vite):
-    // la del servidor no va con ellas.
-    env: {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(([k]) => !k.startsWith("MAE_WEB_OIDC_")),
-      ),
-      MAE_WEB_IDENTIDAD: "servidor",
-    },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  demonio = await arrancarDemonioLector({ editor: { origen: ORIGEN, topeSesionS: TOPE_S } });
-  servidor = spawn(process.execPath, ["desarrollo/bff.ts", "--editor"], {
-    cwd: RAIZ,
-    env: { ...process.env, NODE_EXTRA_CA_CERTS: demonio.ca },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const h = servidor;
-  await new Promise<void>((bien, mal) => {
-    h.once("exit", (c) => {
-      mal(new Error(`el servidor salió (${String(c)})`));
-    });
-    if (!h.stdout) {
-      mal(new Error("sin salida del servidor"));
-      return;
-    }
-    createInterface({ input: h.stdout }).on("line", (l) => {
-      if (l.startsWith("editor: ")) bien();
-    });
-  });
+  entorno = await montarEntornoServidor({ origen: ORIGEN, topeSesionS: TOPE_S });
 });
 test.afterAll(async () => {
-  const h = servidor;
-  if (h && h.exitCode === null) {
-    await new Promise<void>((bien) => {
-      h.once("exit", () => {
-        bien();
-      });
-      h.kill("SIGTERM");
-    });
-  }
-  await demonio?.cerrar();
+  await entorno?.cerrar();
 });
 
 /** Un token (un JWT) en un texto: el navegador no tiene que ver ninguno. */

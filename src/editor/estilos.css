@@ -2224,3 +2224,53 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
     grid-template-columns: 0 minmax(0, 1fr) 0;
   }
 }
+/* El desplegable de la clave (clave-barra.ts): para qué es, cada campo con su etiqueta («obligatorio» a
+   la vista) y su ayuda debajo, y el error en el formulario, del color de los errores. */
+#panel-clave .clave-ayuda {
+  margin: 0;
+  color: var(--apagado);
+  font-size: 0.85rem;
+}
+.clave-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+}
+.clave-campo label {
+  font-weight: 600;
+}
+.clave-campo .obligatorio {
+  font-weight: 400;
+  color: var(--apagado);
+}
+.clave-campo input {
+  max-width: 100%;
+}
+#clave-error:not([hidden]) {
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--aviso-failure);
+  color: var(--aviso-failure);
+}
+.clave-botones {
+  display: flex;
+  gap: 0.5rem;
+}
+/* En el teléfono, los desplegables de la cabecera (la clave, las KB) van bajo ella a todo el ancho de
+   la pantalla: anclados a su botón, que queda en medio, se salían por la izquierda (la clave, a 390 px:
+   «Abrir» fuera de la pantalla, el 28/11). */
+@media (max-width: 760px) {
+  #panel-clave,
+  #menu-kb {
+    position: fixed;
+    top: calc(var(--alto-fila) + 0.25rem);
+    left: 0.5rem;
+    right: 0.5rem;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: calc(100dvh - var(--alto-fila) - 1rem);
+    overflow: auto;
+  }
+}

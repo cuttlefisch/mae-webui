@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lo que mide la página en cada paso de un flujo (ADR-0021), para geometria.ts. Corre DENTRO de la
+// página (page.evaluate(medir)): una sola función, sin nada de fuera.
+//
+// - Los elementos: los controles a la vista (botones, enlaces, summary, campos, lo que tiene rol de
+//   botón o de enlace, lo que se enfoca con el tabulador) y lo que flota (position: fixed o sticky) o
+//   avisa (role=status, aria-live); de estos, solo los de más adentro (un contenedor no se cuenta
+//   además de lo suyo).
+// - De cada control: si se puede pulsar (lo que hay en el centro de su caja es él o algo suyo) y su
+//   nombre accesible. Un control cuyo centro queda fuera de lo que deja ver un contenedor con
+//   desplazamiento (la lista de páginas, por debajo) no se mide: no está a la vista.
+// - Lo de dentro de un <details> cerrado (salvo su summary) no está a la vista: el navegador le da caja
+//   aunque no lo pinte (la primera vuelta de Flujo 2 y Flujo 3 lo contó como tapado).
+// - Lo que está encima a propósito: lo de dentro de un <details> abierto (salvo su summary), de un
+//   <dialog> abierto o de un popover abierto.
+// - El foco: lo que lo tiene, y si se ve (en la ventana, dentro de lo que recorta y sin nada encima).
+import type { Medida } from "./geometria.ts";
+
+export function medir(): Medida {
+  const CONTROLES =
+    'button, a[href], summary, input:not([type="hidden"]), select, textarea, [role="button"], ' +
+    '[role="link"], [tabindex]:not([tabindex="-1"])';
+  const ancho = document.documentElement.clientWidth;
+  const alto = document.documentElement.clientHeight;
+  /** Dentro de un <details> cerrado (salvo su summary): no se pinta, aunque tenga caja. */
+  const enDetallesCerrado = (el: Element): boolean => {
+    for (let a: Element | null = el; a; a = a.parentElement) {
+      const padre = a.parentElement;
+      if (padre instanceof HTMLDetailsElement && !padre.open && a.tagName !== "SUMMARY")
+        return true;
+    }
+    return false;
+  };
+  const visible = (el: Element): boolean => {
+    if (enDetallesCerrado(el)) return false;
+    const c = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return (
+      c.display !== "none" &&
+      c.visibility !== "hidden" &&
+      Number(c.opacity) > 0 &&
+      r.width > 0 &&
+      r.height > 0 &&
+      r.right > 0 &&
+      r.bottom > 0 &&
+      r.left < ancho &&
+      r.top < alto
+    );
+  };
+  const flota = (el: Element): boolean => {
+    const p = getComputedStyle(el).position;
+    return p === "fixed" || p === "sticky";
+  };
+  const avisa = (el: Element) =>
+    el.getAttribute("role") === "status" || el.hasAttribute("aria-live");
+  const quien = (el: Element): string => {
+    const id = el.id ? `#${el.id}` : "";
+    const clase = [...el.classList]
+      .slice(0, 2)
+      .map((c) => `.${c}`)
+      .join("");
+    const texto = el.textContent.trim().replace(/\s+/g, " ").slice(0, 30);
+    return `${el.tagName.toLowerCase()}${id}${clase}${texto ? ` «${texto}»` : ""}`;
+  };
+  const encima = (el: Element): boolean => {
+    for (let a: Element | null = el; a; a = a.parentElement) {
+      const padre = a.parentElement;
+      if (padre instanceof HTMLDetailsElement && padre.open && a.tagName !== "SUMMARY") return true;
+      if (a instanceof HTMLDialogElement && a.open) return true;
+      if (a.hasAttribute("popover") && a.matches(":popover-open")) return true;
+    }
+    return false;
+  };
+  /** Si el centro de la caja se ve: dentro de la ventana y de todo contenedor que recorta. */
+  const centroAlaVista = (el: Element, x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= ancho || y >= alto) return false;
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const c = getComputedStyle(a);
+      if (c.overflowX === "visible" && c.overflowY === "visible") continue;
+      const r = a.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
+    }
+    return true;
+  };
+  const nombre = (el: Element): string => {
+    const aria = el.getAttribute("aria-label");
+    if (aria) return aria;
+    const por = el.getAttribute("aria-labelledby");
+    if (por)
+      return por
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+    if (
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLSelectElement ||
+      el instanceof HTMLTextAreaElement
+    ) {
+      const etiquetas = [...(el.labels ?? [])].map((l) => l.textContent).join(" ");
+      if (etiquetas.trim()) return etiquetas;
+      if ("placeholder" in el && el.placeholder) return el.placeholder;
+    }
+    const texto = el.textContent.trim();
+    if (texto) return texto;
+    const imagen = el.querySelector("img[alt]");
+    if (imagen) return imagen.getAttribute("alt") ?? "";
+    return el.getAttribute("title") ?? "";
+  };
+
+  const candidatos = new Set<Element>();
+  for (const el of document.querySelectorAll(CONTROLES)) if (visible(el)) candidatos.add(el);
+  for (const el of document.querySelectorAll("body *"))
+    if ((flota(el) || avisa(el)) && visible(el)) candidatos.add(el);
+  const hojas = [...candidatos].filter(
+    (el) => ![...candidatos].some((o) => o !== el && el.contains(o)),
+  );
+  const elementos = hojas.flatMap((el) => {
+    const r = el.getBoundingClientRect();
+    const control = el.matches(CONTROLES);
+    // Un enlace que parte su línea: el centro de su caja cae entre sus trozos; se pulsa por el primero.
+    const primera = getComputedStyle(el).display === "inline" ? el.getClientRects()[0] : undefined;
+    const p0 = primera ?? r;
+    const cx = p0.left + p0.width / 2;
+    const cy = p0.top + p0.height / 2;
+    // Fuera de la ventana por un lado, y sin un contenedor que lo recorte (una barra que se desplaza de
+    // lado esconde lo suyo a propósito): se mide igual, para decirlo.
+    const recortado = (): boolean => {
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        if (getComputedStyle(a).overflowX === "visible") continue;
+        const c = a.getBoundingClientRect();
+        if (r.left < c.left - 1 || r.right > c.right + 1) return true;
+      }
+      return false;
+    };
+    const enContenedor = recortado();
+    const fueraDeLado = (r.left < -1 || r.right > ancho + 1) && !enContenedor;
+    if (control && !fueraDeLado && !centroAlaVista(el, cx, cy)) return [];
+    let pulsable: boolean | null = null;
+    if (control) {
+      const hit = document.elementFromPoint(cx, cy);
+      const suyo =
+        hit !== null &&
+        (hit === el || el.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === el));
+      // Lo que tapa a propósito (un desplegable abierto, un diálogo) a lo de debajo no es un fallo: se
+      // cierra y queda a la vista. Lo demás que tapa, sí (el 27/11: la columna del centro sobre el botón).
+      const tapaAProposito = hit !== null && !suyo && !encima(el) && encima(hit);
+      pulsable = tapaAProposito ? null : suyo;
+    }
+    return [
+      {
+        quien: quien(el),
+        caja: { x: r.left, y: r.top, d: r.right, b: r.bottom },
+        encima: encima(el),
+        control,
+        pulsable,
+        nombre: control ? nombre(el) : "",
+        recortado: enContenedor,
+      },
+    ];
+  });
+  const h1 = [...document.querySelectorAll("h1")].filter(
+    (h) => getComputedStyle(h).display !== "none",
+  ).length;
+  // El foco: lo que lo tiene (no el body), si su centro se ve y nada lo tapa. Un campo dentro de un
+  // control compuesto (el editor) cuenta como suyo.
+  const activo = document.activeElement;
+  let foco: Medida["foco"] = null;
+  if (activo !== null && activo !== document.body && activo !== document.documentElement) {
+    const r = activo.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + Math.min(r.height / 2, 10);
+    const hit = document.elementFromPoint(cx, cy);
+    foco = {
+      quien: quien(activo),
+      aLaVista:
+        visible(activo) &&
+        centroAlaVista(activo, cx, cy) &&
+        hit !== null &&
+        (hit === activo || activo.contains(hit) || hit.contains(activo)),
+    };
+  }
+  return {
+    anchoVentana: ancho,
+    anchoDocumento: document.documentElement.scrollWidth,
+    elementos,
+    h1,
+    foco,
+  };
+}

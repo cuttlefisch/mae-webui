@@ -3,8 +3,9 @@
 // abierta (y cuál), «Abrir mi clave para editar» (la copia y la frase, que van al SharedWorker y se
 // borran de la página en el acto) y «Olvidar mi clave». Solo en una KB en la que el editor firma.
 // Todo con textContent: nada se lee como marcado.
-import type { ClienteClave, DeClave } from "./clave-trabajador.ts";
+import { type ClienteClave, type DeClave, MAX_COPIA } from "./clave-trabajador.ts";
 import type { MotivoOlvido } from "./llavero.ts";
+import { huellaCorta, pareceCopia, TEXTOS_CLAVE as T } from "./textos-clave.ts";
 
 const MOTIVOS: Record<MotivoOlvido, string> = {
   pedido: "Clave olvidada.",
@@ -15,12 +16,44 @@ const MOTIVOS: Record<MotivoOlvido, string> = {
   "otra-cuenta": "Esa clave no es la de tu cuenta.",
 };
 
-/** La huella abreviada, para decir cuál está abierta sin ocupar la cabecera. */
-const corta = (huella: string) => `${huella.slice(0, 15)}…`;
+/**
+ * Cuánto se espera la respuesta al abrir la clave: más que lo que tarda mae-crypto en cargarse y en
+ * derivar la frase (Argon2id, 64 MiB: un par de segundos en un portátil), con holgura.
+ */
+export const PLAZO_ABRIR_MS = 30_000;
 
-export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
+/** La huella abreviada, para decir cuál está abierta sin ocupar la cabecera. */
+const corta = huellaCorta;
+
+/** Un campo con su etiqueta («obligatorio» a la vista) y su ayuda debajo (aria-describedby). */
+function campo(control: HTMLInputElement, etiqueta: string, ayuda: string): { caja: HTMLElement } {
+  const caja = document.createElement("div");
+  caja.className = "clave-campo";
+  const et = document.createElement("label");
+  et.htmlFor = control.id;
+  et.append(etiqueta, " ");
+  const ob = document.createElement("span");
+  ob.className = "obligatorio";
+  ob.textContent = `(${T.obligatorio})`;
+  et.append(ob);
+  const p = document.createElement("p");
+  p.className = "clave-ayuda";
+  p.id = `${control.id}-ayuda`;
+  p.textContent = ayuda;
+  control.setAttribute("aria-describedby", p.id);
+  control.required = true;
+  caja.append(et, control, p);
+  return { caja };
+}
+
+export function montarClave(
+  donde: HTMLElement,
+  cliente: ClienteClave,
+  /** La página de la clave («Tu clave de MAE»): para quien aún no tiene, o perdió la copia. */
+  paginaClave?: string,
+): void {
   // Como el selector de las KB: en la cabecera, una línea («Clave cerrada» o «Clave abierta»); lo
-  // demás (el estado, abrirla, olvidarla), en un desplegable encima de la página.
+  // demás (para qué es, abrirla, olvidarla), en un desplegable encima de la página.
   const zona = document.createElement("details");
   zona.id = "clave-editar";
   zona.hidden = true;
@@ -32,6 +65,10 @@ export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
   const estado = document.createElement("span");
   estado.id = "clave-estado";
   estado.setAttribute("role", "status");
+  const queEs = document.createElement("p");
+  queEs.id = "clave-que-es";
+  queEs.className = "clave-ayuda";
+  queEs.textContent = T.queEs;
   const abrir = document.createElement("button");
   abrir.type = "button";
   abrir.id = "clave-abrir";
@@ -45,30 +82,48 @@ export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
   const formulario = document.createElement("form");
   formulario.id = "clave-formulario";
   formulario.hidden = true;
-  const etCopia = document.createElement("label");
-  etCopia.textContent = "La copia de tu clave";
+  // La validación, nuestra: el globo del navegador no dice qué falta ni se ve igual en todos.
+  formulario.noValidate = true;
   const copia = document.createElement("input");
   copia.type = "file";
   copia.id = "clave-copia";
-  copia.required = true;
-  etCopia.append(copia);
-  const etFrase = document.createElement("label");
-  etFrase.textContent = "Su frase";
+  copia.accept = ".json,application/json";
   const frase = document.createElement("input");
   frase.type = "password";
   frase.id = "clave-frase";
   frase.autocomplete = "off";
-  frase.required = true;
-  etFrase.append(frase);
+  const error = document.createElement("p");
+  error.id = "clave-error";
+  error.setAttribute("role", "alert");
+  error.hidden = true;
   const enviar = document.createElement("button");
   enviar.type = "submit";
   enviar.textContent = "Abrir";
   const cancelar = document.createElement("button");
   cancelar.type = "button";
   cancelar.textContent = "Cancelar";
-  formulario.append(etCopia, etFrase, enviar, cancelar);
+  const botones = document.createElement("div");
+  botones.className = "clave-botones";
+  botones.append(enviar, " ", cancelar);
+  formulario.append(
+    campo(copia, T.etiquetaCopia, T.ayudaCopia).caja,
+    campo(frase, T.etiquetaFrase, T.ayudaFrase).caja,
+    error,
+    botones,
+  );
+  const sinClave = document.createElement("p");
+  sinClave.id = "clave-sin-clave";
+  sinClave.className = "clave-ayuda";
+  if (paginaClave !== undefined) {
+    const a = document.createElement("a");
+    a.href = paginaClave;
+    a.textContent = T.prepararla;
+    sinClave.append(T.sinClave, " ", a, ".");
+  } else {
+    sinClave.hidden = true;
+  }
 
-  panel.append(estado, abrir, olvidar, formulario);
+  panel.append(estado, queEs, abrir, olvidar, formulario, sinClave);
   zona.append(resumen, panel);
   // Delante de la barra de la sesión (#sesion), en la misma fila: la cabecera no crece.
   const sesion = donde.querySelector("#sesion");
@@ -79,59 +134,131 @@ export function montarClave(donde: HTMLElement, cliente: ClienteClave): void {
     copia.value = "";
     frase.value = "";
   };
+  /** El error, en el formulario (si está a la vista) y con el foco en el campo que lo arregla. */
+  const decir = (mensaje: string, foco?: HTMLInputElement) => {
+    if (formulario.hidden) {
+      estado.textContent = mensaje;
+    } else {
+      error.textContent = mensaje;
+      error.hidden = false;
+    }
+    zona.dataset["estado"] = "error";
+    zona.open = true;
+    foco?.focus();
+  };
+  /** Lo que dice el estado con la clave como está (para volver a ello tras «Abriendo…»). */
+  let textoEstado = "";
+  let estadoClave: "abierta" | "cerrada" = "cerrada";
+  const callar = () => {
+    error.textContent = "";
+    error.hidden = true;
+    zona.dataset["estado"] = estadoClave;
+  };
+  /** Mientras se abre: el botón, desactivado; con un plazo, por si no llega respuesta. */
+  let abriendo = false;
+  let plazo: ReturnType<typeof setTimeout> | undefined;
+  /** Se acabó de abrir (bien, mal o sin respuesta): el botón otra vez, y el estado como estaba. */
+  const terminar = () => {
+    abriendo = false;
+    enviar.disabled = false;
+    if (plazo !== undefined) clearTimeout(plazo);
+    plazo = undefined;
+    if (estado.textContent === T.abriendo) estado.textContent = textoEstado;
+  };
   const pintar = (m: Extract<DeClave, { t: "clave/estado" }>) => {
     // Solo donde el editor firma (o aún no se sabe: entonces, como si sí).
     zona.hidden = m.firma === false;
     const e = m.estado;
     resumen.textContent = e.abierta ? "Clave abierta" : "Clave cerrada";
     resumen.title = e.abierta ? e.huella : "";
+    estadoClave = e.abierta ? "abierta" : "cerrada";
+    textoEstado = e.abierta
+      ? `Clave abierta (${corta(e.huella)})`
+      : e.motivo === undefined
+        ? "Clave cerrada: lo que escribas espera."
+        : MOTIVOS[e.motivo];
+    estado.textContent = textoEstado;
     if (e.abierta) {
-      estado.textContent = `Clave abierta (${corta(e.huella)})`;
       formulario.hidden = true;
       borrar();
+      callar();
+      terminar();
       zona.open = false;
-    } else {
-      estado.textContent =
-        e.motivo === undefined ? "Clave cerrada: lo que escribas espera." : MOTIVOS[e.motivo];
     }
+    queEs.hidden = e.abierta;
+    sinClave.hidden = e.abierta || paginaClave === undefined;
     abrir.hidden = e.abierta || !formulario.hidden;
     olvidar.hidden = !e.abierta;
-    zona.dataset["estado"] = e.abierta ? "abierta" : "cerrada";
+    zona.dataset["estado"] = estadoClave;
   };
   cliente.alEstado = pintar;
   cliente.alError = (mensaje) => {
-    estado.textContent = mensaje;
-    zona.dataset["estado"] = "error";
-    // Que se vea: el desplegable, abierto.
-    zona.open = true;
+    terminar();
+    // La frase se vuelve a escribir; el fichero elegido se queda (lo más probable: la frase).
+    decir(mensaje, formulario.hidden ? undefined : frase);
   };
   if (cliente.estado) pintar(cliente.estado);
 
   abrir.addEventListener("click", () => {
     formulario.hidden = false;
     abrir.hidden = true;
+    callar();
     copia.focus();
   });
   cancelar.addEventListener("click", () => {
     borrar();
+    callar();
+    terminar();
     formulario.hidden = true;
     abrir.hidden = false;
   });
   olvidar.addEventListener("click", () => {
     cliente.olvidar();
   });
+  copia.addEventListener("change", callar);
   formulario.addEventListener("submit", (ev) => {
     ev.preventDefault();
+    if (abriendo) return;
+    callar();
     const fichero = copia.files?.[0];
+    if (fichero === undefined) {
+      decir(T.faltaCopia, copia);
+      return;
+    }
     const f = frase.value;
-    borrar();
-    if (fichero === undefined || f === "") return;
+    if (f === "") {
+      decir(T.faltaFrase, frase);
+      return;
+    }
+    frase.value = "";
+    const fallo = (mensaje: string) => {
+      terminar();
+      decir(mensaje, copia);
+    };
+    // Lo que no puede ser una copia por su tamaño no se lee (un fichero enorme colgaría la página).
+    if (fichero.size > MAX_COPIA) {
+      fallo(T.demasiadoGrande);
+      return;
+    }
+    abriendo = true;
+    enviar.disabled = true;
+    estado.textContent = T.abriendo;
+    plazo = setTimeout(() => {
+      if (!abriendo) return;
+      terminar();
+      decir(T.sinRespuesta, frase);
+    }, PLAZO_ABRIR_MS);
     void fichero.text().then(
       (texto) => {
+        // Lo que no es una copia se dice aquí, en seguida; lo demás lo comprueba mae-crypto.
+        if (!pareceCopia(texto)) {
+          fallo(T.noEsCopia);
+          return;
+        }
         cliente.abrir(texto, f);
       },
       () => {
-        estado.textContent = "No se pudo leer el fichero de la copia.";
+        fallo(T.noSeLee);
       },
     );
   });
