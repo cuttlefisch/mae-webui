@@ -11,7 +11,8 @@ import { cambiarModo, formatoALaVista } from "../../src/editor/formato-cm";
 import { atajoEnlace, atajosFormato } from "../../src/editor/ordenes-cm";
 import { abrirBuscador, fuenteDeNodos } from "../../src/editor/buscador-nodos";
 import { montarBarra } from "../../src/editor/barra";
-import { defaultKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { tablas } from "../../src/editor/tablas-cm";
 import { keymap } from "@codemirror/view";
 import { ControlVistaPrevia, pintorDeMarco } from "../../src/editor/vista-previa";
 import { mapaDeEnlaces } from "../../src/mae-org/enlaces";
@@ -99,8 +100,28 @@ function montarFormato(texto: string, inicial: boolean) {
   return { vista, pedidos, recargar, barra, previa };
 }
 
+/** Un editor con las tablas (tablas-cm.ts) y el historial, como el de la página, sobre `texto`. */
+function montarTablas(texto: string) {
+  const padre = document.createElement("div");
+  document.body.append(padre);
+  const vista = new EditorView({
+    parent: padre,
+    state: EditorState.create({
+      doc: texto,
+      extensions: [
+        history(),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+        EditorView.lineWrapping,
+        tablas(),
+      ],
+    }),
+  });
+  return { vista };
+}
+
 Object.assign(globalThis, {
   pruebas: {
+    tablas: { montar: montarTablas },
     cliente,
     cargarAlterado,
     pintorDeMarco,

@@ -15,6 +15,7 @@ export interface Pruebas {
   cliente: ClienteMaeOrg;
   cargarAlterado(): Promise<string>;
   pintorDeMarco: typeof pintorDeMarco;
+  tablas: { montar(texto: string): { vista: EditorView } };
   formato: {
     montar(
       texto: string,

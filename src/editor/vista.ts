@@ -9,6 +9,7 @@ import { formatoALaVista, type OpcionesFormato } from "./formato-cm.ts";
 import { atajoEnlace, atajosFormato, type NodoEnlazable } from "./ordenes-cm.ts";
 import type { NodoEnPestana } from "./pestana.ts";
 import { resaltado, type Resaltador } from "./resaltado-cm.ts";
+import { tablas } from "./tablas-cm.ts";
 import { avisarCambiosDeTexto } from "./vista-previa.ts";
 
 /**
@@ -27,6 +28,7 @@ export function extensionesDeVista(
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,
     resaltado(resaltar),
+    tablas(),
     ...(formato ? [formatoALaVista(formato), atajosFormato] : []),
     ...(formato && elegirNodo ? [atajoEnlace(elegirNodo)] : []),
     ...(alCambiarTexto ? [avisarCambiosDeTexto(alCambiarTexto)] : []),
