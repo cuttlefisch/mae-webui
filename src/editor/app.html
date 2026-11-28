@@ -122,7 +122,18 @@
         <article class="hoja">
           <h1 id="titulo-vista">Índice</h1>
           <p id="indice-resumen" role="status"></p>
-          <p class="ayuda">Elige una página en la columna de la izquierda para editarla.</p>
+          <div class="filtro-caja indice-filtro" data-icono="buscar">
+            <label class="oculto-visual" for="filtro-indice">Filtrar las páginas</label>
+            <input
+              id="filtro-indice"
+              class="filtro"
+              type="search"
+              placeholder="Filtrar páginas…"
+              autocomplete="off"
+            />
+          </div>
+          <p id="indice-aviso"></p>
+          <ul class="indice-paginas" id="indice-paginas" aria-label="Las páginas de la KB"></ul>
         </article>
       </div>
     </template>

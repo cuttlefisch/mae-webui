@@ -2274,3 +2274,28 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
     overflow: auto;
   }
 }
+/* El centro del índice: sus páginas, con su filtro (en todos los anchos; en el teléfono, la única
+   lista a la vista). En pantalla ancha, a dos columnas. */
+.indice-filtro {
+  max-width: 28rem;
+  margin: 1rem 0 0.5rem;
+}
+.indice-paginas {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  columns: 2 18rem;
+  column-gap: 2rem;
+}
+.indice-paginas li {
+  break-inside: avoid;
+  padding: 0.2rem 0;
+}
+.indice-paginas a {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#indice-aviso:empty {
+  display: none;
+}

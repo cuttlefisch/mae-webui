@@ -359,8 +359,18 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   await page.goto(`/_/editor/${nombre}/?editor=editor-a`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
-  // Abre "Dos" en el editor.
-  await page.locator("#nodos li a", { hasText: "Dos" }).click();
+  // El centro del índice, las mismas, con su filtro (en el teléfono es la única lista a la vista).
+  const centro = page.locator("#indice-paginas li a");
+  await expect(centro).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
+  await page.locator("#filtro-indice").fill("tres");
+  await expect(centro).toHaveText(["Tres"]);
+  await page.locator("#filtro-indice").fill("zzz");
+  await expect(centro).toHaveCount(0);
+  await expect(page.locator("#indice-aviso")).toHaveText("ninguna página tiene eso en el título");
+  await page.locator("#filtro-indice").fill("");
+  await expect(centro).toHaveCount(4);
+  // Abre "Dos" en el editor, desde el centro.
+  await centro.filter({ hasText: "Dos" }).click();
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/nodo/n2\\?editor=editor-a$`));
   await expect(page.locator(".cm-content")).toContainText("* Dos");
@@ -392,6 +402,7 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
     a.cerrar();
   }
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+  await expect(page.locator("#indice-paginas li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
   const retirada = textoDeModo({ soloLectura: false, parado: { motivo: "retirado", mensaje: "" } });
   await expect(tres.locator("#modo")).toHaveAttribute("data-modo", "parado");
   await expect(tres.locator("#modo")).toContainText(retirada ?? "");
