@@ -252,7 +252,7 @@ probarFlujo<Estado>({
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-con-recordada")).toHaveText(TEXTOS_CLAVE.abrirConFrase);
-        await expect(page.locator("#clave-copia")).toBeHidden();
+        await expect(page.locator("#clave-copia-elegir")).toBeHidden();
         await expect(page.locator("#clave-frase")).toBeFocused();
       },
     },
@@ -278,7 +278,7 @@ probarFlujo<Estado>({
         await page.locator("#clave-olvidar-copia").click();
       },
       esperar: async ({ page }) => {
-        await expect(page.locator("#clave-copia")).toBeVisible();
+        await expect(page.locator("#clave-copia-elegir")).toBeVisible();
         await expect(page.locator("#clave-con-recordada")).toBeHidden();
         await expect(page.locator("#clave-olvidar-copia")).toBeHidden();
       },

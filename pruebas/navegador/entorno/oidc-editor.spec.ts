@@ -420,7 +420,7 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
       await page.evaluate(() => document.getElementById("clave-editar")?.removeAttribute("hidden"));
       await page.locator("#clave-resumen").click({ timeout: 5000 });
       await page.locator("#clave-abrir").click({ timeout: 5000 });
-      await expect(page.locator("#clave-copia")).toBeVisible();
+      await expect(page.locator("#clave-copia-elegir")).toBeVisible();
       await page.getByRole("button", { name: "Cancelar" }).click({ timeout: 5000 });
       await page.locator("#clave-resumen").click({ timeout: 5000 });
       await page.locator("#kb-actual").click({ timeout: 5000 });
