@@ -2,6 +2,10 @@
 // La vista de un nodo en el editor (/_/editor/<kb>/nodo/<id>, ADR-0020): el texto con el resaltado de
 // mae-org, los campos de la cabecera, la barra de formato y la vista previa. Se monta en la carcasa
 // (app.ts) y se desmonta al ir a otra vista: el SharedWorker, su sesión y el worker de mae-org siguen.
+import { textoDeModo, textoDePresentes } from "./estado-conexion.ts";
+import { cursoresDe } from "./presencia-cm.ts";
+import { type EditorState, StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { esquemaDe, pintarEsquema } from "../componentes/esquema.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
 import type { ClienteMaeOrg } from "../mae-org/cliente.ts";
@@ -43,6 +47,8 @@ export interface ContextoNodo {
   turno(id: string): Promise<() => void>;
   /** Cuando la vista está lista (o no se pudo abrir el nodo). */
   lista(estado: "1" | "error"): void;
+  /** La dirección del índice de la KB (para volver desde un nodo parado). */
+  indice: string;
 }
 
 /** La clave con que se recuerda si se ve la vista previa (en este navegador). */
@@ -185,6 +191,20 @@ export function montarNodo(
     const { nodo, estado } = abierto;
     const vista = crearVista(buscar("#editor"), nodo, estado);
     creada.vista = vista;
+    // Quién más está en esta página (sus cursores, con su nombre: presencia-cm.ts), en una línea.
+    const elPresentes = buscar("#presentes");
+    const pintarPresentes = (s: EditorState) => {
+      const texto = textoDePresentes(cursoresDe(s).map((c) => c.nombre));
+      if (elPresentes.textContent !== texto) elPresentes.textContent = texto;
+    };
+    vista.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorView.updateListener.of((u) => {
+          pintarPresentes(u.state);
+        }),
+      ),
+    });
+    pintarPresentes(vista.state);
     pintarElEsquema();
     al.push(() => {
       vista.destroy();
@@ -217,13 +237,19 @@ export function montarNodo(
     nodo.alCambiarCabecera = () => {
       for (const f of fichas) f.pintar();
     };
+    // En palabras; parado, con la vuelta al índice (lo escrito sigue en la página, de solo lectura).
     const pintarModo = () => {
       const m = nodo.modo;
-      elModo.textContent = m.parado
-        ? `parado (${m.parado.motivo}): ${m.parado.mensaje}`
-        : m.soloLectura
-          ? "solo lectura"
-          : "";
+      const texto = textoDeModo(m) ?? "";
+      elModo.dataset["modo"] = m.parado ? "parado" : m.soloLectura ? "solo-lectura" : "";
+      if (m.parado) {
+        const volver = document.createElement("a");
+        volver.href = ctx.indice;
+        volver.textContent = "Volver al índice";
+        elModo.replaceChildren(texto, " ", volver);
+      } else {
+        elModo.textContent = texto;
+      }
     };
     nodo.alCambiarModo = () => {
       pintarModo();

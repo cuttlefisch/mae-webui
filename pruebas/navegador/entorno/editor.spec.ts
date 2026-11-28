@@ -22,6 +22,7 @@ import { abrirComo, huellaEditor, puertoVite, type Editor } from "../../../desar
 import { componer } from "../../../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
 import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
+import { SE_GUARDARA, TODO_GUARDADO, textoDeModo } from "../../../src/editor/estado-conexion.ts";
 import { maeOrgNode } from "../comun.ts";
 import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
 import {
@@ -263,6 +264,18 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   const volver = await cortar(nombre);
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "sin-conexion");
   await escribirAlFinal(page, " [sin red]");
+  // Lo escrito espera, y se dice; irse ahora lo perdería (es la única pestaña): el navegador pregunta.
+  await expect(page.locator("#estado")).toHaveText(SE_GUARDARA);
+  await expect(page.locator("#estado")).toHaveAttribute("data-pendiente", "true");
+  const preguntas: string[] = [];
+  page.once("dialog", (d) => {
+    preguntas.push(d.type());
+    void d.dismiss();
+  });
+  await page.evaluate(() => {
+    location.href = "about:blank";
+  });
+  await expect.poll(() => preguntas).toEqual(["beforeunload"]);
   // Mientras, la dueña cambia su rol (dos épocas nuevas): lo no enviado ya no pasaría la valla tal cual.
   for (const role of ["viewer", "editor"]) {
     const a = await abrirComo("editor-a");
@@ -283,6 +296,14 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   await expect.poll(() => enElDemonio(nombre, "n2")).toBe("* Dos\n [sin red]");
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
   expect(await textoDe(page)).toBe("* Dos\n [sin red]");
+  // Todo guardado: irse ya no pregunta nada.
+  await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO);
+  page.once("dialog", (d) => {
+    preguntas.push(d.type());
+    void d.dismiss();
+  });
+  await page.goto("about:blank");
+  expect(preguntas).toEqual(["beforeunload"]);
 });
 
 test("cada editor ve el cursor y la selección del otro, con su nombre", async ({
@@ -308,6 +329,8 @@ test("cada editor ve el cursor y la selección del otro, con su nombre", async (
       .toBe("* T");
     // Y B no ve el suyo.
     await expect(pb.locator(".cm-presencia-cursor")).toHaveCount(0);
+    // Quién más está en la página, en una línea, en cada una.
+    await expect(pa.locator("#presentes")).toHaveText("En esta página: editor-b");
     // B escribe: su cursor sigue donde escribe, también para A (el texto de antes de él, en A).
     await pb.keyboard.press("ArrowRight");
     await pb.keyboard.insertText("¡");
@@ -356,7 +379,12 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   expect(sesionesDe("editor-b", nombre) - antes).toBe(1);
   await editorB.close();
   await otra.close();
-  // La dueña quita un nodo: desaparece del índice sin recargar.
+  // Con «Tres» abierto en otra pestaña, la dueña lo quita de la KB: desaparece del índice sin recargar,
+  // y la pestaña que lo tenía abierto lo dice en palabras, con la vuelta al índice.
+  const tres = await page.context().newPage();
+  await tres.goto(`/_/editor/${nombre}/nodo/n3?editor=editor-a`);
+  await expect(tres.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(tres.locator(".cm-content")).toContainText("* Tres");
   const a = await abrirComo("editor-a");
   try {
     await a.pedir("kb/collection_node_remove", { kb_id: nombre, node_id: "n3" });
@@ -364,6 +392,13 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
     a.cerrar();
   }
   await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+  const retirada = textoDeModo({ soloLectura: false, parado: { motivo: "retirado", mensaje: "" } });
+  await expect(tres.locator("#modo")).toHaveAttribute("data-modo", "parado");
+  await expect(tres.locator("#modo")).toContainText(retirada ?? "");
+  await tres.locator("#modo").getByRole("link", { name: "Volver al índice" }).click();
+  await expect(tres).toHaveURL(new RegExp(`/_/editor/${nombre}/\\?editor=editor-a$`));
+  await expect(tres.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+  await tres.close();
 });
 
 test("moverse entre las vistas de una KB en una pestaña no recarga la página ni abre otra sesión con el demonio (ADR-0020); atrás y adelante, tampoco", async ({
@@ -871,7 +906,7 @@ test("la barra de formato: con el formato a la vista; aplica la orden; se oculta
     await expect(negrita).toBeVisible();
     // Quien solo puede leer ve la barra desactivada.
     await abrir(pb, "editor-b", nombre, "f1");
-    await expect(pb.locator("#modo")).toHaveText("solo lectura");
+    await expect(pb.locator("#modo")).toHaveText(textoDeModo({ soloLectura: true }) ?? "");
     await ponerFormato(pb);
     await expect(pb.getByRole("button", { name: "Negrita" })).toBeDisabled();
     // Si la dueña le da edición mientras tiene la página abierta, la barra se activa sin recargar.

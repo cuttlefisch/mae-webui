@@ -540,8 +540,9 @@ export class ClientePestana {
     }
   >();
   readonly idPestana: string;
-  estado: { estado: string; detalle?: string } = { estado: "conectando" };
-  alCambiarEstado: (e: { estado: string; detalle?: string }) => void = () => undefined;
+  estado: { estado: string; detalle?: string; pendiente?: boolean } = { estado: "conectando" };
+  alCambiarEstado: (e: { estado: string; detalle?: string; pendiente?: boolean }) => void = () =>
+    undefined;
   /** Los nodos de la KB, si se pidió el índice (pedirIndice): ahora y cada vez que cambien. */
   alIndice: (nodos: NodoDelIndice[]) => void = () => undefined;
 
@@ -576,6 +577,7 @@ export class ClientePestana {
       this.estado = {
         estado: m.estado,
         ...(m.detalle === undefined ? {} : { detalle: m.detalle }),
+        ...(m.pendiente === undefined ? {} : { pendiente: m.pendiente }),
       };
       this.alCambiarEstado(this.estado);
       return;

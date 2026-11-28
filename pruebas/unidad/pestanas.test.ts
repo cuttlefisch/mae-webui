@@ -169,6 +169,29 @@ function demonio() {
 }
 
 describe("pestañas y SharedWorker", () => {
+  it("cada pestaña sabe si hay algo sin mandar («pendiente» en el estado): sin conexión, en cuanto se escribe; al llegar, que no (la página lo dice y avisa antes de irse)", async () => {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    const { cliente, espia } = espiada();
+    const t = await abrir(cliente, "n2");
+    const pendientes = () =>
+      espia.recibidos
+        .filter(
+          (m): m is { t: string; pendiente?: boolean } => (m as { t?: unknown }).t === "estado",
+        )
+        .map((m) => m.pendiente);
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    let soltar: () => void = () => undefined;
+    d.retenerJoin = new Promise((r) => (soltar = r));
+    d.cortar(HB);
+    await hasta(() => proveedores.at(-1)?.estado === "sin-conexion", 3000, "sin conexión");
+    escribir(t, 3, " más");
+    await hasta(() => pendientes().at(-1) === true, 3000, "pendiente");
+    d.retenerJoin = undefined;
+    soltar();
+    await hasta(() => d.texto("n2") === "dos más" && pendientes().at(-1) === false, 3000, "llegó");
+  });
+
   it("hayPendiente: lo escrito y aún sin mandar, hasta que llega (con él, la pestaña entra en una ventana aparte: sesion.ts)", async () => {
     const d = demonio();
     const { despacho, pestaña } = navegador(d);
