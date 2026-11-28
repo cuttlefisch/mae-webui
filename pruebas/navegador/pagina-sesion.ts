@@ -5,6 +5,7 @@
 import appHtml from "../../src/editor/app.html?raw";
 import type { Estado } from "../../src/editor/oidc";
 import { ClienteSesion, montarSesion, type DeSesion } from "../../src/editor/sesion";
+import { textoDeConexion } from "../../src/editor/estado-conexion";
 
 /** Lo que la prueba hace con la página montada. */
 export interface PruebasSesion {
@@ -44,7 +45,7 @@ const pruebasSesion: PruebasSesion = {
   conexion(estado, detalle) {
     const el = document.getElementById("estado") as HTMLElement;
     el.dataset["estado"] = estado;
-    el.textContent = detalle ? `${estado}: ${detalle}` : estado;
+    el.textContent = textoDeConexion(estado, detalle);
   },
 };
 

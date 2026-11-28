@@ -37,12 +37,23 @@ export function columnasRecordadas(): void {
 }
 
 /**
+ * Hasta qué ancho cada columna es un cajón que se abre encima, en vez de una columna (estilos.css: los
+ * mismos anchos). El panel derecho lo es antes: entre 761 y 1279 px quedan la lista de páginas y el
+ * texto, que si no se queda en un tercio de la ventana.
+ */
+export const CAJON_HASTA = { izq: 760, der: 1279 } as const;
+
+/**
  * Las pestañas de plegar: en pantalla ancha, la columna se oculta (y se recuerda); en la estrecha, son
- * cajones que se abren encima (data-izq-movil / data-der-movil en el marco).
+ * cajones que se abren encima (data-izq-movil / data-der-movil en el marco). `cajones`: cuándo lo es
+ * cada una (las pruebas ponen las suyas).
  */
 export function montarPestanas(
   marco: HTMLElement,
-  movil = matchMedia("(max-width: 760px)"),
+  cajones: Record<"izq" | "der", MediaQueryList> = {
+    izq: matchMedia(`(max-width: ${String(CAJON_HASTA.izq)}px)`),
+    der: matchMedia(`(max-width: ${String(CAJON_HASTA.der)}px)`),
+  },
 ): () => void {
   const lados = [
     { lado: "izq", clase: CLAVES_PANEL.izq, nombre: "las páginas" },
@@ -56,6 +67,7 @@ export function montarPestanas(
     boton.hidden = false;
     boton.replaceChildren(crearIcono(lado === "izq" ? "panel-izq" : "panel-der"));
     const clave = lado === "izq" ? "izqMovil" : "derMovil";
+    const movil = cajones[lado];
     const pintar = () => {
       const abierto = movil.matches
         ? marco.dataset[clave] === "abierto"

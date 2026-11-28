@@ -781,21 +781,57 @@ export class ClienteSesion {
   }
 }
 
+/** Lo que dice el estado de la sesión, en palabras (el estado, para el estilo, en data-estado). */
+export const TEXTO_SESION: Readonly<Record<Exclude<Estado["estado"], "dentro">, string>> = {
+  fuera: "No has entrado",
+  terminada: "Tu sesión terminó",
+  "sin-segundo-factor": "Falta el segundo factor",
+  error: "Sin respuesta del servidor",
+};
+
+/** El rol de una KB, en palabras. */
+export const TEXTO_ROL: Readonly<Record<string, string>> = {
+  owner: "propietaria",
+  editor: "editora",
+  viewer: "lectora",
+};
+const textoRol = (r: string) => TEXTO_ROL[r] ?? r;
+
+/** Cada cuánto se vuelven a pedir las KB mientras se ve la página (la pertenencia cambia sola). */
+export const REFRESCO_KBS_MS = 5 * 60_000;
+/** Lo menos entre dos peticiones al volver a la pestaña. */
+export const REFRESCO_KBS_FOCO_MS = 60_000;
+
+export interface OpcionesBarraSesion {
+  /** Con el selector de las KB de quien entró (la carcasa). */
+  conKbs?: boolean;
+  /** La KB de esta página: la que el selector muestra cerrado. */
+  kbActual?: string;
+  /** La dirección del índice de una KB en el editor (para el selector). */
+  enlaceKb?: (kb: string) => string;
+  /** Las KB, cada vez que llegan (la carcasa pone con ellas el título de la KB). */
+  alKbs?: (kbs: readonly KbDeLaLista[]) => void;
+  /** Enlaces de la KB que van también en el menú (en pantalla estrecha, la cabecera no los tiene). */
+  enlacesMenu?: readonly { id: string; texto: string; href: string }[];
+}
+
 /**
- * La barra de la sesión (indice.html, editor.html y clave.html, con la sesión del servidor): el estado,
- * Entrar y Salir; con
- * `conKbs`, también la lista de las KB de quien entró. Todo con textContent: nada se lee como marcado.
+ * La barra de la sesión (la carcasa y la página de la clave): quién ha entrado (o por qué no), Entrar
+ * y Salir; con `conKbs`, el selector de las KB de quien entró, que se pide solo: al entrar, cuando la
+ * conexión vuelve (refrescarKbs, desde la carcasa), al volver a la pestaña (a lo más una vez por
+ * minuto) y cada 5 minutos. Todo con textContent: nada se lee como marcado.
  *
  * Los botones, al final de la barra, y la barra, al final de la cabecera (estilos.css, #sesion): así
  * «Entrar» no se mueve cuando cambia un texto, ni el estado de la sesión, ni su aviso, ni el de la
  * conexión. Antes de la primera respuesta del SharedWorker el estado está vacío; si lo escribiera
  * delante del botón, lo correría justo cuando alguien va a pulsarlo, y el clic caería en la cabecera.
+ * El selector abre su lista encima de la página (un desplegable): la cabecera no crece.
  */
 export function montarSesion(
   donde: HTMLElement,
   cliente: ClienteSesion,
-  op: { conKbs?: boolean } = {},
-): void {
+  op: OpcionesBarraSesion = {},
+): { refrescarKbs: () => void } {
   const barra = document.createElement("div");
   barra.id = "sesion";
   const estado = document.createElement("span");
@@ -811,40 +847,98 @@ export function montarSesion(
   // Hasta que el SharedWorker diga que hay sesión: si no, «Salir» ocupa sitio detrás de «Entrar» y,
   // al ocultarse con la primera respuesta, lo corre.
   salir.hidden = true;
+  const aviso = document.createElement("span");
+  aviso.id = "sesion-aviso";
+
+  // El selector: cerrado, la KB de esta página; abierto, las de quien entró, y «Actualizar».
+  const selector = document.createElement("details");
+  selector.id = "selector-kb";
+  selector.hidden = true;
+  const resumen = document.createElement("summary");
+  resumen.id = "kb-actual";
+  resumen.textContent = "Mis KB";
+  const lista = document.createElement("ul");
+  lista.id = "mis-kbs";
   const otraVez = document.createElement("button");
   otraVez.id = "mis-kbs-otra-vez";
   otraVez.type = "button";
-  otraVez.textContent = "Actualizar mis KB";
-  otraVez.hidden = true;
-  const aviso = document.createElement("span");
-  aviso.id = "sesion-aviso";
-  barra.append(estado, " ", aviso, " ", ...(op.conKbs ? [otraVez, " "] : []), entrar, " ", salir);
-  const lista = document.createElement("ul");
-  lista.id = "mis-kbs";
-  donde.append(barra);
-  if (op.conKbs) donde.append(lista);
+  otraVez.textContent = "Actualizar la lista";
+  const menu = document.createElement("div");
+  menu.id = "menu-kb";
+  const deLaKb = document.createElement("nav");
+  deLaKb.className = "enlaces-menu-kb";
+  deLaKb.setAttribute("aria-label", "Esta KB");
+  for (const e of op.enlacesMenu ?? []) {
+    const a = document.createElement("a");
+    a.id = e.id;
+    a.textContent = e.texto;
+    a.href = e.href;
+    deLaKb.append(a);
+  }
+  menu.append(...(deLaKb.childElementCount > 0 ? [deLaKb] : []), lista, otraVez);
+  selector.append(resumen, menu);
 
-  const pintarKbs = async () => {
-    try {
-      const kbs = await cliente.misKbs();
-      lista.dataset["estado"] = "lista";
-      lista.dataset["veces"] = String(Number(lista.dataset["veces"] ?? "0") + 1);
-      delete lista.dataset["error"];
-      lista.replaceChildren(
-        ...kbs.map((k) => {
-          const li = document.createElement("li");
-          li.dataset["kb"] = k.kb_id;
-          li.dataset["rol"] = k.role;
-          li.textContent = `${k.title ?? k.kb_id} (${k.role})`;
-          return li;
-        }),
-      );
-    } catch (e) {
-      lista.dataset["estado"] = "error";
-      lista.replaceChildren();
-      lista.dataset["error"] = e instanceof Error ? e.message : String(e);
-    }
+  barra.append(...(op.conKbs ? [selector, " "] : []), estado, " ", aviso, " ", entrar, " ", salir);
+  donde.append(barra);
+
+  let dentro = false;
+  let ultima = 0;
+  let pidiendo: Promise<void> | undefined;
+  const pintarKbs = (): Promise<void> => {
+    if (!op.conKbs || !dentro) return Promise.resolve();
+    pidiendo ??= (async () => {
+      ultima = Date.now();
+      try {
+        const kbs = await cliente.misKbs();
+        lista.dataset["estado"] = "lista";
+        lista.dataset["veces"] = String(Number(lista.dataset["veces"] ?? "0") + 1);
+        delete lista.dataset["error"];
+        lista.replaceChildren(
+          ...kbs.map((k) => {
+            const li = document.createElement("li");
+            li.dataset["kb"] = k.kb_id;
+            li.dataset["rol"] = k.role;
+            const a = document.createElement("a");
+            a.textContent = k.title ?? k.kb_id;
+            a.title = k.kb_id;
+            if (op.enlaceKb) a.href = op.enlaceKb(k.kb_id);
+            if (k.kb_id === op.kbActual) a.setAttribute("aria-current", "page");
+            const rol = document.createElement("span");
+            rol.className = "rol-kb";
+            rol.textContent = textoRol(k.role);
+            li.append(a, " ", rol);
+            return li;
+          }),
+        );
+        const actual = kbs.find((k) => k.kb_id === op.kbActual);
+        resumen.textContent =
+          actual !== undefined
+            ? `${actual.title ?? actual.kb_id} · ${textoRol(actual.role)}`
+            : "Mis KB";
+        resumen.title = op.kbActual ?? "";
+        op.alKbs?.(kbs);
+      } catch (e) {
+        lista.dataset["estado"] = "error";
+        lista.replaceChildren();
+        lista.dataset["error"] = e instanceof Error ? e.message : String(e);
+      } finally {
+        pidiendo = undefined;
+      }
+    })();
+    return pidiendo;
   };
+  const refrescarKbs = () => {
+    void pintarKbs();
+  };
+  if (op.conKbs) {
+    setInterval(refrescarKbs, REFRESCO_KBS_MS);
+    const alVolver = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - ultima >= REFRESCO_KBS_FOCO_MS) refrescarKbs();
+    };
+    addEventListener("focus", alVolver);
+    document.addEventListener("visibilitychange", alVolver);
+  }
 
   let antes: string | undefined;
   cliente.alEstado = (e) => {
@@ -852,19 +946,20 @@ export function montarSesion(
     const ahora = e.estado === "dentro" ? `dentro:${e.quien?.sub ?? ""}` : e.estado;
     const nuevo = ahora !== antes;
     antes = ahora;
+    dentro = e.estado === "dentro";
     barra.dataset["estado"] = e.estado;
-    estado.textContent =
-      e.estado === "dentro"
-        ? `dentro: ${e.quien?.nombre ?? e.quien?.usuario ?? e.quien?.sub ?? ""}`
-        : e.estado;
+    estado.textContent = dentro
+      ? (e.quien?.nombre ?? e.quien?.usuario ?? e.quien?.sub ?? "")
+      : TEXTO_SESION[e.estado as Exclude<Estado["estado"], "dentro">];
     aviso.textContent = e.mensaje ?? "";
-    entrar.hidden = e.estado === "dentro";
-    salir.hidden = e.estado !== "dentro";
-    otraVez.hidden = e.estado !== "dentro";
-    if (op.conKbs && e.estado === "dentro" && nuevo) void pintarKbs();
-    if (e.estado !== "dentro") {
+    entrar.hidden = dentro;
+    salir.hidden = !dentro;
+    selector.hidden = !dentro;
+    if (dentro && nuevo) refrescarKbs();
+    if (!dentro) {
       lista.replaceChildren();
       delete lista.dataset["estado"];
+      selector.open = false;
     }
   };
   cliente.alError = (_que, mensaje) => {
@@ -876,7 +971,6 @@ export function montarSesion(
   salir.addEventListener("click", () => {
     cliente.salir();
   });
-  otraVez.addEventListener("click", () => {
-    void pintarKbs();
-  });
+  otraVez.addEventListener("click", refrescarKbs);
+  return { refrescarKbs };
 }

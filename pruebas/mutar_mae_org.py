@@ -1212,8 +1212,8 @@ M = {
     # la barra de la sesión: «Entrar» no se mueve con la primera respuesta del SharedWorker ni con los
     # textos de estado (src/editor/sesion.ts y estilos.css: pruebas/navegador/sesion.spec.ts)
     "sesion: el estado de la sesión y su aviso, delante y detrás de «Entrar»": ("src/editor/sesion.ts",
-        "barra.append(estado, \" \", aviso, \" \", ...(op.conKbs ? [otraVez, \" \"] : []), entrar, \" \", salir);",
-        "barra.append(estado, \" \", entrar, \" \", salir, \" \", ...(op.conKbs ? [otraVez, \" \"] : []), aviso);"),
+        "barra.append(...(op.conKbs ? [selector, \" \"] : []), estado, \" \", aviso, \" \", entrar, \" \", salir);",
+        "barra.append(...(op.conKbs ? [selector, \" \"] : []), estado, \" \", entrar, \" \", salir, \" \", aviso);"),
     "sesion: «Salir» ocupa sitio hasta la primera respuesta": ("src/editor/sesion.ts",
         "  salir.hidden = true;\n",
         ""),
