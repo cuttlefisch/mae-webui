@@ -47,6 +47,8 @@ export interface ContextoNodo {
   turno(id: string): Promise<() => void>;
   /** Cuando la vista está lista (o no se pudo abrir el nodo). */
   lista(estado: "1" | "error"): void;
+  /** La KB (para reconocer las direcciones de sus páginas al pegar o soltar). */
+  kb: string;
   /** La dirección del índice de la KB (para volver desde un nodo parado). */
   indice: string;
 }
@@ -78,6 +80,14 @@ export function montarNodo(
   let vivo = true;
   const sigueViva = () => vivo;
   const al: (() => void)[] = [];
+  // Los títulos del índice (lo que quien edita ya puede leer): el texto de un enlace pegado o soltado.
+  const titulosDelIndice = new Map<string, string>();
+  al.push(
+    ctx.alIndice((nodos) => {
+      titulosDelIndice.clear();
+      for (const n of nodos) titulosDelIndice.set(n.id, n.titulo);
+    }),
+  );
   const maeOrg = ctx.maeOrg();
 
   // La vista previa: la página tal como la compondrá el lector, con el mapa de enlaces de la KB.
@@ -172,6 +182,16 @@ export function montarNodo(
           },
           { formatear: (t) => maeOrg.formato(t), inicial: () => preferencia.formato },
           elegirNodo,
+          {
+            origen: location.origin,
+            kb: ctx.kb,
+            actual: () => idNodo,
+            titulo: (pagina) => titulosDelIndice.get(pagina),
+            avisar: (texto) => {
+              const el = buscar("#aviso-enlace");
+              el.textContent = texto;
+            },
+          },
         ),
       );
     } catch (e) {

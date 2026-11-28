@@ -2411,3 +2411,11 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 #guardar-copia {
   margin-left: 0.5rem;
 }
+/* Por qué un enlace no cayó donde se soltó o se pegó (enlaces-pegar-cm.ts). */
+.aviso-enlace:empty {
+  display: none;
+}
+.aviso-enlace {
+  color: var(--aviso-failure);
+  font-size: 0.85rem;
+}

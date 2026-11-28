@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Página de pruebas: crea el Worker de mae-org como lo hará el editor y lo expone a Playwright. Y
 // un CodeMirror con el formato a la vista cuyo análisis contesta la prueba cuando quiere.
+import { enlacesAlPegar } from "../../src/editor/enlaces-pegar-cm";
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
@@ -119,9 +120,63 @@ function montarTablas(texto: string) {
   return { vista };
 }
 
+/** Un editor con los enlaces al pegar y soltar (enlaces-pegar-cm.ts), en la KB «kb1», página «actual». */
+function montarEnlaces(texto: string, titulos: Record<string, string>) {
+  const padre = document.createElement("div");
+  const aviso = document.createElement("p");
+  aviso.id = "aviso-enlace";
+  document.body.append(padre, aviso);
+  const vista = new EditorView({
+    parent: padre,
+    state: EditorState.create({
+      doc: texto,
+      extensions: [
+        enlacesAlPegar({
+          origen: location.origin,
+          kb: "kb1",
+          actual: () => "actual",
+          titulo: (p) => titulos[p],
+          avisar: (t) => {
+            aviso.textContent = t;
+          },
+        }),
+      ],
+    }),
+  });
+  /** Pega `texto` (como lo trae el portapapeles) en la vista. */
+  const pegar = (t: string) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", t);
+    const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+    // Firefox no pone en el evento el clipboardData que se le da al crearlo (llega vacío); un pegado de
+    // verdad sí lo trae: se le pone, como lo trae el navegador.
+    if (ev.clipboardData?.getData("text/plain") !== t)
+      Object.defineProperty(ev, "clipboardData", { value: dt });
+    vista.contentDOM.dispatchEvent(ev);
+  };
+  /** Suelta una dirección (text/uri-list) en la posición `pos` del texto. */
+  const soltar = (url: string, pos: number) => {
+    const c = vista.coordsAtPos(pos);
+    if (!c) throw new Error("sin coordenadas");
+    const dt = new DataTransfer();
+    dt.setData("text/uri-list", url);
+    vista.contentDOM.dispatchEvent(
+      new DragEvent("drop", {
+        dataTransfer: dt,
+        clientX: c.left + 1,
+        clientY: (c.top + c.bottom) / 2,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+  return { vista, pegar, soltar };
+}
+
 Object.assign(globalThis, {
   pruebas: {
     tablas: { montar: montarTablas },
+    enlaces: { montar: montarEnlaces },
     cliente,
     cargarAlterado,
     pintorDeMarco,

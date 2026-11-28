@@ -16,6 +16,12 @@ export interface Pruebas {
   cargarAlterado(): Promise<string>;
   pintorDeMarco: typeof pintorDeMarco;
   tablas: { montar(texto: string): { vista: EditorView } };
+  enlaces: {
+    montar(
+      texto: string,
+      titulos: Record<string, string>,
+    ): { vista: EditorView; pegar(t: string): void; soltar(url: string, pos: number): void };
+  };
   formato: {
     montar(
       texto: string,

@@ -11,6 +11,7 @@ import type { NodoEnPestana } from "./pestana.ts";
 import { resaltado, type Resaltador } from "./resaltado-cm.ts";
 import { tablas } from "./tablas-cm.ts";
 import { avisarCambiosDeTexto } from "./vista-previa.ts";
+import { enlacesAlPegar, type OpcionesEnlaces } from "./enlaces-pegar-cm.ts";
 
 /**
  * Lo que se añade al estado de un nodo en la vista (se da al abrir, ClientePestana.abrir).
@@ -22,6 +23,7 @@ export function extensionesDeVista(
   alCambiarTexto?: () => void,
   formato?: OpcionesFormato,
   elegirNodo?: () => Promise<NodoEnlazable | null>,
+  enlaces?: OpcionesEnlaces,
 ) {
   return [
     history(),
@@ -32,6 +34,7 @@ export function extensionesDeVista(
     ...(formato ? [formatoALaVista(formato), atajosFormato] : []),
     ...(formato && elegirNodo ? [atajoEnlace(elegirNodo)] : []),
     ...(alCambiarTexto ? [avisarCambiosDeTexto(alCambiarTexto)] : []),
+    ...(enlaces ? [enlacesAlPegar(enlaces)] : []),
   ];
 }
 
