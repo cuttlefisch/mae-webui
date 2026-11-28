@@ -2480,4 +2480,18 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
        en su title, y el porqué en el aviso de la página). */
     max-width: 34%;
   }
+  /* Antes que lo guardado ceden la clave (su estado ya lo dice lo guardado: «Abre tu clave para
+     guardar») y la KB (su nombre está en el cajón y en la página), con puntos suspensivos. */
+  #sesion > #clave-editar {
+    flex-shrink: 1;
+    min-width: 3rem;
+  }
+  #clave-resumen {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #sesion > #selector-kb {
+    min-width: 2.5rem;
+  }
 }
