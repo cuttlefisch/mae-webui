@@ -2476,5 +2476,8 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   .sup-centro > .estado-conexion {
     flex: 0 1 auto;
     min-width: 6.5rem;
+    /* Un tercio de la fila: cabe «Todo guardado»; un estado más largo, con puntos suspensivos (entero
+       en su title, y el porqué en el aviso de la página). */
+    max-width: 34%;
   }
 }
