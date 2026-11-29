@@ -84,19 +84,30 @@ test.afterAll(async () => {
   await demonio?.cerrar();
 });
 
-/** Cuántos tokens de renovación vivos tiene `u` en el proveedor del lector (ak shell). */
-async function renovacionesVivas(u: Usuario): Promise<number> {
+/**
+ * Las renovaciones (refresh tokens) de `u` en el cliente del lector, por su id, y si siguen vivas (sin
+ * revocar). Se comparan las de antes con las de después por su id: contar todas fallaba, porque
+ * authentik borra de vez en cuando las caducadas de otras vueltas (su base se conserva entre vueltas),
+ * y una podía irse entre las dos cuentas (29/11: 97 en vez de 98).
+ */
+async function renovaciones(u: Usuario): Promise<{ id: string; viva: boolean }[]> {
   const r = await akShell(
     [
+      "import json",
       "from authentik.providers.oauth2.models import RefreshToken",
-      `n = RefreshToken.objects.filter(user__username='${u}', provider__client_id='${CLIENTE_LECTOR}', revoked=False).count()`,
-      "print('vivas=' + str(n))",
+      `q = RefreshToken.objects.filter(user__username='${u}', provider__client_id='${CLIENTE_LECTOR}')`,
+      "print('renovaciones=' + json.dumps([[str(t.pk), not t.revoked] for t in q]))",
       "",
     ].join("\n"),
   );
-  const m = /vivas=(\d+)/.exec(r);
-  if (!m) throw new Error("ak shell no dijo cuántas");
-  return Number(m[1]);
+  const m = /renovaciones=(\[.*\])/.exec(r);
+  if (!m) throw new Error("ak shell no dijo cuáles");
+  return (JSON.parse(m[1] ?? "[]") as [string, boolean][]).map(([id, viva]) => ({ id, viva }));
+}
+
+/** Las vivas de ahora que no estaban antes (`antes`: sus ids). */
+async function nuevasVivas(u: Usuario, antes: ReadonlySet<string>): Promise<string[]> {
+  return (await renovaciones(u)).filter((t) => t.viva && !antes.has(t.id)).map((t) => t.id);
 }
 
 /** Un token (un JWT) en un texto: el navegador no tiene que ver ninguno. */
@@ -160,10 +171,12 @@ test("salir revoca la renovación en authentik, cierra su sesión, y la cookie d
   page,
   context,
 }) => {
-  const antes = await renovacionesVivas("usuario1");
+  const antes = new Set((await renovaciones("usuario1")).map((t) => t.id));
   await entrar(page, "usuario1");
   await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
-  expect(await renovacionesVivas("usuario1")).toBe(antes + 1);
+  // Entrar deja exactamente una renovación nueva, viva.
+  const nueva = await nuevasVivas("usuario1", antes);
+  expect(nueva).toHaveLength(1);
   const vieja = (await cookiesDelLector(context)).find((c) => c.name === COOKIE_SESION)?.value;
   expect(vieja).toBeDefined();
 
@@ -173,7 +186,8 @@ test("salir revoca la renovación en authentik, cierra su sesión, y la cookie d
     timeout: 30_000,
   });
   expect(page.url().startsWith(`${ORIGEN}/`)).toBe(true);
-  expect(await renovacionesVivas("usuario1")).toBe(antes);
+  // Salir la revoca: ninguna renovación nueva sigue viva (ni la de esta sesión).
+  expect(await nuevasVivas("usuario1", antes)).toEqual([]);
   expect((await cookiesDelLector(context)).map((c) => c.name)).not.toContain(COOKIE_SESION);
 
   // La cookie de antes, puesta a mano, ya no es una sesión: el servidor la borró.

@@ -6,6 +6,7 @@
 //   /_/editor/<kb>/                el índice de la KB
 //   /_/editor/<kb>/nodo/<id>       un nodo, en el editor
 //   /_/editor/<kb>/revisiones      la revisión de documentos de la KB
+//   /_/editor/<kb>/plantas         las plantas de la KB (ADR-122 de MAE: el mapa de su sistema)
 //   /_/editor/<kb>/clave           la página de la clave: un documento aparte (ADR-0017), no una vista
 //
 // El id de un nodo es casi cualquier texto (MAE solo rechaza el vacío, los que son todo puntos, los
@@ -23,6 +24,7 @@ export type Ruta =
   | { vista: "indice"; kb: string }
   | { vista: "nodo"; kb: string; nodo: string }
   | { vista: "revisiones"; kb: string }
+  | { vista: "plantas"; kb: string }
   | { vista: "clave"; kb: string };
 
 /**
@@ -37,6 +39,7 @@ export function leerRuta(ruta: string): Ruta | null {
   const resto = tramos.slice(1);
   if (resto.length === 1 && resto[0] === "") return { vista: "indice", kb };
   if (resto.length === 1 && resto[0] === "revisiones") return { vista: "revisiones", kb };
+  if (resto.length === 1 && resto[0] === "plantas") return { vista: "plantas", kb };
   if (resto.length === 1 && resto[0] === "clave") return { vista: "clave", kb };
   if (resto.length === 2 && resto[0] === "nodo") {
     const codificado = resto[1] ?? "";
@@ -64,6 +67,8 @@ export function rutaDe(r: Ruta): string {
       return `${base}nodo/${encodeURIComponent(r.nodo)}`;
     case "revisiones":
       return `${base}revisiones`;
+    case "plantas":
+      return `${base}plantas`;
     case "clave":
       return `${base}clave`;
   }

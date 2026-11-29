@@ -27,7 +27,9 @@ import {
 } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
-import { leerRuta, type Ruta } from "./rutas.ts";
+import { FLOOR_MODEL_NODE, mountFloorsView } from "./vista-plantas.ts";
+import { SessionGate } from "./sesion-lista.ts";
+import { leerRuta, rutaDe, type Ruta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
 import { textoDeConexion, CADA_GUARDADO_MS, guardadoHace } from "./estado-conexion.ts";
 import { montarClave } from "./clave-barra.ts";
@@ -93,6 +95,7 @@ ponerNombreKb();
 /** La barra de la sesión, si la hay (para pedir otra vez las KB al volver la conexión). */
 let barraSesion: { refrescarKbs: () => void } | undefined;
 (porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
+(porId("a-plantas") as HTMLAnchorElement).href = enlace(parametros, { vista: "plantas" });
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
 
@@ -109,6 +112,7 @@ if (identidad().tipo === "servidor") {
     kbActual: kb,
     enlacesMenu: [
       { id: "menu-revision", texto: "Revisión", href: enlace(parametros, { vista: "revisiones" }) },
+      { id: "menu-plantas", texto: "Plantas", href: enlace(parametros, { vista: "plantas" }) },
       { id: "menu-clave", texto: "Tu clave de MAE", href: enlace(parametros, { vista: "clave" }) },
     ],
     enlaceKb: (otra) => enlace({ ...parametros, kb: otra }, { vista: "indice" }),
@@ -308,7 +312,10 @@ function pintarGuardarCopia(): void {
       estadoGuardado.estado !== "sincronizando"
     );
 }
+/** La sesión con MAE para las vistas que leen al abrirse (sesion-lista.ts). */
+const sesion = new SessionGate(cliente.estado);
 cliente.alCambiarEstado = (e) => {
+  sesion.update(e);
   const antes = sinClaveVinculada;
   // El detalle es el texto de la negativa seguido de su código (transporte-c.ts, SesionRechazada).
   const sinVincular = NEGATIVAS_TERMINALES["identity_not_bound"];
@@ -360,7 +367,9 @@ const nombreDe = (r: Ruta): string =>
     ? (indice?.find((n) => n.id === r.nodo)?.titulo ?? r.nodo)
     : r.vista === "revisiones"
       ? "Revisión de documentos"
-      : "Índice";
+      : r.vista === "plantas"
+        ? "Plantas"
+        : "Índice";
 
 const pintarCabecera = (r: Ruta) => {
   const nombre = nombreDe(r);
@@ -423,6 +432,20 @@ function pintar(r: Ruta): void {
         revisiones: enlace(parametros, { vista: "revisiones" }),
       },
       r.nodo,
+    );
+    return;
+  }
+  if (r.vista === "plantas") {
+    elVista.replaceChildren(plantilla("t-plantas"));
+    // La página del mapa, por su id fijo en la KB (acordado con MAE: FLOOR_MODEL_NODE).
+    desmontar = mountFloorsView(
+      porId("plantas"),
+      cliente,
+      // La página de un elemento, también en otra KB (un procedimiento, una política).
+      (pagina) =>
+        `${rutaDe({ vista: "nodo", kb: pagina.kb, nodo: pagina.nodeId })}${parametros.consulta}`,
+      () => Promise.resolve(FLOOR_MODEL_NODE),
+      (read) => sesion.once(read),
     );
     return;
   }

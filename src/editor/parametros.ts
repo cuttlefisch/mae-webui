@@ -88,6 +88,7 @@ export type VistaDeKb =
   | { vista: "indice" }
   | { vista: "nodo"; nodo: string }
   | { vista: "revisiones" }
+  | { vista: "plantas" }
   | { vista: "clave" };
 
 /** El enlace a una vista de la misma KB, con la consulta de la URL. */

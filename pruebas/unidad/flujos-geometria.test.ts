@@ -39,6 +39,47 @@ describe("problemasDe", () => {
     });
     expect(sinProblemas(p)).toBe(true);
   });
+  it("con capas (las plantas en 3D): lo de plantas distintas no se pisa; en la misma planta y con lo de fuera, sí", () => {
+    const p = problemasDe({
+      ...base,
+      elementos: [
+        control("nodo A (planta 0)", caja(100, 100, 30, 30), { capa: 0 }),
+        control("nodo B (planta 1)", caja(110, 110, 30, 30), { capa: 1 }),
+        control("nodo C (planta 0)", caja(115, 115, 30, 30), { capa: 0 }),
+        control("botón de fuera", caja(400, 100, 30, 30)),
+        control("otro de fuera", caja(410, 110, 30, 30)),
+      ],
+    });
+    // Lo de la escena entera apiñado (el 29/11, la escena de 60 px): los de una misma planta, sí.
+    expect(p.pisan).toEqual([
+      "nodo A (planta 0) / nodo C (planta 0)",
+      "botón de fuera / otro de fuera",
+    ]);
+  });
+  it("lo recortado por un contenedor con desplazamiento no pisa: se compara lo que se ve", () => {
+    // El panel de las plantas, desplazado bajo la cabecera: su caja entera llega a ella; lo que se ve,
+    // no (su contenedor lo recorta en y=60).
+    const panel = control("aside#plantas-rail", caja(900, 20, 280, 300), {
+      cajaVisible: caja(900, 60, 280, 260),
+    });
+    const salir = control("button#salir", caja(1100, 20, 50, 30));
+    expect(problemasDe({ ...base, elementos: [panel, salir] }).pisan).toEqual([]);
+    // Sin recorte (o si lo que se ve llega), sí.
+    const sinRecorte = control("aside#plantas-rail", caja(900, 20, 280, 300));
+    expect(problemasDe({ ...base, elementos: [sinRecorte, salir] }).pisan).toEqual([
+      "aside#plantas-rail / button#salir",
+    ]);
+  });
+  it("una capa con lo de fuera, sí se pisa", () => {
+    const p = problemasDe({
+      ...base,
+      elementos: [
+        control("nodo A (planta 0)", caja(100, 100, 30, 30), { capa: 0 }),
+        control("botón de fuera", caja(110, 110, 30, 30)),
+      ],
+    });
+    expect(p.pisan).toEqual(["nodo A (planta 0) / botón de fuera"]);
+  });
   it("lo que se pisa, por pares (la pestaña encima de la sesión, el 27/11)", () => {
     const p = problemasDe({
       ...base,

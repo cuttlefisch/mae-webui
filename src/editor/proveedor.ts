@@ -1123,6 +1123,10 @@ export class ProveedorMae {
       node_id: id,
       ...(accion === "add" && titulo !== undefined ? { title: titulo } : {}),
     });
+    // El índice, enseguida: un cambio de título no cambia los nodos de la colección (que es lo que pide
+    // otra vez la lista), y esperaba al refresco periódico (30 s): el índice no seguía al renombrar
+    // (el flujo 14). Con una petición en vuelo, otra al acabar (refrescarTitulos).
+    void this.refrescarTitulos();
   }
 
   /**

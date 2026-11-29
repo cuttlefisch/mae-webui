@@ -44,7 +44,8 @@ export const PAGINA_CARCASA = "/src/editor/app.html";
 export const PAGINA_CLAVE = "/src/editor/clave.html";
 
 /** Una ruta del editor (ADR-0020): /_/editor/<kb-id>/ y lo que sigue. */
-const RUTA_EDITOR = /^\/_\/editor\/[a-z0-9][a-z0-9-]{0,62}\/(?:revisiones|clave|nodo\/([^/]+))?$/;
+const RUTA_EDITOR =
+  /^\/_\/editor\/[a-z0-9][a-z0-9-]{0,62}\/(?:revisiones|plantas|clave|nodo\/([^/]+))?$/;
 
 /**
  * La página que se sirve en la ruta `ruta` (el pathname, sin consulta): la de la clave en

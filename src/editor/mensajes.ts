@@ -95,6 +95,9 @@ export const LECTURAS_POR_SESION: ReadonlySet<string> = new Set([
   "kb/history.list",
   "kb/history.get",
   "kb/history.diff",
+  // El mapa de las plantas (ADR-122 de MAE): una página de la KB con el modelo en un bloque json, con
+  // el permiso de la KB (y la vista publicada para quien solo lee).
+  "kb/query.get",
 ]);
 
 export type DeTrabajador =
