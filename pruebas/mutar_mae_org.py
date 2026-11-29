@@ -722,6 +722,14 @@ M = {
     "tt: la CSP sin Trusted Types": ("src/servicio/bff/estaticos.ts",
         "; require-trusted-types-for 'script'; \" +\n  \"trusted-types default mae-web-vista-previa\";",
         "\";"),
+    # La política de Lit (Web Awesome, 29/11): admitida sin 'allow-duplicates' (confianza.test.ts).
+    "tt: la de Lit, con allow-duplicates": ("src/servicio/bff/estaticos.ts",
+        "export const CSP_CARCASA = `${CSP_EDITOR} lit-html`;",
+        "export const CSP_CARCASA = `${CSP_EDITOR} lit-html 'allow-duplicates'`;"),
+    # Solo la carcasa admite la de Lit: en la clave nadie la crea.
+    "tt: la de Lit, también en la clave": ("src/servicio/bff/estaticos.ts",
+        '"Content-Security-Policy": pagina === PAGINA_CARCASA ? CSP_CARCASA : CSP_EDITOR,',
+        '"Content-Security-Policy": CSP_CARCASA,'),
     "tt: un guion de cualquier origen": ("src/editor/confianza.ts",
         "  return (u.protocol === \"https:\" || u.protocol === \"http:\") && u.origin === b.origin;",
         "  return true;"),
@@ -1051,7 +1059,8 @@ M = {
         ': ficheros.get(ruta);',
         ': ficheros.get(decodeURIComponent(ruta));'),
     "estaticos: otra CSP": ("src/servicio/bff/estaticos.ts",
-        '        "Content-Security-Policy": CSP_EDITOR,', '        "Content-Security-Policy": "default-src *",'),
+        '        "Content-Security-Policy": pagina === PAGINA_CARCASA ? CSP_CARCASA : CSP_EDITOR,',
+        '        "Content-Security-Policy": "default-src *",'),
     "sesion-servidor: leerYo, cualquier token anti-CSRF": ("src/editor/sesion-servidor.ts",
         "    !/^[A-Za-z0-9_-]{16,256}$/.test(csrf) ||\n", ""),
     # El editor ya no tiene OIDC propio: MAE_WEB_OIDC_* es un error, cualquiera de las tres, sola o con

@@ -11,8 +11,12 @@ import {
   modelFromNodeAnswer,
   InvalidFloorModel,
   parseFloorModel,
+  aspectsOf,
+  documentGroups,
   railFor,
+  selectionSummary,
 } from "../../src/editor/vista-plantas.ts";
+import { FLOORS_TEXT } from "../../src/editor/textos-plantas.ts";
 
 describe("la ruta de las plantas", () => {
   it("/_/editor/<kb>/plantas, de ida y vuelta", () => {
@@ -42,20 +46,22 @@ describe("parseFloorModel, con el ejemplo de MAE (pruebas/datos/plantas/example.
   });
   it("otra versión, sin versión, o algo de otro tipo: error (nunca un mapa a medias)", () => {
     expect(() => parseFloorModel(null)).toThrow(InvalidFloorModel);
-    expect(() => parseFloorModel({ ...example, schema: "floor_model/2" })).toThrow(/otra versión/);
-    expect(() => parseFloorModel({ ...example, schema: undefined })).toThrow(/sin versión/);
+    expect(() => parseFloorModel({ ...example, schema: "floor_model/2" })).toThrow(
+      /another version \(floor_model\/2/,
+    );
+    expect(() => parseFloorModel({ ...example, schema: undefined })).toThrow(/no schema/);
     expect(() => parseFloorModel({ ...example, floors: [{ id: "f", label: "x" }] })).toThrow(
-      /orden/,
+      /floors\[0\]\.order/,
     );
     expect(() =>
       parseFloorModel({ ...example, nodes: [{ id: "n", kind: "k", label: "x", floor: "f:none" }] }),
-    ).toThrow(/planta que no está/);
+    ).toThrow(/nodes\[0\]\.floor: no such floor/);
     expect(() =>
       parseFloorModel({
         ...example,
         nodes: [{ id: "n", kind: "k", label: "x", floor: "f:site", page: { kb: "estate" } }],
       }),
-    ).toThrow(/su página/);
+    ).toThrow(/nodes\[0\]\.page\.node_id/);
   });
   it("la página de MAE (floor-model.org) se lee entera: un solo bloque json, y es el ejemplo", () => {
     const org = readFileSync(new URL("../datos/plantas/floor-model.org", import.meta.url), "utf8");
@@ -66,22 +72,31 @@ describe("parseFloorModel, con el ejemplo de MAE (pruebas/datos/plantas/example.
 });
 
 describe("floorsRefusal", () => {
-  it("cada negativa, en palabras; un modelo que no se lee, con su porqué", () => {
-    expect(floorsRefusal(new ErrorDeLectura("x", "not_found"))).toBe(
+  const es = FLOORS_TEXT.es;
+  const en = FLOORS_TEXT.en;
+  it("cada negativa, en palabras, en los dos idiomas; un modelo que no se lee, con su porqué", () => {
+    expect(floorsRefusal(new ErrorDeLectura("x", "not_found"), es)).toBe(
       "Esta KB aún no tiene el mapa de sus plantas.",
     );
-    expect(floorsRefusal(new InvalidFloorModel("sin plantas ni elementos"))).toContain(
-      "sin plantas ni elementos",
+    expect(floorsRefusal(new ErrorDeLectura("x", "not_found"), en)).toBe(
+      "This KB has no floors map yet.",
     );
-    expect(floorsRefusal(new Error("x"))).toMatch(/^No se pudo leer el mapa/);
+    expect(floorsRefusal(new InvalidFloorModel("no floors and no nodes"), es)).toBe(
+      "El mapa de las plantas no se puede leer (no floors and no nodes).",
+    );
+    expect(floorsRefusal(new Error("x"), es)).toMatch(/^No se pudo leer el mapa/);
+    expect(floorsRefusal(new Error("x"), en)).toMatch(/^The floors map couldn't be read \(x\)/);
+  });
+  it("sin idioma elegido, en inglés (29/11)", () => {
+    expect(floorsRefusal(new ErrorDeLectura("x", "not_member"))).toBe("You can't read this KB.");
   });
   it("lo que no tiene palabras propias dice lo que contestó MAE: su kind, o si no, su mensaje", () => {
-    expect(floorsRefusal(new ErrorDeLectura("algo", "forbidden"))).toContain("(forbidden)");
-    expect(floorsRefusal(new ErrorDeLectura("kb/query.get no contestó a tiempo"))).toContain(
+    expect(floorsRefusal(new ErrorDeLectura("algo", "forbidden"), es)).toContain("(forbidden)");
+    expect(floorsRefusal(new ErrorDeLectura("kb/query.get no contestó a tiempo"), es)).toContain(
       "(kb/query.get no contestó a tiempo)",
     );
-    expect(floorsRefusal(new Error("a\n  b"))).toContain("(a b)");
-    expect(floorsRefusal(new Error("x".repeat(500))).length).toBeLessThan(300);
+    expect(floorsRefusal(new Error("a\n  b"), en)).toContain("(a b)");
+    expect(floorsRefusal(new Error("x".repeat(500)), es).length).toBeLessThan(300);
   });
 });
 
@@ -100,13 +115,13 @@ describe("modelFromNodeAnswer (el modelo, en el bloque json de una página)", ()
       /body_truncated/,
     );
     expect(() => modelFromNodeAnswer({ body: "* Sin bloque\n", body_truncated: false })).toThrow(
-      /no tiene el bloque json/,
+      /no json block/,
     );
     expect(() =>
       modelFromNodeAnswer({ body: body("{}") + body("{}"), body_truncated: false }),
-    ).toThrow(/más de un bloque/);
+    ).toThrow(/more than one json block/);
     expect(() => modelFromNodeAnswer({ body: body("{no"), body_truncated: false })).toThrow(
-      /no se lee/,
+      /doesn't parse/,
     );
     expect(() => modelFromNodeAnswer(null)).toThrow(InvalidFloorModel);
   });
@@ -130,5 +145,91 @@ describe("railFor: los documentos de un elemento (tied y tie_links del ejemplo d
       ["p:dns-change", "links-to"],
     ]);
     expect(railFor(m, "i:room-a")).toEqual([]);
+  });
+});
+
+describe("los controles de la vista (documentGroups, aspectsOf, selectionSummary), con el ejemplo de MAE", () => {
+  const m = parseFloorModel(
+    JSON.parse(readFileSync(new URL("../datos/plantas/example.json", import.meta.url), "utf8")),
+  );
+  it("los documentos, por su grupo de tied (en su orden) y, dentro, por su nombre", () => {
+    expect(documentGroups(m).map((g) => [g.type, g.kb, g.docs.map((d) => d.label)])).toEqual([
+      ["procedure", "runbooks", ["Change a DNS record", "Restore the database"]],
+      ["design", "designs", ["Web application design"]],
+    ]);
+  });
+  it("un grupo sin nada legible no sale; una entrada sin id o sin nombre, tampoco", () => {
+    const raw = {
+      ...m.raw,
+      tied: [
+        { kb: "k", type: "t", nodes: [{ id: "x" }, { label: "sin id" }] },
+        {
+          kb: "k",
+          type: "u",
+          nodes: [
+            { id: "y", label: "Y" },
+            { id: 3, label: "Z" },
+          ],
+        },
+      ],
+    };
+    expect(documentGroups({ ...m, raw }).map((g) => [g.type, g.docs.map((d) => d.id)])).toEqual([
+      ["u", ["y"]],
+    ]);
+  });
+  it("los aspectos, con de qué tratan", () => {
+    expect(aspectsOf(m)).toEqual([
+      { id: "a:backups", label: "Nightly backups", about: ["m:svc-db", "m:vm-db"] },
+      { id: "a:break-glass", label: "Emergency accounts", about: [] },
+    ]);
+  });
+  it("un elemento: su planta y los documentos que lo cubren, antes que los que solo enlazan", () => {
+    const s = selectionSummary(m, "m:svc-db");
+    expect(s?.kind).toBe("node");
+    expect(s?.label).toBe("Database");
+    expect(s?.floor).toBe("Services");
+    expect(s?.related.map((r) => [r.id, r.rel])).toEqual([["p:restore-db", "covers"]]);
+  });
+  it("un documento: lo que cubre, y luego a lo que enlaza (solo los suyos, de su KB)", () => {
+    const s = selectionSummary(m, "p:restore-db");
+    expect(s?.kind).toBe("document");
+    expect(s?.label).toBe("Restore the database");
+    expect(s?.related.map((r) => [r.label, r.rel])).toEqual([
+      ["Database", "covers"],
+      ["Database VM", "covers"],
+    ]);
+    expect(selectionSummary(m, "d:web-design")?.related.map((r) => [r.label, r.rel])).toEqual([
+      ["Web application", "links-to"],
+    ]);
+    // Un lazo de otra KB con el mismo id de documento no es suyo.
+    const otra = {
+      ...m.raw,
+      tie_links: [{ src_kb: "otra", src: "p:restore-db", dst: "m:svc-web", rel: "covers" }],
+    };
+    expect(selectionSummary({ ...m, raw: otra }, "p:restore-db")?.related).toEqual([]);
+  });
+  it("un aspecto: los elementos de los que trata; sin ninguno, vacío", () => {
+    expect(selectionSummary(m, "a:backups")?.related.map((r) => [r.label, r.rel])).toEqual([
+      ["Database", "about"],
+      ["Database VM", "about"],
+    ]);
+    expect(selectionSummary(m, "a:break-glass")?.related).toEqual([]);
+  });
+  it("sin elección, o un id que el mapa no tiene: nada", () => {
+    expect(selectionSummary(m, null)).toBeNull();
+    expect(selectionSummary(m, "no-existe")).toBeNull();
+  });
+});
+
+describe("los nombres de los grupos (textos-plantas.ts)", () => {
+  it("cada tipo de documento del ejemplo de MAE tiene su nombre, en los dos idiomas", () => {
+    const m = parseFloorModel(
+      JSON.parse(readFileSync(new URL("../datos/plantas/example.json", import.meta.url), "utf8")),
+    );
+    for (const g of documentGroups(m)) {
+      expect(FLOORS_TEXT.en.documentTypes[g.type], g.type).toBeDefined();
+      expect(FLOORS_TEXT.es.documentTypes[g.type], g.type).toBeDefined();
+    }
+    expect(FLOORS_TEXT.en.documentTypes["procedure"]).toBe("Procedures");
   });
 });

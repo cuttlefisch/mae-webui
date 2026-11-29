@@ -2629,11 +2629,33 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 #plantas.hoja {
   max-width: none;
 }
+/* Tres columnas: el selector de plantas (estrecho, como la pila), la escena, y a un lado lo elegido y
+   los documentos. Más estrecho que 64rem, lo de al lado baja bajo la escena: nunca le quita el ancho. */
 .plantas-ancho {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 18rem;
+  grid-template-columns: auto minmax(0, 1fr) 18rem;
+  grid-template-areas: "pisos escena lado";
   gap: 1.5rem;
+  align-items: start;
   margin-top: 1rem;
+}
+.plantas-pisos {
+  grid-area: pisos;
+}
+.plantas-escena {
+  grid-area: escena;
+}
+.plantas-lado {
+  grid-area: lado;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+@media (max-width: 1180px) {
+  .plantas-ancho {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "pisos escena" "lado lado";
+  }
 }
 .plantas-ancho[hidden] {
   display: none;
@@ -2651,12 +2673,120 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   --floors-halo: var(--fondo);
   --floors-focus-plane: color-mix(in srgb, var(--fondo) 94%, transparent);
 }
-/* Sus botones (las plantas, los documentos): con el texto de botón del navegador sobre su fondo de
-   botón, como los nuestros sin estilo (en oscuro, el texto de la página daba 4,26:1). */
-.plantas-escena .mae-floors button {
-  color: ButtonText;
+/* Sus listas (las plantas, los documentos, los aspectos y lo que no tiene sitio): las pintamos nosotros,
+   con Web Awesome (vista-plantas.ts), y las del módulo no se ven; la escena se queda con su rejilla. */
+.plantas-escena .mae-floors-list,
+.plantas-escena .mae-floors-rail,
+.plantas-escena .mae-floors-aside {
+  display: none;
+}
+.plantas-escena .mae-floors-body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "stage";
+  grid-template-rows: auto;
+}
+/* Sus escaleras de un documento a lo que cubre salen de la entrada del documento en su lista, que no
+   se ve: irían a una esquina de la escena. Lo ligado se ve en lo nuestro (la lista, marcada, y lo
+   elegido al lado) y en la escena (lo ligado, opaco; lo demás, atenuado). */
+.plantas-escena .mae-floors-stair-covers,
+.plantas-escena .mae-floors-stair-links-to {
+  display: none;
+}
+/* Los nombres de las plantas, de arriba abajo, como en la pila: la de lo elegido, marcada (--tertiary). */
+.plantas-pisos::part(form-control-input) {
+  gap: 0.35rem;
+}
+.plantas-pisos wa-radio[data-reached]::part(label) {
+  font-weight: 600;
+  text-decoration: underline 2px var(--tertiary);
+  text-underline-offset: 3px;
+}
+/* Lo elegido: qué es, su nombre (con el enlace a su página) y con qué está ligado. */
+.plantas-tipo {
+  margin: 0 0 0.15rem;
+  color: var(--apagado);
+  font-size: 0.85rem;
 }
 .plantas-rail h2 {
   margin: 0 0 0.5rem;
   font-size: 1.05rem;
+}
+.plantas-ligados h3 {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--apagado);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.plantas-ligados ul,
+.plantas-entradas,
+.plantas-sin-sitio ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plantas-ligados li {
+  padding: 0.1rem 0;
+}
+/* Los grupos de documentos y los aspectos: plegables, como las carpetas del explorador del sitio. */
+.plantas-grupo {
+  --spacing: 0.5rem;
+}
+.plantas-grupo + .plantas-grupo {
+  margin-top: 0.5rem;
+}
+.plantas-grupo-titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  font-family: var(--headerFont);
+  font-weight: 600;
+}
+/* La KB del grupo, en su línea y apagada (el nombre del tipo es lo que se lee). */
+.plantas-grupo-kb {
+  flex-basis: 100%;
+  color: var(--apagado);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+/* Cada entrada, como un enlace del explorador: texto, sin caja; elegida, con el fondo de lo elegido;
+   ligada a lo elegido, con la raya del acento. */
+.plantas-entrada {
+  display: block;
+  width: 100%;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 3px;
+  background: none;
+  color: var(--secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.plantas-entrada:hover {
+  color: var(--tertiary);
+}
+.plantas-entrada[aria-pressed="true"] {
+  background: var(--fondo-elegido);
+  color: var(--texto);
+  font-weight: 600;
+}
+.plantas-entrada[data-tied] {
+  border-left-color: var(--tertiary);
+}
+#plantas-2d .plantas-sin-sitio {
+  margin-top: 1.25rem;
+}
+/* Su borde, el de los paneles del sitio (sus cajas de aviso: 1 px suave), no el de un control. */
+.plantas-sin-sitio {
+  --wa-color-neutral-border-loud: var(--borde-panel);
+}
+.plantas-sin-sitio[hidden] {
+  display: none;
+}
+.plantas-sin-sitio li {
+  padding: 0.1rem 0;
+}
+#plantas-2d[hidden] {
+  display: none;
 }

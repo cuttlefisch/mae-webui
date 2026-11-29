@@ -19,20 +19,27 @@ const MODULOS = [
 ];
 
 describe("lo que corre con Node tal cual", () => {
-  it("cada módulo carga con la resolución de Node (sin empaquetador)", () => {
-    for (const m of MODULOS) {
-      const r = spawnSync(
-        process.execPath,
-        ["--input-type=module", "-e", `await import("./${m}");`],
-        {
-          encoding: "utf8",
-          timeout: 30_000,
-        },
-      );
-      expect(
-        r.status,
-        `${m}: ${r.stderr.split("\n").find((l) => l.includes("Error")) ?? r.stderr}`,
-      ).toBe(0);
-    }
-  });
+  it(
+    "cada módulo carga con la resolución de Node (sin empaquetador)",
+    () => {
+      for (const m of MODULOS) {
+        const r = spawnSync(
+          process.execPath,
+          ["--input-type=module", "-e", `await import("./${m}");`],
+          {
+            encoding: "utf8",
+            timeout: 30_000,
+          },
+        );
+        expect(
+          r.status,
+          `${m}: ${r.stderr.split("\n").find((l) => l.includes("Error")) ?? r.stderr}`,
+        ).toBe(0);
+      }
+      // Ocho procesos de Node, uno tras otro (~4,4 s solos): con el tope de Vitest (5 s), con la suite
+      // entera en paralelo pasaba de él (29/11). El tope es el de cada proceso (30 s), por los ocho: un
+      // seguro contra un proceso colgado, no una medida de tiempo.
+    },
+    8 * 30_000,
+  );
 });

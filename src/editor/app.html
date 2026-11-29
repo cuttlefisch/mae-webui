@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="/vendor/mae-sitio/palette.css" />
     <link rel="stylesheet" href="/vendor/mae-floors/src/floors.css" />
     <link rel="stylesheet" href="/src/editor/estilos.css" />
+    <link rel="stylesheet" href="/src/editor/tema-wa.css" />
   </head>
   <body>
     <a class="saltar" href="#vista">Ir al contenido</a>
@@ -294,9 +295,8 @@
         <article class="hoja" id="plantas">
           <h1 id="titulo-vista">Plantas</h1>
           <p id="plantas-estado" class="clave-ayuda" aria-live="polite"></p>
-          <div id="plantas-2d">
-            <label for="plantas-planta">Planta</label>
-            <select id="plantas-planta" disabled></select>
+          <div id="plantas-2d" hidden>
+            <wa-radio-group id="plantas-planta" label="Planta" size="s"></wa-radio-group>
             <ul
               class="plantas-elementos"
               id="plantas-elementos"
@@ -304,15 +304,36 @@
             ></ul>
           </div>
           <div class="plantas-ancho" id="plantas-ancho" hidden>
+            <wa-radio-group
+              class="plantas-pisos"
+              id="plantas-pisos"
+              label="Planta"
+              size="s"
+            ></wa-radio-group>
             <div
               class="plantas-escena"
               id="plantas-3d"
               aria-label="Las plantas, una sobre otra"
             ></div>
-            <aside class="plantas-rail" id="plantas-rail" aria-live="polite">
-              <p class="clave-ayuda">Elige un elemento para ver qué documentos lo cubren.</p>
-            </aside>
+            <div class="plantas-lado">
+              <aside class="plantas-rail" id="plantas-rail" aria-live="polite">
+                <p class="clave-ayuda">Elige un elemento para ver qué documentos lo cubren.</p>
+              </aside>
+              <section
+                class="plantas-grupos"
+                id="plantas-grupos"
+                aria-label="Documentos y aspectos"
+              ></section>
+            </div>
           </div>
+          <wa-callout
+            class="plantas-sin-sitio"
+            id="plantas-sin-sitio"
+            variant="neutral"
+            appearance="outlined"
+            size="s"
+            hidden
+          ></wa-callout>
         </article>
       </div>
     </template>

@@ -4,7 +4,7 @@
 // admite las dos políticas del editor.
 import { describe, expect, it } from "vitest";
 import { guionDelMismoOrigen, POLITICAS } from "../../src/editor/confianza.ts";
-import { CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
+import { CSP_CARCASA, CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
 
 const PAGINA = "https://editor.example/_/editor/kb/nodo/n";
 
@@ -38,5 +38,10 @@ describe("la CSP del editor y las políticas", () => {
     const d = new Map(CSP_EDITOR.split("; ").map((x) => [x.split(" ")[0], x.split(" ").slice(1)]));
     expect(d.get("require-trusted-types-for")).toEqual(["'script'"]);
     expect(d.get("trusted-types")).toEqual([...POLITICAS]);
+    // La carcasa: las del editor y la de Lit (Web Awesome), nada más: sin 'allow-duplicates' (una
+    // política no se vuelve a crear con el nombre de otra) ni '*'.
+    const c = new Map(CSP_CARCASA.split("; ").map((x) => [x.split(" ")[0], x.split(" ").slice(1)]));
+    expect(c.get("require-trusted-types-for")).toEqual(["'script'"]);
+    expect(c.get("trusted-types")).toEqual([...POLITICAS, "lit-html"]);
   });
 });

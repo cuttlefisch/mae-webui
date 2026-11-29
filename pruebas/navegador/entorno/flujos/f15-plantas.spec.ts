@@ -156,11 +156,19 @@ probarFlujo<Estado>({
         await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/plantas`);
       },
       esperar: async ({ page, combinacion }) => {
-        await expect(page.locator("#plantas-estado")).toHaveText("6 plantas, 30 elementos.", {
+        await expect(page.locator("#plantas-estado")).toHaveText("6 floors, 30 elements.", {
           timeout: 30_000,
         });
+        // La vista, en el idioma de la interfaz (inglés por omisión): su lang, para el lector
+        // de pantalla y para los textos propios de Web Awesome.
+        await expect(page.locator("#plantas")).toHaveAttribute("lang", "en");
+        await expect(page.locator("#plantas h1")).toHaveText("Floors");
         if (ancha(combinacion)) {
           await expect(page.locator("#plantas-ancho")).toBeVisible();
+          // Los grupos, por su nombre del catálogo, nunca el tipo tal cual («procedure»).
+          await expect(
+            page.locator("#plantas-grupos .plantas-grupo-titulo > span:first-child"),
+          ).toHaveText(["Procedures", "Designs", "Aspects"]);
           await expect(page.locator("#plantas-2d")).toBeHidden();
           await expect(page.locator("#plantas-3d .mae-floors-floor")).toHaveCount(6);
           // Ningún texto en las plantas: todo va en el plano de encima, con halo y medible (un grupo es
@@ -199,7 +207,7 @@ probarFlujo<Estado>({
       nombre: "girar (arrastrar) o, en el teléfono, cambiar de planta",
       hacer: async ({ page, combinacion }) => {
         if (!ancha(combinacion)) {
-          await page.locator("#plantas-planta").selectOption({ label: "Services" });
+          await page.locator("#plantas-planta wa-radio", { hasText: "Services" }).click(CLIC);
           return;
         }
         // Con la escena a la vista (la pasada de contraste desplaza la página para medir, y su esquina
@@ -230,9 +238,9 @@ probarFlujo<Estado>({
       nombre: "enfocar la planta de los servicios",
       hacer: async ({ page, combinacion }) => {
         if (!ancha(combinacion)) return;
-        await page
-          .locator("#plantas-3d .mae-floors-floor-button", { hasText: "Services" })
-          .click(CLIC);
+        // Nuestro selector (Web Awesome), no el del módulo, que no se ve.
+        await expect(page.locator("#plantas-3d .mae-floors-list")).toBeHidden();
+        await page.locator("#plantas-pisos wa-radio", { hasText: "Services" }).click(CLIC);
       },
       esperar: async ({ page, combinacion }) => {
         if (!ancha(combinacion)) return;
@@ -288,9 +296,15 @@ probarFlujo<Estado>({
           "href",
           new RegExp(`/_/editor/${KB_LECTOR}/nodo/svc-web`),
         );
-        await expect(page.locator("#plantas-rail")).toContainText(
-          "Enlaza aquí: Web application design",
-        );
+        await expect(page.locator("#plantas-rail .plantas-tipo")).toHaveText("Element · Services");
+        await expect(
+          page.locator('#plantas-rail .plantas-ligados[data-rel="links-to"]'),
+        ).toHaveText(/^Linked from\s*Web application design$/);
+        // En la lista de documentos, el que enlaza aquí, marcado; el selector, en la planta enfocada.
+        await expect(
+          page.locator('#plantas-grupos .plantas-entrada[data-id="d:web-design"]'),
+        ).toHaveAttribute("data-tied", "");
+        await expect(page.locator("#plantas-pisos")).toHaveJSProperty("value", "f:service");
       },
     },
     {
@@ -379,7 +393,47 @@ probarFlujo<Estado>({
         expect(await opacidad(page, "i:rack-2")).toBeLessThan(1);
         // En la planta enfocada, sin lazo con la base de datos (el servicio web sí: se conecta a ella).
         expect(await opacidad(page, "m:svc-mon"), "m:svc-mon, sin lazo").toBeLessThan(1);
-        await expect(page.locator("#plantas-rail")).toContainText("Lo cubre: Restore the database");
+        await expect(page.locator('#plantas-rail .plantas-ligados[data-rel="covers"]')).toHaveText(
+          /^Covered by\s*Restore the database$/,
+        );
+      },
+    },
+    {
+      nombre: "elegir un documento de la lista: lo que cubre, a un lado; sus plantas, marcadas",
+      hacer: async ({ page, combinacion }) => {
+        if (!ancha(combinacion)) return;
+        await page.locator('#plantas-grupos .plantas-entrada[data-id="p:restore-db"]').click(CLIC);
+      },
+      esperar: async ({ page, combinacion }) => {
+        if (!ancha(combinacion)) {
+          // En el teléfono, lo que no tiene sitio, bajo la lista.
+          await expect(page.locator("#plantas-2d #plantas-sin-sitio")).toContainText(
+            "Not on the map",
+          );
+          return;
+        }
+        await expect(
+          page.locator('#plantas-grupos .plantas-entrada[data-id="p:restore-db"]'),
+        ).toHaveAttribute("aria-pressed", "true");
+        await expect(page.locator("#plantas-rail .plantas-tipo")).toHaveText("Document");
+        await expect(page.locator("#plantas-rail h2")).toHaveText("Restore the database");
+        await expect(
+          page.locator('#plantas-rail .plantas-ligados[data-rel="covers"] li'),
+        ).toHaveText(["Database", "Database VM"]);
+        // Lo que cubre, en la escena: elegido el documento, sus elementos, opacos.
+        expect(await opacidad(page, "m:svc-db")).toBe(1);
+        expect(await opacidad(page, "m:vm-db")).toBe(1);
+        // Las plantas a las que llega, marcadas en el selector.
+        await expect(page.locator("#plantas-pisos wa-radio[data-reached]")).toHaveText([
+          "Services",
+          "Platform",
+        ]);
+        // Al lado, lo que no tiene sitio.
+        await expect(page.locator(".plantas-lado #plantas-sin-sitio")).toContainText(
+          "Not on the map",
+        );
+        // Las escaleras de un documento salen de la lista del módulo, que no se ve: no se dibujan.
+        await expect(page.locator("#plantas-3d .mae-floors-stair-covers").first()).toBeHidden();
       },
     },
   ],
