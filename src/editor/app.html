@@ -13,6 +13,7 @@
     <title>mae-web</title>
     <script src="/prepaint.js"></script>
     <link rel="stylesheet" href="/vendor/mae-sitio/palette.css" />
+    <link rel="stylesheet" href="/vendor/mae-floors/src/floors.css" />
     <link rel="stylesheet" href="/src/editor/estilos.css" />
   </head>
   <body>
@@ -55,6 +56,7 @@
         <span id="guardado" class="guardado"></span>
         <nav class="enlaces-kb" id="enlaces-kb" aria-label="La KB">
           <a id="a-revision" href="">Revisión</a>
+          <a id="a-plantas" href="">Plantas</a>
           <a id="a-clave" href="">Tu clave de MAE</a>
         </nav>
         <div id="zona-sesion"></div>
@@ -285,6 +287,34 @@
           <button type="button" id="versiones-mas" hidden>Ver más</button>
         </div>
       </details>
+    </template>
+
+    <template id="t-plantas">
+      <div class="hoja-desplazable">
+        <article class="hoja" id="plantas">
+          <h1 id="titulo-vista">Plantas</h1>
+          <p id="plantas-estado" class="clave-ayuda" aria-live="polite"></p>
+          <div id="plantas-2d">
+            <label for="plantas-planta">Planta</label>
+            <select id="plantas-planta" disabled></select>
+            <ul
+              class="plantas-elementos"
+              id="plantas-elementos"
+              aria-label="Lo que hay en esta planta"
+            ></ul>
+          </div>
+          <div class="plantas-ancho" id="plantas-ancho" hidden>
+            <div
+              class="plantas-escena"
+              id="plantas-3d"
+              aria-label="Las plantas, una sobre otra"
+            ></div>
+            <aside class="plantas-rail" id="plantas-rail" aria-live="polite">
+              <p class="clave-ayuda">Elige un elemento para ver qué documentos lo cubren.</p>
+            </aside>
+          </div>
+        </article>
+      </div>
     </template>
 
     <template id="t-revisiones">

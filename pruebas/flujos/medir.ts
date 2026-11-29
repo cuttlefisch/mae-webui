@@ -14,9 +14,15 @@
 // - Lo que está encima a propósito: lo de dentro de un <details> abierto (salvo su summary), de un
 //   <dialog> abierto o de un popover abierto.
 // - El foco: lo que lo tiene, y si se ve (en la ventana, dentro de lo que recorta y sin nada encima).
+// - Lo de dentro de [inert] no se cuenta como control (no se enfoca, no se pulsa, no se anuncia).
+// - Las capas que declare el flujo (un selector; Flujo 15, cada planta de la vista en 3D): cada
+//   elemento dice en cuál está, y geometria.ts no compara los de capas distintas (que una planta se
+//   proyecte sobre otra es lo que hace la vista). Dentro de una capa, y con lo de fuera, sí. Un
+//   control tapado por algo de OTRA capa no cuenta como tapado (se gira la vista); por algo de la suya
+//   o de fuera, sí.
 import type { Medida } from "./geometria.ts";
 
-export function medir(): Medida {
+export function medir(capas: readonly string[] = []): Medida {
   const CONTROLES =
     'button, a[href], summary, input:not([type="hidden"]), select, textarea, [role="button"], ' +
     '[role="link"], [tabindex]:not([tabindex="-1"])';
@@ -108,14 +114,26 @@ export function medir(): Medida {
   };
 
   const candidatos = new Set<Element>();
-  for (const el of document.querySelectorAll(CONTROLES)) if (visible(el)) candidatos.add(el);
+  // Lo de dentro de [inert] no es un control: ni se enfoca ni se pulsa ni lo anuncia un lector de
+  // pantalla (las plantas de contexto con una enfocada).
+  for (const el of document.querySelectorAll(CONTROLES))
+    if (visible(el) && el.closest("[inert]") === null) candidatos.add(el);
   for (const el of document.querySelectorAll("body *"))
     if ((flota(el) || avisa(el)) && visible(el)) candidatos.add(el);
   const hojas = [...candidatos].filter(
     (el) => ![...candidatos].some((o) => o !== el && el.contains(o)),
   );
+  const elementosDeCapa: Element[] = [];
+  const capaDe = (el: Element): number | undefined => {
+    if (capas.length === 0) return undefined;
+    const c = el.closest(capas.join(", "));
+    if (c === null) return undefined;
+    if (!elementosDeCapa.includes(c)) elementosDeCapa.push(c);
+    return elementosDeCapa.indexOf(c);
+  };
   const elementos = hojas.flatMap((el) => {
     const r = el.getBoundingClientRect();
+    const capa = capaDe(el);
     const control = el.matches(CONTROLES);
     // Un enlace que parte su línea: el centro de su caja cae entre sus trozos; se pulsa por el primero.
     const primera = getComputedStyle(el).display === "inline" ? el.getClientRects()[0] : undefined;
@@ -134,7 +152,10 @@ export function medir(): Medida {
     };
     const enContenedor = recortado();
     const fueraDeLado = (r.left < -1 || r.right > ancho + 1) && !enContenedor;
-    if (control && !fueraDeLado && !centroAlaVista(el, cx, cy)) return [];
+    // Lo que un contenedor con desplazamiento deja fuera de la vista no está a la vista: un control,
+    // y también lo que avisa (un role=status que la pasada de contraste, al desplazar para medir,
+    // dejaba bajo la cabecera, recortado: flujo 15).
+    if (!fueraDeLado && !centroAlaVista(el, cx, cy)) return [];
     let pulsable: boolean | null = null;
     if (control) {
       const hit = document.elementFromPoint(cx, cy);
@@ -144,17 +165,36 @@ export function medir(): Medida {
       // Lo que tapa a propósito (un desplegable abierto, un diálogo) a lo de debajo no es un fallo: se
       // cierra y queda a la vista. Lo demás que tapa, sí (el 27/11: la columna del centro sobre el botón).
       const tapaAProposito = hit !== null && !suyo && !encima(el) && encima(hit);
-      pulsable = tapaAProposito ? null : suyo;
+      // Lo de otra capa (otra planta, proyectada delante) tampoco: se gira la vista.
+      const capaDelQueTapa = hit === null ? undefined : capaDe(hit);
+      const otraCapa =
+        !suyo && capa !== undefined && capaDelQueTapa !== undefined && capaDelQueTapa !== capa;
+      pulsable = tapaAProposito || otraCapa ? null : suyo;
+    }
+    // Lo que se ve de su caja: recortada por sus contenedores con desplazamiento (lo que queda fuera de
+    // uno no se pinta, y no pisa nada: la pasada de contraste desplaza y dejaba el panel de las plantas
+    // bajo la cabecera, recortado).
+    const vista = { x: r.left, y: r.top, d: r.right, b: r.bottom };
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const c = getComputedStyle(a);
+      if (c.overflowX === "visible" && c.overflowY === "visible") continue;
+      const q = a.getBoundingClientRect();
+      vista.x = Math.max(vista.x, q.left);
+      vista.y = Math.max(vista.y, q.top);
+      vista.d = Math.min(vista.d, q.right);
+      vista.b = Math.min(vista.b, q.bottom);
     }
     return [
       {
         quien: quien(el),
         caja: { x: r.left, y: r.top, d: r.right, b: r.bottom },
+        cajaVisible: vista,
         encima: encima(el),
         control,
         pulsable,
         nombre: control ? nombre(el) : "",
         recortado: enContenedor,
+        ...(capa === undefined ? {} : { capa }),
       },
     ];
   });

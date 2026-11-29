@@ -311,6 +311,30 @@ describe("las páginas: crear, renombrar en la lista y borrar (ADR-036, enmienda
     ]);
   });
 
+  it("renombrar: el índice sigue al título enseguida (sin esperar al refresco periódico de los títulos)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      refrescoTitulosMs: 600_000,
+    });
+    const c = pestaña();
+    const indices: string[][] = [];
+    c.alIndice = (nodos) => indices.push(nodos.map((n) => n.titulo));
+    c.pedirIndice();
+    const t = await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    await hasta(() => indices.length > 0, 3000, "el índice");
+    // Como el editor: el título del contenido, y tras la pausa, el de la lista. Los nodos de la
+    // colección no cambian: antes el índice esperaba al refresco periódico (aquí, 10 minutos).
+    t.nodo.editarTitulo("n1", "Uno");
+    await hasta(() => d.titulo("n1") === "Uno");
+    await hasta(() => d.listas.length > 0, ESPERA_TITULO_LISTA_MS + 2000, "a la lista");
+    await hasta(
+      () => indices.at(-1)?.includes("Uno") === true,
+      3000,
+      "el título nuevo en el índice",
+    );
+  });
+
   it("el alta de un título que no contesta a tiempo (se corta y se vuelve) sale otra vez al volver la conexión", async () => {
     const d = demonio();
     d.callarUnaAlta = true;

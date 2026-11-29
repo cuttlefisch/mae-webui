@@ -25,6 +25,17 @@ export interface Medido {
   nombre: string;
   /** Si lo recorta un contenedor (una barra que se desplaza de lado): lo que no se ve es suyo. */
   recortado?: boolean;
+  /**
+   * Lo que se ve de su caja: recortada por sus contenedores con desplazamiento. «Se pisan» compara
+   * esto: lo recortado no se pinta y no pisa nada. Sin ella, la caja entera.
+   */
+  cajaVisible?: Caja;
+  /**
+   * En qué capa declarada por el flujo está (medir.ts; una planta de la vista en 3D): los de capas
+   * distintas se proyectan unos sobre otros a propósito y entre sí no se pisan; los de una misma capa,
+   * y con lo de fuera de las capas, sí.
+   */
+  capa?: number;
 }
 
 /** Lo que mide la página en un paso. */
@@ -86,7 +97,9 @@ export function problemasDe(m: Medida): Problemas {
       const a = es[i];
       const b = es[j];
       if (!a || !b || a.encima !== b.encima) continue;
-      if (sePisan(a.caja, b.caja)) pisan.push(`${a.quien} / ${b.quien}`);
+      if (a.capa !== undefined && b.capa !== undefined && a.capa !== b.capa) continue;
+      if (sePisan(a.cajaVisible ?? a.caja, b.cajaVisible ?? b.caja))
+        pisan.push(`${a.quien} / ${b.quien}`);
     }
   }
   return {

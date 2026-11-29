@@ -22,6 +22,8 @@ export interface OpcionesEntorno {
   firmar?: readonly string[];
   /** Huellas editoras de KB_LECTOR de más, con su clave en quien las da (pruebas/flujos/clave-prueba.ts). */
   editoras?: readonly string[];
+  /** Páginas org de más en la KB del lector (ruta → texto), como el mapa de las plantas del flujo 15. */
+  paginas?: Record<string, string>;
 }
 
 /** Construye el editor, arranca el demonio del lector y el servidor; espera a que el servidor esté. */
@@ -42,6 +44,7 @@ export async function montarEntornoServidor(o: OpcionesEntorno): Promise<Entorno
       topeSesionS: o.topeSesionS,
       ...(o.editoras === undefined ? {} : { editoras: o.editoras }),
     },
+    ...(o.paginas === undefined ? {} : { paginasExtra: o.paginas }),
   });
   let servidor: ChildProcess | undefined;
   try {

@@ -18,4 +18,5 @@ componentes/**/*.html
 # qué huella): Prettier los cambiaría.
 pruebas/datos/revisiones/
 pruebas/datos/historial/
+pruebas/datos/plantas/
 pruebas/datos/paginas/

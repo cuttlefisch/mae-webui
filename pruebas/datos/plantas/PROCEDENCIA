@@ -1,0 +1,14 @@
+Procedencia de los ficheros de esta carpeta: el contrato floor_model/1 de MAE (ADR-122, la vista de las
+plantas): su esquema, su ejemplo sintético, la página exacta que lo lleva y su README, copiados byte a
+byte, sin tocar. No se editan aquí: si MAE los cambia, se vuelven a copiar de su commit y se cambian
+juntos esta nota y sus huellas.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Rama: main (#1072 fusionada)
+Commit: f2af5fe9cac1d5a8f5e4a0965add04e59c148b71
+Ruta: docs/verification/fixtures/floor-model/
+Copiado: 2026-11-29 (floors[].placement, aditivo: ADR-122).
+sha256 README.md: 6b0d266b169715dedb749a8554d41cd2688b7a3fac9a37f023f7dbe66b132b58
+sha256 example.json: 4a1c5079572b753ef9070a4f9806d085ad5356c5f19cdf6c735c7565f1457269
+sha256 floor-model.org: 5bc43758ab725e5670a9574e40e0cfe38e17474689e71c831dd03302bf12bc5a
+sha256 floor_model.schema.json: 0893b545cc66e825c7fa2a022538f2fb1dea131d1328fd9ff1980a7225fe1320

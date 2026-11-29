@@ -153,3 +153,19 @@ Para: tener una página nueva en la KB, cambiarle el nombre y quitarla, sin sali
 Estados: sin el papel de editora («Solo quien edita esta KB puede crear o borrar páginas.»); una KB
 que firma, con la clave cerrada («Abre tu clave…»); borrar una página con revisiones en la revisión
 de documentos (no se borra: se deroga, y se dice).
+
+* Flujo 15 — Ver las plantas de la KB
+
+Para: ver el mapa de la KB por plantas (ADR-122 de MAE) y, de un elemento, qué hay debajo y encima y
+qué documentos lo cubren.
+
+1. «Plantas» (en la cabecera o en el menú) → se lee el mapa de la KB (su nodo «floor-model») y se dice
+   cuántas plantas y elementos tiene.
+2. En pantalla ancha, las plantas una sobre otra (el módulo de MAE); arrastrar las gira.
+3. Elegir una planta en su lista → se enfoca (lo de las demás, atenuado).
+4. Elegir un elemento → lo suyo (su columna, en lo que descansa y lo que lo enlaza), opaco en todas las
+   plantas; al lado, su página y los documentos que lo cubren o enlazan con él.
+5. En el teléfono, una planta cada vez: se elige en la lista y salen sus elementos con sus documentos.
+
+Estados: la KB sin mapa («Esta KB aún no tiene el mapa de sus plantas.»); un mapa que no se puede leer entero o
+de un esquema que no es floor_model/1 (no se dibuja nada, y se dice por qué).

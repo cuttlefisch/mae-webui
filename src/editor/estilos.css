@@ -122,8 +122,10 @@ select {
 /* Los botones sin estilo propio, con el texto del navegador sobre su fondo de botón (ButtonText sobre
    ButtonFace, pensados juntos para el contraste en claro y en oscuro): heredar el del texto de la página
    daba, en oscuro, #e6e6e6 sobre el gris de botón de Chromium (#6b6b6b), 4,26:1 (la pasada de contraste
-   de los flujos lo vio en «Salir», y luego en «Nueva página», .boton-pequeno). */
-button:where(:not([class]), .elegir-fichero, .boton-pequeno) {
+   de los flujos lo vio en «Salir», luego en «Nueva página», .boton-pequeno, y en la lista de las
+   plantas del teléfono: un select, sobre el mismo gris). */
+button:where(:not([class]), .elegir-fichero, .boton-pequeno),
+select:where(:not([class])) {
   color: ButtonText;
 }
 :focus-visible {
@@ -2601,4 +2603,60 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   margin: 0.25rem 0 0;
   color: var(--error);
   font-size: 0.85rem;
+}
+/* Las plantas (vista-plantas.ts): una planta a la vez, y bajo cada elemento sus documentos; lo que solo
+   enlaza, más tenue que lo que cubre (ADR-122 de MAE). */
+.plantas-elementos {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+}
+.plantas-elementos > li {
+  padding: 0.2rem 0;
+}
+.plantas-documentos {
+  margin: 0.15rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.9em;
+}
+.plantas-documentos > li[data-rel="links-to"] {
+  color: var(--apagado);
+}
+
+/* La vista en 3D de las plantas (vendor/mae-floors): los colores, de la paleta (claro y oscuro); la
+   escena y, al lado, los documentos del elemento elegido. La página no va en la columna de lectura:
+   la escena (cuadrada, hasta 85vh: el módulo) se lleva el ancho, y con él más nombres a la vista en
+   una planta densa (mae-87: 25 de 61 en 650 px, 34–42 en 1100 px). */
+#plantas.hoja {
+  max-width: none;
+}
+.plantas-ancho {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 1.5rem;
+  margin-top: 1rem;
+}
+.plantas-ancho[hidden] {
+  display: none;
+}
+/* Los colores del módulo, de los papeles de nuestra paleta (claro y oscuro). En .plantas-escena
+   .mae-floors y no en .plantas-escena: el módulo declara los suyos en .mae-floors, y lo declarado en el
+   propio elemento gana a lo heredado (así no se aplicaban: el plano enfocado, claro en oscuro). */
+.plantas-escena .mae-floors {
+  --floors-node: var(--secondary);
+  --floors-accent: var(--tertiary);
+  --floors-floor: color-mix(in srgb, var(--gray) 12%, transparent);
+  --floors-ink: var(--texto);
+  /* El halo de los nombres y el plano de la planta enfocada, del fondo de la página: las de debajo se
+     adivinan a través. */
+  --floors-halo: var(--fondo);
+  --floors-focus-plane: color-mix(in srgb, var(--fondo) 94%, transparent);
+}
+/* Sus botones (las plantas, los documentos): con el texto de botón del navegador sobre su fondo de
+   botón, como los nuestros sin estilo (en oscuro, el texto de la página daba 4,26:1). */
+.plantas-escena .mae-floors button {
+  color: ButtonText;
+}
+.plantas-rail h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
 }

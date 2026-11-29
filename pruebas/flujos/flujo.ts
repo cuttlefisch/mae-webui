@@ -74,10 +74,49 @@ export interface Flujo<E> {
   combinaciones?: readonly Combinacion[];
   /** El tiempo de cada combinación (ms). */
   plazo?: number;
+  /**
+   * Las capas (selectores; una planta de la vista en 3D): lo de capas distintas se proyecta a
+   * propósito una sobre otra y entre sí no cuenta como pisarse ni taparse; dentro de una capa, y con
+   * lo de fuera, sí (medir.ts).
+   */
+  capas?: readonly string[];
+  /**
+   * La pasada de contraste: el texto que no se puede medir y se admite, selector → porqué (estrecho:
+   * contraste.ts, sinResolver). Cualquier otro texto sin decidir sigue fallando.
+   */
+  contrasteSinResolver?: Readonly<Record<string, string>>;
 }
 
 /** Dónde quedan las capturas y el manifiesto de la galería. */
 export const DIR_FLUJOS = join("test-results", "flujos");
+
+/**
+ * Espera a que la página se asiente: ninguna animación ni transición finita en marcha (hasta 3 s:
+ * una que no acaba no bloquea el paso), y dos fotogramas. Una espera fija fallaba según la carga
+ * (mae-87, 29/11: cada vuelta, otra comprobación).
+ */
+export async function asentar(page: Page): Promise<void> {
+  await page
+    .waitForFunction(
+      () =>
+        document
+          .getAnimations()
+          .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+      undefined,
+      { timeout: 3_000, polling: "raf" },
+    )
+    .catch(() => undefined);
+  await page.evaluate(
+    () =>
+      new Promise<void>((ok) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            ok();
+          }),
+        ),
+      ),
+  );
+}
 
 /** Una línea del manifiesto: un paso en una combinación. */
 export interface Entrada {
@@ -147,10 +186,10 @@ export function probarFlujo<E>(f: Flujo<E>): void {
                 fallo = e instanceof Error ? e : new Error(JSON.stringify(e));
               }
               // Que se asiente lo que el paso movió (una transición, un repintado).
-              await page.waitForTimeout(150);
+              await asentar(page);
               const captura = join(dir, `${String(i + 1).padStart(2, "0")}.png`);
               await page.screenshot({ path: captura });
-              const problemas = problemasDe(await page.evaluate(medir));
+              const problemas = problemasDe(await page.evaluate(medir, f.capas ?? []));
               const errores = consola();
               if (fallo !== undefined) {
                 const linea: Entrada = {
@@ -206,6 +245,7 @@ export function probarFlujo<E>(f: Flujo<E>): void {
                 );
                 const audit = await auditar(page, {
                   ...(overlay ? { superposicion: "un desplegable o un diálogo abierto" } : {}),
+                  ...(f.contrasteSinResolver ? { sinResolver: f.contrasteSinResolver } : {}),
                 });
                 appendFileSync(
                   join(DIR_FLUJOS, "contraste.jsonl"),
