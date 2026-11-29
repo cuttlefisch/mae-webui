@@ -11,6 +11,27 @@ export interface Barra {
   pintar(activo: boolean, soloLectura: boolean): void;
 }
 
+/**
+ * Si la barra no cabe (en el teléfono, se desplaza de lado): marca por qué borde sigue
+ * (data-sigue-derecha, data-sigue-izquierda), y estilos.css lo funde, para que un botón cortado se lea
+ * como «hay más», no como roto. Una vez por barra.
+ */
+function watchOverflow(bar: HTMLElement, content: HTMLElement): void {
+  if (bar.dataset["vigilada"] === "1") return;
+  bar.dataset["vigilada"] = "1";
+  const paint = () => {
+    const rest = bar.scrollWidth - bar.clientWidth - bar.scrollLeft;
+    bar.dataset["sigueDerecha"] = String(rest > 1);
+    bar.dataset["sigueIzquierda"] = String(bar.scrollLeft > 1);
+  };
+  bar.addEventListener("scroll", paint, { passive: true });
+  // La barra no cambia de tamaño cuando se llena o se enseña el formato: su contenido sí.
+  const observer = new ResizeObserver(paint);
+  observer.observe(bar);
+  observer.observe(content);
+  paint();
+}
+
 /** Un atajo de CodeMirror («Mod-Shift-8») como lo pide aria-keyshortcuts («Control+Shift+8»). */
 export function ariaDeAtajo(atajo: string): string {
   return atajo
@@ -26,6 +47,8 @@ export function montarBarra(
 ): Barra {
   contenedor.setAttribute("role", "group");
   contenedor.setAttribute("aria-label", "Formato");
+  // Lo que se desplaza es la barra entera (.barra, con el formato y la vista), no este grupo.
+  watchOverflow(contenedor.closest<HTMLElement>(".barra") ?? contenedor, contenedor);
   // Los botones por grupos y con su icono (del spike de UX); el nombre, en aria-label y title, y a la
   // vista solo en pantallas anchas (estilos.css, .rotulo).
   const GRUPOS: Record<string, string> = {

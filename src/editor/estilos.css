@@ -2469,8 +2469,16 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 .sup-centro > .ruta {
   flex: 1 1 0;
 }
+/* El estado cede antes que la sesión (la clave, las KB, «Salir»): con puntos suspensivos, entero en
+   su title. */
 .sup-centro > .estado-conexion {
-  flex: 0 0 auto;
+  /* Lo que falta lo pone primero el estado (1000: el reparto va por tamaño, y la sesión, con
+     min-width: 0, perdía píxeles que no tenía: «Salir» se salía 2 px, flujo 13 a 1366 y 1024; medido:
+     la sesión, 215 px para 249 de lo suyo, con el estado aún en 490). Al llegar a su mínimo se queda
+     ahí, y entonces cede la sesión, por partes (la KB, el aviso; la clave y «Salir», no). Aquí y no en
+     un @media aparte: una regla igual de específica más abajo la deshacía. */
+  flex: 0 1000 auto;
+  min-width: 6.5rem;
   max-width: 55%;
 }
 @media (max-width: 760px) {
@@ -2480,8 +2488,8 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   /* En el teléfono cede también, pero no por debajo de lo que dice «Todo guardado»: antes ceden la
      clave y la KB (con puntos suspensivos). */
   .sup-centro > .estado-conexion {
-    flex: 0 1 auto;
-    min-width: 6.5rem;
+    /* En el teléfono, el reparto de siempre: ceden a la par el estado y la sesión. */
+    flex-shrink: 1;
     /* Un tercio de la fila: cabe «Todo guardado»; un estado más largo, con puntos suspensivos (entero
        en su title, y el porqué en el aviso de la página). */
     max-width: 34%;
@@ -2500,4 +2508,41 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   #sesion > #selector-kb {
     min-width: 2.5rem;
   }
+}
+/* El estado de la clave en la cabecera: el candado y la palabra. En el teléfono, sin «Clave » (el
+   nombre accesible lo sigue diciendo): «Cerrada» o «Abierta» se lee entero; antes cede la KB. */
+#clave-resumen svg {
+  width: 16px;
+  height: 16px;
+  margin-right: 0.25rem;
+  vertical-align: -0.2em;
+}
+@media (max-width: 760px) {
+  #clave-resumen .clave-prefijo {
+    display: none;
+  }
+  #clave-resumen .clave-palabra {
+    text-transform: capitalize;
+  }
+  #sesion > #clave-editar {
+    flex-shrink: 0;
+    min-width: auto;
+  }
+}
+/* La barra que no cabe, fundida por el borde por el que sigue: un botón cortado se lee como «hay
+   más» (barra.ts, watchOverflow). */
+.barra[data-sigue-derecha="true"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.barra[data-sigue-izquierda="true"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+}
+.barra[data-sigue-izquierda="true"][data-sigue-derecha="true"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 2.5rem,
+    #000 calc(100% - 2.5rem),
+    transparent
+  );
 }

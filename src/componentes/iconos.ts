@@ -36,6 +36,8 @@ export const ICONOS: Record<string, Icono> = {
   abajo: { trazo: "M6 9l6 6 6-6" },
   editar: { trazo: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4" },
   cerrar: { trazo: "M6 6l12 12 M18 6L6 18" },
+  candado: { trazo: "M 6 11h12v9H6z M 8 11V8a4 4 0 0 1 8 0v3" },
+  "candado-abierto": { trazo: "M 6 11h12v9H6z M 8 11V8a4 4 0 0 1 7.6-1.8" },
   buscar: { trazo: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M20 20l-4-4" },
   menu: { trazo: "M4 6h16 M4 12h16 M4 18h16" },
   detalles: { trazo: "M4 5h16 M4 10h10 M4 15h16 M4 20h10" },
