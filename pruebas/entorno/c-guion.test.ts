@@ -867,14 +867,28 @@ describe.concurrent("C en el entorno, más allá del guion", () => {
       l.filter((k) => k["kb_id"] === editora || k["kb_id"] === lectora);
     const deB = await de("editor-b");
     for (const k of deB) {
-      expect(Object.keys(k).sort()).toEqual(["encryption", "kb_id", "role", "title"]);
+      // MAE 0.14.227 añade review_enabled (si la KB lleva la revisión de documentos).
+      expect(Object.keys(k).sort()).toEqual([
+        "encryption",
+        "kb_id",
+        "review_enabled",
+        "role",
+        "title",
+      ]);
+      expect(typeof k["review_enabled"]).toBe("boolean");
       expect(["owner", "editor", "viewer"]).toContain(k["role"]);
     }
     const ids = deB.map((k) => txt(k["kb_id"], "kb_id"));
     expect(ids).toEqual([...ids].sort((x, y) => Buffer.compare(Buffer.from(x), Buffer.from(y))));
     expect(nuestras(deB)).toEqual([
-      { kb_id: lectora, title: null, role: "viewer", encryption: "none" },
-      { kb_id: editora, title: "Las de editor-b", role: "editor", encryption: "none" },
+      { kb_id: lectora, title: null, role: "viewer", encryption: "none", review_enabled: false },
+      {
+        kb_id: editora,
+        title: "Las de editor-b",
+        role: "editor",
+        encryption: "none",
+        review_enabled: false,
+      },
     ]);
     expect(nuestras(await de("editor-a")).map((k) => k["role"])).toEqual(["owner", "owner"]);
     expect(nuestras(await de("editor-c"))).toEqual([]);

@@ -134,6 +134,22 @@ Para: quien entra por primera vez donde se firma, dejar su cuenta lista sin sabe
 Estados: la cuenta ya vinculada a otra clave (se dice, y que la tiene que desvincular un
 administrador); sin sesión (no se vincula, y se dice).
 
-Lo que falta (siguientes cambios): la copia recordada en este dispositivo (solo la frase cada día;
-ADR-0017, enmienda del 2026-11-28); y, con la pertenencia en vivo de MAE, editar con la clave nueva al
-acabar.
+Otro día, en este navegador: la copia recordada (si se pidió), y basta con la frase (ADR-0017, enmienda
+del 2026-11-28; el flujo 3). Lo que falta (siguiente cambio): con la pertenencia en vivo de MAE, editar
+con la clave nueva al acabar, sin volver a entrar.
+
+* Flujo 14 — Crear, renombrar y borrar una página
+
+Para: tener una página nueva en la KB, cambiarle el nombre y quitarla, sin salir del editor.
+
+1. En el índice (o desde cualquier página), «Nueva página» → un diálogo pide su título (obligatorio:
+   sin él, se dice).
+2. Con su título, «Crear» → se va a la página nueva, ya en la lista de la KB.
+3. Escribir → se guarda como cualquier página.
+4. Cambiar su título → la lista de la KB lo sigue (tras una pausa).
+5. «Borrar esta página» (en su columna derecha), con su confirmación → de vuelta al índice, y ya no
+   está en la lista.
+
+Estados: sin el papel de editora («Solo quien edita esta KB puede crear o borrar páginas.»); una KB
+que firma, con la clave cerrada («Abre tu clave…»); borrar una página con revisiones en la revisión
+de documentos (no se borra: se deroga, y se dice).

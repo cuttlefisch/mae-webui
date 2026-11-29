@@ -18,7 +18,7 @@ import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes
 import { TopeDelNodo } from "./autoridad.ts";
 import { NodoBloqueado, type NodoCompartido, NodoSoloLectura } from "./nodo.ts";
 import { aFilaColumna, dePosicionMae, type FilaColumna, type PresenciaMae } from "./presencia.ts";
-import type { NodoDeLaKb, ProveedorMae } from "./proveedor.ts";
+import { ErrorMae, type NodoDeLaKb, type ProveedorMae } from "./proveedor.ts";
 
 /** Los tiempos de la presencia, en milisegundos (las pruebas los acortan). */
 export interface TiemposPresencia {
@@ -125,10 +125,15 @@ function modoDe(n: NodoCompartido): ModoNodo {
   };
 }
 
+/** Cuánto se espera sin cambios en el título antes de ponerlo en la lista (ms). */
+export const ESPERA_TITULO_LISTA_MS = 1500;
+
 export class Despachador {
   private readonly crear: (c: Configuracion) => ProveedorMae;
   private config: Configuracion | undefined;
   private proveedor: ProveedorMae | undefined;
+  /** Las páginas cuyo título de la lista tiene que seguir al del contenido (con su temporizador). */
+  private readonly titulosPorListar = new Map<string, ReturnType<typeof setTimeout>>();
   private estado: { estado: string; detalle?: string } = { estado: "conectando" };
   private readonly pestanas = new Set<Pestana>();
   /** Los nodos de la KB, lo último que dijo la colección (para el índice). */
@@ -217,6 +222,58 @@ export class Despachador {
   /** Lo que esperaba la clave sale ya (ProveedorMae.mandarPendientes). */
   mandarPendientes(): void {
     this.proveedor?.mandarPendientes();
+    // Los títulos de la lista que esperaban la clave, también.
+    for (const nodo of this.titulosPorListar.keys()) this.listarTituloLuego(nodo, 0);
+  }
+
+  /**
+   * El título con que se lista una página sigue al de su contenido (ADR-036, enmienda 2, de MAE: la
+   * lista no lo sigue sola). Tras ESPERA_TITULO_LISTA_MS sin que quien edita lo cambie, se manda el
+   * de ahora (un alta del mismo id); si no se puede (sin la clave abierta, sin conexión), se queda
+   * pendiente y sale con lo demás (mandarPendientes).
+   */
+  private listarTituloLuego(nodo: string, espera = ESPERA_TITULO_LISTA_MS): void {
+    this.olvidarTituloPorListar(nodo);
+    this.titulosPorListar.set(
+      nodo,
+      setTimeout(() => {
+        const prov = this.proveedor;
+        if (!prov) return;
+        const titulo = this.nodoAbierto(nodo)?.campos.titulo;
+        // Ya no está abierta en ninguna pestaña: no se sabe su título; se lista la próxima vez que se
+        // cambie (no se queda pendiente para siempre).
+        if (titulo === undefined) {
+          this.titulosPorListar.delete(nodo);
+          return;
+        }
+        prov.renombrarEnLista(nodo, titulo).then(
+          () => {
+            this.titulosPorListar.delete(nodo);
+            this.avisarTituloLista(nodo, null);
+          },
+          (e: unknown) => {
+            // Sin la clave abierta o sin conexión, espera (sale con mandarPendientes). Una negativa de
+            // MAE no se reintenta: se dice en la página.
+            if (!(e instanceof ErrorMae)) return;
+            this.titulosPorListar.delete(nodo);
+            this.avisarTituloLista(nodo, e.message);
+          },
+        );
+      }, espera),
+    );
+  }
+
+  /** El título que esperaba para la lista de `nodo`, olvidado (borrada la página, o uno nuevo). */
+  private olvidarTituloPorListar(nodo: string): void {
+    const t = this.titulosPorListar.get(nodo);
+    if (t !== undefined) clearTimeout(t);
+    this.titulosPorListar.delete(nodo);
+  }
+
+  /** A las pestañas con `nodo` abierto: si el título de la lista no se pudo cambiar (null: ya sí). */
+  private avisarTituloLista(nodo: string, error: string | null): void {
+    for (const q of this.pestanas)
+      if (q.nodos.has(nodo)) this.enviar(q, { t: "titulo-lista", nodo, error });
   }
 
   /** Si hay cambios sin mandar en la KB de este SharedWorker (ProveedorMae.hayPendiente). */
@@ -254,6 +311,8 @@ export class Despachador {
   private atender(p: Pestana, m: DePestana): void {
     if (p.rechazada !== undefined && m.t !== "adios") {
       if (m.t === "abrir") this.enviar(p, { t: "no-abierto", nodo: m.nodo, mensaje: p.rechazada });
+      if (m.t === "leer" || m.t === "pagina")
+        this.enviar(p, { t: "leido", id: m.id, error: p.rechazada });
       return;
     }
     switch (m.t) {
@@ -286,8 +345,18 @@ export class Despachador {
             // La sesión terminó: la lista de nodos ya no es de fiar (no se le da a quien la pida).
             if (estado === "bloqueado" || estado === "cerrado") this.listaNodos = undefined;
 
+            // Volver es llegar a en línea desde sin conexión (o conectando), no desde sincronizando
+            // (que va y viene al editar: no se adelanta la pausa del título).
+            const antes = this.estado.estado;
+            const volvio =
+              estado === "en-linea" && (antes === "sin-conexion" || antes === "conectando");
             this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
             this.difundirEstado();
+            // Con la conexión de vuelta, los títulos de la lista que no pudieron salir (una petición
+            // que falló sin conexión) salen ya: si no, en una KB sin clave esperaban a otro cambio
+            // del título (el flujo 14, una vez, a 390: el índice no siguió al título).
+            if (volvio)
+              for (const n of [...this.titulosPorListar.keys()]) this.listarTituloLuego(n, 0);
           });
         } else if (
           this.config.editor !== config.editor ||
@@ -314,6 +383,7 @@ export class Despachador {
         this.campo(p, m.nodo, "titulo", (nodo) => {
           nodo.ponerTitulo(m.base, m.valor);
         });
+        this.listarTituloLuego(m.nodo);
         return;
       case "conjunto":
         this.campo(p, m.nodo, "conjunto", (nodo) => {
@@ -348,6 +418,108 @@ export class Despachador {
         p.indice = true;
         this.enviarIndice(p);
         return;
+      case "pagina": {
+        const id = m.id;
+        const prov = this.proveedor;
+        if (!prov) {
+          this.enviar(p, { t: "leido", id, error: "sin conexión con MAE" });
+          return;
+        }
+        // Cada acción, por su nombre, con lo suyo de su tipo: lo que no lo es no sale (nunca se toma
+        // por otra; un borrado, menos).
+        const texto = (v: unknown): v is string => typeof v === "string" && v !== "";
+        const hecho: Promise<{ nodo: string }> | undefined =
+          m.accion === "crear" && texto(m.titulo)
+            ? prov.crearPagina(m.titulo).then((nodo) => ({ nodo }))
+            : m.accion === "renombrar" && texto(m.nodo) && texto(m.titulo)
+              ? prov.renombrarEnLista(m.nodo, m.titulo).then(() => ({ nodo: m.nodo }))
+              : m.accion === "borrar" && texto(m.nodo)
+                ? prov.borrarPagina(m.nodo).then(() => {
+                    // Borrada: su título ya no se lista (volvería a darla de alta).
+                    this.olvidarTituloPorListar(m.nodo);
+                    return { nodo: m.nodo };
+                  })
+                : undefined;
+        if (hecho === undefined) {
+          this.enviar(p, { t: "leido", id, error: "petición de página no válida" });
+          return;
+        }
+        hecho.then(
+          (resultado) => {
+            this.enviar(p, { t: "leido", id, resultado });
+          },
+          (e: unknown) => {
+            const kind = e instanceof ErrorMae ? e.tipo : undefined;
+            this.enviar(p, {
+              t: "leido",
+              id,
+              error: e instanceof Error ? e.message : String(e),
+              ...(kind === undefined ? {} : { kind }),
+            });
+          },
+        );
+        return;
+      }
+      case "restore": {
+        const id = m.id;
+        const prov = this.proveedor;
+        if (!prov) {
+          this.enviar(p, { t: "leido", id, error: "sin conexión con MAE" });
+          return;
+        }
+        // Lo de la pestaña, de su tipo: un id y dos versiones enteras, la que se restaura antes que la
+        // última vista. Si no, no sale nada.
+        // MAE numera las versiones desde 1 (la 0 no se restaura: seq-not-before-base).
+        const version = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1;
+        if (
+          typeof m.node !== "string" ||
+          m.node === "" ||
+          !version(m.seq) ||
+          !version(m.baseSeq) ||
+          m.seq >= m.baseSeq
+        ) {
+          this.enviar(p, { t: "leido", id, error: "petición de restaurar no válida" });
+          return;
+        }
+        prov.restoreVersion(m.node, m.seq, m.baseSeq).then(
+          (resultado) => {
+            this.enviar(p, { t: "leido", id, resultado });
+          },
+          (e: unknown) => {
+            const kind = e instanceof ErrorMae ? e.tipo : undefined;
+            this.enviar(p, {
+              t: "leido",
+              id,
+              error: e instanceof Error ? e.message : String(e),
+              ...(kind === undefined ? {} : { kind }),
+            });
+          },
+        );
+        return;
+      }
+      case "leer": {
+        const id = m.id;
+        const prov = this.proveedor;
+        if (!prov) {
+          this.enviar(p, { t: "leido", id, error: "sin conexión con MAE" });
+          return;
+        }
+        prov.leer(m.metodo, m.params).then(
+          (resultado) => {
+            this.enviar(p, { t: "leido", id, resultado });
+          },
+          (e: unknown) => {
+            const kind = e instanceof ErrorMae ? e.tipo : undefined;
+            this.enviar(p, {
+              t: "leido",
+              id,
+              error: e instanceof Error ? e.message : String(e),
+              ...(kind === undefined ? {} : { kind }),
+            });
+          },
+        );
+        return;
+      }
       case "oculta":
         // La página no se ve (otra pestaña, minimizada, en la caché de ida y vuelta): su cursor deja
         // de anunciarse. Vuelve al ganar el foco.

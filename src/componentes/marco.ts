@@ -89,11 +89,13 @@ export function montarPestanas(
       for (const p of pintores) p();
     };
     // En el cajón (pantalla estrecha), seguir un enlace de dentro lo cierra: lo que se abre (una
-    // página, el índice) queda a la vista, no debajo del cajón.
+    // página, el índice) queda a la vista, no debajo del cajón. Lo mismo un control que abre algo encima
+    // de la página ([data-cierra-cajon]: «Nueva página» y su diálogo; flujo 14 a 390).
     const alSeguirEnlace = (e: MouseEvent) => {
       if (!movil.matches || marco.dataset[clave] !== "abierto") return;
       const objetivo = e.target instanceof Element ? e.target : null;
-      if (!objetivo?.closest("a[href]") || !objetivo.closest(`.col-${lado}`)) return;
+      if (!objetivo?.closest("a[href], [data-cierra-cajon]") || !objetivo.closest(`.col-${lado}`))
+        return;
       Reflect.deleteProperty(marco.dataset, clave);
       for (const p of pintores) p();
     };

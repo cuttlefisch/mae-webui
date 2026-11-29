@@ -270,8 +270,12 @@ export interface EstadoDocumento {
   doc_code: string | null;
   /** La política de la KB hoy. */
   approval_record: RegistroAprobacion;
-  /** La copia de trabajo no es la última revisión congelada. */
-  draft: boolean;
+  /**
+   * La copia de trabajo no es la última revisión congelada. Sin él (undefined): no se sabe; MAE no lo
+   * da a quien solo lee la versión publicada y actúa en una solicitud (ADR-113 enmienda 5: sería un
+   * oráculo del borrador).
+   */
+  draft: boolean | undefined;
   working_version: string;
   in_review: {
     request_id: string;
@@ -529,6 +533,10 @@ function entero(o: Obj, k: string, ruta: string): number {
 function enteroONulo(o: Obj, k: string, ruta: string): number | null {
   return o[k] === null ? null : entero(o, k, ruta);
 }
+/** Un booleano que puede faltar (la clave ausente; null no vale). */
+function optionalBoolean(o: Obj, k: string, ruta: string): boolean | undefined {
+  return Object.hasOwn(o, k) ? booleano(o, k, ruta) : undefined;
+}
 function booleano(o: Obj, k: string, ruta: string): boolean {
   const v = o[k];
   if (typeof v !== "boolean") throw new FormaInvalida(`${ruta}.${k}`);
@@ -670,7 +678,7 @@ function estadoDocumento(v: unknown, ruta: string): EstadoDocumento {
     node_id: texto(o, "node_id", ruta),
     doc_code: textoONulo(o, "doc_code", ruta),
     approval_record: registroAprobacion(o, "approval_record", ruta),
-    draft: booleano(o, "draft", ruta),
+    draft: optionalBoolean(o, "draft", ruta),
     working_version: texto(o, "working_version", ruta),
     in_review: enRevision,
     approved: aprobada,
@@ -1176,10 +1184,17 @@ export function condicionDe(
 /**
  * La condición de la copia de trabajo de un documento (kb/review.status): borrador si cambió desde
  * su última revisión (draft) o no tiene ninguna; si no, la de la revisión más reciente de su
- * versión.
+ * versión. Sin draft (quien solo lee la versión publicada): no se dice «borrador» por él; la de la
+ * revisión más reciente que ve.
  */
 export function condicionDelDocumento(e: EstadoDocumento): Condicion {
-  if (e.draft) return "borrador";
+  if (e.draft === true) return "borrador";
+  if (e.draft === undefined) {
+    let reciente: Revision | undefined;
+    for (const r of e.revisions)
+      if (reciente === undefined || r.created_at >= reciente.created_at) reciente = r;
+    return reciente === undefined ? "borrador" : condicionDe(reciente);
+  }
   let ultima: Revision | undefined;
   for (const r of e.revisions)
     if (

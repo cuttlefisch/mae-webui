@@ -2,6 +2,7 @@
 // Las pestañas y el SharedWorker por dentro (src/editor/pestana.ts, src/editor/despacho.ts), con
 // MessageChannel de verdad, el proveedor de verdad y el demonio de mentira: varias pestañas de un
 // navegador sobre el mismo nodo, sin Y.Doc en ninguna.
+import { ESPERA_TITULO_LISTA_MS } from "../../src/editor/despacho.ts";
 import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,6 +19,7 @@ import {
   type Lienzo,
   NodoEnPestana,
   type PuertoPestana,
+  ErrorDeLectura,
 } from "../../src/editor/pestana.ts";
 import { type OpcionesProveedor, ProveedorMae } from "../../src/editor/proveedor.ts";
 import { DemonioFalso } from "../comun/demonio-falso.ts";
@@ -168,7 +170,270 @@ function demonio() {
   return d;
 }
 
+describe("restaurar una versión (kb/history.rollback, firmado; ADR-116 P4 de MAE)", () => {
+  type ToSign = { kb: string; node: string; seq: number; baseSeq: number; epoch: bigint };
+  const fakeSigned = (o: ToSign) => ({
+    kb_id: o.kb,
+    node_id: o.node,
+    seq: o.seq,
+    base_seq: o.baseSeq,
+    epoch: o.epoch.toString(),
+    author: "SHA256:autora",
+    author_pubkey: "AA==",
+    issued_at: 1790000000,
+    sig: "c2ln",
+  });
+  const withSigner = (
+    d: DemonioFalso,
+    signer: (o: ToSign) => ReturnType<typeof fakeSigned> | null,
+  ) =>
+    navegador(d, "editor-b", undefined, undefined, {
+      firma: { debe: () => false, firmar: () => null, signRollback: signer },
+    });
+
+  it("lo firmado sale tal cual, con la KB y la época de la sesión; contesta el registro de la versión nueva", async () => {
+    const d = demonio();
+    const asked: ToSign[] = [];
+    const { pestaña } = withSigner(d, (o) => {
+      asked.push(o);
+      return fakeSigned(o);
+    });
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const r = await c.restoreVersion("n1", 2, 3);
+    expect(r).toMatchObject({ kind: "rollback", restored_from: 2, seq: 4 });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ kb: "kb1", node: "n1", seq: 2, baseSeq: 3 });
+    expect(typeof asked[0]?.epoch).toBe("bigint");
+    expect(d.rollbacks).toEqual([fakeSigned(asked[0] as ToSign)]);
+  });
+
+  it("sin la clave abierta: no sale nada, y se dice que la abra", async () => {
+    const d = demonio();
+    const { pestaña } = withSigner(d, () => null);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    await expect(c.restoreVersion("n1", 2, 3)).rejects.toThrow(/abre tu clave/);
+    expect(d.rollbacks).toEqual([]);
+  });
+
+  it("una petición que no es (la versión 0, la restaurada no antes que la última, sin página): no sale", async () => {
+    const d = demonio();
+    const { pestaña } = withSigner(d, fakeSigned);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const puerto = canales.at(-1)?.port2;
+    puerto?.postMessage({ t: "restore", id: 801, node: "n1", seq: 0, baseSeq: 3 });
+    puerto?.postMessage({ t: "restore", id: 802, node: "n1", seq: 3, baseSeq: 3 });
+    puerto?.postMessage({ t: "restore", id: 803, node: "", seq: 1, baseSeq: 3 });
+    puerto?.postMessage({ t: "restore", id: 804, node: "n1", seq: 1.5, baseSeq: 3 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(d.rollbacks).toEqual([]);
+  });
+
+  it("si la página cambió mientras tanto, la negativa llega con su kind (stale_version)", async () => {
+    const d = demonio();
+    d.latestVersion = 5;
+    const { pestaña } = withSigner(d, fakeSigned);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const e = await c.restoreVersion("n1", 2, 3).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toMatchObject({ kind: "stale_version" });
+  });
+});
+
+describe("las páginas: crear, renombrar en la lista y borrar (ADR-036, enmienda 2, de MAE)", () => {
+  it("crear: primero su contenido (sin listar) y después su alta con el título; llega al índice de la pestaña", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    const indices: string[][] = [];
+    c.alIndice = (nodos) => indices.push(nodos.map((n) => n.titulo));
+    c.pedirIndice();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const id = await c.crearPagina("Lista nueva");
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    // El contenido, en el demonio: el título y el cuerpo vacío.
+    expect(d.titulo(id)).toBe("Lista nueva");
+    expect(d.texto(id)).toBe("");
+    expect(d.listas.map((l) => [l.metodo, l.params["node_id"], l.params["title"]])).toEqual([
+      ["kb/collection_node_add", id, "Lista nueva"],
+    ]);
+    // Nunca al revés: una página listada sin contenido saldría vacía.
+    expect(d.escrituras.filter((x) => x.endsWith(`:${id}`))).toEqual([
+      `kb/node_update:${id}`,
+      `kb/collection_node_add:${id}`,
+    ]);
+    await hasta(() => indices.at(-1)?.includes("Lista nueva") === true, 3000, "en el índice");
+    // Renombrar en la lista (el título del contenido lo cambia la pestaña, como cualquier campo): un
+    // alta del mismo id con el título nuevo.
+    await c.renombrarEnLista(id, "Lista");
+    expect(d.listas.at(-1)).toMatchObject({
+      metodo: "kb/collection_node_add",
+      params: { node_id: id, title: "Lista" },
+    });
+    // Borrar: sale de la lista, y del índice.
+    await c.borrarPagina(id);
+    expect(d.listas.at(-1)).toMatchObject({
+      metodo: "kb/collection_node_remove",
+      params: { node_id: id },
+    });
+    expect(d.listas.at(-1)?.params).not.toHaveProperty("title");
+    await hasta(
+      () => indices.at(-1)?.some((t) => t.startsWith("Lista")) === false,
+      3000,
+      "borrada",
+    );
+  });
+
+  it("el título de la lista sigue al del contenido: tras una pausa, un solo alta con el título último", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    t.nodo.editarTitulo("n1", "Uno");
+    t.nodo.editarTitulo("Uno", "Uno bis");
+    await hasta(() => d.titulo("n1") === "Uno bis");
+    // Antes de la pausa, nada en la lista; después, una vez, con el último.
+    expect(d.listas).toEqual([]);
+    await hasta(() => d.listas.length > 0, ESPERA_TITULO_LISTA_MS + 2000, "a la lista");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(d.listas.map((l) => [l.metodo, l.params["node_id"], l.params["title"]])).toEqual([
+      ["kb/collection_node_add", "n1", "Uno bis"],
+    ]);
+  });
+
+  it("el alta de un título que no contesta a tiempo (se corta y se vuelve) sale otra vez al volver la conexión", async () => {
+    const d = demonio();
+    d.callarUnaAlta = true;
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { plazoMs: 100 });
+    const t = await abrir(pestaña(), "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    t.nodo.editarTitulo("n1", "Uno");
+    await hasta(() => d.titulo("n1") === "Uno");
+    // La primera alta no contesta: el cliente la da por perdida y se reconecta. Al volver, sale otra
+    // vez (sin esperar a otro cambio del título; antes se quedaba esperando a la clave o a la sesión).
+    await hasta(() => d.listas.length >= 2, ESPERA_TITULO_LISTA_MS + 3000, "otra vez a la lista");
+    expect(d.listas.map((l) => [l.metodo, l.params["node_id"], l.params["title"]])).toEqual([
+      ["kb/collection_node_add", "n1", "Uno"],
+      ["kb/collection_node_add", "n1", "Uno"],
+    ]);
+    expect(d.conexiones).toBeGreaterThan(1);
+  });
+
+  it("una petición de página que no es crear, renombrar ni borrar (o sin lo suyo) no sale: nunca se toma por un borrado", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const puerto = canales.at(-1)?.port2;
+    puerto?.postMessage({ t: "pagina", id: 901, accion: "otra", nodo: "n2" });
+    puerto?.postMessage({ t: "pagina", id: 902, accion: "borrar", nodo: 7 });
+    puerto?.postMessage({ t: "pagina", id: 903, accion: "renombrar", nodo: "n2" });
+    puerto?.postMessage({ t: "pagina", id: 904, accion: "crear", titulo: "" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(d.listas).toEqual([]);
+    expect(d.escrituras.filter((x) => x.startsWith("kb/collection"))).toEqual([]);
+  });
+
+  it("borrar una página con un título por listar: después no se da de alta otra vez", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    const t = await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    t.nodo.editarTitulo("n1", "Uno");
+    await hasta(() => d.titulo("n1") === "Uno");
+    await c.borrarPagina("n1");
+    await new Promise((r) => setTimeout(r, ESPERA_TITULO_LISTA_MS + 500));
+    expect(d.listas.map((l) => [l.metodo, l.params["node_id"]])).toEqual([
+      ["kb/collection_node_remove", "n1"],
+    ]);
+  });
+
+  it("si MAE niega el título nuevo en la lista, la página lo sabe (y no se reintenta solo)", async () => {
+    const d = demonio();
+    d.negarLista = { message: "signature does not verify", kind: "signature_invalid" };
+    const { pestaña } = navegador(d);
+    const t = await abrir(pestaña(), "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const avisos: (string | null)[] = [];
+    t.nodo.alTituloLista = (e) => avisos.push(e);
+    t.nodo.editarTitulo("n1", "Uno");
+    await hasta(() => avisos.length > 0, ESPERA_TITULO_LISTA_MS + 2000, "el aviso");
+    expect(avisos).toEqual(["signature does not verify"]);
+    await new Promise((r) => setTimeout(r, ESPERA_TITULO_LISTA_MS + 300));
+    expect(d.listas).toHaveLength(1);
+    // Cuando sí lo acepta (el título siguiente), el aviso se quita.
+    d.negarLista = undefined;
+    t.nodo.editarTitulo("Uno", "Uno bis");
+    await hasta(() => avisos.length > 1, ESPERA_TITULO_LISTA_MS + 2000, "el aviso quitado");
+    expect(avisos.at(-1)).toBeNull();
+  });
+
+  it("borrar una página con revisiones: MAE lo niega (invalid_transition) y la pestaña lo sabe por su kind", async () => {
+    const d = demonio();
+    d.conRevisiones.add("n2");
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const e = await c.borrarPagina("n2").then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(ErrorDeLectura);
+    expect((e as ErrorDeLectura).kind).toBe("invalid_transition");
+  });
+});
+
 describe("pestañas y SharedWorker", () => {
+  it("una lectura por la sesión (el historial): llega al demonio con la KB de la sesión, aunque la pestaña diga otra; contesta a esa pestaña", async () => {
+    const d = demonio();
+    d.lecturas.set("kb/history.list", (p) => ({
+      result: { versions: [{ seq: 1 }], next: null, eco: p },
+    }));
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const r = await c.leer("kb/history.list", { kb_id: "otra-kb", node_id: "n1", limit: 5 });
+    expect(r).toMatchObject({ versions: [{ seq: 1 }], next: null });
+    expect(d.leidas).toEqual([
+      { metodo: "kb/history.list", params: { kb_id: "kb1", node_id: "n1", limit: 5 } },
+    ]);
+  });
+
+  it("lo que no es una lectura permitida no llega al demonio; una negativa del demonio llega con su kind", async () => {
+    const d = demonio();
+    d.lecturas.set("kb/history.get", () => ({
+      error: { message: "not a member", kind: "not_member" },
+    }));
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    await expect(c.leer("kb/node_update", { node_id: "n1", update: "" })).rejects.toThrow(
+      "no es una lectura permitida",
+    );
+    expect(d.leidas).toEqual([]);
+    const e = await c.leer("kb/history.get", { node_id: "n1", seq: 1 }).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(ErrorDeLectura);
+    expect((e as ErrorDeLectura).kind).toBe("not_member");
+  });
+
   it("cada pestaña sabe si hay algo sin mandar («pendiente» en el estado): sin conexión, en cuanto se escribe; al llegar, que no (la página lo dice y avisa antes de irse)", async () => {
     const d = demonio();
     const { espiada } = navegador(d);

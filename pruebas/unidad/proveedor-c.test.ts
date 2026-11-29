@@ -22,6 +22,7 @@ import {
   unidadesParaTrama,
 } from "../../src/editor/proveedor.ts";
 import { DemonioFalso, type OpcionesConexionFalsa } from "../comun/demonio-falso.ts";
+import { PUBLISHED_VIEW_ONLY_TEXT } from "../../src/editor/published-view.ts";
 
 const HA = "SHA256:huella-de-a";
 const HB = "SHA256:huella-de-b";
@@ -354,6 +355,32 @@ describe("el proveedor con lo de C", () => {
     expect(p.estado).toBe("en-linea");
     d.cerrarDocumento(HB, "n1", "not_member");
     await hasta(() => p.estado === "bloqueado");
+  });
+
+  it("quien solo lee la versión publicada (kb/join con published_view_only): termina con el texto, sin traer nada ni reconectar", async () => {
+    const d = demonio();
+    d.publishedViewOnly.add(HB);
+    const { p, estados } = montar(d, HB);
+    await expect(p.abrirNodo("n1")).rejects.toThrow(PUBLISHED_VIEW_ONLY_TEXT);
+    expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: PUBLISHED_VIEW_ONLY_TEXT });
+    await esperar(50);
+    expect(metodos(d, HB).filter((m) => m === "kb/node_fetch")).toEqual([]);
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(1);
+    expect(d.conexiones).toBe(1);
+  });
+
+  it("session/doc_closed con published_view_only (le bajaron el rol con la sesión abierta): termina, sin volver a unirse", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    await p.abrirNodo("n1");
+    const joins = metodos(d, HB).filter((m) => m === "kb/join").length;
+    d.publishedViewOnly.add(HB);
+    d.cerrarDocumento(HB, undefined, "published_view_only");
+    await hasta(() => p.estado === "bloqueado");
+    expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: PUBLISHED_VIEW_ONLY_TEXT });
+    await esperar(50);
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(joins);
+    expect(d.conexiones).toBe(1);
   });
 
   it("too_many_open_docs al unirse: termina, sin reconectar en bucle", async () => {

@@ -17,3 +17,5 @@ componentes/**/*.html
 # Los ejemplos de la API de revisión de MAE, copiados byte a byte (su PROCEDENCIA dice de dónde y con
 # qué huella): Prettier los cambiaría.
 pruebas/datos/revisiones/
+pruebas/datos/historial/
+pruebas/datos/paginas/

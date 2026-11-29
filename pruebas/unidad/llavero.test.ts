@@ -5,6 +5,7 @@
 // a las 12 horas; y a quien escucha solo le llega si está abierta y su huella.
 import { huellaCorta, TEXTOS_CLAVE } from "../../src/editor/textos-clave.ts";
 import { almacenEnMemoria } from "../../src/editor/copias-dispositivo.ts";
+import { createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { instantiate, type MaeCrypto } from "mae-crypto";
@@ -75,6 +76,8 @@ function montar() {
       const c: CriptoDeFirma = {
         backupOpen: (q) => m.backupOpen(q),
         signOp: (q) => m.signOp(q),
+        signManifestOp: (q) => m.signManifestOp(q),
+        signRollbackOp: (q) => m.signRollbackOp(q),
         forget: (k) => {
           i.forget++;
           m.forget(k);
@@ -102,6 +105,123 @@ const OP = {
   epoca: 18446744073709551615n,
   update: b64(Uint8Array.from([0, 1, 2, 3, 0, 9])),
 };
+
+describe("Llavero: las operaciones de lista (crear, renombrar, borrar una página)", () => {
+  it("sin clave, nada; con ella, el alta lleva el título y la baja no; las firma la clave abierta", async () => {
+    const { ll } = montar();
+    const id = "5f0c2a9e-8d1b-4c3e-9a7f-2b6d4e8c1a03";
+    expect(
+      ll.firmarManifiesto({ kb: "kb-hv", nodo: id, accion: "add", titulo: "T", epoca: 0n }),
+    ).toBeNull();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    const alta = ll.firmarManifiesto({
+      kb: "kb-hv",
+      nodo: id,
+      accion: "add",
+      titulo: "Lista",
+      epoca: 3n,
+    });
+    expect(alta).toMatchObject({
+      kb_id: "kb-hv",
+      node_id: id,
+      action: "add",
+      title: "Lista",
+      author: UNA.huella,
+      epoch: "3",
+    });
+    expect(alta?.sig).toMatch(/^[A-Za-z0-9+/]+=*$/);
+    const baja = ll.firmarManifiesto({
+      kb: "kb-hv",
+      nodo: id,
+      accion: "remove",
+      titulo: "no va",
+      epoca: 3n,
+    });
+    expect(baja).toMatchObject({ action: "remove", title: "" });
+  });
+});
+
+describe("Restaurar una versión (mae-crypto 0.5.0, signRollbackOp; ADR-116 P4 de MAE)", () => {
+  const datos = JSON.parse(
+    readFileSync(new URL("../datos/historial/rollback.json", import.meta.url), "utf8"),
+  ) as {
+    vector: { canonical: string; params: Record<string, unknown> & { sig: string } };
+  };
+
+  it("el módulo fijado da el vector de MAE: la semilla 0x5a firma esos bytes con esa firma", () => {
+    const m = instantiate(WASM);
+    const k = m.importSeed(Buffer.alloc(32, 0x5a).toString("base64"));
+    const v = datos.vector.params;
+    const signed = m.signRollbackOp({
+      key: k.key,
+      kb_id: v["kb_id"] as string,
+      node_id: v["node_id"] as string,
+      seq: v["seq"] as number,
+      base_seq: v["base_seq"] as number,
+      epoch: v["epoch"] as string,
+      issued_at: v["issued_at"] as number,
+    });
+    expect(signed.sig).toBe(v.sig);
+    expect(signed.author_pubkey).toBe(v["author_pubkey"]);
+    const unsigned = m.rollbackOpCanonicalBytes({
+      kb_id: signed.kb_id,
+      node_id: signed.node_id,
+      seq: signed.seq,
+      base_seq: signed.base_seq,
+      epoch: signed.epoch,
+      issued_at: signed.issued_at,
+      author_pubkey: signed.author_pubkey,
+    });
+    expect(unsigned.canonical).toBe(datos.vector.canonical);
+    m.dispose();
+  });
+
+  it("sin clave, nada; con ella, firma lo de la sesión con la clave abierta, y la firma verifica", async () => {
+    const { ll } = montar();
+    const req = {
+      kb: "kb-hv",
+      node: "8a1d7c2e-3b4f-4a5e-9c6d-0e1f2a3b4c5d",
+      seq: 1,
+      baseSeq: 3,
+      epoch: 4n,
+    };
+    expect(ll.signRollback(req)).toBeNull();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    const signed = ll.signRollback(req);
+    expect(signed).toMatchObject({
+      kb_id: "kb-hv",
+      node_id: req.node,
+      seq: 1,
+      base_seq: 3,
+      epoch: "4",
+      author: UNA.huella,
+    });
+    if (signed === null) throw new Error("sin firma");
+    // La firma, comprobada fuera de mae-crypto: Ed25519 sobre los bytes canónicos.
+    const m = instantiate(WASM);
+    const { canonical } = m.rollbackOpCanonicalBytes({
+      kb_id: signed.kb_id,
+      node_id: signed.node_id,
+      seq: signed.seq,
+      base_seq: signed.base_seq,
+      epoch: signed.epoch,
+      issued_at: signed.issued_at,
+      author_pubkey: signed.author_pubkey,
+    });
+    m.dispose();
+    const publica = createPublicKey({
+      key: Buffer.concat([
+        Buffer.from("302a300506032b6570032100", "hex"),
+        Buffer.from(signed.author_pubkey, "base64"),
+      ]),
+      format: "der",
+      type: "spki",
+    });
+    expect(
+      verify(null, Buffer.from(canonical, "base64"), publica, Buffer.from(signed.sig, "base64")),
+    ).toBe(true);
+  });
+});
 
 describe("Llavero", () => {
   it("abre la copia de la cuenta de la sesión y firma lo que verifica el demonio (la época, tal cual)", async () => {
@@ -188,6 +308,22 @@ describe("Llavero", () => {
     expect(ll.estado.abierta).toBe(true);
     r.avanzar(10 * 60_000);
     expect(ll.estado).toEqual({ abierta: false, motivo: "doce-horas" });
+  });
+
+  it("pasado un tope sin que llegue el temporizador, tampoco firma una operación de lista", async () => {
+    const { ll, r } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    r.saltar(INACTIVIDAD_MS);
+    expect(ll.firmarManifiesto({ kb: "kb-hv", nodo: "n", accion: "remove", epoca: 0n })).toBeNull();
+    expect(ll.estado).toEqual({ abierta: false, motivo: "inactividad" });
+  });
+
+  it("pasado un tope sin que llegue el temporizador, tampoco firma restaurar una versión", async () => {
+    const { ll, r } = montar();
+    await ll.abrir(UNA.copia, FRASE, () => UNA.huella);
+    r.saltar(INACTIVIDAD_MS);
+    expect(ll.signRollback({ kb: "kb-hv", node: "n", seq: 1, baseSeq: 2, epoch: 0n })).toBeNull();
+    expect(ll.estado).toEqual({ abierta: false, motivo: "inactividad" });
   });
 
   it("pasado un tope sin que llegue el temporizador (un portátil dormido), no firma: la olvida al pedirlo", async () => {

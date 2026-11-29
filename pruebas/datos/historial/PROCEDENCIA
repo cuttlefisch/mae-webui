@@ -1,0 +1,18 @@
+Procedencia de los ficheros de esta carpeta: las respuestas de verdad de kb/history.list, get y diff de
+MAE (ADR-116, P1–P3), y sus negativas, copiadas byte a byte, sin tocar. No se editan aquí: si MAE las
+cambia, se vuelven a copiar de su commit y se cambian juntos esta nota y su huella.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Rama: main (PR #1061, fusionado; los mismos bytes que en su rama, c042af50)
+Commit: b931488c
+Ruta: docs/verification/fixtures/kb-history/history_reads.json
+Copiado: 2026-11-28.
+sha256: 20f607f27a232c8943cf03b55b283a1ada40b56b9d60eae6b02baaeac7f5d681
+
+La restauración (ADR-116 P4 de MAE: kb/history.rollback firmado y kb/history.checkpoint), con sus
+negativas, copiada byte a byte de la etiqueta mae-crypto-v0.5.0 (el mismo commit que la fusión de P4):
+Repositorio: https://github.com/cuttlefisch/mae.git
+Commit: 9bad0fea (etiqueta mae-crypto-v0.5.0)
+Ruta: docs/verification/fixtures/kb-history/rollback.json
+Copiado: 2026-11-28.
+sha256: fe7abd5c7cd7eb02020f16b7fd7aedce85f5298e1967e4001f8e3aa1fd929f92

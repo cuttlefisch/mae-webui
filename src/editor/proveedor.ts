@@ -35,16 +35,19 @@
 //   al menos un nodo en cada página, así que pasa si un nodo, o la colección con un nodo, no cabe en
 //   él) para esta KB sin reintentar: volver a unirse daría otra vez lo mismo. Cada KB tiene su
 //   proveedor (su SharedWorker): las demás siguen.
-import type { ContentOpHeader } from "mae-crypto";
+import { documentoDePaginaNueva, idDePaginaNueva } from "./pagina-nueva.ts";
+import type { ManifiestoPorFirmar, RollbackToSign } from "./llavero.ts";
+import type { ContentOpHeader, SignedManifestOp, SignedRollbackOp } from "mae-crypto";
 import type { OperacionPorFirmar } from "./llavero.ts";
 import * as Y from "yjs";
 import { aBase64, deBase64 } from "../comun/base64.ts";
 import { datosDeError, tipoDeError } from "../demonio/errores.ts";
 import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
+import { PUBLISHED_VIEW_ONLY, PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
 import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
 import { SesionRechazada, TramaDemasiadoGrande } from "./conexion.ts";
-import { MENSAJE_SIN_CLAVE } from "./mensajes.ts";
+import { MENSAJE_SIN_CLAVE, LECTURAS_POR_SESION } from "./mensajes.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
 import { UnionImposible, unirsePorPaginas } from "./union-paginada.ts";
 import {
@@ -139,6 +142,10 @@ export interface OpcionesProveedor {
   firma?: {
     debe: () => boolean;
     firmar: (o: OperacionPorFirmar) => ContentOpHeader | null;
+    /** Las operaciones de lista (crear, renombrar, borrar una página); null sin la clave abierta. */
+    firmarManifiesto?: (o: ManifiestoPorFirmar) => SignedManifestOp | null;
+    /** La petición de restaurar una versión (ADR-116 P4 de MAE); null sin la clave abierta. */
+    signRollback?: (o: RollbackToSign) => SignedRollbackOp | null;
     /**
      * La sesión acabó o cambió de identidad (para olvidar la clave): un cierre 4401 (el servidor de
      * sesión al acabarla, o el demonio cuando no se pudo renovar) o 4403 (otra identidad), o el
@@ -165,6 +172,16 @@ export class ErrorMae extends Error {
     this.codigo = codigo;
     this.datos = datos;
     this.tipo = tipoDeError(datos);
+  }
+}
+
+/** Una operación que tiene que ir firmada, sin la clave abierta. */
+export class SinClaveAbierta extends Error {
+  override name = "SinClaveAbierta";
+  constructor(
+    mensaje = "abre tu clave: en esta KB, crear, renombrar o borrar una página va firmado",
+  ) {
+    super(mensaje);
   }
 }
 
@@ -881,6 +898,11 @@ export class ProveedorMae {
         this.terminar(`MAE no deja abrir la KB en esta sesión: ${e.message}`);
         return;
       }
+      // Solo la versión publicada: reconectar daría lo mismo.
+      if (e instanceof ErrorMae && e.tipo === PUBLISHED_VIEW_ONLY) {
+        this.terminar(PUBLISHED_VIEW_ONLY_TEXT);
+        return;
+      }
       // Un error de MAE en el saludo puede ser pasajero (MAE da el mismo texto si no encuentra la KB
       // y si no pudo leer la colección): se reconecta. Solo "pending" (o no estar en
       // member_roles) dice que la sesión no puede seguir.
@@ -917,6 +939,12 @@ export class ProveedorMae {
       this.reintentos.delete(id);
     } catch (e) {
       if (!(e instanceof ErrorMae)) throw e;
+      // Solo la versión publicada: reintentar daría lo mismo (y en el saludo, lo termina arriba).
+      if (e.tipo === PUBLISHED_VIEW_ONLY) {
+        if (this.listo) this.terminar(PUBLISHED_VIEW_ONLY_TEXT);
+        else throw e;
+        return;
+      }
       // Si es que ya no está, lo dirá la colección (revisarColeccion lo para). Mientras, pasajero:
       // se reintenta él solo. Si al cumplirse el plazo la conexión aún no está lista, espera a que lo
       // esté (no se pierde el reintento).
@@ -1001,6 +1029,110 @@ export class ProveedorMae {
     this.ponerEstado("sin-conexion", motivo);
     this.intentos++;
     this.temporizador = setTimeout(() => void this.conectar(), this.op.espera(this.intentos));
+  }
+
+  /**
+   * Crea una página (ADR-036, enmienda 2, de MAE; pruebas/datos/paginas/): primero su contenido
+   * (kb/node_update del documento entero, firmado como cualquier cambio, con base_sv vacío), sin
+   * listar; después su alta en la lista (kb/collection_node_add con su título, firmada con
+   * signManifestOp). Nunca al revés: una página listada sin contenido saldría vacía. Devuelve su id.
+   */
+  async crearPagina(titulo: string): Promise<string> {
+    const epoca = this.epoca;
+    const idCliente = this.idCliente;
+    if (epoca === undefined || idCliente === undefined)
+      throw new SinConexion("aún no se sabe la época: vuelve a probar en un momento");
+    const id = idDePaginaNueva();
+    const doc = documentoDePaginaNueva({
+      id,
+      titulo,
+      creada: Math.floor(Date.now() / 1000),
+      idCliente,
+    });
+    const update = aBase64(Y.encodeStateAsUpdate(doc));
+    doc.destroy();
+    let cabecera: ContentOpHeader | Record<string, never> = {};
+    if (this.op.firma?.debe() === true) {
+      const h = this.op.firma.firmar({ kb: this.op.kb, nodo: id, baseSv: "", epoca, update });
+      if (h === null) throw new SinClaveAbierta();
+      cabecera = h;
+    }
+    await this.pedir("kb/node_update", { ...cabecera, kb_id: this.op.kb, node_id: id, update });
+    await this.pedirLista(id, "add", titulo);
+    return id;
+  }
+
+  /** El título con que se lista una página (renombrarla: el del contenido ya cambió). */
+  async renombrarEnLista(id: string, titulo: string): Promise<void> {
+    await this.pedirLista(id, "add", titulo);
+  }
+
+  /** Quita una página de la lista (una con revisiones de la revisión de documentos, MAE la niega). */
+  async borrarPagina(id: string): Promise<void> {
+    await this.pedirLista(id, "remove");
+  }
+
+  /**
+   * Restaura la versión `seq` de la página `id`, vista con `baseSeq` la última (kb/history.rollback;
+   * ADR-116 P4 de MAE). Va firmada siempre, en cualquier KB (MAE no acepta una sin firmar): sin la
+   * clave abierta, SinClaveAbierta y no sale nada. La KB y la época son las de esta sesión. Devuelve el
+   * registro de la versión nueva.
+   */
+  async restoreVersion(id: string, seq: number, baseSeq: number): Promise<unknown> {
+    const epoch = this.epoca;
+    if (epoch === undefined) throw new SinConexion("aún no se sabe la época");
+    const sign = this.op.firma?.signRollback;
+    const signed =
+      sign === undefined ? null : sign({ kb: this.op.kb, node: id, seq, baseSeq, epoch });
+    if (signed === null)
+      throw new SinClaveAbierta("abre tu clave: restaurar una versión va firmado");
+    // Los parámetros son lo firmado, tal cual (el ejemplo de MAE: rollback.json).
+    return this.pedir("kb/history.rollback", { ...signed });
+  }
+
+  private async pedirLista(id: string, accion: "add" | "remove", titulo?: string): Promise<void> {
+    const metodo = accion === "add" ? "kb/collection_node_add" : "kb/collection_node_remove";
+    const epoca = this.epoca;
+    if (epoca === undefined) throw new SinConexion("aún no se sabe la época");
+    let cabecera: Record<string, unknown> = {};
+    if (this.op.firma?.debe() === true) {
+      const firmar = this.op.firma.firmarManifiesto;
+      const h =
+        firmar === undefined
+          ? null
+          : firmar({
+              kb: this.op.kb,
+              nodo: id,
+              accion,
+              ...(titulo === undefined ? {} : { titulo }),
+              epoca,
+            });
+      if (h === null) throw new SinClaveAbierta();
+      // Lo firmado va junto a los parámetros del método (el ejemplo de MAE): sin «action».
+      cabecera = {
+        author: h.author,
+        author_pubkey: h.author_pubkey,
+        epoch: h.epoch,
+        issued_at: h.issued_at,
+        sig: h.sig,
+      };
+    }
+    await this.pedir(metodo, {
+      ...cabecera,
+      kb_id: this.op.kb,
+      node_id: id,
+      ...(accion === "add" && titulo !== undefined ? { title: titulo } : {}),
+    });
+  }
+
+  /**
+   * Una lectura de una pestaña (despacho.ts, «leer»): solo las de LECTURAS_POR_SESION; si pasa del
+   * plazo falla ella sola, sin cerrar la conexión.
+   */
+  leer(metodo: string, params: Record<string, unknown>): Promise<unknown> {
+    if (!LECTURAS_POR_SESION.has(metodo))
+      return Promise.reject(new Error(`${metodo}: no es una lectura permitida`));
+    return this.pedir(metodo, { ...params, kb_id: this.op.kb }, false);
   }
 
   /**
@@ -1152,6 +1284,12 @@ export class ProveedorMae {
   private documentoCerrado(m: Mensaje): void {
     const p = m["params"] as Record<string, unknown> | null | undefined;
     if (p?.["kb_id"] !== this.op.kb || !this.conexion) return;
+    // Solo la versión publicada (ADR-113 enmienda 5 de MAE: le bajaron el rol, o se encendió la
+    // revisión): volver a unirse daría lo mismo; la sesión de esta KB termina y se dice.
+    if (p["reason"] === PUBLISHED_VIEW_ONLY) {
+      this.terminar(PUBLISHED_VIEW_ONLY_TEXT);
+      return;
+    }
     const nodo = p["node_id"];
     const ids = typeof nodo === "string" ? [nodo] : [...this.nodos.keys()];
     for (const id of ids) {

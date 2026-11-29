@@ -6,7 +6,9 @@
 // abre otra sesión con el demonio.
 // Lo primero: las políticas de Trusted Types, antes de cualquier sumidero (confianza.ts).
 import { NEGATIVAS_TERMINALES } from "./transporte-c.ts";
+import { PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
 import { TEXTOS_CUENTA } from "./textos-clave.ts";
+import { montarNuevaPagina } from "./vista-paginas.ts";
 import "./confianza.ts";
 import { barraConTeclado, ponerIconos } from "../componentes/iconos.ts";
 import { columnasRecordadas, montarPestanas } from "../componentes/marco.ts";
@@ -230,6 +232,37 @@ addEventListener("beforeunload", (ev) => {
 // «Termina de preparar tu cuenta» (el flujo 13): si el demonio no deja entrar porque la cuenta no
 // tiene clave vinculada, un aviso arriba del centro, con el porqué y el camino a la página de la clave
 // (antes, solo una línea en la cabecera). Se vuelve a poner tras pintar cada vista.
+// Solo la versión publicada (MAE, ADR-113 enmienda 5): el demonio no da el borrador a quien solo
+// lee; aquí se dice y se lleva al lector (la misma página, si hay un lector configurado). Se vuelve a
+// poner tras pintar cada vista, como el de la cuenta.
+let publishedViewOnly = false;
+function renderPublishedViewNotice(): void {
+  const previous = document.getElementById("published-view-notice");
+  if (!publishedViewOnly) {
+    previous?.remove();
+    return;
+  }
+  if (previous) return;
+  const notice = document.createElement("section");
+  notice.id = "published-view-notice";
+  notice.className = "preparar-cuenta";
+  notice.setAttribute("aria-labelledby", "h-published-view");
+  const h = document.createElement("h2");
+  h.id = "h-published-view";
+  h.textContent = "Solo la versión publicada";
+  const p = document.createElement("p");
+  p.textContent = PUBLISHED_VIEW_ONLY_TEXT;
+  notice.append(h, p);
+  const href = enlaceLector(baseLector(), kb, actual.vista === "nodo" ? actual.nodo : undefined);
+  if (href !== null) {
+    const a = document.createElement("a");
+    a.className = "boton-enlace";
+    a.href = href;
+    a.textContent = "Leer la versión publicada";
+    notice.append(a);
+  }
+  elVista.prepend(notice);
+}
 let sinClaveVinculada = false;
 function pintarAvisoCuenta(): void {
   const viejo = document.getElementById("preparar-cuenta");
@@ -281,6 +314,9 @@ cliente.alCambiarEstado = (e) => {
   const sinVincular = NEGATIVAS_TERMINALES["identity_not_bound"];
   sinClaveVinculada = sinVincular !== undefined && (e.detalle?.startsWith(sinVincular) ?? false);
   if (antes !== sinClaveVinculada) pintarAvisoCuenta();
+  const publishedBefore = publishedViewOnly;
+  publishedViewOnly = e.detalle === PUBLISHED_VIEW_ONLY_TEXT;
+  if (publishedBefore !== publishedViewOnly) renderPublishedViewNotice();
   const pendienteAntes = estadoGuardado.pendiente;
   estadoGuardado = { estado: e.estado, pendiente: e.pendiente === true };
   if (e.estado === "en-linea" && e.pendiente !== true && pendienteAntes)
@@ -304,6 +340,12 @@ cliente.alCambiarEstado = (e) => {
   }
 };
 cliente.pedirIndice();
+// «Nueva página» (columna de las páginas): la crea el SharedWorker y se va a ella.
+montarNuevaPagina(
+  document,
+  (titulo) => cliente.crearPagina(titulo),
+  (nodo) => enlace(parametros, { vista: "nodo", nodo }),
+);
 const alIndice = (f: (nodos: readonly NodoDelIndice[]) => void): (() => void) => {
   suscritos.add(f);
   if (indice !== undefined) f(indice);
@@ -420,6 +462,7 @@ const claveDe = (r: Ruta) => (r.vista === "nodo" ? `nodo/${r.nodo}` : r.vista);
 
 pintar(inicial);
 pintarAvisoCuenta();
+renderPublishedViewNotice();
 pintarGuardarCopia();
 enrutar({
   esDeAqui(u) {
@@ -441,6 +484,7 @@ enrutar({
     if (claveDe(r) === claveDe(actual)) return;
     pintar(r);
     pintarAvisoCuenta();
+    renderPublishedViewNotice();
     pintarGuardarCopia();
     if (como === "clic") {
       // El foco, al contenido nuevo (quien usa un lector de pantalla oye dónde está), y arriba.

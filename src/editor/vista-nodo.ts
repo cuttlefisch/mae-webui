@@ -3,6 +3,8 @@
 // mae-org, los campos de la cabecera, la barra de formato y la vista previa. Se monta en la carcasa
 // (app.ts) y se desmonta al ir a otra vista: el SharedWorker, su sesión y el worker de mae-org siguen.
 import { montarFilaRevision } from "./vista-fila-revision.ts";
+import { montarBorrarPagina } from "./vista-paginas.ts";
+import { montarHistorial } from "./vista-historial.ts";
 import { nombreDeCopia, textoDeModo, textoDePresentes } from "./estado-conexion.ts";
 import { cursoresDe } from "./presencia-cm.ts";
 import { type EditorState, StateEffect } from "@codemirror/state";
@@ -94,6 +96,17 @@ export function montarNodo(
   // El estado de la revisión de la página, en «Estado y prioridad».
   al.push(
     montarFilaRevision(raices.derecha, { kb: ctx.kb, nodo: idNodo, revisiones: ctx.revisiones }),
+  );
+  // El historial de la página (columna derecha): se lee al abrir su sección.
+  al.push(montarHistorial(raices.derecha, cliente, idNodo));
+  // «Borrar esta página» (columna derecha): borrada, al índice.
+  al.push(
+    montarBorrarPagina(
+      raices.derecha,
+      () => cliente.borrarPagina(idNodo),
+      ctx.indice,
+      () => (buscar("#titulo") as HTMLInputElement).value || idNodo,
+    ),
   );
   const maeOrg = ctx.maeOrg();
 
@@ -272,6 +285,15 @@ export function montarNodo(
       // Las propiedades.
       montarPropiedades(buscar("#propiedades"), nodo),
     ];
+    // Si MAE negó el título nuevo en la lista de la KB (el índice sigue con el de antes), se dice aquí.
+    const avisoLista = buscar("#titulo-lista-aviso");
+    nodo.alTituloLista = (error) => {
+      avisoLista.textContent =
+        error === null
+          ? ""
+          : `El índice sigue con el título de antes: MAE no aceptó el nuevo (${error}).`;
+      avisoLista.hidden = error === null;
+    };
     nodo.alCambiarCabecera = () => {
       for (const f of fichas) f.pintar();
     };

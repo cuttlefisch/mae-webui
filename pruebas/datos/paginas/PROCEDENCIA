@@ -1,0 +1,17 @@
+Procedencia de los ficheros de esta carpeta: el ejemplo del ciclo de vida de una página de MAE desde
+un editor en el navegador (ADR-036, enmienda 2: crear, renombrar y borrar, firmados), copiado byte a
+byte, sin tocar. No se edita aquí: si MAE lo cambia, se vuelve a copiar de su commit y se cambian
+juntos esta nota y su huella.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: mae-crypto-v0.4.0 (commit f056b6bed379890d2f0c6ef96d0ab6314f63869d)
+Ruta: docs/verification/fixtures/kb-pages/page_lifecycle.json
+Copiado: 2026-11-28.
+sha256: 22cb577b0dbfa451d063d7062064b1535d43f37563b88f953056083f9b5c9ff1
+
+new_node_document.json: el documento de una página nueva, como lo construye el constructor de MAE.
+Rama: main (PR #1061, fusionado; los mismos bytes que en su rama, c042af50)
+Commit: b931488c
+Ruta: docs/verification/fixtures/kb-pages/new_node_document.json
+Copiado: 2026-11-28.
+sha256: ad940d90efee1a9ce582eaaaed1615d013d0c400b811e4f2d6fd2345e28c7a70

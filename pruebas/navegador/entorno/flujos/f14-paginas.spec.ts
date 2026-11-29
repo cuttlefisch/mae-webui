@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Flujo 14 — Crear, renombrar y borrar una página (docs/flujos.org; ADR-0021; ADR-036 enmienda 2 de
+// MAE): desde el índice, «Nueva página» con su título; se va a ella; se escribe; se renombra (la lista
+// sigue al título); y se borra, con su confirmación, de vuelta al índice. En la matriz, con las
+// invariantes y la captura de cada paso. Una KB que no firma (la que firma, el flujo 3).
+import { expect, test } from "@playwright/test";
+import { origenLector } from "../../../../desarrollo/bff.ts";
+import {
+  cuentaLector,
+  desvincular,
+  KB_LECTOR,
+  vincular,
+} from "../../../../desarrollo/demonio-lector.ts";
+import { TODO_GUARDADO } from "../../../../src/editor/estado-conexion.ts";
+import { probarFlujo } from "../../../flujos/flujo.ts";
+import { montarEntornoServidor, type EntornoServidor } from "../entorno-servidor.ts";
+import { entrarComo } from "./sesion.ts";
+
+test.use({ ignoreHTTPSErrors: true, launchOptions: { args: ["--ignore-certificate-errors"] } });
+
+const ORIGEN = origenLector();
+let entorno: EntornoServidor | undefined;
+
+test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  entorno = await montarEntornoServidor({ origen: ORIGEN, topeSesionS: 600 });
+  const d = entorno.demonio;
+  if (d.editora === undefined) throw new Error("el demonio no tiene huella editora");
+  await vincular(d, await cuentaLector("usuario1"), d.editora);
+});
+test.afterAll(async () => {
+  if (entorno) await desvincular(entorno.demonio, await cuentaLector("usuario1"));
+  await entorno?.cerrar();
+});
+
+interface Estado {
+  titulo: string;
+}
+const lista = (page: import("@playwright/test").Page) => page.locator("#nodos li a");
+
+probarFlujo<Estado>({
+  id: "Flujo 14",
+  titulo: "Crear, renombrar y borrar una página",
+  preparar: async ({ page, context, combinacion }) => {
+    await entrarComo(page, context, "usuario1", ORIGEN);
+    return {
+      titulo: `Página del flujo 14, ${test.info().project.name} ${String(combinacion.ancho)} ${combinacion.modo}`,
+    };
+  },
+  pasos: [
+    {
+      nombre: "el índice de la KB",
+      hacer: async ({ page }) => {
+        await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/`);
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea", {
+          timeout: 30_000,
+        });
+      },
+    },
+    {
+      nombre: "«Nueva página»: sin título, se dice",
+      hacer: async ({ page }) => {
+        if (!(await page.locator("#nueva-pagina").isVisible()))
+          await page.locator("#plegar-izq").click();
+        await page.locator("#nueva-pagina").click();
+        await page.getByRole("button", { name: "Crear", exact: true }).click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#error-nueva-pagina")).toHaveText(
+          "Escribe el título de la página.",
+        );
+        await expect(page.locator("#titulo-nueva-pagina")).toBeFocused();
+      },
+    },
+    {
+      nombre: "con su título: se crea y se va a ella",
+      hacer: async ({ page, estado }) => {
+        await page.locator("#titulo-nueva-pagina").fill(estado.titulo);
+        await page.getByRole("button", { name: "Crear", exact: true }).click();
+      },
+      esperar: async ({ page, estado }) => {
+        await expect(page).toHaveURL(new RegExp(`/_/editor/${KB_LECTOR}/nodo/[0-9a-f-]{36}`), {
+          timeout: 30_000,
+        });
+        await expect(page.locator("#titulo")).toHaveValue(estado.titulo, { timeout: 30_000 });
+        await expect(lista(page).filter({ hasText: estado.titulo })).toHaveCount(1, {
+          timeout: 30_000,
+        });
+      },
+    },
+    {
+      nombre: "escribir en ella: se guarda",
+      hacer: async ({ page }) => {
+        await page.locator(".cm-content").click();
+        await page.keyboard.insertText("Escrito en una página nueva.");
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO, { timeout: 30_000 });
+      },
+    },
+    {
+      nombre: "renombrarla: el índice sigue al título",
+      hacer: async ({ page, estado }) => {
+        await page.locator("#titulo").fill(`${estado.titulo} (renombrada)`);
+      },
+      esperar: async ({ page, estado }) => {
+        await expect(lista(page).filter({ hasText: `${estado.titulo} (renombrada)` })).toHaveCount(
+          1,
+          {
+            timeout: 30_000,
+          },
+        );
+      },
+    },
+    {
+      nombre: "borrarla, con su confirmación: al índice, y ya no está",
+      hacer: async ({ page, estado }) => {
+        // Como lo haría una persona: el panel derecho (en pantalla estrecha, su cajón), su sección
+        // «Página», el botón, y el diálogo que dice qué página sale.
+        const der = page.locator("#plegar-der");
+        if ((await der.isVisible()) && (await der.getAttribute("aria-expanded")) === "false")
+          await der.click();
+        const seccion = page.locator("details.seccion", { has: page.locator("#borrar-pagina") });
+        if ((await seccion.getAttribute("open")) === null) await seccion.locator("summary").click();
+        await page.locator("#borrar-pagina").click();
+        const dialogo = page.locator("#dialogo-borrar-pagina");
+        await expect(dialogo).toBeVisible();
+        await expect(dialogo).toContainText(estado.titulo);
+        await dialogo.getByRole("button", { name: "Borrar", exact: true }).click();
+      },
+      esperar: async ({ page, estado }) => {
+        await expect(page).toHaveURL(`${ORIGEN}/_/editor/${KB_LECTOR}/`, { timeout: 30_000 });
+        await expect(lista(page).filter({ hasText: estado.titulo })).toHaveCount(0, {
+          timeout: 30_000,
+        });
+      },
+    },
+  ],
+});

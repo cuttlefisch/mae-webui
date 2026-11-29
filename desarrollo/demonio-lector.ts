@@ -503,8 +503,14 @@ export async function arrancarDemonioLector(
   };
   try {
     run = mkdtempSync(join(tmpdir(), "mwl-"));
-    if (Buffer.byteLength(join(run, "mae-daemon.sock")) > 100)
-      throw new Error(`la ruta del socket es demasiado larga: ${run}`);
+    // Los datos, también ahí: el socket de operador de MAE (v0.14.217, #1051: kb member con el demonio
+    // en marcha) va en $XDG_DATA_HOME/mae/operator/operator.sock, y bajo la copia de trabajo pasaba
+    // del tope (las pruebas de OIDC lo vieron: «path must be shorter than SUN_LEN»).
+    const datos = join(run, "d");
+    mkdirSync(datos, { mode: 0o700 });
+    for (const s of [join(run, "mae-daemon.sock"), join(datos, "mae", "operator", "operator.sock")])
+      if (Buffer.byteLength(s) > 100)
+        throw new Error(`la ruta de un socket es demasiado larga: ${s}`);
     for (const d of ["config/mae", "data", "tls", "repo"])
       mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
     const { clave, certificado } = crearCertificadoTls();
@@ -538,7 +544,7 @@ export async function arrancarDemonioLector(
       PATH: process.env["PATH"],
       HOME: dir,
       XDG_CONFIG_HOME: join(dir, "config"),
-      XDG_DATA_HOME: join(dir, "data"),
+      XDG_DATA_HOME: datos,
       XDG_RUNTIME_DIR: run,
     };
     const cli = (args: string[]) => ejecutar(bin, args, env);
