@@ -4,7 +4,7 @@
 // cada pestaña; cuándo un clic cierra el cajón.
 import { describe, expect, it } from "vitest";
 import { tabTitle, viewName } from "../../src/editor/cabecera.ts";
-import { clickClosesDrawer, tabIcon, tabLabel } from "../../src/componentes/marco.ts";
+import { clickClosesDrawer, inertBehind, tabIcon, tabLabel } from "../../src/componentes/marco.ts";
 import { HEADER_TEXT } from "../../src/editor/textos-cabecera.ts";
 
 describe("viewName y tabTitle", () => {
@@ -49,5 +49,17 @@ describe("las pestañas de los cajones", () => {
     expect(c(false, true, false)).toBe(false);
     // Un enlace de la cabecera (fuera de la columna) no es cosa de este cajón.
     expect(c(false, false, true)).toBe(false);
+  });
+});
+
+describe("lo de detrás de un cajón abierto, inerte", () => {
+  it("abierto el de las páginas: el centro y la derecha; abierto el derecho: las páginas y el centro", () => {
+    expect([...inertBehind({ izq: true, der: false })].sort()).toEqual(["col-centro", "col-der"]);
+    expect([...inertBehind({ izq: false, der: true })].sort()).toEqual(["col-centro", "col-izq"]);
+  });
+  it("sin cajón abierto, nada; el cajón abierto nunca es inerte", () => {
+    expect(inertBehind({ izq: false, der: false }).size).toBe(0);
+    expect(inertBehind({ izq: true, der: false }).has("col-izq")).toBe(false);
+    expect(inertBehind({ izq: false, der: true }).has("col-der")).toBe(false);
   });
 });

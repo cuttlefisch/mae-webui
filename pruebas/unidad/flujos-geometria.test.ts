@@ -102,6 +102,18 @@ describe("problemasDe", () => {
     });
     expect(p.pisan).toEqual(["#menu a / #menu b"]);
   });
+  it("lo de dos cosas encima distintas no se pisa entre sí; lo de una misma, sí", () => {
+    // El panel del buscador (raíz 1) sobre la lista abierta del explorador (raíz 0), a 390 px.
+    const p = problemasDe({
+      ...base,
+      elementos: [
+        control("explorador a", caja(0, 0, 100, 20), { encima: true, raizEncima: 0 }),
+        control("explorador b", caja(0, 10, 100, 20), { encima: true, raizEncima: 0 }),
+        control("panel a", caja(0, 0, 100, 20), { encima: true, raizEncima: 1 }),
+      ],
+    });
+    expect(p.pisan).toEqual(["explorador a / explorador b"]);
+  });
   it("el desborde de lado, en píxeles, y qué se sale (solo si hay desborde)", () => {
     const p = problemasDe({ ...base, anchoDocumento: 1040, elementos: [], fuera: ["header «x»"] });
     expect(p.desborde).toBe(40);

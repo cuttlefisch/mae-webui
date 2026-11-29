@@ -227,6 +227,12 @@
     flex: none;
     max-width: 9.5rem;
   }
+  /* Con la sesión (la clave, quien entró y «Sign out» en la fila), la ficha no cabe entera: solo su
+     punto, del color del estado. La frase entera sigue en #estado (el lector de pantalla), y la clave
+     dice a su lado lo suyo («Cerrada»). Sin esto, «Sign out» pisaba la pestaña derecha (flujo 3, 390). */
+  #cabecera:has(#zona-sesion #sesion) #chip-estado .chip-texto {
+    display: none;
+  }
   #enlaces-kb {
     gap: 0;
   }

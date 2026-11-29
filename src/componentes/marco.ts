@@ -79,6 +79,21 @@ export function clickClosesDrawer(c: {
   return c.onScrim || (c.inColumn && c.onLinkOrCloser);
 }
 
+/** Las columnas del marco (sus clases). */
+export type Columna = "col-izq" | "col-centro" | "col-der";
+
+/**
+ * Lo que queda detrás de un cajón abierto, inerte (inert): con el velo encima, no se pulsa, no se
+ * enfoca y no lo anuncia un lector de pantalla, como detrás de un diálogo. El cajón y la cabecera (con
+ * su pestaña), no. Abierto el de las páginas, el centro y la columna derecha; abierto el derecho, la
+ * columna de las páginas y el centro.
+ */
+export function inertBehind(open: { izq: boolean; der: boolean }): ReadonlySet<Columna> {
+  if (open.izq) return new Set(["col-centro", "col-der"]);
+  if (open.der) return new Set(["col-izq", "col-centro"]);
+  return new Set();
+}
+
 /**
  * Las pestañas de plegar: en pantalla ancha, la columna se oculta (y se recuerda); en la estrecha, son
  * cajones que se abren encima (data-izq-movil / data-der-movil en el marco). `cajones`: cuándo lo es
@@ -98,6 +113,29 @@ export function montarPestanas(
   ] as const;
   const quitar: (() => void)[] = [];
   const pintores: (() => void)[] = [];
+  // Lo de detrás de un cajón abierto, inerte (inertBehind); cerrado, o en pantalla ancha, nada.
+  const ponerInerte = () => {
+    const tras = inertBehind({
+      izq: cajones.izq.matches && marco.dataset["izqMovil"] === "abierto",
+      der: cajones.der.matches && marco.dataset["derMovil"] === "abierto",
+    });
+    for (const c of ["col-izq", "col-centro", "col-der"] as const) {
+      const el = marco.querySelector(`:scope > .${c}`);
+      if (el) el.toggleAttribute("inert", tras.has(c));
+    }
+  };
+  pintores.push(ponerInerte);
+  // Una vista sin columna derecha (el índice, las plantas…): su cajón, si estaba abierto, se cierra; si
+  // no, el velo taparía la vista sin nada encima.
+  const sinDerecha = new MutationObserver(() => {
+    if (!marco.hasAttribute("data-sin-derecha") || marco.dataset["derMovil"] !== "abierto") return;
+    Reflect.deleteProperty(marco.dataset, "derMovil");
+    for (const p of pintores) p();
+  });
+  sinDerecha.observe(marco, { attributes: true, attributeFilter: ["data-sin-derecha"] });
+  quitar.push(() => {
+    sinDerecha.disconnect();
+  });
   for (const { lado, clase } of lados) {
     const boton = document.getElementById(`plegar-${lado}`);
     if (!boton) continue;
@@ -160,15 +198,19 @@ export function montarPestanas(
     boton.addEventListener("click", alClic);
     marco.addEventListener("click", alSeguirEnlace);
     document.addEventListener("keydown", alTecla);
-    movil.addEventListener("change", pintar);
+    const alCambiar = () => {
+      for (const p of pintores) p();
+    };
+    movil.addEventListener("change", alCambiar);
     pintar();
     quitar.push(() => {
       boton.removeEventListener("click", alClic);
       marco.removeEventListener("click", alSeguirEnlace);
       document.removeEventListener("keydown", alTecla);
-      movil.removeEventListener("change", pintar);
+      movil.removeEventListener("change", alCambiar);
     });
   }
+  ponerInerte();
   return () => {
     for (const q of quitar) q();
   };
