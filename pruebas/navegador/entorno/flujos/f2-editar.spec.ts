@@ -87,8 +87,11 @@ probarFlujo<null>({
         await expect(lista(page).first().getByRole("link")).toBeFocused();
         await page.keyboard.press("Enter");
       },
-      esperar: async ({ page }) => {
+      esperar: async ({ page, combinacion }) => {
         await expect(page).toHaveURL(new RegExp(`/_/editor/${KB_LECTOR}/nodo/`));
+        // En el teléfono la barra no cabe: dice por qué borde sigue (y se funde por él).
+        if (combinacion.ancho <= 760)
+          await expect(page.locator(".barra")).toHaveAttribute("data-sigue-derecha", "true");
         await expect(page.locator(".cm-content")).toBeVisible({ timeout: 30_000 });
         await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
       },

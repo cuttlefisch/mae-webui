@@ -1346,7 +1346,10 @@ test("las propiedades: se añaden con su clave y su valor, se cambian en su camp
     await expect(filas(pa)).toHaveText(["ID"]);
     // Su valor, como texto entero (no un campo: no se edita, y un id no cabía en él).
     await expect(pa.getByLabel("Valor de ID")).toHaveCount(0);
-    await expect(pa.locator("#propiedades .valor-de-mae")).toHaveText(/^[0-9a-f-]{36}$/);
+    // El que tiene en MAE, entero (0.14.227 guarda el del cajón tal cual; antes ponía un UUID).
+    const idDeMae: unknown = (await enElDemonio("n5")).props["ID"];
+    expect(typeof idDeMae).toBe("string");
+    await expect(pa.locator("#propiedades .valor-de-mae")).toHaveText(String(idDeMae));
     await expect(pa.getByRole("button", { name: "Quitar la propiedad ID" })).toBeHidden();
     await pa.getByLabel("Clave de la propiedad nueva").fill("Nota");
     await pa.getByRole("button", { name: "Añadir la propiedad" }).click();

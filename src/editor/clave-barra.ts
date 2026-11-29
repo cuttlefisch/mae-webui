@@ -5,6 +5,7 @@
 // Todo con textContent: nada se lee como marcado.
 import { type ClienteClave, type DeClave, MAX_COPIA } from "./clave-trabajador.ts";
 import type { MotivoOlvido } from "./llavero.ts";
+import { crearIcono } from "../componentes/iconos.ts";
 import { mountFilePicker } from "./file-picker.ts";
 import { huellaCorta, pareceCopia, TEXTOS_CLAVE as T } from "./textos-clave.ts";
 
@@ -60,7 +61,18 @@ export function montarClave(
   zona.hidden = true;
   const resumen = document.createElement("summary");
   resumen.id = "clave-resumen";
-  resumen.textContent = "Clave cerrada";
+  // El candado (solo a la vista), «Clave » (en el teléfono, oculto) y el estado: el nombre accesible
+  // sigue siendo «Clave cerrada» o «Clave abierta»; en el teléfono se lee el candado y «Cerrada».
+  const pintarResumen = (abierta: boolean) => {
+    const prefijo = document.createElement("span");
+    prefijo.className = "clave-prefijo";
+    prefijo.textContent = "Clave ";
+    const palabra = document.createElement("span");
+    palabra.className = "clave-palabra";
+    palabra.textContent = abierta ? "abierta" : "cerrada";
+    resumen.replaceChildren(crearIcono(abierta ? "candado-abierto" : "candado"), prefijo, palabra);
+  };
+  pintarResumen(false);
   const panel = document.createElement("div");
   panel.id = "panel-clave";
   const estado = document.createElement("span");
@@ -226,7 +238,7 @@ export function montarClave(
     // Solo donde el editor firma (o aún no se sabe: entonces, como si sí).
     zona.hidden = m.firma === false;
     const e = m.estado;
-    resumen.textContent = e.abierta ? "Clave abierta" : "Clave cerrada";
+    pintarResumen(e.abierta);
     resumen.title = e.abierta ? e.huella : "";
     estadoClave = e.abierta ? "abierta" : "cerrada";
     textoEstado = e.abierta

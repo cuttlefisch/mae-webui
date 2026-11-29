@@ -96,10 +96,16 @@ probarFlujo<Estado>({
       hacer: async ({ page }) => {
         await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${PAGINA.id}`);
       },
-      esperar: async ({ page }) => {
+      esperar: async ({ page, combinacion }) => {
         await expect(page.locator(".cm-content")).toBeVisible({ timeout: 30_000 });
         await expect(page.locator("#clave-editar")).toBeVisible();
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
+        const resumen = page.locator("#clave-resumen");
+        await expect(resumen).toHaveText("Clave cerrada");
+        // Lo que se ve se lee entero: en el teléfono, el candado y «Cerrada»; nunca «Clave cerr…».
+        expect(await resumen.innerText()).toBe(
+          combinacion.ancho <= 760 ? "Cerrada" : "Clave cerrada",
+        );
+        expect(await resumen.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
       },
     },
     {
