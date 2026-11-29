@@ -4,6 +4,9 @@
 // vez que se abre la sección (no al cargar cada página). Lee por la sesión del SharedWorker
 // (ClientePestana.leer: kb/history.list). Todo con textContent.
 import type { ClientePestana } from "./pestana.ts";
+import { closeDialog, openDialog } from "./dialogos.ts";
+import { uiLanguage } from "./idioma.ts";
+import { CONTROLS_TEXT } from "./textos-controles.ts";
 import { ErrorDeLectura } from "./pestana.ts";
 import {
   leerListaHistorial,
@@ -61,7 +64,8 @@ export function montarHistorial(
   // La última versión vista (la primera de la primera página): lo que se restaura se pide sobre ella.
   let latest: number | null = null;
   const doc = raiz instanceof Document ? raiz : (raiz as Node).ownerDocument;
-  const dialog = doc?.querySelector<HTMLDialogElement>("#dialogo-restaurar") ?? null;
+  // El diálogo (wa-dialog en la carcasa; dialogos.ts).
+  const dialog = doc?.querySelector<HTMLElement>("#dialogo-restaurar") ?? null;
   const dialogText = doc?.querySelector<HTMLElement>("#texto-restaurar") ?? null;
   const cancelRestore = doc?.querySelector<HTMLButtonElement>("#cancelar-restaurar") ?? null;
   let pending: { version: Version; button: HTMLButtonElement } | undefined;
@@ -88,11 +92,11 @@ export function montarHistorial(
       restore.setAttribute("aria-label", `Restaurar la versión ${String(v.seq)}`);
       restore.addEventListener("click", () => {
         pending = { version: v, button: restore };
-        dialogText.textContent =
-          `La página vuelve a la versión ${String(v.seq)} (${textoDeCuando(v.creada)}). ` +
-          "Lo de después no se pierde: queda en el historial.";
-        dialog.showModal();
-        cancelRestore?.focus();
+        dialogText.textContent = CONTROLS_TEXT[uiLanguage()].restore.text(
+          v.seq,
+          textoDeCuando(v.creada),
+        );
+        openDialog(dialog, cancelRestore ?? dialog);
       });
       li.append(" ", restore);
     }
@@ -157,13 +161,16 @@ export function montarHistorial(
     desde0();
   };
   const alCancelar = () => {
-    dialog?.close();
-    pending?.button.focus();
+    const back = pending?.button;
     pending = undefined;
+    if (dialog)
+      void closeDialog(dialog).then(() => {
+        back?.focus();
+      });
   };
   const alConfirmar = (ev: Event) => {
     ev.preventDefault();
-    dialog?.close();
+    if (dialog) void closeDialog(dialog);
     const p = pending;
     pending = undefined;
     if (!p || latest === null) return;

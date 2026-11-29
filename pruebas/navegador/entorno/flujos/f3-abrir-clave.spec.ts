@@ -17,6 +17,7 @@ import { MENSAJE_OTRA_CUENTA } from "../../../../src/editor/llavero.ts";
 import { huellaCorta, TEXTOS_CLAVE } from "../../../../src/editor/textos-clave.ts";
 import { clavePrueba, ficheroPrueba, type ClavePrueba } from "../../../flujos/clave-prueba.ts";
 import { probarFlujo } from "../../../flujos/flujo.ts";
+import { botonEditar, editar } from "../../editar.ts";
 import { montarEntornoServidor, type EntornoServidor } from "../entorno-servidor.ts";
 import { entrarComo } from "./sesion.ts";
 
@@ -97,7 +98,8 @@ probarFlujo<Estado>({
         await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${PAGINA.id}`);
       },
       esperar: async ({ page, combinacion }) => {
-        await expect(page.locator(".cm-content")).toBeVisible({ timeout: 30_000 });
+        // Se abre leyendo: «Edit», para escribir en el paso siguiente.
+        await expect(botonEditar(page)).toBeEnabled({ timeout: 30_000 });
         await expect(page.locator("#clave-editar")).toBeVisible();
         const resumen = page.locator("#clave-resumen");
         await expect(resumen).toHaveText("Clave cerrada");
@@ -111,6 +113,7 @@ probarFlujo<Estado>({
     {
       nombre: "escribir: espera a la clave, y lo dice",
       hacer: async ({ page, estado }) => {
+        await editar(page);
         await page.locator(".cm-content").click();
         await page.keyboard.press("ControlOrMeta+End");
         await page.keyboard.insertText(estado.texto);
@@ -225,10 +228,10 @@ probarFlujo<Estado>({
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-frase")).toHaveValue(FRASE);
         // Marcado por omisión (se elige desmarcarlo): cambiarlo es una decisión, y esta prueba lo dice.
-        await expect(page.getByLabel("Recordar la copia en este navegador")).toBeChecked();
+        await expect(page.getByLabel(TEXTOS_CLAVE.recordar)).toBeChecked();
         await expect(page.locator("#clave-recordar-ayuda")).toHaveText(TEXTOS_CLAVE.ayudaRecordar);
         await expect(page.locator("#clave-recordar-ayuda")).toContainText(
-          "Desmárcalo si este ordenador es compartido",
+          "Untick it if this computer is shared",
         );
       },
     },

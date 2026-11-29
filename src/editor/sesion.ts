@@ -15,7 +15,9 @@
 // (POST /_/identity/challenge) y presenta la prueba (POST /_/identity/bind); la pestaña firma el reto
 // con la clave, que nunca llega aquí. Con el reto, el SharedWorker dice el emisor, el sujeto y la
 // audiencia de SU sesión (/_/yo), nunca los que trae el reto: son los que la pestaña firma como suyos.
+import type { Language } from "./idioma.ts";
 import type { Estado } from "./oidc.ts";
+import { CONTROLS_TEXT } from "./textos-controles.ts";
 import type { PedirHttp } from "./transporte-c.ts";
 
 /** Una KB de kb/query.my_kbs (MAE 0.14.152). */
@@ -550,6 +552,11 @@ export class ClienteSesion {
   /** La ventana de entrar, si se abrió (con cambios sin mandar): se cierra al entrar. */
   private ventanaEntrar: Window | null = null;
   estado: Estado | undefined;
+  /**
+   * El idioma de lo que dice (sus errores al entrar): el de la barra que lo muestra (montarSesion). El
+   * inglés, si no: la página de la clave no lee el idioma elegido (no toca ningún almacén, ADR-0017).
+   */
+  language: Language = "en";
   alEstado: (e: Estado) => void = () => undefined;
   alError: (que: string, mensaje: string) => void = () => undefined;
   private esperandoKbs: { ok: (k: KbDeLaLista[]) => void; mal: (e: Error) => void }[] = [];
@@ -743,7 +750,7 @@ export class ClienteSesion {
       u = undefined;
     }
     if (u?.origin !== location.origin) {
-      this.alError("entrar", "la dirección para entrar no es de este sitio");
+      this.alError("entrar", CONTROLS_TEXT[this.language].session.signInElsewhere);
       return;
     }
     if (!pendiente) {
@@ -755,10 +762,7 @@ export class ClienteSesion {
     // no la devuelve).
     const v = open("about:blank", NOMBRE_VENTANA_ENTRAR, "popup,width=520,height=760");
     if (v === null) {
-      this.alError(
-        "entrar",
-        "el navegador no dejó abrir la ventana para entrar (hay cambios sin mandar: entrar aquí los perdería)",
-      );
+      this.alError("entrar", CONTROLS_TEXT[this.language].session.popupBlocked);
       return;
     }
     v.opener = null;
@@ -781,21 +785,15 @@ export class ClienteSesion {
   }
 }
 
-/** Lo que dice el estado de la sesión, en palabras (el estado, para el estilo, en data-estado). */
-export const TEXTO_SESION: Readonly<Record<Exclude<Estado["estado"], "dentro">, string>> = {
-  fuera: "No has entrado",
-  terminada: "Tu sesión terminó",
-  "sin-segundo-factor": "Falta el segundo factor",
-  error: "Sin respuesta del servidor",
-};
+/**
+ * Lo que dice el estado de la sesión, en palabras (el estado, para el estilo, en data-estado), en el
+ * idioma por omisión; los de cada idioma, en textos-controles.ts.
+ */
+export const TEXTO_SESION: Readonly<Record<Exclude<Estado["estado"], "dentro">, string>> =
+  CONTROLS_TEXT.en.session.states;
 
-/** El rol de una KB, en palabras. */
-export const TEXTO_ROL: Readonly<Record<string, string>> = {
-  owner: "propietaria",
-  editor: "editora",
-  viewer: "lectora",
-};
-const textoRol = (r: string) => TEXTO_ROL[r] ?? r;
+/** El rol de una KB, en palabras (en el idioma por omisión, como TEXTO_SESION). */
+export const TEXTO_ROL: Readonly<Record<string, string>> = CONTROLS_TEXT.en.session.roles;
 
 /** Cada cuánto se vuelven a pedir las KB mientras se ve la página (la pertenencia cambia sola). */
 export const REFRESCO_KBS_MS = 5 * 60_000;
@@ -813,6 +811,8 @@ export interface OpcionesBarraSesion {
   alKbs?: (kbs: readonly KbDeLaLista[]) => void;
   /** Enlaces de la KB que van también en el menú (en pantalla estrecha, la cabecera no los tiene). */
   enlacesMenu?: readonly { id: string; texto: string; href: string }[];
+  /** El idioma de sus textos (textos-controles.ts): el inglés, si no se dice. */
+  language?: Language;
 }
 
 /**
@@ -832,6 +832,10 @@ export function montarSesion(
   cliente: ClienteSesion,
   op: OpcionesBarraSesion = {},
 ): { refrescarKbs: () => void } {
+  const language = op.language ?? "en";
+  const t = CONTROLS_TEXT[language].session;
+  const textoRol = (r: string) => t.roles[r] ?? r;
+  cliente.language = language;
   const barra = document.createElement("div");
   barra.id = "sesion";
   const estado = document.createElement("span");
@@ -839,11 +843,11 @@ export function montarSesion(
   const entrar = document.createElement("button");
   entrar.id = "entrar";
   entrar.type = "button";
-  entrar.textContent = "Entrar";
+  entrar.textContent = t.signIn;
   const salir = document.createElement("button");
   salir.id = "salir";
   salir.type = "button";
-  salir.textContent = "Salir";
+  salir.textContent = t.signOut;
   // Hasta que el SharedWorker diga que hay sesión: si no, «Salir» ocupa sitio detrás de «Entrar» y,
   // al ocultarse con la primera respuesta, lo corre.
   salir.hidden = true;
@@ -856,18 +860,18 @@ export function montarSesion(
   selector.hidden = true;
   const resumen = document.createElement("summary");
   resumen.id = "kb-actual";
-  resumen.textContent = "Mis KB";
+  resumen.textContent = t.myKbs;
   const lista = document.createElement("ul");
   lista.id = "mis-kbs";
   const otraVez = document.createElement("button");
   otraVez.id = "mis-kbs-otra-vez";
   otraVez.type = "button";
-  otraVez.textContent = "Actualizar la lista";
+  otraVez.textContent = t.refreshList;
   const menu = document.createElement("div");
   menu.id = "menu-kb";
   const deLaKb = document.createElement("nav");
   deLaKb.className = "enlaces-menu-kb";
-  deLaKb.setAttribute("aria-label", "Esta KB");
+  deLaKb.setAttribute("aria-label", t.thisKb);
   for (const e of op.enlacesMenu ?? []) {
     const a = document.createElement("a");
     a.id = e.id;
@@ -914,7 +918,7 @@ export function montarSesion(
         resumen.textContent =
           actual !== undefined
             ? `${actual.title ?? actual.kb_id} · ${textoRol(actual.role)}`
-            : "Mis KB";
+            : t.myKbs;
         resumen.title = op.kbActual ?? "";
         op.alKbs?.(kbs);
       } catch (e) {
@@ -950,7 +954,7 @@ export function montarSesion(
     barra.dataset["estado"] = e.estado;
     estado.textContent = dentro
       ? (e.quien?.nombre ?? e.quien?.usuario ?? e.quien?.sub ?? "")
-      : TEXTO_SESION[e.estado as Exclude<Estado["estado"], "dentro">];
+      : t.states[e.estado as Exclude<Estado["estado"], "dentro">];
     aviso.textContent = e.mensaje ?? "";
     entrar.hidden = dentro;
     salir.hidden = !dentro;

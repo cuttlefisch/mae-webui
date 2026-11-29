@@ -169,3 +169,19 @@ qué documentos lo cubren.
 
 Estados: la KB sin mapa («Esta KB aún no tiene el mapa de sus plantas.»); un mapa que no se puede leer entero o
 de un esquema que no es floor_model/1 (no se dibuja nada, y se dice por qué).
+
+* Flujo 16 — El grafo y los retroenlaces de una página
+
+Para: ver, desde una página, con qué está enlazada en la KB, e ir a las páginas que enlazan con ella.
+
+1. En una página, su columna derecha (en el teléfono, su cajón) empieza por «Graph»: el grafo de los
+   enlaces de la KB (el paquete quartz-chord-graph: Chords, Rings y Bubbles), con la página marcada.
+2. Debajo, «Backlinks»: las páginas que enlazan con ella, por título (con más de 20, «Show all (N)»).
+3. Un clic en una (o en su nota del grafo) → a esa página, sin recargar; el grafo sigue, con la nueva
+   marcada.
+4. Debajo, plegado, «Properties»: lo de antes (estado, etiquetas, propiedades, esquema, página,
+   historial).
+
+Estados: nadie enlaza con ella («No page links here yet.»); la KB tiene más enlaces de los que MAE da
+en una lectura (se ve una parte, y se dice); una KB cifrada de extremo a extremo (MAE no puede leer sus
+enlaces, y se dice); la lectura falla (se dice, con lo que dijo MAE).

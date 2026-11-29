@@ -1,0 +1,334 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Las reglas de los controles de los diálogos y de las páginas secundarias (nueva página, la clave, el historial, la revisión), con los componentes de Web Awesome y nuestros tokens (estilos.css, tema-wa.css).
+   Se carga después de estilos.css: lo de aquí gana a lo de allí sin tocarlo. */
+
+/* ---------- La base de los controles nativos ----------
+   Como los del sitio de Quartz («Copiar enlace», «Contraer todo», el buscador): borde fino del color de
+   los controles (P-101: 3:1 sobre la página y el panel, --borde-control), radio de 5 px, sin fondo, y al
+   pasar el resalte del sitio. Lo mismo que wa-button y wa-input con tema-wa.css (su borde,
+   --borde-control; su radio, 5 px). Por el elemento, sin clase: cualquier regla con clase o id (la barra
+   del editor, las pestañas, los botones de icono, las hojas de las demás superficies, que se cargan
+   después) gana a esta. Sustituye a los botones grises del navegador, y con ellos al arreglo de
+   «color: ButtonText» de estilos.css: sin fondo de botón, el texto es el de la página sobre la página. */
+button,
+input::file-selector-button {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--borde-control);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--texto);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.3;
+  cursor: pointer;
+}
+button:hover:not(:disabled),
+input:not(:disabled)::file-selector-button:hover {
+  border-color: var(--acento);
+  background: var(--highlight);
+}
+button:disabled,
+input:disabled::file-selector-button {
+  border-color: var(--linea);
+  color: var(--apagado);
+  cursor: default;
+}
+input:where(
+  :not(
+    [type="checkbox"],
+    [type="radio"],
+    [type="file"],
+    [type="range"],
+    [type="color"],
+    [type="hidden"],
+    [type="button"],
+    [type="submit"],
+    [type="reset"],
+    [type="image"]
+  )
+),
+select,
+textarea {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--borde-control);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--texto);
+  font: inherit;
+  font-size: 0.95rem;
+}
+/* La lista de un select se pinta fuera de la página: con el fondo de la página, no transparente. */
+select option {
+  background: var(--fondo);
+  color: var(--texto);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--apagado);
+  opacity: 1;
+}
+input:disabled,
+select:disabled,
+textarea:disabled {
+  border-color: var(--linea);
+  color: var(--apagado);
+}
+input[type="file"] {
+  font: inherit;
+  font-size: 0.9rem;
+}
+input[type="file"]::file-selector-button {
+  margin-inline-end: 0.5rem;
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--acento);
+}
+:is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+/* Lo principal de un diálogo (crear, restaurar): relleno del color de los enlaces, como la marca de
+   tema-wa.css (--wa-color-brand-fill-loud y su texto). */
+button.boton-principal {
+  border-color: var(--acento);
+  background: var(--acento);
+  color: var(--fondo);
+}
+button.boton-principal:hover:not(:disabled) {
+  border-color: var(--texto);
+  background: var(--acento);
+}
+/* Lo que borra: del color de los fallos, con su borde. */
+button.boton-peligro {
+  border-color: var(--aviso-failure);
+  color: var(--aviso-failure);
+}
+button.boton-peligro:hover:not(:disabled) {
+  border-color: var(--aviso-failure);
+  background: var(--aviso-failure-fondo);
+}
+
+/* ---------- Los diálogos (wa-dialog; dialogos.ts) ----------
+   Como los recuadros del sitio (sus avisos): borde fino y radio de 5 px. El botón de cerrar de Web
+   Awesome lleva un icono que no se pinta: se oculta, y va el nuestro (.dialogo-cerrar). */
+wa-dialog {
+  --width: 28rem;
+  --spacing: 1.25rem;
+}
+wa-dialog::part(dialog) {
+  border: 1px solid var(--borde-panel);
+  border-radius: 5px;
+  background: var(--fondo);
+  color: var(--texto);
+}
+wa-dialog::part(title) {
+  font-family: var(--headerFont);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--titulo);
+}
+wa-dialog::part(close-button) {
+  display: none;
+}
+wa-dialog::part(body) {
+  padding-top: 0.75rem;
+}
+.dialogo-cerrar {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+}
+.dialogo-cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+}
+.dialogo-cuerpo p {
+  margin: 0;
+}
+.dialogo-cuerpo .obligatorio {
+  color: var(--apagado);
+}
+.dialogo-botones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+/* La regla del <dialog> nativo de antes (estilos.css, #dialogo-nueva-pagina): en wa-dialog, su borde
+   y su ancho caerían en el elemento, fuera de la ventana. */
+#dialogo-nueva-pagina {
+  width: auto;
+  border: 0;
+  background: none;
+}
+
+/* ---------- La barra de la sesión (sesion.ts) ----------
+   Sus botones, los de la base, un punto más pequeños: caben en la fila de la cabecera. */
+#sesion button {
+  min-height: 26px;
+  padding: 0.1rem 0.6rem;
+  font-size: 0.85rem;
+}
+#kb-actual {
+  padding: 0.15rem 0.4rem;
+  border-radius: 5px;
+}
+#kb-actual:hover {
+  background: var(--highlight);
+}
+#menu-kb {
+  border-radius: 5px;
+}
+
+/* ---------- La revisión de documentos (t-revisiones; revision-vista.ts) ----------
+   Encabezados, listas y tablas como las de las páginas del sitio: la cabecera de la tabla con su raya
+   de 2 px, las filas separadas por una línea suave, sin rejilla. */
+#revision h2 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.4rem;
+}
+#revision h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.12rem;
+}
+#revision h3 code {
+  margin-left: 0.25rem;
+  color: var(--apagado);
+  font-size: 0.8em;
+}
+.solicitud {
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 5px;
+}
+.solicitud dl {
+  margin: 0 0 0.75rem;
+}
+.solicitud dt {
+  color: var(--apagado);
+}
+.solicitud table,
+.tabla-lista {
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+.solicitud th,
+.solicitud td,
+.tabla-lista th,
+.tabla-lista td {
+  border: 0;
+  padding: 0.3rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+}
+.solicitud thead th,
+.tabla-lista thead th {
+  border-bottom: 2px solid var(--apagado);
+}
+.solicitud tbody tr,
+.tabla-lista tbody tr {
+  border-bottom: 1px solid var(--linea);
+}
+.solicitud tbody tr:last-child,
+.tabla-lista tbody tr:last-child {
+  border-bottom: 0;
+}
+/* Los actos de cada fila, pequeños y juntos; los de la solicitud entera, debajo. */
+.solicitud td button,
+.solicitud > p > button {
+  min-height: 26px;
+  margin: 0.1rem 0;
+  padding: 0.1rem 0.5rem;
+  font-size: 0.85rem;
+}
+.solicitud-acto {
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 5px;
+  background: var(--panel);
+}
+.botones-lista,
+#historia-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+#pendientes-aviso,
+#en-vigor-aviso,
+#historia-aviso {
+  color: var(--apagado);
+}
+
+/* ---------- La página de la clave (clave.html; sin Web Awesome) ----------
+   Sus filas de controles, a la par y partiendo línea en el teléfono; sus pasos, como secciones de una
+   página del sitio. */
+#cabecera-clave {
+  border-bottom: 1px solid var(--linea);
+}
+#clave h1 {
+  margin: 1.5rem 0 1rem;
+  font-size: 1.75rem;
+}
+#clave h2 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.3rem;
+}
+.clave-fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin: 0.6rem 0;
+}
+.clave-fila[hidden] {
+  display: none;
+}
+.clave-fila input:where(:not([type="checkbox"], [type="radio"], [type="file"])) {
+  flex: 1 1 14rem;
+  max-width: 22rem;
+}
+.clave-fila input[type="checkbox"] {
+  margin: 0;
+}
+/* Una casilla con su etiqueta: juntas, también en el teléfono (la etiqueta parte sus líneas). */
+.clave-fila:has(> input[type="checkbox"]) {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+#clave-estado:not(:empty) {
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--acento);
+}
+#clave-datos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+#clave-datos[hidden] {
+  display: none;
+}
+#clave-datos dt {
+  color: var(--apagado);
+}
+#clave-datos dd {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  #clave-datos {
+    grid-template-columns: 1fr;
+  }
+  .clave-fila input:where(:not([type="checkbox"], [type="radio"], [type="file"])) {
+    max-width: none;
+  }
+}

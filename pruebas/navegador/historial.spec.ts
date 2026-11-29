@@ -4,6 +4,10 @@
 // pide las anteriores con before_seq, y una negativa de MAE se dice en palabras.
 import { expect, test } from "@playwright/test";
 import { abrir, type Pruebas } from "./comun";
+import { CONTROLS_TEXT } from "../../src/editor/textos-controles";
+
+/** Los textos del diálogo de restaurar (en inglés, el idioma por omisión). */
+const T = CONTROLS_TEXT.en;
 
 type Global = {
   pruebas: Pruebas;
@@ -103,15 +107,16 @@ test("restaurar: las anteriores a la última (no la última ni una podada), con 
   await filas.nth(1).getByRole("button", { name: "Restaurar la versión 2" }).click();
   const dialogo = page.locator("#dialogo-restaurar");
   await expect(dialogo).toBeVisible();
-  await expect(dialogo).toContainText("vuelve a la versión 2");
-  await expect(dialogo).toContainText("Lo de después no se pierde");
+  // La versión y cuándo es (su hora, la del navegador: no se compara).
+  await expect(dialogo).toContainText(T.restore.text(2, "").split("(")[0] ?? "");
+  await expect(dialogo).toContainText(T.restore.text(2, "").split(")")[1] ?? "");
   // Cancelar no manda nada.
-  await dialogo.getByRole("button", { name: "Cancelar" }).click();
+  await dialogo.getByRole("button", { name: T.dialog.cancel }).click();
   await expect(dialogo).toBeHidden();
   expect(await page.evaluate(() => (globalThis as unknown as Global).h.restauradas)).toEqual([]);
   // Restaurar: la versión 2, vista con la 3 la última.
   await filas.nth(1).getByRole("button", { name: "Restaurar la versión 2" }).click();
-  await dialogo.getByRole("button", { name: "Restaurar", exact: true }).click();
+  await dialogo.getByRole("button", { name: T.restore.confirm, exact: true }).click();
   // Lo dice, y lo sigue diciendo cuando el historial se ha leído otra vez (la segunda lectura).
   await expect
     .poll(() => page.evaluate(() => (globalThis as unknown as Global).h.pedidas.length))
@@ -138,7 +143,7 @@ test("restaurar: si la página cambió mientras tanto (stale_version), se dice e
   await boton.click();
   await page
     .locator("#dialogo-restaurar")
-    .getByRole("button", { name: "Restaurar", exact: true })
+    .getByRole("button", { name: T.restore.confirm, exact: true })
     .click();
   await expect(page.locator("#historial-estado")).toHaveText(
     "La página cambió mientras tanto: no se restauró. Mira el historial otra vez y vuelve a elegir.",

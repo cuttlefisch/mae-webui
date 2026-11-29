@@ -10,6 +10,8 @@ export interface NodoDelIndice {
   titulo: string;
   alias: string[];
   etiquetas: string[];
+  /** Su tipo (:KIND:), si la lista del demonio lo trae. */
+  tipo?: string;
 }
 
 /** Un cambio de collab, serializable: ChangeSet.toJSON y quién lo hizo. */
@@ -89,7 +91,8 @@ export type DePestana =
 
 /**
  * Las lecturas que una pestaña puede pedir por la sesión del SharedWorker: el historial de una página
- * (ADR-116 de MAE, P1–P3). Ninguna escribe; lo demás se niega sin llegar al demonio.
+ * (ADR-116 de MAE, P1–P3), el mapa de las plantas, el grafo de la KB y la búsqueda en su texto.
+ * Ninguna escribe; lo demás se niega sin llegar al demonio.
  */
 export const LECTURAS_POR_SESION: ReadonlySet<string> = new Set([
   "kb/history.list",
@@ -98,6 +101,12 @@ export const LECTURAS_POR_SESION: ReadonlySet<string> = new Set([
   // El mapa de las plantas (ADR-122 de MAE): una página de la KB con el modelo en un bloque json, con
   // el permiso de la KB (y la vista publicada para quien solo lee).
   "kb/query.get",
+  // El grafo de la KB (la columna derecha de una página: vista-derecha.ts): sus páginas y sus enlaces,
+  // en una lectura con su tope. Es la copia de trabajo, con los borradores: solo para el editor.
+  "kb/query.graph",
+  // La búsqueda en el texto de la KB (el buscador de la columna izquierda: buscar.ts): solo lee, y el
+  // demonio pone sus topes (kb_query_max_search_results resultados; max_scan_nodes páginas miradas).
+  "kb/query.search",
 ]);
 
 export type DeTrabajador =

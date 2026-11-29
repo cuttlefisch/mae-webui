@@ -1,0 +1,200 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Las reglas de el buscador de texto de la KB y el modo de lectura, con los componentes de Web Awesome y nuestros tokens (estilos.css, tema-wa.css).
+   Se carga después de estilos.css: lo de aquí gana a lo de allí sin tocarlo. */
+
+/* ---------- El panel de resultados (buscar.ts): bajo el buscador, encima de todo, como el de Quartz
+   (search.scss: tarjetas con el título en el color de los enlaces y el trozo atenuado, lo buscado
+   resaltado con el terciario). Su sitio (top, left, width) lo pone buscar.ts junto al buscador. ---------- */
+.buscar-panel {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  max-height: min(63vh, 36rem);
+  margin: 0;
+  border: 1px solid var(--borde-panel);
+  border-radius: 7px;
+  background: var(--fondo);
+  color: var(--texto);
+  box-shadow:
+    0 14px 50px color-mix(in srgb, var(--texto) 12%, transparent),
+    0 10px 30px color-mix(in srgb, var(--texto) 16%, transparent);
+  overflow: hidden;
+  --buscar-quieto: color-mix(in srgb, var(--texto) 75%, var(--fondo));
+}
+.buscar-panel[hidden] {
+  display: none;
+}
+.buscar-estado {
+  flex: none;
+  margin: 0;
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid var(--borde-panel);
+  font-size: 0.85rem;
+  color: var(--buscar-quieto);
+}
+.buscar-lista {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.buscar-lista:empty {
+  display: none;
+}
+.buscar-lista > li {
+  margin: 0;
+  border-bottom: 1px solid var(--borde-panel);
+}
+.buscar-lista > li:last-child {
+  border-bottom: 0;
+}
+.buscar-resultado {
+  display: block;
+  padding: 0.8rem 1rem;
+  color: var(--texto);
+  text-decoration: none;
+  line-height: 1.25;
+  transition: background 0.2s;
+}
+.buscar-resultado:hover,
+.buscar-resultado:focus-visible {
+  background: var(--panel);
+  color: var(--texto);
+}
+/* El elegido con ↑ ↓: el fondo de lo elegido y una raya del acento (el de Quartz, --lightgray, no se
+   distingue en todas las paletas). */
+.buscar-resultado.activa {
+  background: var(--fondo-elegido);
+  box-shadow: inset 3px 0 0 var(--acento);
+  color: var(--texto);
+}
+.buscar-resultado:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: -2px;
+}
+.buscar-titulo {
+  display: block;
+  font-family: var(--headerFont);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--acento);
+  overflow-wrap: anywhere;
+}
+.buscar-trozo {
+  display: -webkit-box;
+  margin-top: 0.4rem;
+  font-size: 0.9rem;
+  color: var(--buscar-quieto);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+/* Lo encontrado, resaltado: un fondo suave del color terciario y el texto en la tinta de siempre (no
+   el apagado del trozo ni el azul del título), para leerse a 4,5:1 en claro y en oscuro. */
+.buscar-panel mark {
+  padding: 0 0.1em;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--tertiary) 30%, var(--panel));
+  color: var(--texto);
+}
+.buscar-teclas {
+  flex: none;
+  margin: 0;
+  padding: 0.4rem 1rem;
+  border-top: 1px solid var(--borde-panel);
+  font-size: 0.75rem;
+  color: var(--buscar-quieto);
+}
+.buscar-panel[data-estado="failed"] .buscar-teclas,
+.buscar-panel[data-estado="searching"] .buscar-lista:empty + .buscar-teclas {
+  display: none;
+}
+@media (max-width: 760px) {
+  .buscar-teclas {
+    display: none;
+  }
+}
+
+/* ---------- El modo lector (modo-lector.ts): su icono junto al del tema ---------- */
+.lector-boton {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--texto);
+  cursor: pointer;
+}
+.lector-boton[hidden] {
+  display: none;
+}
+.lector-boton > svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
+}
+.lector-boton:hover,
+.lector-boton:focus-visible {
+  color: var(--acento);
+}
+
+/* Puesto: las dos columnas se pliegan como con sus pestañas (estilos.css, html.panel-*-oculto), sin
+   tocar lo que ellas recuerdan; las pestañas se van, y el icono se queda en la esquina de la ventana,
+   donde estaba la de las páginas, para volver. */
+html.modo-lector .marco {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+html.modo-lector :is(.sup-izq, .col-izq, .sup-der, .col-der) {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+/* En el teléfono la columna es un cajón (display: none cerrado): se queda en el DOM, sin verse, para
+   que se vea su icono. */
+html.modo-lector .col-izq.col-izq.col-izq {
+  display: flex;
+}
+html.modo-lector .pestana-panel {
+  display: none;
+}
+html.modo-lector .lector-boton {
+  visibility: visible;
+  position: fixed;
+  top: var(--pestana-arriba);
+  left: var(--pestana-margen);
+  z-index: 3;
+  width: var(--pestana-oculta);
+  height: var(--pestana-oculta);
+  border: 1px solid var(--borde-panel);
+  border-radius: 8px;
+  background: var(--fondo);
+  color: var(--acento);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--texto) 25%, transparent);
+}
+html.modo-lector .lector-boton:hover {
+  background: var(--highlight);
+}
+@media (min-width: 761px) {
+  html.modo-lector .sup-centro {
+    padding-left: calc(var(--pestana-margen) + var(--pestana-oculta) + 1rem);
+    padding-right: 2rem;
+  }
+}
+@media (max-width: 760px) {
+  html.modo-lector .lector-boton {
+    width: var(--pestana-abierta);
+    height: var(--pestana-abierta);
+  }
+}

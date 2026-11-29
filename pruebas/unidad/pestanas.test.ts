@@ -13,7 +13,11 @@ import {
   presencias,
   quitarPresencia,
 } from "../../src/editor/presencia-cm.ts";
-import type { DePestana, NodoDelIndice } from "../../src/editor/mensajes.ts";
+import {
+  LECTURAS_POR_SESION,
+  type DePestana,
+  type NodoDelIndice,
+} from "../../src/editor/mensajes.ts";
 import {
   ClientePestana,
   type Lienzo,
@@ -434,6 +438,53 @@ describe("pestañas y SharedWorker", () => {
     expect(r).toMatchObject({ versions: [{ seq: 1 }], next: null });
     expect(d.leidas).toEqual([
       { metodo: "kb/history.list", params: { kb_id: "kb1", node_id: "n1", limit: 5 } },
+    ]);
+  });
+
+  it("el grafo de la KB (kb/query.graph, la columna derecha): pasa por la sesión, con la KB de la sesión y nada más", async () => {
+    const d = demonio();
+    d.lecturas.set("kb/query.graph", (p) => ({
+      result: { kb_id: p["kb_id"], encryption: "none", nodes: ["n1"], edges: [] },
+    }));
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const r = await c.leer("kb/query.graph", { kb_id: "otra-kb" });
+    expect(r).toMatchObject({ kb_id: "kb1", nodes: ["n1"], edges: [] });
+    expect(d.leidas).toEqual([{ metodo: "kb/query.graph", params: { kb_id: "kb1" } }]);
+  });
+
+  it("la búsqueda en el texto de la KB (kb/query.search, el buscador): pasa por la sesión, con la KB de la sesión aunque la pestaña diga otra", async () => {
+    const d = demonio();
+    d.lecturas.set("kb/query.search", (p) => ({
+      result: {
+        kb_id: p["kb_id"],
+        results: [{ id: "n1", title: "Uno", excerpt: "uno" }],
+        scanned: 1,
+        total: 1,
+        truncated: false,
+      },
+    }));
+    const { pestaña } = navegador(d);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const r = await c.leer("kb/query.search", { kb_id: "otra-kb", query: "uno" });
+    expect(r).toMatchObject({ kb_id: "kb1", results: [{ id: "n1" }] });
+    expect(d.leidas).toEqual([
+      { metodo: "kb/query.search", params: { kb_id: "kb1", query: "uno" } },
+    ]);
+  });
+
+  it("las lecturas por la sesión son estas y solo estas (ninguna escribe)", () => {
+    expect([...LECTURAS_POR_SESION].sort()).toEqual([
+      "kb/history.diff",
+      "kb/history.get",
+      "kb/history.list",
+      "kb/query.get",
+      "kb/query.graph",
+      "kb/query.search",
     ]);
   });
 

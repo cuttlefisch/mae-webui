@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { desdeEntorno, leerIdentidad } from "../../src/editor/identidad.ts";
 import type { Estado } from "../../src/editor/oidc.ts";
+import { CONTROLS_TEXT } from "../../src/editor/textos-controles.ts";
 import {
   ClienteSesion,
   consultarKb,
@@ -432,7 +433,9 @@ describe("entrar desde la pestaña (ClienteSesion)", () => {
     t.llegar({ t: "sesion/autorizar", url: URL_ENTRAR, pendiente: true });
     expect(t.idas).toEqual([]);
     expect(t.errores).toHaveLength(1);
-    expect(t.errores[0]).toMatch(/cambios sin mandar/);
+    // En el idioma por omisión (el de ClienteSesion sin barra que diga otro).
+    expect(t.errores[0]).toBe(CONTROLS_TEXT.en.session.popupBlocked);
+    expect(t.errores[0]).toMatch(/unsent changes/);
   });
 
   it("una URL de entrar de otro origen, o que no es una URL, no se sigue, y se dice", () => {
@@ -445,7 +448,7 @@ describe("entrar desde la pestaña (ClienteSesion)", () => {
     expect(t.idas).toEqual([]);
     expect(t.ventanas).toEqual([]);
     expect(t.errores).toEqual(
-      urls.flatMap(() => Array<string>(2).fill("la dirección para entrar no es de este sitio")),
+      urls.flatMap(() => Array<string>(2).fill(CONTROLS_TEXT.en.session.signInElsewhere)),
     );
   });
 });

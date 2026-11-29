@@ -16,12 +16,15 @@ import { huellaDeLinea } from "../../desarrollo/entorno";
 import { guardarCopia } from "./clave-pasos";
 import { DemonioDeVinculacion } from "../comun/vinculacion-falsa";
 import { AUDIENCIA, SESION } from "./clave-comun";
+import { KEY_PAGE_TEXT, KEY_TEXT } from "../../src/editor/textos-clave";
 
 // INACTIVIDAD_MS y SI_SE_VINCULO (src/editor/clave.ts) y VIDA_ENLACE_COPIA_MS (clave-vista.ts),
 // escritos aquí: esos módulos importan mae-crypto, que solo resuelve Vite. Sus valores los fija
 // clave.test.ts.
 const INACTIVIDAD_MS = 10 * 60_000;
 const VIDA_ENLACE_COPIA_MS = 60_000;
+/** Lo que dice la página de la clave (en inglés: la página no lee el idioma elegido). */
+const P = KEY_PAGE_TEXT.en;
 const SI_SE_VINCULO = "si la vinculación llegó a hacerse, un administrador tiene que desvincularla";
 
 // Una frase sintética de las pruebas: se busca en lo que sale de la página, nunca se imprime.
@@ -100,11 +103,11 @@ test("generar, guardar la copia, vincular (solo con la copia guardada), olvidar 
   const alerta = page.getByRole("alert");
 
   // Generar: la etiqueta y el botón, por el teclado.
-  await page.getByLabel("Etiqueta").fill("portatil");
-  await page.getByLabel("Etiqueta").press("Tab");
-  await expect(boton(page, "Generar la clave")).toBeFocused();
+  await page.getByLabel("Label", { exact: true }).fill("portatil");
+  await page.getByLabel("Label", { exact: true }).press("Tab");
+  await expect(boton(page, "Generate the key")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(estado).toContainText("Clave generada");
+  await expect(estado).toContainText("Key generated");
   const huella = (await page.locator("#clave-huella").textContent()) ?? "";
   expect(huella).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
   const publica = (await page.locator("#clave-publica").textContent()) ?? "";
@@ -112,26 +115,26 @@ test("generar, guardar la copia, vincular (solo con la copia guardada), olvidar 
   expect(huellaDeLinea(publica)).toBe(huella);
   // El foco, al paso siguiente (la copia); sin copia no se olvida ni se vincula (y se dice por qué).
   await expect(page.locator("#h-copia")).toBeFocused();
-  await expect(boton(page, "Olvidar la clave")).toBeDisabled();
-  await expect(boton(page, "Generar la clave")).toBeDisabled();
-  await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
-  await expect(page.locator("#clave-vinculacion")).toContainText("Primero guarda su copia");
+  await expect(boton(page, "Forget the key")).toBeDisabled();
+  await expect(boton(page, "Generate the key")).toBeDisabled();
+  await expect(boton(page, "Bind to my account")).toBeDisabled();
+  await expect(page.locator("#clave-vinculacion")).toContainText(P.saveFirst);
   expect(d.vinculadas.size).toBe(0);
 
   // La frase: con menos del suelo, o sin coincidir, no hay copia; los campos se vacían igual.
   let descargas = 0;
   page.on("download", () => descargas++);
-  const frase = page.getByLabel("Frase de la copia");
-  const otra = page.getByLabel("Repite la frase");
+  const frase = page.getByLabel("Copy passphrase");
+  const otra = page.getByLabel("Repeat the passphrase");
   await frase.fill("x".repeat(11));
   await otra.fill("x".repeat(11));
-  await boton(page, "Descargar la copia").click();
+  await boton(page, "Download the copy").click();
   await expect(alerta).toContainText("al menos 12 caracteres");
   await expect(frase).toHaveValue("");
   await expect(otra).toHaveValue("");
   await frase.fill(FRASE);
   await otra.fill(`${FRASE}!`);
-  await boton(page, "Descargar la copia").click();
+  await boton(page, "Download the copy").click();
   await expect(alerta).toContainText("no coinciden");
   expect(descargas).toBe(0);
 
@@ -139,7 +142,7 @@ test("generar, guardar la copia, vincular (solo con la copia guardada), olvidar 
   await frase.fill(FRASE);
   await otra.fill(FRASE);
   const descarga = page.waitForEvent("download");
-  await boton(page, "Descargar la copia").click();
+  await boton(page, "Download the copy").click();
   const fichero = info.outputPath(
     (await descarga).suggestedFilename().replace(/[^A-Za-z0-9.-]/g, "_"),
   );
@@ -158,68 +161,68 @@ test("generar, guardar la copia, vincular (solo con la copia guardada), olvidar 
   await expect(otra).toHaveValue("");
 
   // Confirmar que se guardó (con el teclado): el foco, a vincular.
-  const guardada = page.getByLabel("He guardado la copia y sé su frase");
+  const guardada = page.getByLabel("I have saved the copy and know its passphrase");
   await expect(guardada).toBeFocused();
   await page.keyboard.press("Space");
   await expect(guardada).toBeChecked();
-  await expect(estado).toContainText("Ahora, vincula la clave a tu cuenta");
+  await expect(estado).toContainText(P.savedBindNext);
   await expect(page.locator("#h-vincular")).toBeFocused();
 
   // Vincular: el demonio de mentira comprueba la firma sobre el texto del reto.
-  await boton(page, "Vincular a mi cuenta").focus();
+  await boton(page, "Bind to my account").focus();
   await page.keyboard.press("Enter");
-  await expect(estado).toContainText("Clave vinculada");
-  await expect(estado).toContainText("su propietario tiene que darte de alta");
+  await expect(estado).toContainText(P.boundDone);
+  await expect(estado).toContainText(KEY_PAGE_TEXT.en.boundDone);
   expect(d.vinculadas.get(`${SESION.iss} ${SESION.sub}`)).toBe(huella);
-  await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
+  await expect(boton(page, "Bind to my account")).toBeDisabled();
   await expect(page.locator("#h-listo")).toBeFocused();
   // Vinculada (y con copia), no se descarta sin copia.
-  await expect(boton(page, "Descartar la clave sin copia")).toBeHidden();
+  await expect(boton(page, "Discard the key without a copy")).toBeHidden();
 
   // Olvidar.
-  await expect(boton(page, "Olvidar la clave")).toBeEnabled();
-  await boton(page, "Olvidar la clave").click();
-  await expect(estado).toContainText("Clave olvidada");
+  await expect(boton(page, "Forget the key")).toBeEnabled();
+  await boton(page, "Forget the key").click();
+  await expect(estado).toContainText(P.forgotten);
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
   await expect(page.locator("#clave-datos")).toBeHidden();
   await expect(page.locator("#h-generar")).toBeFocused();
 
   // Abrir la copia: con otra frase, no; alterada, no; con la suya, la misma huella.
   const abrirCopia = async (ruta: string, f: string) => {
-    await page.getByLabel("Fichero de la copia").setInputFiles(ruta);
-    await page.getByLabel("Frase", { exact: true }).fill(f);
-    await boton(page, "Abrir la copia").click();
+    await page.getByLabel("Backup file").setInputFiles(ruta);
+    await page.getByLabel("Passphrase", { exact: true }).fill(f);
+    await boton(page, "Open the copy").click();
   };
   await abrirCopia(fichero, `${FRASE}?`);
-  await expect(alerta).toContainText("La frase no abre esta copia");
-  await expect(page.getByLabel("Frase", { exact: true })).toHaveValue("");
+  await expect(alerta).toContainText(KEY_TEXT.en.fraseNoAbre);
+  await expect(page.getByLabel("Passphrase", { exact: true })).toHaveValue("");
   const ct = Buffer.from(String(sobre["ct"]), "base64");
   ct[3] = (ct[3] ?? 0) ^ 0x40;
   const alterada = info.outputPath("alterada.json");
   writeFileSync(alterada, JSON.stringify({ ...sobre, ct: ct.toString("base64") }));
   await abrirCopia(alterada, FRASE);
-  await expect(alerta).toContainText("o la copia está alterada");
+  await expect(alerta).toContainText(KEY_TEXT.en.fraseNoAbre);
   await abrirCopia(fichero, FRASE);
-  await expect(estado).toContainText("Copia abierta");
+  await expect(estado).toContainText("Copy opened");
   await expect(page.locator("#clave-huella")).toHaveText(huella);
   await expect(alerta).toHaveText("");
 
   // Rebind: otra clave (con su copia guardada) para la misma cuenta, el conflicto del demonio, dicho.
-  await boton(page, "Olvidar la clave").click();
-  await boton(page, "Generar la clave").click();
-  await expect(estado).toContainText("Clave generada");
+  await boton(page, "Forget the key").click();
+  await boton(page, "Generate the key").click();
+  await expect(estado).toContainText("Key generated");
   await frase.fill(FRASE);
   await otra.fill(FRASE);
   const segunda = page.waitForEvent("download");
-  await boton(page, "Descargar la copia").click();
+  await boton(page, "Download the copy").click();
   await segunda;
   await guardada.check();
-  await boton(page, "Vincular a mi cuenta").click();
+  await boton(page, "Bind to my account").click();
   await expect(alerta).toContainText(
     "Tu cuenta ya está vinculada a otra clave: la tiene que desvincular un administrador antes. (409 binding_conflict)",
   );
-  await boton(page, "Olvidar la clave").click();
-  await expect(estado).toContainText("Clave olvidada");
+  await boton(page, "Forget the key").click();
+  await expect(estado).toContainText(P.forgotten);
 
   // Los almacenes: nadie los tocó, y están vacíos.
   expect(
@@ -247,14 +250,14 @@ test("el enlace de la copia se revoca pasado VIDA_ENLACE_COPIA_MS, no antes", as
   await espiarAlmacenes(page);
   await page.clock.install();
   await abrir(page);
-  await boton(page, "Generar la clave").click();
-  await expect(page.getByRole("status")).toContainText("Clave generada");
-  await page.getByLabel("Frase de la copia").fill(FRASE);
-  await page.getByLabel("Repite la frase").fill(FRASE);
+  await boton(page, "Generate the key").click();
+  await expect(page.getByRole("status")).toContainText("Key generated");
+  await page.getByLabel("Copy passphrase").fill(FRASE);
+  await page.getByLabel("Repeat the passphrase").fill(FRASE);
   const descarga = page.waitForEvent("download");
-  await boton(page, "Descargar la copia").click();
+  await boton(page, "Download the copy").click();
   await descarga;
-  await expect(page.getByRole("status")).toContainText("Copia descargada");
+  await expect(page.getByRole("status")).toContainText("Copy downloaded");
   const revocados = () =>
     page.evaluate(() => (globalThis as unknown as { __revocados: string[] }).__revocados);
   await page.clock.runFor(VIDA_ENLACE_COPIA_MS - 1_000);
@@ -272,40 +275,40 @@ test("descartar sin copia (sin poder vincular) y olvidar con la vinculación col
   const estado = page.getByRole("status");
 
   // Descartar (sin copia): se puede; vincular sin copia, no (la vinculación va tras la copia).
-  await boton(page, "Generar la clave").click();
-  await expect(estado).toContainText("Clave generada");
-  await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
-  await expect(boton(page, "Descartar la clave sin copia")).toBeEnabled();
-  await boton(page, "Descartar la clave sin copia").click();
-  await expect(estado).toContainText("Clave descartada");
+  await boton(page, "Generate the key").click();
+  await expect(estado).toContainText("Key generated");
+  await expect(boton(page, "Bind to my account")).toBeDisabled();
+  await expect(boton(page, "Discard the key without a copy")).toBeEnabled();
+  await boton(page, "Discard the key without a copy").click();
+  await expect(estado).toContainText(P.discarded);
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
   await expect(page.locator("#h-generar")).toBeFocused();
 
   // Olvidar (con la copia guardada) mientras se vincula.
-  await boton(page, "Generar la clave").click();
-  await expect(estado).toContainText("Clave generada");
-  await page.getByLabel("Frase de la copia").fill(FRASE);
-  await page.getByLabel("Repite la frase").fill(FRASE);
-  await boton(page, "Descargar la copia").click();
-  await expect(estado).toContainText("Copia descargada");
+  await boton(page, "Generate the key").click();
+  await expect(estado).toContainText("Key generated");
+  await page.getByLabel("Copy passphrase").fill(FRASE);
+  await page.getByLabel("Repeat the passphrase").fill(FRASE);
+  await boton(page, "Download the copy").click();
+  await expect(estado).toContainText("Copy downloaded");
   // Recordar la copia: marcado por omisión, y su ayuda dice cuándo desmarcarlo (una decisión: esta
   // prueba la fija).
-  await expect(page.getByLabel("Recordar la copia en este navegador")).toBeChecked();
+  await expect(page.getByLabel(KEY_TEXT.en.recordar)).toBeChecked();
   await expect(page.locator("#clave-recordar-pagina-ayuda")).toContainText(
-    "Desmárcalo si este ordenador es compartido",
+    "Untick it if this computer is shared",
   );
-  await page.getByLabel("He guardado la copia y sé su frase").check();
-  await boton(page, "Vincular a mi cuenta").click();
-  await expect(estado).toContainText("Vinculando");
-  await expect(boton(page, "Olvidar la clave")).toBeEnabled();
-  await boton(page, "Olvidar la clave").click();
-  await expect(estado).toContainText("Clave olvidada");
+  await page.getByLabel("I have saved the copy and know its passphrase").check();
+  await boton(page, "Bind to my account").click();
+  await expect(estado).toContainText(P.binding);
+  await expect(boton(page, "Forget the key")).toBeEnabled();
+  await boton(page, "Forget the key").click();
+  await expect(estado).toContainText(P.forgotten);
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
   await expect(page.getByRole("alert")).toHaveText("");
 
   // Nada se quedó ocupado.
-  await boton(page, "Generar la clave").click();
-  await expect(estado).toContainText("Clave generada");
+  await boton(page, "Generate the key").click();
+  await expect(estado).toContainText("Key generated");
 });
 
 test("olvidar con la vinculación ya presentada y sin respuesta: se dice que pudo hacerse", async ({
@@ -323,19 +326,17 @@ test("olvidar con la vinculación ya presentada y sin respuesta: se dice que pud
   });
   await abrir(page);
   const estado = page.getByRole("status");
-  await boton(page, "Generar la clave").click();
-  await expect(estado).toContainText("Clave generada");
-  await page.getByLabel("Frase de la copia").fill(FRASE);
-  await page.getByLabel("Repite la frase").fill(FRASE);
-  await boton(page, "Descargar la copia").click();
-  await expect(estado).toContainText("Copia descargada");
-  await page.getByLabel("He guardado la copia y sé su frase").check();
-  await boton(page, "Vincular a mi cuenta").click();
+  await boton(page, "Generate the key").click();
+  await expect(estado).toContainText("Key generated");
+  await page.getByLabel("Copy passphrase").fill(FRASE);
+  await page.getByLabel("Repeat the passphrase").fill(FRASE);
+  await boton(page, "Download the copy").click();
+  await expect(estado).toContainText("Copy downloaded");
+  await page.getByLabel("I have saved the copy and know its passphrase").check();
+  await boton(page, "Bind to my account").click();
   await expect.poll(() => presentada).toBe(true);
-  await boton(page, "Olvidar la clave").click();
-  await expect(estado).toHaveText(
-    `Clave olvidada: ya no está en esta página. La vinculación no tuvo respuesta: ${SI_SE_VINCULO}.`,
-  );
+  await boton(page, "Forget the key").click();
+  await expect(estado).toHaveText(P.bindUncertain(P.forgotten, SI_SE_VINCULO));
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
 });
 
@@ -344,33 +345,31 @@ test("si forget y dispose fallan al salir, la página enseña la clave olvidada 
 }) => {
   await page.goto("/pruebas/navegador/pagina-clave.html?cripto-rota");
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
-  await boton(page, "Generar la clave").click();
-  await expect(page.getByRole("status")).toContainText("Clave generada");
+  await boton(page, "Generate the key").click();
+  await expect(page.getByRole("status")).toContainText("Key generated");
   await page.evaluate(() => {
     dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
   });
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
   await expect(page.locator("#clave-datos")).toBeHidden();
-  await expect(page.getByRole("status")).toContainText("La clave se olvidó al salir de la página");
-  await expect(boton(page, "Generar la clave")).toBeEnabled();
+  await expect(page.getByRole("status")).toContainText(P.forgotOnLeave);
+  await expect(boton(page, "Generate the key")).toBeEnabled();
 });
 
 test("al salir de la página (pagehide, también hacia la caché de ida y vuelta) la clave se olvida, y se dice al volver", async ({
   page,
 }) => {
   await abrir(page);
-  await boton(page, "Generar la clave").click();
-  await expect(page.getByRole("status")).toContainText("Clave generada");
+  await boton(page, "Generate the key").click();
+  await expect(page.getByRole("status")).toContainText("Key generated");
   await page.evaluate(() => {
     dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
     dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
   });
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
   await expect(page.locator("#clave-datos")).toBeHidden();
-  await expect(page.getByRole("status")).toHaveText(
-    "La clave se olvidó al salir de la página, sin copia guardada: se ha perdido. Si estaba vinculada, un administrador tiene que desvincularla.",
-  );
-  await expect(boton(page, "Generar la clave")).toBeEnabled();
+  await expect(page.getByRole("status")).toHaveText(P.forgotLost(P.forgotOnLeave));
+  await expect(boton(page, "Generate the key")).toBeEnabled();
 });
 
 test("tras diez minutos sin actividad la clave se olvida, y se dice; la actividad lo aplaza, la de un script no", async ({
@@ -378,8 +377,8 @@ test("tras diez minutos sin actividad la clave se olvida, y se dice; la activida
 }) => {
   await page.clock.install();
   await abrir(page);
-  await boton(page, "Generar la clave").click();
-  await expect(page.getByRole("status")).toContainText("Clave generada");
+  await boton(page, "Generate the key").click();
+  await expect(page.getByRole("status")).toContainText("Key generated");
   await page.clock.runFor(INACTIVIDAD_MS - 60_000);
   await page.keyboard.press("Shift");
   await page.clock.runFor(INACTIVIDAD_MS - 1_000);
@@ -391,9 +390,7 @@ test("tras diez minutos sin actividad la clave se olvida, y se dice; la activida
   });
   await page.clock.runFor(2_000);
   await expect(page.locator("#clave")).toHaveAttribute("data-fase", "sin-clave");
-  await expect(page.getByRole("status")).toHaveText(
-    "La clave se olvidó tras 10 minutos sin actividad, sin copia guardada: se ha perdido. Si estaba vinculada, un administrador tiene que desvincularla.",
-  );
+  await expect(page.getByRole("status")).toHaveText(P.forgotLost(P.forgotIdle(10)));
 });
 
 test("un reto malicioso (otra audiencia) o caducado: no se firma, no se presenta nada, y se dice por qué", async ({
@@ -401,18 +398,18 @@ test("un reto malicioso (otra audiencia) o caducado: no se firma, no se presenta
 }) => {
   const d = await demonioFalso(page);
   await abrir(page);
-  await boton(page, "Generar la clave").click();
-  await expect(page.getByRole("status")).toContainText("Clave generada");
+  await boton(page, "Generate the key").click();
+  await expect(page.getByRole("status")).toContainText("Key generated");
   await guardarCopia(page, FRASE);
   d.retoDado = { aud: "https://otro-demonio.example" };
-  await boton(page, "Vincular a mi cuenta").click();
+  await boton(page, "Bind to my account").click();
   await expect(page.getByRole("alert")).toContainText("El reto es para otro demonio");
   d.retoDado = {};
   d.vida = -5;
-  await boton(page, "Vincular a mi cuenta").click();
+  await boton(page, "Bind to my account").click();
   await expect(page.getByRole("alert")).toContainText("El reto caducó");
   expect(d.presentadas).toEqual([]);
-  await expect(boton(page, "Vincular a mi cuenta")).toBeEnabled();
+  await expect(boton(page, "Bind to my account")).toBeEnabled();
 });
 
 test("sin sesión no se vincula (y se dice); un fichero demasiado grande no se lee como copia", async ({
@@ -422,16 +419,14 @@ test("sin sesión no se vincula (y se dice); un fichero demasiado grande no se l
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   const grande = info.outputPath("grande.json");
   writeFileSync(grande, `{"v":1,"x":"${"a".repeat(70 * 1024)}"}`);
-  await page.getByLabel("Fichero de la copia").setInputFiles(grande);
-  await page.getByLabel("Frase", { exact: true }).fill(FRASE);
-  await boton(page, "Abrir la copia").click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "El fichero pasa de 64 KiB: no es una copia de una clave.",
-  );
-  await boton(page, "Generar la clave").click();
-  await expect(page.getByRole("status")).toContainText("Clave generada");
-  await expect(boton(page, "Vincular a mi cuenta")).toBeDisabled();
-  await expect(page.locator("#clave-vinculacion")).toHaveText("Entra con tu cuenta para vincular.");
+  await page.getByLabel("Backup file").setInputFiles(grande);
+  await page.getByLabel("Passphrase", { exact: true }).fill(FRASE);
+  await boton(page, "Open the copy").click();
+  await expect(page.getByRole("alert")).toHaveText(P.tooBig);
+  await boton(page, "Generate the key").click();
+  await expect(page.getByRole("status")).toContainText("Key generated");
+  await expect(boton(page, "Bind to my account")).toBeDisabled();
+  await expect(page.locator("#clave-vinculacion")).toHaveText(P.signInToBind);
   // Sin sesión, el foco va a la copia, no a vincular.
   await expect(page.locator("#h-copia")).toBeFocused();
 });

@@ -93,7 +93,7 @@ export const DIR_FLUJOS = join("test-results", "flujos");
 /**
  * Espera a que la página se asiente: ninguna animación ni transición finita en marcha (hasta 3 s:
  * una que no acaba no bloquea el paso), y dos fotogramas. Una espera fija fallaba según la carga
- * (mae-87, 29/11: cada vuelta, otra comprobación).
+ * (cada vuelta, otra comprobación).
  */
 export async function asentar(page: Page): Promise<void> {
   await page
@@ -151,6 +151,13 @@ function vigilarConsola(page: Page): () => string[] {
 const nombreCombinacion = (c: Combinacion) => `${String(c.ancho)}-${c.modo}`;
 
 /** Las pruebas de un flujo: una por combinación (el navegador, el del proyecto). */
+/**
+ * Capas en todos los flujos: cada cuña del grafo de las notas (vendor/quartz-chord-graph, en la
+ * columna derecha de cada página) es la suya. Son formas que se tocan sin pisarse: sus cajas sí se
+ * pisan. Así no se comparan entre ellas, y cada una, con todo lo demás, sí.
+ */
+const CAPAS_SIEMPRE = [".chord-graph-wedge"] as const;
+
 export function probarFlujo<E>(f: Flujo<E>): void {
   test.describe(`${f.id} — ${f.titulo}`, () => {
     if (contrastPass) test.use({ bypassCSP: true });
@@ -189,7 +196,9 @@ export function probarFlujo<E>(f: Flujo<E>): void {
               await asentar(page);
               const captura = join(dir, `${String(i + 1).padStart(2, "0")}.png`);
               await page.screenshot({ path: captura });
-              const problemas = problemasDe(await page.evaluate(medir, f.capas ?? []));
+              const problemas = problemasDe(
+                await page.evaluate(medir, [...CAPAS_SIEMPRE, ...(f.capas ?? [])]),
+              );
               const errores = consola();
               if (fallo !== undefined) {
                 const linea: Entrada = {

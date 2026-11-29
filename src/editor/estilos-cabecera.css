@@ -1,0 +1,287 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Las reglas de la cabecera (#cabecera) y, en el teléfono, la carcasa (el cajón, el menú), con los componentes de Web Awesome y nuestros tokens (estilos.css, tema-wa.css).
+   Se carga después de estilos.css: lo de aquí gana a lo de allí sin tocarlo.
+
+   Como la cabecera del sitio de referencia (el de Quartz): el historial, dos píldoras con su texto
+   («Back», «Forward»); la ruta, texto callado; el estado, callado si todo está guardado y una ficha si
+   no; las acciones de la KB, juntas y calladas, con una principal como mucho («View»). */
+
+#cabecera {
+  gap: 0.75rem;
+}
+
+/* ---------- El historial: dos píldoras con su icono y su texto ---------- */
+#historial {
+  display: flex;
+  gap: 0.5rem;
+  flex: none;
+}
+#historial wa-button {
+  font-size: 0.85rem;
+}
+/* De la altura de las del sitio (28 px), no de la de un control de formulario. */
+#historial wa-button::part(button) {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 0.6rem;
+}
+/* Hasta 1279 px no caben con la sesión y las acciones (lo vio la prueba de la disposición a 1024 px):
+   atrás y adelante quedan en el navegador. */
+@media (max-width: 1279px) {
+  #historial {
+    display: none;
+  }
+}
+#historial wa-button svg {
+  width: 1em;
+  height: 1em;
+}
+
+/* ---------- La ruta: «KB › página», callada ----------
+   Nunca cortada en algo sin sentido: entera si cabe; si no, solo la página (data-modo="page", lo decide
+   cabecera.ts, breadcrumbMode), con puntos suspensivos si ni ella cabe (entera en su title). Su ancho
+   no depende de lo de dentro (contain): es el que queda en la fila. */
+#ruta {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--apagado);
+  contain: inline-size;
+}
+#ruta-kb {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--apagado);
+}
+#ruta-sep {
+  flex: none;
+}
+#ruta-actual {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--texto);
+}
+/* Fuera de la fila, sin verse, pero medible (cabecera.ts la mide para saber si ya cabe). */
+@media (min-width: 761px) {
+  #ruta[data-modo="page"] > #ruta-kb,
+  #ruta[data-modo="page"] > #ruta-sep {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
+/* ---------- El estado: callado si todo está guardado; una ficha si no ----------
+   #estado lleva la frase entera para el lector de pantalla (y las pruebas); a la vista, la ficha. */
+#chip-estado {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 15rem;
+  font-size: 0.85rem;
+  --wa-color-fill-quiet: var(--panel);
+  --wa-color-border-normal: var(--borde-panel);
+  --wa-color-on-quiet: var(--texto);
+}
+/* #estado, fuera de la fila (oculto-visual): sin el ancho mínimo que estilos.css le daba en ella. */
+#cabecera > #estado {
+  min-width: 0;
+  max-width: none;
+}
+#chip-estado[hidden] {
+  display: none;
+}
+#chip-estado .chip-punto {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--apagado);
+}
+#chip-estado .chip-texto {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#chip-estado[data-tono="brand"] {
+  --wa-color-fill-quiet: var(--highlight);
+  --wa-color-border-normal: color-mix(in srgb, var(--acento) 40%, var(--fondo));
+}
+#chip-estado[data-tono="brand"] .chip-punto {
+  background: var(--acento);
+}
+#chip-estado[data-tono="warning"] {
+  --wa-color-fill-quiet: var(--aviso-warning-fondo);
+  --wa-color-border-normal: var(--aviso-warning-borde);
+}
+#chip-estado[data-tono="warning"] .chip-punto {
+  background: var(--aviso-warning);
+}
+#chip-estado[data-tono="danger"] {
+  --wa-color-fill-quiet: var(--aviso-failure-fondo);
+  --wa-color-border-normal: var(--aviso-failure-borde);
+}
+#chip-estado[data-tono="danger"] .chip-punto {
+  background: var(--aviso-failure);
+}
+/* «Saved just now»: callado, sin caja (estilos.css le daba la de una ficha). */
+#guardado {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.8rem;
+  color: var(--apagado);
+}
+#guardado:empty {
+  display: none;
+}
+
+/* ---------- Las acciones de la KB: juntas y calladas; «View», la principal ---------- */
+#enlaces-kb {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+  margin-left: auto;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+#enlaces-kb > a {
+  padding: 0.2rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: var(--wa-border-radius-m);
+  color: var(--texto);
+}
+#enlaces-kb > a:hover {
+  color: var(--acento);
+  background: var(--highlight);
+}
+#enlaces-kb > a[hidden] {
+  display: none;
+}
+#enlaces-kb > a.accion-principal {
+  margin-right: 0.25rem;
+  border-color: var(--borde-control);
+}
+#enlaces-kb > a.accion-principal:hover {
+  border-color: var(--acento);
+  background: none;
+}
+
+/* ---------- El velo de un cajón abierto: tapa la página, no la cabecera; un clic en él lo cierra
+   (marco.ts) ---------- */
+@media (max-width: 1279px) {
+  .marco[data-der-movil="abierto"]::after {
+    content: "";
+    position: fixed;
+    inset: var(--alto-fila) 0 0 0;
+    z-index: 9;
+    backdrop-filter: brightness(0.7);
+  }
+  /* Sin la sombra de estilos.css (un color suelto): el borde y el velo ya lo separan. */
+  html .marco .col-der.col-der {
+    box-shadow: none;
+  }
+}
+
+/* ---------- El teléfono (≤760 px; marco.ts, CAJON_HASTA): el contenido primero ----------
+   En la fila de arriba, como el sitio a 390 px: el menú, el título de la KB y sitio para buscar; nada
+   más que lo que haga falta (la ficha del estado, si algo no está guardado). */
+@media (max-width: 760px) {
+  #cabecera {
+    gap: 0.5rem;
+  }
+  /* La KB, como título (el del sitio en su cabecera); la página ya está en su propio título. */
+  #cabecera > #ruta {
+    display: flex;
+  }
+  #ruta-sep,
+  #ruta-actual {
+    display: none;
+  }
+  html #ruta > #ruta-kb {
+    display: block;
+    color: var(--acento);
+    font-weight: 700;
+    font-size: 1.05rem;
+  }
+  /* Con la sesión, el selector de las KB ya la dice. */
+  #cabecera:has(#selector-kb:not([hidden])) > #ruta {
+    display: none;
+  }
+  #guardado {
+    display: none;
+  }
+  /* Unas palabras, enteras: cede antes la ruta (y, con la sesión, la clave y la KB del selector). */
+  #chip-estado {
+    flex: none;
+    max-width: 9.5rem;
+  }
+  /* Con la sesión (la clave, quien entró y «Sign out» en la fila), la ficha no cabe entera: solo su
+     punto, del color del estado. La frase entera sigue en #estado (el lector de pantalla), y la clave
+     dice a su lado lo suyo («Cerrada»). Sin esto, «Sign out» pisaba la pestaña derecha (flujo 3, 390). */
+  #cabecera:has(#zona-sesion #sesion) #chip-estado .chip-texto {
+    display: none;
+  }
+  #enlaces-kb {
+    gap: 0;
+  }
+  /* Una acción como mucho: la principal si la hay, y ninguna más mientras la ficha está a la vista (la
+     KB, en su título, no se queda en «T…»). Con la sesión, todas están en el menú del selector. */
+  #enlaces-kb:has(> .accion-principal) > a:not(.accion-principal),
+  #cabecera:has(> #chip-estado:not([hidden])) #enlaces-kb > a:not(.accion-principal) {
+    display: none;
+  }
+  #enlaces-kb > a {
+    padding: 0.2rem 0.4rem;
+  }
+
+  /* Las pestañas: botones de icono, sin el cuadrado oscuro; la de las páginas es el menú. */
+  html .pestana-panel.pestana-panel.pestana-panel {
+    border-color: transparent;
+    background: transparent;
+    color: var(--texto);
+    box-shadow: none;
+  }
+  html .pestana-panel.pestana-panel.pestana-panel::before {
+    content: none;
+  }
+  html .pestana-panel.pestana-panel.pestana-panel:hover {
+    background: var(--highlight);
+    border-color: var(--linea);
+  }
+  html .pestana-panel.pestana-panel.pestana-panel[aria-expanded="true"] {
+    background: var(--fondo-elegido);
+  }
+  html .pestana-panel.pestana-panel.pestana-panel svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* El cajón de las páginas: bajo la cabecera, hasta abajo, con su borde y su sombra; el velo detrás. */
+  .marco[data-izq-movil="abierto"]::after {
+    content: "";
+    position: fixed;
+    inset: var(--alto-fila) 0 0 0;
+    z-index: 9;
+    backdrop-filter: brightness(0.7);
+  }
+  html .marco .col-izq.col-izq {
+    width: min(20rem, 86vw);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--fondo);
+    border-top: 1px solid var(--borde-panel);
+    box-shadow: none;
+  }
+}

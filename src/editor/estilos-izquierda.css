@@ -1,0 +1,385 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Las reglas de la columna izquierda (#paginas): la marca, el buscador, el tema y el explorador, con los componentes de Web Awesome y nuestros tokens (estilos.css, tema-wa.css).
+   Se carga después de estilos.css: lo de aquí gana a lo de allí sin tocarlo. Las medidas, las del
+   sitio de Quartz (sus estilos: explorer, search, darkmode, selector-tema, org-version). */
+
+/* Lo atenuado de la columna y del índice (las páginas, «New page», las cuentas, el pie): el texto al 75 %
+   sobre el fondo, como la opacidad de Quartz. No --apagado: en algunas paletas no llega al contraste
+   de un texto (Nord claro, 1,7:1). */
+.col-izq,
+.hoja.indice {
+  --izq-quieto: color-mix(in srgb, var(--texto) 75%, var(--fondo));
+}
+
+/* ---------- El buscador: un wa-input con nuestra lupa, de 2rem, con el borde de un control ---------- */
+.col-izq .fila-herramientas {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.filtro-izq {
+  flex: 1 1 auto;
+  min-width: 0;
+  --wa-form-control-height: 2rem;
+  --wa-form-control-border-radius: 4px;
+  --wa-form-control-padding-inline: 0.5rem;
+}
+/* La etiqueta, para el lector de pantalla (a la vista ya están la lupa y el texto de ayuda). */
+.filtro-izq::part(form-control-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.filtro-izq::part(input-wrapper) {
+  height: 2rem;
+  border-color: var(--borde-control);
+  background: var(--fondo);
+}
+.filtro-izq::part(input) {
+  font-size: 1rem;
+  color: var(--texto);
+}
+.filtro-izq > svg[slot="start"] {
+  width: 18px;
+  height: 18px;
+  color: var(--texto);
+  stroke-width: 1.5;
+}
+
+/* ---------- El tema: un icono (sol o luna) y su chevrón; el menú con el modo y la paleta de MAE ---------- */
+.tema-caja {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.tema-caja[hidden] {
+  display: none;
+}
+.tema-boton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  height: 2rem;
+  padding: 0 0.2rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--texto);
+  cursor: pointer;
+}
+.tema-boton > svg:first-child {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
+}
+.tema-boton > svg:last-child {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s;
+}
+.tema-boton[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.tema-boton:hover,
+.tema-boton:focus-visible {
+  color: var(--acento);
+}
+.tema-panel {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.25rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 6px;
+  background: var(--fondo);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--texto) 18%, transparent);
+}
+.tema-panel[hidden] {
+  display: none;
+}
+/* Los dos botones de MAE, como las filas del menú de Quartz (selector-tema-menu). */
+.tema-panel .mae-theme:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: 0;
+}
+.tema-panel .mae-theme > button {
+  width: 100%;
+  min-height: 2rem;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--texto);
+  font-size: 0.875rem;
+  text-align: left;
+}
+.tema-panel .mae-theme > button:hover,
+.tema-panel .mae-theme > button:focus-visible,
+.tema-panel #mae-palette-button[aria-expanded="true"] {
+  background: var(--highlight);
+}
+.tema-panel .mae-theme > button:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: -2px;
+}
+.tema-panel #mae-mode-toggle[aria-pressed="true"] {
+  color: var(--acento);
+}
+.tema-panel #mae-mode-toggle .mae-mode-icon {
+  border-color: currentColor;
+  box-shadow: inset 0.4375rem 0 0 0 currentColor;
+}
+/* Puesto, con su marca a la derecha; la paleta, con su chevrón (abre el menú de MAE). */
+.tema-panel #mae-mode-toggle[aria-pressed="true"]::after {
+  content: "✓";
+  margin-inline-start: auto;
+}
+.tema-panel #mae-palette-button::after {
+  content: "";
+  flex-shrink: 0;
+  width: 0.35em;
+  height: 0.35em;
+  margin-inline-start: auto;
+  border-top: 1.5px solid;
+  border-right: 1.5px solid;
+  transform: rotate(45deg);
+}
+
+/* ---------- La fila del explorador: «Explorer» (pliega el árbol) y «New page», discreto ---------- */
+.col-izq .fila-paginas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.col-izq .titulo-explorador {
+  margin: 0;
+  font-size: 1rem;
+}
+.plegar-explorador {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--titulo);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.plegar-explorador > svg {
+  width: 18px;
+  height: 18px;
+  margin-inline-start: 0.5rem;
+  opacity: 0.8;
+  transition: transform 0.3s;
+}
+.plegar-explorador[aria-expanded="false"] > svg {
+  transform: rotate(-90deg);
+}
+.nueva-pagina {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--izq-quieto);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.nueva-pagina > svg {
+  width: 14px;
+  height: 14px;
+}
+.nueva-pagina:hover,
+.nueva-pagina:focus-visible {
+  color: var(--acento);
+  background: var(--highlight);
+}
+
+/* ---------- El árbol (wa-tree): carpetas en el color de los enlaces, páginas atenuadas; la actual,
+   en seminegrita, con su raya (explorer de Quartz). Se desplaza él; el pie queda abajo. ---------- */
+.col-izq #nodos {
+  flex: 0 1 auto;
+  min-height: 3rem;
+  margin: -0.5rem -4px 0;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  --indent-size: 0;
+  --indent-guide-width: 0;
+}
+.col-izq #nodos[hidden] {
+  display: none;
+}
+#nodos wa-tree-item::part(indentation) {
+  display: none;
+}
+#nodos wa-tree-item::part(item) {
+  align-items: flex-start;
+  padding: 0.225rem 0;
+  border-inline-start: 0;
+}
+#nodos wa-tree-item[selected]::part(item) {
+  background: none;
+}
+/* Las páginas, sin el hueco del chevrón; las de una carpeta, tras su raya (como en Quartz). */
+#nodos wa-tree-item[data-nodo]::part(expand-button) {
+  display: none;
+}
+#nodos wa-tree-item[data-carpeta]::part(children) {
+  margin-inline-start: 4px;
+  padding-inline-start: 0.6rem;
+  border-inline-start: 1px solid var(--borde-panel);
+}
+#nodos wa-tree-item[data-carpeta]::part(expand-button) {
+  width: auto;
+  height: 1.3em;
+  margin-inline-end: 5px;
+  color: var(--acento);
+}
+#nodos wa-tree-item[data-carpeta] > svg[slot] {
+  width: 12px;
+  height: 12px;
+}
+#nodos .carpeta-nombre {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--acento);
+  cursor: pointer;
+}
+#nodos wa-tree-item[data-carpeta]:hover > .carpeta-nombre {
+  color: var(--acento-2);
+}
+#nodos .carpeta-cuenta {
+  flex: none;
+  margin-inline-start: 0.4rem;
+  color: var(--izq-quieto);
+  font-size: 0.8rem;
+}
+#nodos wa-tree-item > a {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+  color: var(--izq-quieto);
+  text-decoration: none;
+}
+#nodos wa-tree-item > a:hover {
+  color: var(--acento-2);
+}
+#nodos wa-tree-item > a[aria-current="page"] {
+  display: block;
+  padding-inline-start: 0.4rem;
+  border-inline-start: 3px solid currentColor;
+  font-weight: 600;
+  color: var(--acento-2);
+}
+
+/* ---------- El pie: la versión y «Review», pequeño, abajo de la columna (org-version de Quartz) ---------- */
+.pie-izq {
+  margin-top: auto;
+  font-size: 0.85rem;
+  color: var(--izq-quieto);
+}
+.pie-izq a {
+  color: var(--acento);
+}
+
+/* ---------- En el teléfono, la columna es el cajón: sin pie (como en Quartz), el árbol a lo alto ---------- */
+@media (max-width: 760px) {
+  .pie-izq {
+    display: none;
+  }
+  .col-izq #nodos {
+    flex: 1 1 auto;
+  }
+  #nodos wa-tree-item::part(item) {
+    padding: 0.35rem 0;
+  }
+}
+
+/* ---------- El índice (t-indice): un listado como los de Quartz: título, cuenta, y las páginas por
+   carpeta, cada una su encabezado, su cuenta y su lista ---------- */
+.hoja.indice #indice-resumen {
+  margin: 0.5rem 0 0;
+  color: var(--texto);
+}
+.indice-paginas {
+  columns: auto;
+  margin: 0;
+}
+.indice-grupo {
+  margin-top: 2rem;
+}
+.indice-grupo > h2 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+.indice-cuenta {
+  margin: 0.25rem 0 0.75rem;
+  color: var(--izq-quieto);
+}
+.indice-lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.indice-paginas .indice-lista li {
+  padding: 0;
+  margin: 0 0 0.5rem;
+}
+.indice-lista a {
+  font-weight: 600;
+  color: var(--acento);
+  text-decoration: none;
+}
+.indice-lista a:hover {
+  text-decoration: underline;
+}
+
+/* El menú de las paletas de MAE (lo coloca él, position: fixed), con el aspecto del menú del tema. */
+.tema-panel .mae-menu {
+  padding: 0.25rem;
+  border-color: var(--borde-panel);
+  border-radius: 6px;
+  background: var(--fondo);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--texto) 18%, transparent);
+  font-size: 0.875rem;
+}
+.tema-panel .mae-menu-item {
+  border-radius: 4px;
+}
+.tema-panel .mae-menu-item:hover,
+.tema-panel .mae-menu-item[aria-expanded="true"] {
+  background: var(--highlight);
+}
+.tema-panel .mae-menu-item[aria-checked="true"] {
+  color: var(--acento);
+}

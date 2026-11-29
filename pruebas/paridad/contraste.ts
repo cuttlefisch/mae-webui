@@ -36,7 +36,11 @@ export function estimarEnPagina({
   permitidos,
   ocultosPermitidos,
 }: {
-  selectores: string[];
+  /**
+   * Lo que se estima: un selector, o el camino de axe a algo dentro de una sombra (el anfitrión, y
+   * dentro de su shadowRoot el siguiente…): unidos con comas, el camino daba con el anfitrión entero.
+   */
+  selectores: (string | string[])[];
   permitidos: string[];
   ocultosPermitidos: string[];
 }): Estimacion[] {
@@ -231,7 +235,18 @@ export function estimarEnPagina({
       return peor;
     };
 
-    const elementos = selectores.map((s) => document.querySelector(s));
+    const resolver = (s: string | string[]): Element | null => {
+      if (!Array.isArray(s)) return document.querySelector(s);
+      let raiz: ParentNode | null = document;
+      let el: Element | null = null;
+      for (const paso of s) {
+        el = raiz?.querySelector(paso) ?? null;
+        if (!el) return null;
+        raiz = el.shadowRoot;
+      }
+      return el;
+    };
+    const elementos = selectores.map(resolver);
     // Una primera pasada sin desplazar, para medir lo que está bajo el puntero mientras lo está; el
     // resto se trae a la vista después.
     const resultados = elementos.map((el): Estimacion | null => {
@@ -447,7 +462,8 @@ export async function auditar(page: Page, o: Opciones = {}): Promise<Resultado> 
   });
   await page.addScriptTag({ content: codigoDeAxe() });
   type Nodo = {
-    target: string[];
+    /** Un selector por elemento; dentro de una sombra, el camino (anfitrión, y dentro, el siguiente). */
+    target: (string | string[])[];
     html: string;
     any: { data?: { contrastRatio?: number; fgColor?: string; bgColor?: string } }[];
   };
@@ -464,7 +480,7 @@ export async function auditar(page: Page, o: Opciones = {}): Promise<Resultado> 
     ).axe.run(document, { runOnly: ["color-contrast"], resultTypes: ["violations", "incomplete"] }),
   );
   const describir = (n: Nodo) =>
-    `${n.target.join(" ")}  "${(/>([^<]{1,30})/.exec(n.html) ?? [])[1] ?? ""}"`;
+    `${n.target.map((t) => (Array.isArray(t) ? t.join(" >>> ") : t)).join(" ")}  "${(/>([^<]{1,30})/.exec(n.html) ?? [])[1] ?? ""}"`;
   const fallos = r.violations.flatMap((v) =>
     v.nodes.map((n) => {
       const d = n.any[0]?.data ?? {};

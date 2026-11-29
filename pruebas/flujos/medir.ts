@@ -12,9 +12,13 @@
 // - Lo de dentro de un <details> cerrado (salvo su summary) no está a la vista: el navegador le da caja
 //   aunque no lo pinte (la primera vuelta de Flujo 2 y Flujo 3 lo contó como tapado).
 // - Lo que está encima a propósito: lo de dentro de un <details> abierto (salvo su summary), de un
-//   <dialog> abierto o de un popover abierto.
+//   <dialog> abierto o de un popover abierto; y sus equivalentes de Web Awesome (wa-details abierto,
+//   wa-dialog y wa-dropdown abiertos, cuyos <details> y <dialog> están en su sombra), y lo que lleva
+//   data-encima (el panel de resultados del buscador). Un wa-details cerrado, como un <details>
+//   cerrado: lo de dentro, salvo sus ranuras de cabecera, no se ve.
 // - El foco: lo que lo tiene, y si se ve (en la ventana, dentro de lo que recorta y sin nada encima).
-// - Lo de dentro de [inert] no se cuenta como control (no se enfoca, no se pulsa, no se anuncia).
+// - Lo de dentro de [inert] no se cuenta (no se enfoca, no se pulsa, no se anuncia): ni los controles
+//   ni lo que avisa o flota (detrás de un cajón abierto, con su velo).
 // - Las capas que declare el flujo (un selector; Flujo 15, cada planta de la vista en 3D): cada
 //   elemento dice en cuál está, y geometria.ts no compara los de capas distintas (que una planta se
 //   proyecte sobre otra es lo que hace la vista). Dentro de una capa, y con lo de fuera, sí. Un
@@ -28,12 +32,18 @@ export function medir(capas: readonly string[] = []): Medida {
     '[role="link"], [tabindex]:not([tabindex="-1"])';
   const ancho = document.documentElement.clientWidth;
   const alto = document.documentElement.clientHeight;
-  /** Dentro de un <details> cerrado (salvo su summary): no se pinta, aunque tenga caja. */
+  /** Un wa-details (Web Awesome): su <details> está en su sombra; lo de dentro llega por ranuras. */
+  const esWaDetails = (e: Element | null): e is HTMLElement => e?.localName === "wa-details";
+  /** Lo de un wa-details que se ve con él cerrado: su resumen y sus iconos (sus ranuras). */
+  const ranuraDeCabecera = (e: Element): boolean =>
+    ["summary", "expand-icon", "collapse-icon"].includes(e.getAttribute("slot") ?? "");
+  /** Dentro de un <details> (o un wa-details) cerrado, salvo su resumen: no se pinta, aunque tenga caja. */
   const enDetallesCerrado = (el: Element): boolean => {
     for (let a: Element | null = el; a; a = a.parentElement) {
       const padre = a.parentElement;
       if (padre instanceof HTMLDetailsElement && !padre.open && a.tagName !== "SUMMARY")
         return true;
+      if (esWaDetails(padre) && !padre.hasAttribute("open") && !ranuraDeCabecera(a)) return true;
     }
     return false;
   };
@@ -68,14 +78,36 @@ export function medir(capas: readonly string[] = []): Medida {
     const texto = el.textContent.trim().replace(/\s+/g, " ").slice(0, 30);
     return `${el.tagName.toLowerCase()}${id}${clase}${texto ? ` «${texto}»` : ""}`;
   };
-  const encima = (el: Element): boolean => {
+  /** Lo de encima a propósito que lo lleva (el más cercano): su raíz, o null si no está encima. */
+  const raizEncima = (el: Element): Element | null => {
     for (let a: Element | null = el; a; a = a.parentElement) {
       const padre = a.parentElement;
-      if (padre instanceof HTMLDetailsElement && padre.open && a.tagName !== "SUMMARY") return true;
-      if (a instanceof HTMLDialogElement && a.open) return true;
-      if (a.hasAttribute("popover") && a.matches(":popover-open")) return true;
+      if (padre instanceof HTMLDetailsElement && padre.open && a.tagName !== "SUMMARY")
+        return padre;
+      if (esWaDetails(padre) && padre.hasAttribute("open") && !ranuraDeCabecera(a)) return padre;
+      if (a instanceof HTMLDialogElement && a.open) return a;
+      // Los de Web Awesome: su <dialog> o su desplegable, en su sombra; el anfitrión, abierto.
+      if ((a.localName === "wa-dialog" || a.localName === "wa-dropdown") && a.hasAttribute("open"))
+        return a;
+      if (a.hasAttribute("popover") && a.matches(":popover-open")) return a;
+      // Lo que se declara encima a propósito (un panel de resultados bajo el buscador).
+      if (a.hasAttribute("data-encima")) return a;
     }
-    return false;
+    return null;
+  };
+  const encima = (el: Element): boolean => raizEncima(el) !== null;
+  // Cada raíz de encima, con un número: lo de dos distintas (un desplegable abierto y el panel del
+  // buscador sobre él) no se pisa entre sí; lo de una misma, sí.
+  const raices = new Map<Element, number>();
+  const numeroDeRaiz = (el: Element): number | undefined => {
+    const r = raizEncima(el);
+    if (r === null) return undefined;
+    if (!raices.has(r)) raices.set(r, raices.size);
+    return raices.get(r);
+  };
+  const raizDe = (el: Element): { raizEncima?: number } => {
+    const n = numeroDeRaiz(el);
+    return n === undefined ? {} : { raizEncima: n };
   };
   /** Si el centro de la caja se ve: dentro de la ventana y de todo contenedor que recorta. */
   const centroAlaVista = (el: Element, x: number, y: number): boolean => {
@@ -119,7 +151,8 @@ export function medir(capas: readonly string[] = []): Medida {
   for (const el of document.querySelectorAll(CONTROLES))
     if (visible(el) && el.closest("[inert]") === null) candidatos.add(el);
   for (const el of document.querySelectorAll("body *"))
-    if ((flota(el) || avisa(el)) && visible(el)) candidatos.add(el);
+    if ((flota(el) || avisa(el)) && visible(el) && el.closest("[inert]") === null)
+      candidatos.add(el);
   const hojas = [...candidatos].filter(
     (el) => ![...candidatos].some((o) => o !== el && el.contains(o)),
   );
@@ -169,7 +202,11 @@ export function medir(capas: readonly string[] = []): Medida {
       const capaDelQueTapa = hit === null ? undefined : capaDe(hit);
       const otraCapa =
         !suyo && capa !== undefined && capaDelQueTapa !== undefined && capaDelQueTapa !== capa;
-      pulsable = tapaAProposito || otraCapa ? null : suyo;
+      // Una forma SVG que no es un rectángulo (una cuña del grafo, un anillo): el centro de su caja puede
+      // caer fuera de ella, sobre el <svg> o un contenedor suyo. Lo que hay ahí es su fondo, no algo
+      // que la tape: no se juzga. (Una caja HTML, en su centro, siempre es ella o lo que la tapa.)
+      const fondoDeLaForma = el instanceof SVGElement && hit !== null && !suyo && hit.contains(el);
+      pulsable = tapaAProposito || otraCapa || fondoDeLaForma ? null : suyo;
     }
     // Lo que se ve de su caja: recortada por sus contenedores con desplazamiento (lo que queda fuera de
     // uno no se pinta, y no pisa nada: la pasada de contraste desplaza y dejaba el panel de las plantas
@@ -190,6 +227,7 @@ export function medir(capas: readonly string[] = []): Medida {
         caja: { x: r.left, y: r.top, d: r.right, b: r.bottom },
         cajaVisible: vista,
         encima: encima(el),
+        ...raizDe(el),
         control,
         pulsable,
         nombre: control ? nombre(el) : "",

@@ -2,30 +2,36 @@
 // Crear y borrar páginas desde el editor (ADR-036, enmienda 2, de MAE; el proveedor, en
 // proveedor.ts): «Nueva página» en la columna de las páginas, con un diálogo que pide su título; y
 // «Borrar esta página» en la columna derecha de una, con su confirmación. Lo que MAE niega se dice
-// en palabras, por su kind. Todo con textContent.
+// en palabras, por su kind. Todo con textContent. Los diálogos, wa-dialog (dialogos.ts); sus textos, del
+// catálogo de los controles (textos-controles.ts).
+import { closeDialog, openDialog } from "./dialogos.ts";
+import { uiLanguage } from "./idioma.ts";
 import { ErrorDeLectura } from "./pestana.ts";
+import { CONTROLS_TEXT, type ControlsText } from "./textos-controles.ts";
 
 /** Lo que se dice de una negativa al crear o borrar, por su kind (y si no, su texto). */
-export function textoDeNegativaPagina(e: unknown): string {
+export function textoDeNegativaPagina(
+  e: unknown,
+  t: ControlsText["pageRefusals"] = CONTROLS_TEXT[uiLanguage()].pageRefusals,
+): string {
   if (e instanceof ErrorDeLectura) {
     switch (e.kind) {
       case "role_forbidden":
-        return "Solo quien edita esta KB puede crear o borrar páginas.";
+        return t.role_forbidden;
       case "invalid_transition":
-        return "Esta página tiene revisiones en la revisión de documentos: no se borra, se deroga.";
+        return t.invalid_transition;
       case "signature_required":
       case "signature_invalid":
-        return "MAE no aceptó la firma. Abre tu clave y vuelve a probar.";
+        return t.signature;
       case "epoch_fenced":
-        return "Tu permiso en esta KB acaba de cambiar. Vuelve a probar en un momento.";
+        return t.epoch_fenced;
       default:
         break;
     }
-    if (/abre tu clave/i.test(e.message))
-      return "Abre tu clave: en esta KB, crear o borrar una página va firmado.";
-    return `No se pudo: ${e.message}`;
+    if (/abre tu clave/i.test(e.message)) return t.openKey;
+    return t.failed(e.message);
   }
-  return `No se pudo: ${e instanceof Error ? e.message : String(e)}`;
+  return t.failed(e instanceof Error ? e.message : String(e));
 }
 
 /** Va a `url` por el enrutador de la carcasa (un clic en un enlace propio: sin recargar). */
@@ -45,7 +51,7 @@ export function montarNuevaPagina(
   enlaceDe: (nodo: string) => string,
 ): void {
   const boton = raiz.querySelector<HTMLButtonElement>("#nueva-pagina");
-  const dialogo = raiz.querySelector<HTMLDialogElement>("#dialogo-nueva-pagina");
+  const dialogo = raiz.querySelector<HTMLElement>("#dialogo-nueva-pagina");
   const formulario = dialogo?.querySelector("form");
   const titulo = raiz.querySelector<HTMLInputElement>("#titulo-nueva-pagina");
   const error = raiz.querySelector<HTMLElement>("#error-nueva-pagina");
@@ -59,18 +65,17 @@ export function montarNuevaPagina(
   boton.addEventListener("click", () => {
     titulo.value = "";
     callar();
-    dialogo.showModal();
-    titulo.focus();
+    openDialog(dialogo, titulo);
   });
   cancelar.addEventListener("click", () => {
-    dialogo.close();
+    void closeDialog(dialogo);
   });
   formulario.noValidate = true;
   formulario.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const t = titulo.value.trim();
     if (t === "") {
-      error.textContent = "Escribe el título de la página.";
+      error.textContent = CONTROLS_TEXT[uiLanguage()].newPage.emptyTitle;
       error.hidden = false;
       titulo.focus();
       return;
@@ -80,8 +85,10 @@ export function montarNuevaPagina(
     void crear(t).then(
       (id) => {
         crearBoton.disabled = false;
-        dialogo.close();
-        irA(enlaceDe(id));
+        // A la página nueva cuando el diálogo ya devolvió el foco (dialogos.ts).
+        void closeDialog(dialogo).then(() => {
+          irA(enlaceDe(id));
+        });
       },
       (e: unknown) => {
         crearBoton.disabled = false;
@@ -103,7 +110,7 @@ export function montarBorrarPagina(
   const aviso = raiz.querySelector<HTMLElement>("#borrar-pagina-aviso");
   const doc = raiz instanceof Document ? raiz : (raiz as Node).ownerDocument;
   // El diálogo está fuera de las columnas (en el documento), como el de «Nueva página».
-  const dialog = doc?.querySelector<HTMLDialogElement>("#dialogo-borrar-pagina") ?? null;
+  const dialog = doc?.querySelector<HTMLElement>("#dialogo-borrar-pagina") ?? null;
   const form = dialog?.querySelector("form") ?? null;
   const titleEl = doc?.querySelector<HTMLElement>("#titulo-borrar-pagina") ?? null;
   const cancel = doc?.querySelector<HTMLButtonElement>("#cancelar-borrar-pagina") ?? null;
@@ -116,19 +123,21 @@ export function montarBorrarPagina(
   const alPulsar = () => {
     titleEl.textContent = pageTitle();
     aviso.textContent = "";
-    dialog.showModal();
-    cancel.focus();
+    openDialog(dialog, cancel);
   };
   const alCancelar = () => {
-    dialog.close();
-    boton.focus();
+    void closeDialog(dialog).then(() => {
+      boton.focus();
+    });
   };
   const alConfirmar = (ev: Event) => {
     ev.preventDefault();
-    dialog.close();
+    // Al índice cuando el diálogo ya devolvió el foco (dialogos.ts).
+    const cerrado = closeDialog(dialog);
     boton.disabled = true;
     void borrar().then(
-      () => {
+      async () => {
+        await cerrado;
         if (vivo) irA(indice);
       },
       (e: unknown) => {

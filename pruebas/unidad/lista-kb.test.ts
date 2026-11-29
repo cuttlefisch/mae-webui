@@ -48,6 +48,24 @@ describe("la lista de nodos de una KB", () => {
     expect("aliases" in (p.nodes[2] ?? {})).toBe(false);
   });
 
+  it("el tipo (kind), si es un texto no vacío; si no, no está", async () => {
+    const p = await listarPagina(
+      con({
+        nodes: [
+          { id: "a", version: "1", kind: "procedure" },
+          { id: "b", version: "1", kind: "" },
+          { id: "c", version: "1", kind: 3 },
+          { id: "d", version: "1" },
+        ],
+        next_after: null,
+      }),
+      "kb1",
+      undefined,
+    );
+    expect(p.nodes.map((n) => n.kind)).toEqual(["procedure", undefined, undefined, undefined]);
+    expect("kind" in (p.nodes[1] ?? {})).toBe(false);
+  });
+
   it("una lista que no avanza (la misma, o un ciclo) es un error, no un bucle sin fin", async () => {
     let n = 0;
     const atascada: Pedir = () => {

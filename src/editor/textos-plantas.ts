@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Los textos de la vista de las plantas (vista-plantas.ts), en los dos idiomas de la interfaz (la propuesta de idiomas:
-// un catálogo por área; el inglés, por omisión desde el 29/11). El inglés tiene el tipo del español: no
+// Los textos de la vista de las plantas (vista-plantas.ts), en los dos idiomas de la interfaz (
+// un catálogo por área; el inglés, por omisión). El inglés tiene el tipo del español: no
 // se puede olvidar un texto en uno de los dos.
 import type { Language } from "./idioma.ts";
 
@@ -38,6 +38,11 @@ export interface FloorsText {
   /** The phone's list: a document under a node. */
   coversIt: string;
   linksHere: string;
+  /** The 3D view's layout switch (MAE's three layouts, by their name in the module). */
+  layout: string;
+  layouts: { chords: string; rings: string; bubbles: string };
+  /** The «you are here» pin's switch (on the selected element). */
+  here: string;
 }
 
 const es: FloorsText = {
@@ -83,6 +88,9 @@ const es: FloorsText = {
   unanchoredWhere: (host) => ` (en ${host})`,
   coversIt: "Lo cubre: ",
   linksHere: "Enlaza aquí: ",
+  layout: "Disposición",
+  layouts: { chords: "Cuerdas", rings: "Anillos", bubbles: "Globos" },
+  here: "Estás aquí",
 };
 
 const en: FloorsText = {
@@ -127,6 +135,9 @@ const en: FloorsText = {
   unanchoredWhere: (host) => ` (on ${host})`,
   coversIt: "Covered by: ",
   linksHere: "Linked from: ",
+  layout: "Layout",
+  layouts: { chords: "Chords", rings: "Rings", bubbles: "Bubbles" },
+  here: "You are here",
 };
 
 export const FLOORS_TEXT: Readonly<Record<Language, FloorsText>> = { es, en };

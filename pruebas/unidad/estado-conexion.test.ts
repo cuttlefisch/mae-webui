@@ -13,33 +13,121 @@ import {
   textoDePresentes,
   guardadoHace,
   nombreDeCopia,
+  statusChip,
 } from "../../src/editor/estado-conexion.ts";
+import { HEADER_TEXT } from "../../src/editor/textos-cabecera.ts";
 import { MENSAJE_SIN_CLAVE } from "../../src/editor/proveedor.ts";
 
 describe("textoDeConexion", () => {
-  it("cada estado del proveedor, en palabras (ninguno es su nombre interno)", () => {
-    for (const [estado, texto] of Object.entries(TEXTO_CONEXION)) {
-      expect(texto, estado).not.toBe(estado);
-      expect(texto, estado).not.toMatch(/-/);
-    }
+  it("cada estado del proveedor, en palabras (ninguno es su nombre interno), en los dos idiomas", () => {
+    for (const idioma of ["en", "es"] as const)
+      for (const [estado, texto] of Object.entries(HEADER_TEXT[idioma].connection)) {
+        expect(texto, estado).not.toBe(estado);
+        expect(texto, estado).not.toMatch(/-/);
+      }
+  });
+  it("las constantes son las del idioma de la página (sin elección, el inglés)", () => {
+    expect(TODO_GUARDADO).toBe("All saved");
+    expect(TEXTO_CONEXION).toBe(HEADER_TEXT.en.connection);
+    expect(textoDeConexion("en-linea")).toBe(TODO_GUARDADO);
   });
   it("en línea: todo guardado, o guardando si queda algo sin mandar", () => {
-    expect(textoDeConexion("en-linea")).toBe(TODO_GUARDADO);
-    expect(textoDeConexion("en-linea", undefined, false)).toBe(TODO_GUARDADO);
-    expect(textoDeConexion("en-linea", undefined, true)).toBe("Guardando…");
-    expect(textoDeConexion("sincronizando")).toBe("Guardando…");
+    expect(textoDeConexion("en-linea", undefined, false, "en")).toBe("All saved");
+    expect(textoDeConexion("en-linea", undefined, true, "en")).toBe("Saving…");
+    expect(textoDeConexion("sincronizando", undefined, undefined, "en")).toBe("Saving…");
+    expect(textoDeConexion("en-linea", undefined, false, "es")).toBe("Todo guardado");
+    expect(textoDeConexion("en-linea", undefined, true, "es")).toBe("Guardando…");
   });
   it("sin conexión: si hay algo escrito, que se guardará al volver", () => {
     expect(textoDeConexion("sin-conexion", undefined, true)).toBe(SE_GUARDARA);
-    expect(textoDeConexion("sin-conexion")).toBe("Sin conexión");
+    expect(textoDeConexion("sin-conexion", undefined, undefined, "en")).toBe("Offline");
+    expect(textoDeConexion("sin-conexion", undefined, true, "es")).toBe(
+      "Sin conexión · lo escrito se guardará al volver",
+    );
   });
   it("sin la clave para firmar, que se abra", () => {
     expect(textoDeConexion("sincronizando", MENSAJE_SIN_CLAVE, true)).toBe(ABRE_TU_CLAVE);
+    expect(textoDeConexion("sincronizando", MENSAJE_SIN_CLAVE, true, "es")).toBe(
+      "Abre tu clave para guardar",
+    );
   });
   it("parado, con su porqué detrás", () => {
-    expect(textoDeConexion("bloqueado", "la clave no está vinculada")).toBe(
+    expect(textoDeConexion("bloqueado", "la clave no está vinculada", undefined, "es")).toBe(
       "Detenido: la clave no está vinculada",
     );
+    expect(textoDeConexion("bloqueado", "x", undefined, "en")).toBe("Stopped: x");
+  });
+});
+
+describe("statusChip", () => {
+  it("todo guardado: sin ficha (callada); la frase sigue siendo la de #estado", () => {
+    const f = statusChip("en-linea", undefined, false, "en");
+    expect(f.show).toBe(false);
+    expect(f.label).toBe(textoDeConexion("en-linea", undefined, false, "en"));
+  });
+  it("guardando (en línea con algo sin mandar, o sincronizando): de marca y con retraso, para no parpadear con cada tecla", () => {
+    for (const [estado, pendiente] of [
+      ["en-linea", true],
+      ["sincronizando", false],
+      ["sincronizando", true],
+    ] as const) {
+      const f = statusChip(estado, undefined, pendiente, "en");
+      expect(f, `${estado} ${String(pendiente)}`).toEqual({
+        show: true,
+        tone: "brand",
+        label: "Saving…",
+        delayed: true,
+      });
+    }
+  });
+  it("lo que pide atención sale enseguida: sin conexión (aviso), sin clave (aviso), parado o cerrado (fallo), conectando (neutro)", () => {
+    const sin = statusChip("sin-conexion", undefined, false, "en");
+    expect([sin.show, sin.tone, sin.label, sin.delayed]).toEqual([
+      true,
+      "warning",
+      "Offline",
+      false,
+    ]);
+    expect(statusChip("sin-conexion", undefined, true, "en").label).toBe("Offline · pending");
+    expect(statusChip("en-linea", MENSAJE_SIN_CLAVE, true, "en")).toMatchObject({
+      show: true,
+      tone: "warning",
+      label: "Key needed",
+      delayed: false,
+    });
+    expect(statusChip("bloqueado", "por qué", undefined, "en")).toMatchObject({
+      show: true,
+      tone: "danger",
+      label: "Stopped",
+    });
+    expect(statusChip("cerrado", undefined, undefined, "es")).toMatchObject({
+      tone: "danger",
+      label: "Cerrado",
+    });
+    expect(statusChip("conectando", undefined, undefined, "en")).toMatchObject({
+      show: true,
+      tone: "neutral",
+      label: "Connecting…",
+      delayed: false,
+    });
+  });
+  it("en línea pero con un detalle (los títulos no llegan): aviso, no callada", () => {
+    expect(statusChip("en-linea", "los títulos no llegan", false, "en")).toMatchObject({
+      show: true,
+      tone: "warning",
+      label: "Connected",
+      delayed: false,
+    });
+  });
+  it("la ficha dice pocas palabras: ninguna etiqueta pasa de 24 caracteres (cabe en el teléfono)", () => {
+    for (const idioma of ["en", "es"] as const)
+      for (const estado of [...Object.keys(HEADER_TEXT[idioma].connection), "otro"])
+        for (const pendiente of [false, true])
+          for (const detalle of [undefined, "un porqué largo de verdad", MENSAJE_SIN_CLAVE])
+            expect(
+              statusChip(estado, detalle, pendiente, idioma).label.length,
+              `${idioma} ${estado}`,
+            ).toBeLessThanOrEqual(24);
   });
 });
 
@@ -67,13 +155,16 @@ describe("textoDePresentes", () => {
 
 describe("guardadoHace", () => {
   it("en palabras: un momento, minutos, horas", () => {
-    expect(guardadoHace(0)).toBe("Guardado hace un momento");
-    expect(guardadoHace(44_999)).toBe("Guardado hace un momento");
-    expect(guardadoHace(45_000)).toBe("Guardado hace 1 min");
-    expect(guardadoHace(3 * 60_000)).toBe("Guardado hace 3 min");
-    expect(guardadoHace(59 * 60_000)).toBe("Guardado hace 59 min");
-    expect(guardadoHace(60 * 60_000)).toBe("Guardado hace 1 h");
-    expect(guardadoHace(-5)).toBe("Guardado hace un momento");
+    expect(guardadoHace(0, "es")).toBe("Guardado hace un momento");
+    expect(guardadoHace(44_999, "es")).toBe("Guardado hace un momento");
+    expect(guardadoHace(45_000, "es")).toBe("Guardado hace 1 min");
+    expect(guardadoHace(3 * 60_000, "es")).toBe("Guardado hace 3 min");
+    expect(guardadoHace(59 * 60_000, "es")).toBe("Guardado hace 59 min");
+    expect(guardadoHace(60 * 60_000, "es")).toBe("Guardado hace 1 h");
+    expect(guardadoHace(-5, "es")).toBe("Guardado hace un momento");
+    expect(guardadoHace(0, "en")).toBe("Saved just now");
+    expect(guardadoHace(3 * 60_000, "en")).toBe("Saved 3 min ago");
+    expect(guardadoHace(2 * 60 * 60_000, "en")).toBe("Saved 2 h ago");
   });
 });
 

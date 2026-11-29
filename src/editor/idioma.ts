@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El idioma de la interfaz (la propuesta de idiomas del 28/11, con el cambio del 29/11: el inglés por
+// El idioma de la interfaz (el inglés por
 // omisión; el español, a elección de cada persona). Solo la interfaz: el contenido de las páginas va en
 // su idioma.
 //

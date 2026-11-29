@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La vista de un nodo en el editor (/_/editor/<kb>/nodo/<id>, ADR-0020): el texto con el resaltado de
-// mae-org, los campos de la cabecera, la barra de formato y la vista previa. Se monta en la carcasa
+// La vista de un nodo en el editor (/_/editor/<kb>/nodo/<id>, ADR-0020): lectura primero (la página
+// compuesta, como en el sitio: vista-lectura.ts), y al editar, el texto con el resaltado de mae-org y
+// la barra de formato; los campos de la cabecera. Se monta en la carcasa
 // (app.ts) y se desmonta al ir a otra vista: el SharedWorker, su sesión y el worker de mae-org siguen.
 import { montarFilaRevision } from "./vista-fila-revision.ts";
 import { montarBorrarPagina } from "./vista-paginas.ts";
@@ -21,22 +22,11 @@ import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.t
 import type { NodoDelIndice } from "./mensajes.ts";
 import type { ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
-import { ControlVistaPrevia, pintorDeMarco } from "./vista-previa.ts";
-
-function leerRecordado(clave: string): string | null {
-  try {
-    return localStorage.getItem(clave);
-  } catch {
-    return null;
-  }
-}
-function recordar(clave: string, valor: string): void {
-  try {
-    localStorage.setItem(clave, valor);
-  } catch {
-    // Sin almacenamiento: solo esta vez.
-  }
-}
+import { ControlVistaPrevia } from "./vista-previa.ts";
+import { uiLanguage } from "./idioma.ts";
+import { PAGE_TEXT } from "./textos-pagina.ts";
+import { montarLectura } from "./vista-lectura.ts";
+import { montarMetaPagina } from "./meta-pagina.ts";
 
 export interface ContextoNodo {
   cliente: ClientePestana;
@@ -58,8 +48,7 @@ export interface ContextoNodo {
   indice: string;
 }
 
-/** La clave con que se recuerda si se ve la vista previa (en este navegador). */
-export const CLAVE_VISTA_PREVIA = "mae-web-vista-previa";
+export { CLAVE_VISTA_PREVIA } from "./vista-lectura.ts";
 
 /**
  * Monta el nodo `idNodo`: en `centro`, la plantilla t-nodo (la barra, la hoja y la vista previa); en
@@ -78,13 +67,18 @@ export function montarNodo(
     return e;
   };
   const { cliente } = ctx;
+  const t = PAGE_TEXT[uiLanguage()];
   const elModo = buscar("#modo");
-  buscar("#titulo-vista").textContent = idNodo;
+  // El centro: la lectura primero, «Editar» y «Hecho», el título y la página compuesta.
+  const lectura = montarLectura(raices.centro, idNodo);
 
   // Lo cambia el desmontar (abajo), mientras se abre el nodo: se lee con sigueViva(), no se da por true.
   let vivo = true;
   const sigueViva = () => vivo;
   const al: (() => void)[] = [];
+  al.push(() => {
+    lectura.soltar();
+  });
   // Los títulos del índice (lo que quien edita ya puede leer): el texto de un enlace pegado o soltado.
   const titulosDelIndice = new Map<string, string>();
   al.push(
@@ -112,7 +106,7 @@ export function montarNodo(
 
   // La vista previa: la página tal como la compondrá el lector, con el mapa de enlaces de la KB.
   const creada: { vista?: ReturnType<typeof crearVista> } = {};
-  const pintor = pintorDeMarco(buscar("#vista-previa"), buscar("#vista-previa-estado"));
+  const { pintor } = lectura;
   const vistaPrevia = new ControlVistaPrevia({
     componer: (e) => maeOrg.componer(e),
     leerTexto: () => creada.vista?.state.sliceDoc() ?? "",
@@ -128,16 +122,17 @@ export function montarNodo(
     esquemaPedido = 0;
     const v = creada.vista;
     if (v === undefined) return;
-    pintarEsquema(
-      buscar("#esquema"),
-      buscar("#n-esquema"),
-      esquemaDe(v.state.sliceDoc()),
-      (linea) => {
-        const l = v.state.doc.line(Math.min(linea, v.state.doc.lines));
-        v.dispatch({ selection: { anchor: l.from }, scrollIntoView: true });
-        v.focus();
-      },
-    );
+    const encabezados = esquemaDe(v.state.sliceDoc());
+    pintarEsquema(buscar("#esquema"), buscar("#n-esquema"), encabezados, (linea) => {
+      // Leyendo, al apartado en la página compuesta (el mismo orden que los encabezados del texto).
+      if (lectura.leyendo()) {
+        lectura.pintor.irAlApartado(encabezados.findIndex((e) => e.linea === linea));
+        return;
+      }
+      const l = v.state.doc.line(Math.min(linea, v.state.doc.lines));
+      v.dispatch({ selection: { anchor: l.from }, scrollIntoView: true });
+      v.focus();
+    });
   };
   const cambioElEsquema = () => {
     if (esquemaPedido === 0) esquemaPedido = requestAnimationFrame(pintarElEsquema);
@@ -145,20 +140,6 @@ export function montarNodo(
   al.push(() => {
     if (esquemaPedido !== 0) cancelAnimationFrame(esquemaPedido);
   });
-  // La vista previa, al lado solo si se pide (y se recuerda): la hoja, sola, es como un documento.
-  const botonVistaPrevia = buscar("#ver-vista-previa");
-  const pintarVistaPrevia = (ver: boolean) => {
-    botonVistaPrevia.setAttribute("aria-pressed", String(ver));
-    buscar("#panel-vista-previa").hidden = !ver;
-    buscar("#zona-edicion").dataset["vista"] = ver ? "dividida" : "sola";
-  };
-  pintarVistaPrevia(leerRecordado(CLAVE_VISTA_PREVIA) === "1");
-  const alVistaPrevia = () => {
-    const ver = botonVistaPrevia.getAttribute("aria-pressed") !== "true";
-    pintarVistaPrevia(ver);
-    recordar(CLAVE_VISTA_PREVIA, ver ? "1" : "0");
-  };
-  botonVistaPrevia.addEventListener("click", alVistaPrevia);
   // Los nodos de la KB, para el buscador del enlace.
   const nodosIndice = fuenteDeNodos();
   const elegirNodo = () => abrirBuscador(document.body, nodosIndice);
@@ -218,7 +199,7 @@ export function montarNodo(
       soltar();
       if (!sigueViva()) return;
       // No se pudo abrir (no está en la KB, no es miembro…): se dice, en vez de una página en blanco.
-      elModo.textContent = `no se pudo abrir ${idNodo}: ${e instanceof Error ? e.message : String(e)}`;
+      elModo.textContent = t.couldNotOpen(idNodo, e instanceof Error ? e.message : String(e));
       ctx.lista("error");
       return;
     }
@@ -242,6 +223,7 @@ export function montarNodo(
       guardarCopia.removeEventListener("click", alGuardarCopia);
     });
     creada.vista = vista;
+    lectura.abierta(vista);
     // Quién más está en esta página (sus cursores, con su nombre: presencia-cm.ts), en una línea.
     const elPresentes = buscar("#presentes");
     const pintarPresentes = (s: EditorState) => {
@@ -277,6 +259,16 @@ export function montarNodo(
     // La cabecera del nodo: el título.
     const elTitulo = buscar("#titulo") as HTMLInputElement;
     const cabecera = montarCabecera(elTitulo, nodo, () => document.activeElement === elTitulo);
+    // El h1 de la lectura sigue al título: lo que llega (alCambiarTitulo) y lo que se escribe.
+    const pintarCampoTitulo = nodo.alCambiarTitulo;
+    nodo.alCambiarTitulo = () => {
+      pintarCampoTitulo();
+      lectura.titulo(nodo.titulo);
+    };
+    elTitulo.addEventListener("input", () => {
+      lectura.titulo(nodo.titulo);
+    });
+    lectura.titulo(nodo.titulo);
     const fichas = [
       // Las etiquetas y los alias.
       ...(["etiquetas", "alias"] as const).map((c) => montarFichas(buscar(`#${c}`), c, nodo)),
@@ -284,14 +276,16 @@ export function montarNodo(
       ...(["todo", "prioridad"] as const).map((m) => montarMarca(buscar(`#${m}`), m, nodo)),
       // Las propiedades.
       montarPropiedades(buscar("#propiedades"), nodo),
+      // Bajo el título: las fechas, las propiedades clave, las etiquetas y «Copiar enlace».
+      montarMetaPagina(buscar("#meta-pagina"), nodo, {
+        kb: ctx.kb,
+        read: (m, p) => cliente.leer(m, p),
+      }),
     ];
     // Si MAE negó el título nuevo en la lista de la KB (el índice sigue con el de antes), se dice aquí.
     const avisoLista = buscar("#titulo-lista-aviso");
     nodo.alTituloLista = (error) => {
-      avisoLista.textContent =
-        error === null
-          ? ""
-          : `El índice sigue con el título de antes: MAE no aceptó el nuevo (${error}).`;
+      avisoLista.textContent = error === null ? "" : t.titleNotAccepted(error);
       avisoLista.hidden = error === null;
     };
     nodo.alCambiarCabecera = () => {
@@ -305,7 +299,7 @@ export function montarNodo(
       if (m.parado) {
         const volver = document.createElement("a");
         volver.href = ctx.indice;
-        volver.textContent = "Volver al índice";
+        volver.textContent = t.backToIndex;
         elModo.replaceChildren(texto, " ", volver);
       } else {
         elModo.textContent = texto;

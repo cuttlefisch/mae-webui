@@ -666,7 +666,7 @@ M = {
     "el índice no sale si solo cambian los alias": ("src/editor/proveedor.ts",
         "          mismos(n.alias, o.alias) &&\n", ""),
     "el índice no sale si solo cambian las etiquetas": ("src/editor/proveedor.ts",
-        "          mismos(n.etiquetas, o.etiquetas)\n", "          true\n"),
+        "          mismos(n.etiquetas, o.etiquetas) &&\n", "          true &&\n"),
     "uno no disponible pierde sus alias": ("src/editor/proveedor.ts",
         "if (!n || n.unavailable) {", "if (!n) {"),
     "la lista sin los alias": ("src/demonio/lista-kb.ts",

@@ -7,15 +7,17 @@
 // Lo primero: las políticas de Trusted Types, antes de cualquier sumidero (confianza.ts).
 import { NEGATIVAS_TERMINALES } from "./transporte-c.ts";
 import { PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
-import { TEXTOS_CUENTA } from "./textos-clave.ts";
-import { montarNuevaPagina } from "./vista-paginas.ts";
+import { TEXTOS_CUENTA, useKeyLanguage } from "./textos-clave.ts";
+import { CONTROLS_TEXT } from "./textos-controles.ts";
+import { mountDialogs } from "./dialogos.ts";
+import { irA, montarNuevaPagina } from "./vista-paginas.ts";
 import "./confianza.ts";
 import "../componentes/web-awesome.ts";
 import { barraConTeclado, ponerIconos } from "../componentes/iconos.ts";
 import { columnasRecordadas, montarPestanas } from "../componentes/marco.ts";
 import { themeControls } from "../../vendor/mae-sitio/router.js";
 import { ClienteMaeOrg } from "../mae-org/cliente.ts";
-import { clicPropio, enrutar } from "./enrutador.ts";
+import { enrutar } from "./enrutador.ts";
 import { identidad } from "./identidad.ts";
 import type { NodoDelIndice } from "./mensajes.ts";
 import {
@@ -27,18 +29,23 @@ import {
   type Parametros,
 } from "./parametros.ts";
 import { ClientePestana } from "./pestana.ts";
+import { setPreviewRead } from "./vista-enlace.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
 import { FLOOR_MODEL_NODE, mountFloorsView } from "./vista-plantas.ts";
-import { FLOORS_TEXT } from "./textos-plantas.ts";
-import { uiLanguage } from "./idioma.ts";
 import { usableKbTitle } from "./titulo-kb.ts";
 import { SessionGate } from "./sesion-lista.ts";
 import { leerRuta, rutaDe, type Ruta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
-import { textoDeConexion, CADA_GUARDADO_MS, guardadoHace } from "./estado-conexion.ts";
+import { CADA_GUARDADO_MS, guardadoHace } from "./estado-conexion.ts";
+import { mountShellHeader, tabTitle, viewName } from "./cabecera.ts";
 import { montarClave } from "./clave-barra.ts";
 import { ClienteClave } from "./clave-trabajador.ts";
 import { montarNodo } from "./vista-nodo.ts";
+import { RightColumn } from "./vista-derecha.ts";
+import { uiLanguage } from "./idioma.ts";
+import { RIGHT_TEXT } from "./textos-derecha.ts";
+import { leftText, mountLeftColumn, setLeftColumnText } from "./columna-izquierda.ts";
+import { mountIndexView } from "./vista-indice.ts";
 
 const porId = (id: string): HTMLElement => {
   const e = document.getElementById(id);
@@ -50,29 +57,24 @@ const porId = (id: string): HTMLElement => {
 // la paleta, antes de lo demás.
 columnasRecordadas();
 ponerIconos();
+useKeyLanguage(uiLanguage());
+mountDialogs(document, CONTROLS_TEXT[uiLanguage()]);
 const elMarco = porId("marco");
 montarPestanas(elMarco);
-// El modo y las paletas: el componente de MAE, el mismo que el del lector (ADR-0019).
+// El modo y las paletas: el componente de MAE, el mismo que el del lector (ADR-0019); antes, los textos
+// de la columna izquierda (su menú los toma al montarse).
+setLeftColumnText();
 themeControls(window).init({ root: document });
-porId("atras").addEventListener("click", () => {
-  history.back();
-});
-porId("adelante").addEventListener("click", () => {
-  history.forward();
-});
+// La cabecera (cabecera.ts): sus textos, el historial, la ruta, el estado y las acciones de la KB.
+const cabecera = mountShellHeader();
 
 const elVista = porId("vista");
 const elDerecha = porId("col-der");
-const elEstado = porId("estado");
-const elLista = porId("nodos") as HTMLUListElement;
-const elAviso = porId("aviso");
-const elFiltro = porId("filtro") as HTMLInputElement;
 
 const inicial = leerRuta(location.pathname);
 if (inicial === null || inicial.vista === "clave") {
   // La página de la clave la sirve el servidor aparte; una ruta que no es del editor no tiene vista.
-  elEstado.dataset["estado"] = "bloqueado";
-  elEstado.textContent = "esta dirección no es una vista del editor: revisa el enlace";
+  cabecera.paintStatus("bloqueado", cabecera.text.notAnEditorView, false);
   document.body.dataset["listo"] = "error";
   throw new Error(`ruta del editor no válida: ${location.pathname}`);
 }
@@ -88,7 +90,7 @@ elNombreKb.href = enlace(parametros, { vista: "indice" });
 /** El título de la KB (de kb/query.my_kbs); hasta que llega, «la KB», nunca su identificador a la vista. */
 let tituloKb: string | undefined;
 const ponerNombreKb = () => {
-  const nombre = tituloKb ?? "la KB";
+  const nombre = tituloKb ?? cabecera.text.kbFallback;
   for (const el of [elRutaKb, elNombreKb]) {
     el.textContent = nombre;
     // El identificador, para quien lo busque, sin ocupar la cabecera.
@@ -101,10 +103,7 @@ const titulosKbs = new Map<string, string>();
 /** La barra de la sesión, si la hay (para pedir otra vez las KB al volver la conexión). */
 let barraSesion: { refrescarKbs: () => void } | undefined;
 (porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
-const aPlantas = porId("a-plantas") as HTMLAnchorElement;
-aPlantas.href = enlace(parametros, { vista: "plantas" });
-// Su nombre, del catálogo de la vista (la propuesta de idiomas: el inglés por omisión).
-aPlantas.textContent = FLOORS_TEXT[uiLanguage()].title;
+(porId("a-plantas") as HTMLAnchorElement).href = enlace(parametros, { vista: "plantas" });
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
 
@@ -113,20 +112,30 @@ const trabajador = new SharedWorker(new URL("./trabajador-compartido.ts", import
   name: nombreTrabajador(parametros),
 });
 const cliente = new ClientePestana(trabajador.port, { editor, kb, url });
+setPreviewRead((metodo, params) => cliente.leer(metodo, params));
 // Con la sesión del servidor (la configuración, nunca la URL: identidad.ts): entrar, salir y quién
 // es, y las KB de quien entró. Sin ella (los tokens de desarrollo), no hay clave que vincular.
 if (identidad().tipo === "servidor") {
   barraSesion = montarSesion(porId("zona-sesion"), new ClienteSesion(trabajador.port), {
     conKbs: true,
     kbActual: kb,
+    language: uiLanguage(),
     enlacesMenu: [
-      { id: "menu-revision", texto: "Revisión", href: enlace(parametros, { vista: "revisiones" }) },
+      {
+        id: "menu-revision",
+        texto: cabecera.text.review,
+        href: enlace(parametros, { vista: "revisiones" }),
+      },
       {
         id: "menu-plantas",
-        texto: FLOORS_TEXT[uiLanguage()].title,
+        texto: cabecera.text.floors,
         href: enlace(parametros, { vista: "plantas" }),
       },
-      { id: "menu-clave", texto: "Tu clave de MAE", href: enlace(parametros, { vista: "clave" }) },
+      {
+        id: "menu-clave",
+        texto: cabecera.text.yourKey,
+        href: enlace(parametros, { vista: "clave" }),
+      },
     ],
     enlaceKb: (otra) => enlace({ ...parametros, kb: otra }, { vista: "indice" }),
     alKbs: (kbs) => {
@@ -177,64 +186,18 @@ const turno = (id: string): Promise<() => void> => {
   return antes.then(() => soltar);
 };
 
-// La columna de las páginas: el índice vivo de la KB, filtrado por lo que se escriba.
+// La columna izquierda (columna-izquierda.ts): el explorador con el índice vivo de la KB, filtrado.
 let indice: readonly NodoDelIndice[] | undefined;
 const suscritos = new Set<(nodos: readonly NodoDelIndice[]) => void>();
 let actual: Ruta = inicial;
-
-/** Para el filtro: sin mayúsculas ni acentos. */
-const plano = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
-
-/**
- * Las páginas del índice que tienen `filtro` en el título o en el id, por título (y a igual título por
- * id: siempre en el mismo orden), cada una un enlace a su vista; y el aviso si no hay ninguna. Lo
- * usan la columna de las páginas y el centro del índice.
- */
-function paginasDe(
-  nodos: readonly NodoDelIndice[],
-  texto: string,
-): { filas: HTMLLIElement[]; aviso: string } {
-  const filtro = plano(texto.trim());
-  const orden = [...nodos]
-    .sort((a, b) => a.titulo.localeCompare(b.titulo) || a.id.localeCompare(b.id))
-    .filter(
-      (n) => filtro === "" || plano(n.titulo).includes(filtro) || plano(n.id).includes(filtro),
-    );
-  // Solo texto (textContent): un título nunca se lee como marcado.
-  const filas = orden.map((n) => {
-    const li = document.createElement("li");
-    li.dataset["nodo"] = n.id;
-    const a = document.createElement("a");
-    a.href = enlace(parametros, { vista: "nodo", nodo: n.id });
-    if (actual.vista === "nodo" && actual.nodo === n.id) a.setAttribute("aria-current", "page");
-    // Aislado (bdi): un título con texto de derecha a izquierda no descoloca lo de al lado.
-    const titulo = document.createElement("bdi");
-    titulo.textContent = n.titulo;
-    a.append(titulo);
-    // El id, para quien lo busque (el filtro también lo mira), sin ocupar la lista.
-    a.title = n.id;
-    li.append(a);
-    return li;
-  });
-  const aviso =
-    nodos.length === 0
-      ? "esta KB no tiene páginas"
-      : orden.length === 0
-        ? "ninguna página tiene eso en el título"
-        : "";
-  return { filas, aviso };
-}
-
-const pintarLista = () => {
-  if (indice === undefined) return;
-  const { filas, aviso } = paginasDe(indice, elFiltro.value);
-  elLista.replaceChildren(...filas);
-  elAviso.textContent = aviso;
-};
-elFiltro.addEventListener("input", pintarLista);
+const izquierda = mountLeftColumn({
+  hrefOf: (nodo) => enlace(parametros, { vista: "nodo", nodo }),
+  reviewHref: enlace(parametros, { vista: "revisiones" }),
+  read: (metodo, params) => cliente.leer(metodo, params),
+});
 cliente.alIndice = (nodos) => {
   indice = nodos;
-  pintarLista();
+  izquierda.explorer.show(nodos);
   // El nombre de la vista (el título del nodo) sale del índice: llega después de pintarla.
   pintarCabecera(actual);
   for (const f of suscritos) f(nodos);
@@ -351,17 +314,12 @@ cliente.alCambiarEstado = (e) => {
   // La conexión vuelve: las KB, otra vez (la pertenencia pudo cambiar mientras).
   if (e.estado === "en-linea" && estadoAntes === "sin-conexion") barraSesion?.refrescarKbs();
   estadoAntes = e.estado;
-  elEstado.dataset["estado"] = e.estado;
   hayPendiente = e.pendiente === true;
-  elEstado.dataset["pendiente"] = String(hayPendiente);
-  elEstado.textContent = textoDeConexion(e.estado, e.detalle, e.pendiente);
-  // Entero en su title: en la cabecera se corta a una línea.
-  elEstado.title = elEstado.textContent;
+  cabecera.paintStatus(e.estado, e.detalle, hayPendiente);
   // La sesión terminó (ya no es miembro, otro con su identidad…): la lista ya no vale.
   if (e.estado === "bloqueado" || e.estado === "cerrado") {
     indice = undefined;
-    elLista.replaceChildren();
-    elAviso.textContent = "la lista ya no vale: mira el estado";
+    izquierda.explorer.stale(leftText().listStale);
   }
 };
 cliente.pedirIndice();
@@ -379,40 +337,20 @@ const alIndice = (f: (nodos: readonly NodoDelIndice[]) => void): (() => void) =>
   };
 };
 
-/** El nombre de la vista, para el título de la pestaña y la ruta de la cabecera. */
-const nombreDe = (r: Ruta): string =>
-  r.vista === "nodo"
-    ? (indice?.find((n) => n.id === r.nodo)?.titulo ?? r.nodo)
-    : r.vista === "revisiones"
-      ? "Revisión de documentos"
-      : r.vista === "plantas"
-        ? FLOORS_TEXT[uiLanguage()].title
-        : "Índice";
-
 const pintarCabecera = (r: Ruta) => {
-  const nombre = nombreDe(r);
-  document.title = `${nombre} · ${tituloKb ?? "la KB"} · mae-web`;
-  porId("ruta-actual").textContent = r.vista === "indice" ? "" : nombre;
-  porId("ruta-sep").hidden = r.vista === "indice";
+  const nombre = viewName(r, (id) => indice?.find((n) => n.id === id)?.titulo);
+  document.title = tabTitle(nombre, tituloKb);
+  cabecera.paintRoute(r, nombre);
   // «Ver»: lo mismo en el lector, si hay uno configurado.
-  document.getElementById("a-ver")?.remove();
   const aVer = enlaceLector(baseLector(), kb, r.vista === "nodo" ? r.nodo : undefined);
-  if (aVer !== null && r.vista !== "revisiones") {
-    const a = document.createElement("a");
-    a.id = "a-ver";
-    a.href = aVer;
-    a.textContent = "Ver";
-    porId("enlaces-kb").prepend(a);
-  }
-  for (const a of elLista.querySelectorAll("a")) {
-    const li = a.closest("li");
-    if (r.vista === "nodo" && li?.dataset["nodo"] === r.nodo)
-      a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
+  cabecera.setView(r.vista === "revisiones" ? null : aVer);
+  izquierda.explorer.current(r.vista === "nodo" ? r.nodo : undefined);
 };
 
 let desmontar: () => void = () => undefined;
+/** La columna derecha de las páginas (vista-derecha.ts): la misma, con su grafo, de una a otra. */
+let derecha: RightColumn | undefined;
+porId("titulo-panel").textContent = RIGHT_TEXT[uiLanguage()].panelTitle;
 
 const plantilla = (id: string): DocumentFragment =>
   (porId(id) as HTMLTemplateElement).content.cloneNode(true) as DocumentFragment;
@@ -437,7 +375,15 @@ function pintar(r: Ruta): void {
     elDerecha.replaceChildren(plantilla("t-nodo-der"));
     ponerIconos(elVista);
     barraConTeclado(porId("barra"));
-    desmontar = montarNodo(
+    derecha ??= new RightColumn({
+      client: cliente,
+      onIndex: alIndice,
+      whenSession: (read) => sesion.once(read),
+      nodeHref: (nodo) => enlace(parametros, { vista: "nodo", nodo }),
+      go: irA,
+    });
+    const soltarDerecha = derecha.show(elDerecha, r.nodo);
+    const desmontarNodo = montarNodo(
       { centro: elVista, derecha: elDerecha },
       {
         cliente,
@@ -451,8 +397,15 @@ function pintar(r: Ruta): void {
       },
       r.nodo,
     );
+    desmontar = () => {
+      desmontarNodo();
+      soltarDerecha();
+    };
     return;
   }
+  // Fuera de las páginas, la columna derecha (y su grafo) se va.
+  derecha?.destroy();
+  derecha = undefined;
   if (r.vista === "plantas") {
     elVista.replaceChildren(plantilla("t-plantas"));
     // La página del mapa, por su id fijo en la KB (acordado con MAE: FLOOR_MODEL_NODE).
@@ -478,28 +431,31 @@ function pintar(r: Ruta): void {
     return;
   }
   elVista.replaceChildren(plantilla("t-indice"));
-  // El centro del índice: sus páginas, con su filtro (en el teléfono la columna de las páginas es un
-  // cajón cerrado: sin esto, el índice no enseñaba ninguna).
-  const resumen = porId("indice-resumen");
-  const filtroIndice = porId("filtro-indice") as HTMLInputElement;
-  const paginas = porId("indice-paginas");
-  const avisoIndice = porId("indice-aviso");
-  let ultimos: readonly NodoDelIndice[] = [];
-  const pintarIndice = () => {
-    const { filas, aviso } = paginasDe(ultimos, filtroIndice.value);
-    paginas.replaceChildren(...filas);
-    avisoIndice.textContent = aviso;
-  };
-  filtroIndice.addEventListener("input", pintarIndice);
-  desmontar = alIndice((nodos) => {
-    ultimos = nodos;
-    resumen.textContent = `${String(nodos.length)} ${nodos.length === 1 ? "página" : "páginas"}`;
-    pintarIndice();
-    lista("1");
+  // El centro del índice (vista-indice.ts): sus páginas, con el filtro de la columna (en el teléfono la
+  // columna es un cajón cerrado: sin esto, el índice no enseñaba ninguna).
+  const etiqueta = etiquetaDe(location);
+  etiquetaPintada = etiqueta;
+  desmontar = mountIndexView(elVista, {
+    ...(etiqueta !== undefined ? { tag: etiqueta } : {}),
+    allHref: enlace(parametros, { vista: "indice" }),
+    onIndex: alIndice,
+    filter: izquierda.filter,
+    hrefOf: (nodo) => enlace(parametros, { vista: "nodo", nodo }),
+    text: leftText(),
+    ready: () => {
+      lista("1");
+    },
   });
 }
 
 /** La clave de una ruta: dos rutas con la misma son la misma vista (no se vuelve a montar). */
+/** La etiqueta de una dirección del índice (?etiqueta=…): la página de esa etiqueta. */
+const etiquetaDe = (u: { search: string }): string | undefined => {
+  const t = new URLSearchParams(u.search).get("etiqueta")?.trim();
+  return t === undefined || t === "" ? undefined : t;
+};
+/** La etiqueta del índice que se pintó (para saber si otra dirección es otra página). */
+let etiquetaPintada: string | undefined;
 const claveDe = (r: Ruta) => (r.vista === "nodo" ? `nodo/${r.nodo}` : r.vista);
 
 pintar(inicial);
@@ -523,7 +479,12 @@ enrutar({
       location.reload();
       return;
     }
-    if (claveDe(r) === claveDe(actual)) return;
+    // La misma vista, salvo el índice de otra etiqueta (?etiqueta=…: misma ruta, otra página).
+    if (
+      claveDe(r) === claveDe(actual) &&
+      (r.vista !== "indice" || etiquetaDe(u) === etiquetaPintada)
+    )
+      return;
     pintar(r);
     pintarAvisoCuenta();
     renderPublishedViewNotice();
@@ -534,18 +495,6 @@ enrutar({
       scrollTo(0, 0);
     }
   },
-});
-
-// Intro en el filtro abre la primera página que queda.
-elFiltro.addEventListener("keydown", (e) => {
-  const { defaultPrevented, metaKey, ctrlKey, shiftKey, altKey } = e;
-  if (
-    e.key !== "Enter" ||
-    clicPropio({ defaultPrevented, button: 0, metaKey, ctrlKey, shiftKey, altKey })
-  )
-    return;
-  e.preventDefault();
-  elLista.querySelector("a")?.click();
 });
 
 addEventListener("pagehide", (e: PageTransitionEvent) => {

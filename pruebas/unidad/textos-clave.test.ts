@@ -2,7 +2,12 @@
 // Lo que dice el editor de la clave (src/editor/textos-clave.ts): qué parece una copia (antes de
 // mandarla a abrir) y el mensaje de una copia de otra clave.
 import { describe, expect, it } from "vitest";
-import { huellaCorta, pareceCopia, textoOtraCuenta } from "../../src/editor/textos-clave.ts";
+import {
+  huellaCorta,
+  KEY_TEXT,
+  pareceCopia,
+  textoOtraCuenta,
+} from "../../src/editor/textos-clave.ts";
 
 describe("pareceCopia", () => {
   it("el sobre v1 de mae-crypto, sí; una clave PGP, otro JSON o una versión desconocida, no", () => {
@@ -25,11 +30,13 @@ describe("textoOtraCuenta", () => {
     expect(t.startsWith("No es la tuya. ")).toBe(true);
     expect(t).toContain(huellaCorta(copia));
     expect(t).toContain(huellaCorta(vinculada));
-    expect(t).toContain("desvincularla");
+    // Qué hacer: quien administra mae-web la desvincula (en el idioma por omisión, el inglés).
+    expect(t).toContain(KEY_TEXT.en.otraCuenta(huellaCorta(copia), huellaCorta(vinculada)));
+    expect(t).toContain("unbind");
   });
   it("sin la vinculada aún (la conexión no ha empezado), lo dice", () => {
     const t = textoOtraCuenta("No es la tuya.", copia, undefined);
-    expect(t).toContain("Aún no se sabe");
+    expect(t).toContain(KEY_TEXT.en.otraCuentaSinVinculada);
     expect(t).not.toContain(huellaCorta(copia));
   });
   it("la huella corta: 15 caracteres y puntos suspensivos; una corta, entera", () => {

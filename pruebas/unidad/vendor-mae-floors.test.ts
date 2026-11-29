@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const DIR = fileURLToPath(new URL("../../vendor/mae-floors/", import.meta.url));
-/** Lo que es nuestro (la procedencia, el fijado), sin huella. Las licencias, con la suya (las mira el
- * barrido de privacidad: una copia exacta de MAE puede pasar por nombre; barrer.py, 29/11). */
+/** Lo que es nuestro (la procedencia, el fijado), sin huella. Las licencias, con la suya (se comparan
+ * por nombre: una copia exacta de MAE puede llevar un nombre propio). */
 const PROPIOS = new Set(["PROCEDENCIA.org", "fijado.env"]);
 
 function ficheros(dir: string): string[] {

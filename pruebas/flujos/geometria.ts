@@ -18,6 +18,12 @@ export interface Medido {
   caja: Caja;
   /** Lo que está encima a propósito (un desplegable abierto, un diálogo): no se pisa con lo de abajo. */
   encima: boolean;
+  /**
+   * De qué cosa encima es (medir.ts: el desplegable, el diálogo o el panel que lo lleva, numerado): lo
+   * de dos distintas no se pisa entre sí (el panel del buscador sobre la lista abierta del explorador);
+   * lo de una misma, sí. Sin él, todo lo de encima es de una misma.
+   */
+  raizEncima?: number;
   /** Si es un control (se pulsa) y lo que dio elementFromPoint en su centro: si es él o lo suyo. */
   control: boolean;
   pulsable: boolean | null;
@@ -97,6 +103,8 @@ export function problemasDe(m: Medida): Problemas {
       const a = es[i];
       const b = es[j];
       if (!a || !b || a.encima !== b.encima) continue;
+      if (a.raizEncima !== undefined && b.raizEncima !== undefined && a.raizEncima !== b.raizEncima)
+        continue;
       if (a.capa !== undefined && b.capa !== undefined && a.capa !== b.capa) continue;
       if (sePisan(a.cajaVisible ?? a.caja, b.cajaVisible ?? b.caja))
         pisan.push(`${a.quien} / ${b.quien}`);

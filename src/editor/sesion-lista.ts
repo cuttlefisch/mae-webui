@@ -2,7 +2,7 @@
 // Cuándo hay sesión con MAE para leer: una vista que lee al abrirse (las plantas) no lee hasta que la
 // sesión está en línea o sincronizando, lee una sola vez cuando lo está, y nunca después de cerrarse.
 // Antes de la sesión, una lectura del SharedWorker contesta «sin conexión con MAE» (el flujo 15 cayó
-// así, 29/11). Sin DOM ni SharedWorker: se prueba con la sucesión de estados.
+// así). Sin DOM ni SharedWorker: se prueba con la sucesión de estados.
 
 /** El estado de la conexión, como lo da ClientePestana.alCambiarEstado. */
 export interface SessionState {

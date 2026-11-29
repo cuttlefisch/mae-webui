@@ -14,8 +14,19 @@
     <script src="/prepaint.js"></script>
     <link rel="stylesheet" href="/vendor/mae-sitio/palette.css" />
     <link rel="stylesheet" href="/vendor/mae-floors/src/floors.css" />
+    <link rel="stylesheet" href="/vendor/mae-floors-v2/floors.css" />
+    <link rel="stylesheet" href="/vendor/quartz-chord-graph/styles.css" />
     <link rel="stylesheet" href="/src/editor/estilos.css" />
     <link rel="stylesheet" href="/src/editor/tema-wa.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-controles.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-cabecera.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-izquierda.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-pagina.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-derecha.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-meta.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-buscar.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-cambios.css" />
+    <link rel="stylesheet" href="/src/editor/estilos-ampliar.css" />
   </head>
   <body>
     <a class="saltar" href="#vista">Ir al contenido</a>
@@ -25,7 +36,7 @@
       id="plegar-izq"
       aria-controls="paginas"
       aria-expanded="true"
-      aria-label="Ocultar las páginas"
+      aria-label="Hide the pages"
       hidden
     ></button>
     <button
@@ -34,7 +45,7 @@
       id="plegar-der"
       aria-controls="col-der"
       aria-expanded="true"
-      aria-label="Ocultar el panel derecho"
+      aria-label="Hide the right panel"
       hidden
     ></button>
     <div class="marco" id="marco">
@@ -44,21 +55,35 @@
         </a>
       </div>
       <header class="sup-centro" id="cabecera">
-        <nav class="historial" aria-label="Historial">
-          <button type="button" id="atras" data-icono="atras" aria-label="Atrás"></button>
-          <button type="button" id="adelante" data-icono="adelante" aria-label="Adelante"></button>
+        <!-- Los textos los pone cabecera.ts (mountShellHeader) del catálogo (textos-cabecera.ts), en el
+             idioma de la interfaz; los de aquí son los del inglés, por omisión. -->
+        <nav class="historial" id="historial" aria-label="History">
+          <wa-button id="atras" appearance="outlined" size="s">Back</wa-button>
+          <wa-button id="adelante" appearance="outlined" size="s">Forward</wa-button>
         </nav>
-        <nav class="ruta" id="ruta" aria-label="Dónde estás">
+        <nav class="ruta" id="ruta" aria-label="You are here">
           <a id="ruta-kb" href=""></a>
           <span id="ruta-sep" aria-hidden="true" hidden>›</span>
           <span class="actual" id="ruta-actual" aria-current="page"></span>
         </nav>
-        <span id="estado" class="estado-conexion" data-estado="conectando">Conectando…</span>
+        <!-- El estado: la frase entera en #estado (para el lector de pantalla y las pruebas); a la
+             vista, la ficha, con unas palabras, solo si algo no está guardado. -->
+        <span id="estado" class="estado-conexion oculto-visual" data-estado="conectando"
+          >Connecting…</span
+        >
+        <wa-tag
+          id="chip-estado"
+          class="chip-estado"
+          size="s"
+          pill
+          aria-hidden="true"
+          hidden
+        ></wa-tag>
         <span id="guardado" class="guardado"></span>
-        <nav class="enlaces-kb" id="enlaces-kb" aria-label="La KB">
-          <a id="a-revision" href="">Revisión</a>
-          <a id="a-plantas" href="">Plantas</a>
-          <a id="a-clave" href="">Tu clave de MAE</a>
+        <nav class="enlaces-kb" id="enlaces-kb" aria-label="KB actions">
+          <a id="a-revision" href="">Review</a>
+          <a id="a-plantas" href="">Floors</a>
+          <a id="a-clave" href="">Your MAE key</a>
         </nav>
         <div id="zona-sesion"></div>
       </header>
@@ -68,57 +93,68 @@
 
       <nav class="col-izq" id="paginas" aria-labelledby="h-paginas">
         <h2 class="titulo-sitio"><a id="nombre-kb" href=""></a></h2>
+        <!-- El buscador y el tema, como en Quartz. Los textos (en el idioma de la interfaz), la lupa y el
+             icono del tema los pone columna-izquierda.ts. -->
         <div class="fila-herramientas">
-          <div class="filtro-caja" data-icono="buscar">
-            <label class="oculto-visual" for="filtro">Filtrar páginas</label>
-            <input
-              id="filtro"
-              class="filtro"
-              type="search"
-              placeholder="Filtrar páginas…"
-              autocomplete="off"
-            />
-          </div>
-          <!-- El modo y las paletas: el componente de MAE (vendor/mae-sitio/router.js, themeControls), con
-               su marcado tal cual (docs/verification/fixtures/components/palette-menu/input-es-ES.html
-               de MAE). Sale oculto: lo enseña el componente cuando funciona. -->
-          <div
-            id="mae-theme"
-            class="mae-theme"
+          <wa-input id="filtro" class="filtro-izq" type="search" autocomplete="off" size="s">
+            <span slot="label"></span>
+          </wa-input>
+          <!-- El modo lector (modo-lector.ts), antes del tema como en Quartz: pliega las dos columnas.
+               Su icono y su texto, de allí. -->
+          <button
+            type="button"
+            id="lector-boton"
+            class="lector-boton"
+            aria-pressed="false"
             hidden
-            data-default-label="Predeterminado"
-            data-accent-red="Rojo"
-            data-accent-orange="Naranja"
-            data-accent-yellow="Amarillo"
-            data-accent-green="Verde"
-            data-accent-teal="Verde azulado"
-            data-accent-cyan="Cian"
-            data-accent-blue="Azul"
-            data-accent-violet="Violeta"
-            data-accent-magenta="Magenta"
-          >
-            <button type="button" id="mae-mode-toggle" aria-pressed="false">
-              <span class="mae-mode-icon" aria-hidden="true"></span>Modo oscuro
-            </button>
+          ></button>
+          <div class="tema-caja" id="tema-caja" hidden>
             <button
               type="button"
-              id="mae-palette-button"
-              aria-haspopup="menu"
+              id="tema-boton"
+              class="tema-boton"
               aria-expanded="false"
-              aria-controls="mae-palette-menu"
-            >
-              Paleta de colores
-            </button>
+              aria-controls="tema-panel"
+            ></button>
+            <div class="tema-panel" id="tema-panel" hidden>
+              <!-- El modo y las paletas: el componente de MAE (vendor/mae-sitio/router.js,
+                   themeControls), con su marcado y sus ids (docs/verification/fixtures/components/
+                   palette-menu/input-es-ES.html de MAE), dentro del menú del icono. Sale oculto: lo
+                   enseña el componente cuando funciona. -->
+              <div id="mae-theme" class="mae-theme" hidden>
+                <button type="button" id="mae-mode-toggle" aria-pressed="false">
+                  <span class="mae-mode-icon" aria-hidden="true"></span>
+                </button>
+                <button
+                  type="button"
+                  id="mae-palette-button"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="mae-palette-menu"
+                ></button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="fila-paginas">
-          <h2 class="titulo-explorador" id="h-paginas">Páginas</h2>
-          <button type="button" id="nueva-pagina" class="boton-pequeno" data-cierra-cajon>
-            Nueva página
-          </button>
+          <h2 class="titulo-explorador" id="h-paginas">
+            <button
+              type="button"
+              id="plegar-explorador"
+              class="plegar-explorador"
+              aria-expanded="true"
+              aria-controls="nodos"
+            ></button>
+          </h2>
+          <button type="button" id="nueva-pagina" class="nueva-pagina" data-cierra-cajon></button>
         </div>
         <p id="aviso"></p>
-        <ul class="explorador" id="nodos"></ul>
+        <wa-tree id="nodos"></wa-tree>
+        <footer class="pie-izq" id="pie-izq">
+          <span class="pie-producto">mae-web</span>
+          <span class="pie-version" id="pie-version"></span> ·
+          <a id="pie-revision" href=""></a>
+        </footer>
       </nav>
 
       <main class="col-centro" id="vista" tabindex="-1"></main>
@@ -126,168 +162,201 @@
       <aside class="col-der" id="col-der" aria-labelledby="titulo-panel"></aside>
     </div>
 
-    <dialog id="dialogo-nueva-pagina" aria-labelledby="h-nueva-pagina">
-      <form method="dialog">
-        <h2 id="h-nueva-pagina">Nueva página</h2>
-        <label for="titulo-nueva-pagina"
-          >Título <span class="obligatorio">(obligatorio)</span></label
+    <!-- Los tres diálogos (wa-dialog; dialogos.ts): sus textos los pone el catálogo al arrancar
+         (textos-controles.ts), y su botón de cerrar, el nuestro (el de Web Awesome no tiene icono). -->
+    <wa-dialog id="dialogo-nueva-pagina" label="New page">
+      <form method="dialog" class="dialogo-cuerpo">
+        <label id="etiqueta-titulo-nueva-pagina" for="titulo-nueva-pagina"
+          >Title <span class="obligatorio">(required)</span></label
         >
         <input id="titulo-nueva-pagina" type="text" autocomplete="off" required />
         <p id="error-nueva-pagina" role="alert" hidden></p>
-        <div class="clave-botones">
-          <button type="submit" id="crear-nueva-pagina">Crear</button>
-          <button type="button" id="cancelar-nueva-pagina">Cancelar</button>
+        <div class="dialogo-botones">
+          <button type="button" id="cancelar-nueva-pagina">Cancel</button>
+          <button type="submit" id="crear-nueva-pagina" class="boton-principal">Create</button>
         </div>
       </form>
-    </dialog>
+    </wa-dialog>
 
-    <dialog id="dialogo-restaurar" aria-labelledby="h-restaurar">
-      <form method="dialog">
-        <h2 id="h-restaurar">¿Restaurar esta versión?</h2>
+    <wa-dialog id="dialogo-restaurar" label="Restore this version?">
+      <form method="dialog" class="dialogo-cuerpo">
         <p id="texto-restaurar"></p>
-        <div class="clave-botones">
-          <button type="submit" id="confirmar-restaurar">Restaurar</button>
-          <button type="button" id="cancelar-restaurar">Cancelar</button>
+        <div class="dialogo-botones">
+          <button type="button" id="cancelar-restaurar">Cancel</button>
+          <button type="submit" id="confirmar-restaurar" class="boton-principal">Restore</button>
         </div>
       </form>
-    </dialog>
+    </wa-dialog>
 
-    <dialog id="dialogo-borrar-pagina" aria-labelledby="h-borrar-pagina">
-      <form method="dialog">
-        <h2 id="h-borrar-pagina">¿Borrar esta página?</h2>
+    <wa-dialog id="dialogo-borrar-pagina" label="Delete this page?">
+      <form method="dialog" class="dialogo-cuerpo">
         <p>
-          «<span id="titulo-borrar-pagina"></span>» sale de la KB. Su historial se queda en MAE.
+          <span id="antes-titulo-borrar-pagina">“</span><span id="titulo-borrar-pagina"></span
+          ><span id="despues-titulo-borrar-pagina">” leaves the KB. Its history stays in MAE.</span>
         </p>
-        <div class="clave-botones">
-          <button type="submit" id="confirmar-borrar-pagina" class="boton-peligro">Borrar</button>
-          <button type="button" id="cancelar-borrar-pagina">Cancelar</button>
+        <div class="dialogo-botones">
+          <button type="button" id="cancelar-borrar-pagina">Cancel</button>
+          <button type="submit" id="confirmar-borrar-pagina" class="boton-peligro">Delete</button>
         </div>
       </form>
-    </dialog>
+    </wa-dialog>
 
     <template id="t-indice">
       <div class="hoja-desplazable">
-        <article class="hoja">
-          <h1 id="titulo-vista">Índice</h1>
-          <p id="indice-resumen" role="status"></p>
-          <div class="filtro-caja indice-filtro" data-icono="buscar">
-            <label class="oculto-visual" for="filtro-indice">Filtrar las páginas</label>
-            <input
-              id="filtro-indice"
-              class="filtro"
-              type="search"
-              placeholder="Filtrar páginas…"
-              autocomplete="off"
-            />
-          </div>
+        <article class="hoja indice">
+          <h1 id="titulo-vista"></h1>
+          <p id="indice-resumen" class="indice-resumen" role="status"></p>
           <p id="indice-aviso"></p>
-          <ul class="indice-paginas" id="indice-paginas" aria-label="Las páginas de la KB"></ul>
+          <div class="indice-paginas" id="indice-paginas"></div>
         </article>
       </div>
     </template>
 
     <template id="t-nodo">
-      <h1 id="titulo-vista" class="oculto-visual"></h1>
+      <!-- Lectura primero (vista-nodo.ts, modo-pagina.ts): la página compuesta a lo ancho; «Editar»
+           enseña el editor y su barra, «Hecho» vuelve. Los textos, de textos-pagina.ts. -->
       <span id="modo"></span>
-      <button type="button" id="guardar-copia" hidden>Guardar una copia</button>
+      <button type="button" id="guardar-copia" hidden></button>
       <span id="presentes" aria-live="polite"></span>
       <span id="aviso-enlace" class="aviso-enlace" role="status"></span>
-      <div class="barra" role="toolbar" aria-label="Barra del editor" id="barra">
-        <div id="barra-formato" hidden></div>
-        <div class="barra-vista" role="group" aria-label="Vista">
-          <button
-            id="modo-formato"
-            type="button"
-            aria-pressed="false"
-            disabled
-            data-icono="formato"
-            aria-label="Formato a la vista"
-            title="Con el formato a la vista o como texto org"
-          >
-            <span class="rotulo">Formato a la vista</span>
-          </button>
-          <button
-            id="ver-vista-previa"
-            type="button"
-            aria-pressed="false"
-            data-icono="vista-previa"
-            aria-label="Vista previa"
-            title="La página como la verá el lector, al lado"
-          >
-            <span class="rotulo">Vista previa</span>
-          </button>
+      <div class="barra-edicion" id="barra-edicion" hidden>
+        <div class="barra" role="toolbar" id="barra" hidden>
+          <div id="barra-formato" hidden></div>
+          <div class="barra-vista" role="group" id="barra-vista">
+            <button
+              id="modo-formato"
+              type="button"
+              aria-pressed="false"
+              disabled
+              data-icono="formato"
+            >
+              <span class="rotulo"></span>
+            </button>
+            <button
+              id="ver-vista-previa"
+              type="button"
+              aria-pressed="false"
+              data-icono="vista-previa"
+            >
+              <span class="rotulo"></span>
+            </button>
+          </div>
         </div>
       </div>
-      <div class="zona-edicion" id="zona-edicion" data-vista="sola">
+      <div class="zona-edicion" id="zona-edicion" data-vista="lectura">
         <div class="hoja-desplazable">
           <article class="hoja">
-            <section id="cabecera-nodo" aria-label="Título del nodo">
-              <label class="oculto-visual" for="titulo">Título</label>
+            <section id="cabecera-nodo">
+              <h1 id="titulo-vista" class="titulo-lectura"></h1>
+              <label class="oculto-visual" for="titulo"></label>
               <input id="titulo" type="text" autocomplete="off" readonly />
+              <p id="tiempo-lectura" class="tiempo-lectura" hidden></p>
+              <!-- Lo de la página bajo su título, como en el sitio: fechas, estado y etiquetas, y
+                   «Copiar enlace» (meta-pagina.ts). -->
+              <div class="meta-pagina" id="meta-pagina"></div>
               <p id="titulo-lista-aviso" aria-live="polite" hidden></p>
+              <div class="acciones-lectura" id="acciones-lectura">
+                <wa-button id="plegar-todo" size="small" appearance="outlined" hidden></wa-button>
+                <wa-button
+                  id="editar-pagina"
+                  size="small"
+                  appearance="outlined"
+                  disabled
+                ></wa-button>
+                <!-- «Hecho», en el mismo sitio que «Editar» (una de las dos a la vista). -->
+                <wa-button
+                  id="terminar-edicion"
+                  size="small"
+                  variant="brand"
+                  appearance="accent"
+                  hidden
+                ></wa-button>
+              </div>
             </section>
-            <div id="editor"></div>
+            <div id="editor" hidden></div>
           </article>
         </div>
-        <section id="panel-vista-previa" aria-label="Vista previa" hidden>
-          <div id="vista-previa-estado" data-estado="actualizando">actualizando…</div>
+        <section id="panel-vista-previa">
+          <div id="vista-previa-estado" data-estado="actualizando"></div>
           <div id="vista-previa"></div>
         </section>
       </div>
     </template>
 
-    <!-- Lo de esta página, en la columna derecha (la vista de un nodo la monta y la desmonta). -->
+    <!-- Lo de esta página, en la columna derecha (la vista de un nodo la monta y la desmonta), como en
+         el sitio: arriba, lo que ayuda a leer (el grafo, los retroenlaces y el índice de la página);
+         debajo, plegado, lo de los campos de la página. Los títulos salen de los catálogos
+         (textos-derecha.ts; el del índice, textos-meta.ts). -->
     <template id="t-nodo-der">
-      <details class="seccion" open>
-        <summary><h3>Estado y prioridad</h3></summary>
-        <div class="seccion-cuerpo">
-          <div class="fila-marcas">
-            <div id="todo"></div>
-            <div id="prioridad"></div>
+      <section class="seccion-grafo" id="seccion-grafo" aria-labelledby="h-grafo">
+        <h3 id="h-grafo">Graph</h3>
+        <div class="grafo" id="grafo" role="region" aria-label="Graph"></div>
+        <p class="grafo-aviso" id="grafo-aviso" role="status"></p>
+      </section>
+      <section
+        class="seccion-retroenlaces"
+        id="seccion-retroenlaces"
+        aria-labelledby="h-retroenlaces"
+      >
+        <h3 id="h-retroenlaces">Backlinks</h3>
+        <ul class="entrantes" id="retroenlaces"></ul>
+        <p class="grafo-aviso" id="retroenlaces-aviso"></p>
+        <button type="button" class="boton-pequeno" id="retroenlaces-todos" hidden></button>
+      </section>
+      <!-- El índice de la página, a la vista como en el sitio: su título, de textos-meta.ts
+           (vista-derecha.ts); vista-nodo.ts lo pinta y lleva al apartado, leyendo y editando. Sin
+           apartados, no se ve (estilos-meta.css). -->
+      <section class="seccion-esquema" id="seccion-esquema" aria-labelledby="h-esquema">
+        <h3 id="h-esquema">Contents</h3>
+        <span class="contador" id="n-esquema" hidden></span>
+        <ul class="esquema" id="esquema"></ul>
+      </section>
+      <wa-details class="propiedades-pagina" id="propiedades-pagina" appearance="plain">
+        <div slot="summary"><h3 id="h-propiedades-pagina">Properties</h3></div>
+        <details class="seccion" open>
+          <summary><h3 id="h-estado">Status and priority</h3></summary>
+          <div class="seccion-cuerpo">
+            <div class="fila-marcas">
+              <div id="todo"></div>
+              <div id="prioridad"></div>
+            </div>
+            <p id="fila-revision" class="fila-revision" hidden></p>
           </div>
-          <p id="fila-revision" class="fila-revision" hidden></p>
-        </div>
-      </details>
-      <details class="seccion" open>
-        <summary><h3>Etiquetas y alias</h3></summary>
-        <div class="seccion-cuerpo">
-          <div id="etiquetas"></div>
-          <div id="alias"></div>
-        </div>
-      </details>
-      <details class="seccion" open>
-        <summary>
-          <h3>Propiedades</h3>
-          <span class="contador" id="n-propiedades"></span>
-        </summary>
-        <div class="seccion-cuerpo">
-          <div id="propiedades"></div>
-        </div>
-      </details>
-      <details class="seccion" open>
-        <summary>
-          <h3>Esquema</h3>
-          <span class="contador" id="n-esquema"></span>
-        </summary>
-        <div class="seccion-cuerpo">
-          <ul class="esquema" id="esquema"></ul>
-        </div>
-      </details>
-      <details class="seccion">
-        <summary><h3>Página</h3></summary>
-        <div class="seccion-cuerpo">
-          <button type="button" id="borrar-pagina" class="boton-peligro">Borrar esta página</button>
-          <p id="borrar-pagina-aviso" role="alert"></p>
-        </div>
-      </details>
-      <details class="seccion" id="seccion-historial">
-        <summary><h3>Historial</h3></summary>
-        <div class="seccion-cuerpo">
-          <p id="historial-estado" class="clave-ayuda" role="status"></p>
-          <ol class="versiones" id="versiones"></ol>
-          <button type="button" id="versiones-mas" hidden>Ver más</button>
-        </div>
-      </details>
+        </details>
+        <details class="seccion" open>
+          <summary><h3 id="h-etiquetas-alias">Tags and aliases</h3></summary>
+          <div class="seccion-cuerpo">
+            <div id="etiquetas"></div>
+            <div id="alias"></div>
+          </div>
+        </details>
+        <details class="seccion" open>
+          <summary>
+            <h3 id="h-otras-propiedades">Other properties</h3>
+            <span class="contador" id="n-propiedades"></span>
+          </summary>
+          <div class="seccion-cuerpo">
+            <div id="propiedades"></div>
+          </div>
+        </details>
+        <details class="seccion">
+          <summary><h3 id="h-pagina">Page</h3></summary>
+          <div class="seccion-cuerpo">
+            <button type="button" id="borrar-pagina" class="boton-peligro">
+              Borrar esta página
+            </button>
+            <p id="borrar-pagina-aviso" role="alert"></p>
+          </div>
+        </details>
+        <details class="seccion" id="seccion-historial">
+          <summary><h3 id="h-historial">History</h3></summary>
+          <div class="seccion-cuerpo">
+            <p id="historial-estado" class="clave-ayuda" role="status"></p>
+            <ol class="versiones" id="versiones"></ol>
+            <button type="button" id="versiones-mas" hidden>Ver más</button>
+          </div>
+        </details>
+      </wa-details>
     </template>
 
     <template id="t-plantas">
@@ -310,6 +379,18 @@
               label="Planta"
               size="s"
             ></wa-radio-group>
+            <div class="plantas-mandos" id="plantas-mandos" hidden>
+              <wa-radio-group
+                class="plantas-disposicion"
+                id="plantas-disposicion"
+                label="Disposición"
+                orientation="horizontal"
+                size="s"
+              ></wa-radio-group>
+              <button type="button" class="plantas-aqui" id="plantas-aqui" aria-pressed="true">
+                Estás aquí
+              </button>
+            </div>
             <div
               class="plantas-escena"
               id="plantas-3d"
