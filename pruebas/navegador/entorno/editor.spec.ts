@@ -29,6 +29,8 @@ import {
   textoDeModo,
 } from "../../../src/editor/estado-conexion.ts";
 import { maeOrgNode } from "../comun.ts";
+import { LEFT_TEXT } from "../../../src/editor/textos-izquierda.ts";
+import { botonEditar, editar, TEXTOS_PAGINA } from "../editar.ts";
 import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
 import {
   aplicarBase64,
@@ -126,10 +128,28 @@ async function enElDemonio(nombre: string, nodo: string): Promise<string> {
   }
 }
 
-async function abrir(page: Page, editor: Editor, nombre: string, nodo: string): Promise<void> {
+/** Abre el nodo y pasa a editar (la página se abre leyendo); con `leer`, se queda leyendo. */
+async function abrir(
+  page: Page,
+  editor: Editor,
+  nombre: string,
+  nodo: string,
+  { leer = false }: { leer?: boolean } = {},
+): Promise<void> {
   await page.goto(`/_/editor/${nombre}/nodo/${encodeURIComponent(nodo)}?editor=${editor}`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+  if (!leer) await editar(page);
+  // Los campos de la página (fichas, marcas, propiedades) van en un grupo plegado de la columna
+  // derecha (vista-derecha.ts): abierto, para las pruebas que los usan.
+  await abrirPropiedades(page);
+}
+
+/** Abre el grupo plegado de los campos de la página (la columna derecha), si está cerrado. */
+async function abrirPropiedades(page: Page): Promise<void> {
+  const grupo = page.locator("#propiedades-pagina");
+  if ((await grupo.getAttribute("open")) === null) await grupo.locator("[slot=summary]").click();
+  await expect(grupo).toHaveAttribute("open", "");
 }
 
 async function tituloEnElDemonio(nombre: string, nodo: string): Promise<string> {
@@ -273,7 +293,7 @@ test("sin conexión se sigue escribiendo, la página lo dice, y al volver llega 
   await expect(page.locator("#estado")).toHaveText(SE_GUARDARA);
   await expect(page.locator("#estado")).toHaveAttribute("data-pendiente", "true");
   // Y se puede guardar una copia (el texto de ahora, con lo no mandado), en un fichero .org.
-  const guardarCopia = page.getByRole("button", { name: "Guardar una copia" });
+  const guardarCopia = page.getByRole("button", { name: TEXTOS_PAGINA.saveCopy });
   await expect(guardarCopia).toBeVisible();
   const bajada = page.waitForEvent("download");
   await guardarCopia.click();
@@ -374,30 +394,34 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   await crearKb(nombre);
   await page.goto(`/_/editor/${nombre}/?editor=editor-a`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
-  await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
-  // El centro del índice, las mismas, con su filtro (en el teléfono es la única lista a la vista).
+  await expect(page.locator("#nodos [data-nodo] a")).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
+  // El centro del índice, las mismas, con el filtro de la columna (el único; en el teléfono, el centro
+  // es la única lista a la vista).
   const centro = page.locator("#indice-paginas li a");
   await expect(centro).toHaveText(["Cuatro", "Dos", "Tres", "Uno"]);
-  await page.locator("#filtro-indice").fill("tres");
+  await page.locator("#filtro input").fill("tres");
   await expect(centro).toHaveText(["Tres"]);
-  await page.locator("#filtro-indice").fill("zzz");
+  await expect(page.locator("#nodos [data-nodo] a")).toHaveText(["Tres"]);
+  await page.locator("#filtro input").fill("zzz");
   await expect(centro).toHaveCount(0);
-  await expect(page.locator("#indice-aviso")).toHaveText("ninguna página tiene eso en el título");
-  await page.locator("#filtro-indice").fill("");
+  await expect(page.locator("#indice-aviso")).toHaveText(LEFT_TEXT.en.noMatch);
+  await expect(page.locator("#aviso")).toHaveText(LEFT_TEXT.en.noMatch);
+  await page.locator("#filtro input").fill("");
   await expect(centro).toHaveCount(4);
   // Abre "Dos" en el editor, desde el centro.
   await centro.filter({ hasText: "Dos" }).click();
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
   await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/nodo/n2\\?editor=editor-a$`));
+  await editar(page);
   await expect(page.locator(".cm-content")).toContainText("* Dos");
   // Y vuelve al índice.
   await page.locator("#al-indice").click();
-  await expect(page.locator("#nodos li a")).toHaveCount(4);
+  await expect(page.locator("#nodos [data-nodo] a")).toHaveCount(4);
   // El índice y el editor, a la vez en dos pestañas, son un SharedWorker: una sesión con el demonio.
   const otra = await page.context().newPage();
   const antes = sesionesDe("editor-b", nombre);
   await otra.goto(`/_/editor/${nombre}/?editor=editor-b`);
-  await expect(otra.locator("#nodos li a")).toHaveCount(4);
+  await expect(otra.locator("#nodos [data-nodo] a")).toHaveCount(4);
   const editorB = await page.context().newPage();
   await editorB.goto(`/_/editor/${nombre}/nodo/n1?editor=editor-b`);
   await expect(editorB.locator("body[data-listo='1']")).toHaveCount(1);
@@ -410,6 +434,7 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   const tres = await page.context().newPage();
   await tres.goto(`/_/editor/${nombre}/nodo/n3?editor=editor-a`);
   await expect(tres.locator("body[data-listo='1']")).toHaveCount(1);
+  await editar(tres);
   await expect(tres.locator(".cm-content")).toContainText("* Tres");
   const a = await abrirComo("editor-a");
   try {
@@ -417,14 +442,14 @@ test("el índice lista los nodos con su título, abre cada uno en el editor y se
   } finally {
     a.cerrar();
   }
-  await expect(page.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+  await expect(page.locator("#nodos [data-nodo] a")).toHaveText(["Cuatro", "Dos", "Uno"]);
   await expect(page.locator("#indice-paginas li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
   const retirada = textoDeModo({ soloLectura: false, parado: { motivo: "retirado", mensaje: "" } });
   await expect(tres.locator("#modo")).toHaveAttribute("data-modo", "parado");
   await expect(tres.locator("#modo")).toContainText(retirada ?? "");
-  await tres.locator("#modo").getByRole("link", { name: "Volver al índice" }).click();
+  await tres.locator("#modo").getByRole("link", { name: TEXTOS_PAGINA.backToIndex }).click();
   await expect(tres).toHaveURL(new RegExp(`/_/editor/${nombre}/\\?editor=editor-a$`));
-  await expect(tres.locator("#nodos li a")).toHaveText(["Cuatro", "Dos", "Uno"]);
+  await expect(tres.locator("#nodos [data-nodo] a")).toHaveText(["Cuatro", "Dos", "Uno"]);
   await tres.close();
 });
 
@@ -435,7 +460,7 @@ test("moverse entre las vistas de una KB en una pestaña no recarga la página n
   await crearKb(nombre);
   await page.goto(`/_/editor/${nombre}/?editor=editor-a`);
   await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
-  await expect(page.locator("#nodos li a")).toHaveCount(4);
+  await expect(page.locator("#nodos [data-nodo] a")).toHaveCount(4);
   // Una marca en la página: si algo recarga, se pierde.
   await page.evaluate(() => {
     (globalThis as unknown as { marcaRutas: number }).marcaRutas = 1;
@@ -445,11 +470,13 @@ test("moverse entre las vistas de una KB en una pestaña no recarga la página n
   const sesiones = sesionesDe("editor-a", nombre);
   expect(sesiones).toBe(1);
   const irA = async (titulo: string, texto: string, id: string) => {
-    await page.locator("#nodos li a", { hasText: titulo }).click();
+    await page.locator("#nodos [data-nodo] a", { hasText: titulo }).click();
     await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/nodo/${id}\\?editor=editor-a$`));
     await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+    // Cada página se abre leyendo (su dirección no lleva ?modo=editar): a editar.
+    await editar(page);
     await expect(page.locator("#vista .cm-content")).toContainText(texto);
-    await expect(page.locator(`#nodos li[data-nodo='${id}'] a`)).toHaveAttribute(
+    await expect(page.locator(`#nodos [data-nodo='${id}'] a`)).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -457,7 +484,7 @@ test("moverse entre las vistas de una KB en una pestaña no recarga la página n
   await irA("Dos", "* Dos", "n2");
   await page.locator("#al-indice").click();
   await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/\\?editor=editor-a$`));
-  await expect(page.locator("#indice-resumen")).toHaveText("4 páginas");
+  await expect(page.locator("#indice-resumen")).toHaveText(LEFT_TEXT.en.indexSummary(4, 0));
   await irA("Tres", "* Tres", "n3");
   await page.locator("#a-revision").click();
   await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/revisiones\\?editor=editor-a$`));
@@ -473,6 +500,7 @@ test("moverse entre las vistas de una KB en una pestaña no recarga la página n
   // SharedWorker, está viva).
   await page.goBack();
   await expect(page.locator("#vista .cm-content")).toContainText("* Tres");
+  await expect(page.locator("#vista .cm-content")).toBeVisible();
   await page.locator("#vista .cm-content").click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" otra vez");
@@ -481,14 +509,80 @@ test("moverse entre las vistas de una KB en una pestaña no recarga la página n
   expect(sesionesDe("editor-a", nombre)).toBe(sesiones);
 });
 
-/** El HTML del cuerpo del marco de la vista previa, y `html` leído por el mismo analizador. */
+/**
+ * El HTML del cuerpo del marco de la vista previa, y `html` leído por el mismo analizador. Sin los
+ * botones de plegar que la página pone en cada apartado (vista-previa.ts; son de la página, no de lo
+ * compuesto) y sin apartados plegados: lo demás, tal cual.
+ */
 const vistaPreviaY = (page: Page, html: string) =>
   page.evaluate((h) => {
     const marco = document.querySelector("#vista-previa iframe") as HTMLIFrameElement;
     const otro = document.implementation.createHTMLDocument("");
     otro.body.innerHTML = h;
-    return { visto: marco.contentDocument?.body.innerHTML ?? "", esperado: otro.body.innerHTML };
+    const visto = marco.contentDocument?.body.cloneNode(true) as HTMLElement | undefined;
+    for (const b of visto?.querySelectorAll("button.plegar") ?? []) b.remove();
+    return {
+      visto: visto?.innerHTML ?? "",
+      plegados: visto?.querySelectorAll("[data-plegada]").length ?? -1,
+      esperado: otro.body.innerHTML,
+    };
   }, html);
+
+test("lectura primero: la página se abre compuesta, con su título y su tiempo de lectura, sin editor ni barra; «Edit» los enseña y «Done» vuelve, sin perder lo escrito; el modo va en la dirección; los apartados se pliegan", async ({
+  page,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-lectura`;
+  await crearKb(nombre);
+  const t = TEXTOS_PAGINA;
+  await abrir(page, "editor-a", nombre, "n1", { leer: true });
+  const marco = page.frameLocator("#vista-previa iframe");
+  // Leyendo: la página compuesta, el título del nodo (no el de la colección) y «1 min read».
+  await expect(marco.locator("body")).toContainText("negrita");
+  await expect(page.locator("#titulo-vista")).toHaveText("Uno");
+  await expect(page.locator("#titulo-vista")).toBeVisible();
+  await expect(page.locator("#tiempo-lectura")).toHaveText(t.readingTime(1));
+  await expect(page.locator("#barra")).toBeHidden();
+  await expect(page.locator(".cm-content")).toBeHidden();
+  await expect(page.locator("#titulo")).toBeHidden();
+  // El marco crece con la página: no se desplaza por dentro.
+  const altos = await page.evaluate(() => {
+    const m = document.querySelector("#vista-previa iframe") as HTMLIFrameElement;
+    const d = m.contentDocument as Document;
+    return { marco: m.clientHeight, documento: d.documentElement.scrollHeight };
+  });
+  expect(altos.marco).toBeGreaterThanOrEqual(altos.documento);
+  // «Collapse all» pliega el apartado; otra vez, lo despliega.
+  const plegar = page.locator("#vista").getByRole("button", { name: t.collapseAll });
+  await plegar.click();
+  await expect(marco.locator("section[data-plegada]")).toHaveCount(1);
+  await expect(marco.locator("section p")).toBeHidden();
+  await page.locator("#vista").getByRole("button", { name: t.expandAll }).click();
+  await expect(marco.locator("section[data-plegada]")).toHaveCount(0);
+  await expect(marco.locator("section p")).toBeVisible();
+  // «Edit»: el editor (con el foco) y la barra; lo escrito llega a la página compuesta al volver.
+  await botonEditar(page).click();
+  await expect(page.locator("#barra")).toBeVisible();
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("Sin perder nada.");
+  await page.locator("#vista").getByRole("button", { name: t.done, exact: true }).click();
+  await expect(page.locator("#barra")).toBeHidden();
+  await expect(page.locator(".cm-content")).toBeHidden();
+  await expect(marco.locator("body")).toContainText("Sin perder nada.");
+  await botonEditar(page).click();
+  await expect(page.locator(".cm-content")).toContainText("Sin perder nada.");
+  await expect.poll(() => enElDemonio(nombre, "n1")).toContain("Sin perder nada.");
+  // Editando, recargar sigue editando (la pestaña lo recuerda); otra pestaña se abre leyendo.
+  await page.reload();
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(page.locator(".cm-content")).toBeVisible();
+  await expect(page.locator("#barra")).toBeVisible();
+  const otra = await page.context().newPage();
+  await abrir(otra, "editor-a", nombre, "n1", { leer: true });
+  await expect(otra.locator(".cm-content")).toBeHidden();
+  await expect(botonEditar(otra)).toBeVisible();
+  await otra.close();
+});
 
 test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Node con el texto del demonio (con sus \\r) y el mapa de enlaces de la KB; sigue lo que se escribe", async ({
   page,
@@ -497,7 +591,7 @@ test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Nod
   await crearKb(nombre);
   // n4: fin de línea \r\n y un \r suelto; la vista previa tiene que componer eso mismo.
   await abrir(page, "editor-a", nombre, "n4");
-  // La vista previa, al lado solo si se pide (y se recuerda en este navegador).
+  // Editando, la vista previa, al lado solo si se pide (y se recuerda en este navegador).
   const ver = page.locator("#ver-vista-previa");
   await expect(page.locator("#panel-vista-previa")).toBeHidden();
   await ver.click();
@@ -530,7 +624,8 @@ test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Nod
   );
   expect(recibido).toBe(esperado);
   // ...y es lo que se ve.
-  const { visto, esperado: releido } = await vistaPreviaY(page, recibido);
+  const { visto, plegados, esperado: releido } = await vistaPreviaY(page, recibido);
+  expect(plegados).toBe(0);
   expect(visto).toBe(releido);
   // Un enlace abre la página del nodo en otra pestaña, sin opener.
   const [otra] = await Promise.all([
@@ -636,7 +731,7 @@ const NODOS_FORMATO = [
   { id: "f2", titulo: "F2", cuerpo: CUERPO_FORMATO, creado: "0" },
 ];
 
-const botonFormato = (page: Page) => page.getByRole("button", { name: "Formato a la vista" });
+const botonFormato = (page: Page) => page.getByRole("button", { name: TEXTOS_PAGINA.formatted });
 
 /** Con el formato a la vista puesto (lo está por omisión; si se quitó, se pone). */
 async function ponerFormato(page: Page): Promise<void> {

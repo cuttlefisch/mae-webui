@@ -12,6 +12,7 @@ import {
 } from "../../../../desarrollo/demonio-lector.ts";
 import { TODO_GUARDADO } from "../../../../src/editor/estado-conexion.ts";
 import { probarFlujo } from "../../../flujos/flujo.ts";
+import { botonEditar, botonHecho, editar } from "../../editar.ts";
 import { montarEntornoServidor, type EntornoServidor } from "../entorno-servidor.ts";
 import { entrarComo, irAlIndice } from "./sesion.ts";
 
@@ -42,8 +43,8 @@ test.afterAll(async () => {
 const { portada, otra } = PAGINAS_LECTOR;
 /** Una palabra del título de una página y de ninguna otra de la KB: el filtro la deja sola. */
 const PALABRA = otra.titulo.split(" ").find((p) => !portada.titulo.includes(p)) ?? otra.titulo;
-// Las páginas del centro del índice (con su filtro): a la vista en todos los anchos, también en el
-// teléfono, donde la columna de las páginas es un cajón cerrado.
+// Las páginas del centro del índice (las filtra el buscador de la columna): a la vista en todos los
+// anchos, también en el teléfono, donde la columna es un cajón.
 const lista = (page: import("@playwright/test").Page) => page.locator("#indice-paginas li:visible");
 
 probarFlujo<null>({
@@ -70,7 +71,9 @@ probarFlujo<null>({
     {
       nombre: "filtrar por una palabra del título",
       hacer: async ({ page }) => {
-        await page.locator("#filtro-indice").fill(PALABRA);
+        // En el teléfono, el buscador está en el cajón de la columna.
+        if (!(await page.locator("#filtro").isVisible())) await page.locator("#plegar-izq").click();
+        await page.locator("#filtro input").fill(PALABRA);
       },
       esperar: async ({ page }) => {
         await expect(lista(page)).toHaveCount(1);
@@ -78,22 +81,32 @@ probarFlujo<null>({
       },
     },
     {
-      nombre: "abrir la página con el teclado: del filtro, Tab e Intro",
+      nombre: "abrir la página con el teclado: Intro en el buscador",
       hacer: async ({ page }) => {
-        // Como quien no usa el ratón: desde el filtro (donde acaba de escribir), Tab llega a la primera
-        // página de la lista, e Intro la abre.
-        await page.locator("#filtro-indice").focus();
-        await page.keyboard.press("Tab");
-        await expect(lista(page).first().getByRole("link")).toBeFocused();
+        // Como quien no usa el ratón: en el buscador (donde acaba de escribir), Intro abre la primera
+        // página que queda.
+        await page.locator("#filtro input").focus();
         await page.keyboard.press("Enter");
       },
-      esperar: async ({ page, combinacion }) => {
+      esperar: async ({ page }) => {
         await expect(page).toHaveURL(new RegExp(`/_/editor/${KB_LECTOR}/nodo/`));
+        // Se abre leyendo: la página compuesta y «Edit», sin el editor ni su barra.
+        await expect(botonEditar(page)).toBeEnabled({ timeout: 30_000 });
+        await expect(page.locator("#vista-previa iframe")).toBeVisible();
+        await expect(page.locator(".barra")).toBeHidden();
+        await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
+      },
+    },
+    {
+      nombre: "editar: el editor y su barra",
+      hacer: async ({ page }) => {
+        await editar(page);
+      },
+      esperar: async ({ page, combinacion }) => {
+        await expect(page.locator(".cm-content")).toBeVisible({ timeout: 30_000 });
         // En el teléfono la barra no cabe: dice por qué borde sigue (y se funde por él).
         if (combinacion.ancho <= 760)
           await expect(page.locator(".barra")).toHaveAttribute("data-sigue-derecha", "true");
-        await expect(page.locator(".cm-content")).toBeVisible({ timeout: 30_000 });
-        await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea");
       },
     },
     {
@@ -110,6 +123,58 @@ probarFlujo<null>({
       esperar: async ({ page }) => {
         await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO, { timeout: 30_000 });
         await expect(page.locator(".cm-content")).toContainText("Escrito en el flujo 2.");
+      },
+    },
+    {
+      nombre:
+        "«Done»: vuelve a leer, en el mismo sitio que «Edit», y la página compuesta trae lo escrito",
+      hacer: async ({ page }) => {
+        await botonHecho(page).click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page).not.toHaveURL(/[?&]modo=editar/);
+        await expect(page.locator(".cm-content")).toBeHidden();
+        await expect(botonEditar(page)).toBeVisible();
+        await expect(botonHecho(page)).toBeHidden();
+        await expect(page.frameLocator("#vista-previa iframe").locator("body")).toContainText(
+          "Escrito en el flujo 2.",
+          { timeout: 30_000 },
+        );
+      },
+    },
+    {
+      nombre: "adelante: otra vez editando (la dirección lo dice)",
+      hacer: async ({ page }) => {
+        await page.goForward();
+      },
+      esperar: async ({ page }) => {
+        await expect(page).toHaveURL(/[?&]modo=editar/);
+        await expect(page.locator(".cm-content")).toBeVisible();
+        await expect(botonHecho(page)).toBeVisible();
+      },
+    },
+    {
+      nombre: "atrás: leyendo",
+      hacer: async ({ page }) => {
+        await page.goBack();
+      },
+      esperar: async ({ page }) => {
+        await expect(page).not.toHaveURL(/[?&]modo=editar/);
+        await expect(page.locator(".cm-content")).toBeHidden();
+        await expect(botonEditar(page)).toBeVisible();
+      },
+    },
+    {
+      nombre: "Escape, editando, vuelve a leer",
+      hacer: async ({ page }) => {
+        await editar(page);
+        await page.locator(".cm-content").click();
+        await page.keyboard.press("Escape");
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator(".cm-content")).toBeHidden();
+        await expect(page).not.toHaveURL(/[?&]modo=editar/);
+        await expect(botonEditar(page)).toBeVisible();
       },
     },
     {

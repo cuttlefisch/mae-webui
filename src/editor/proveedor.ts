@@ -225,6 +225,8 @@ export interface NodoDeLaKb {
   titulo: string;
   alias: string[];
   etiquetas: string[];
+  /** Su tipo (kb/query.list, `kind`), si lo trae: el explorador agrupa por él. */
+  tipo?: string;
 }
 
 /** Lo que dice la colección: los nodos de la KB y, si es miembro, el rol y la época de `huella`. */
@@ -746,9 +748,17 @@ export class ProveedorMae {
         const n = porId.get(id);
         if (!n || n.unavailable) {
           const a = anteriores.get(id);
-          return { alias: a?.alias ?? [], etiquetas: a?.etiquetas ?? [] };
+          return {
+            alias: a?.alias ?? [],
+            etiquetas: a?.etiquetas ?? [],
+            ...(a?.tipo !== undefined ? { tipo: a.tipo } : {}),
+          };
         }
-        return { alias: n.aliases ?? [], etiquetas: n.tags ?? [] };
+        return {
+          alias: n.aliases ?? [],
+          etiquetas: n.tags ?? [],
+          ...(n.kind !== undefined ? { tipo: n.kind } : {}),
+        };
       };
       if (this.errorTitulos !== undefined) {
         this.errorTitulos = undefined;
@@ -797,7 +807,8 @@ export class ProveedorMae {
           n.id === o.id &&
           n.titulo === o.titulo &&
           mismos(n.alias, o.alias) &&
-          mismos(n.etiquetas, o.etiquetas)
+          mismos(n.etiquetas, o.etiquetas) &&
+          n.tipo === o.tipo
         );
       })
     ) {

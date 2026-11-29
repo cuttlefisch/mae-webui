@@ -12,3 +12,5 @@
 !vendor/mae-crypto/
 !vendor/mae-sitio/
 !vendor/mae-floors/
+!vendor/mae-floors-v2/
+!vendor/quartz-chord-graph/

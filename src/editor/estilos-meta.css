@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Las reglas de lo de la página bajo su título (fechas, estado, etiquetas, copiar enlace) y el índice de contenidos a la vista, con los componentes de Web Awesome y nuestros tokens (estilos.css, tema-wa.css).
+   Se carga después de estilos.css: lo de aquí gana a lo de allí sin tocarlo. */
+
+/* ---------- Bajo el título: la línea discreta del sitio (.content-meta) y sus propiedades ---------- */
+/* Solo leyendo: editando, el título es un campo y las propiedades y etiquetas se cambian a la derecha
+   (como «Se lee en N min», estilos-pagina.css). */
+.zona-edicion:not([data-vista="lectura"]) .meta-pagina {
+  display: none;
+}
+.meta-pagina {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.15rem 0 0;
+  padding: 0 6px;
+}
+.meta-pagina [hidden] {
+  display: none;
+}
+/* Las fechas, a la izquierda, del color del texto como la línea del sitio; «Copiar enlace», al final. */
+.meta-linea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+.meta-fechas {
+  margin: 0;
+  color: var(--texto);
+  font-size: 1rem;
+  line-height: 1.6rem;
+}
+/* Como el sitio (.content-meta[show-comma]): una coma entre una y otra. */
+.meta-fecha:not(:last-child)::after {
+  content: ",";
+  margin-right: 0.5rem;
+}
+/* El botón del sitio (.org-copiar-enlace): sin relleno, 28 px de alto, 0,9rem, del color del texto. */
+#copiar-enlace {
+  margin-left: auto;
+  --wa-form-control-height: 28px;
+  --wa-form-control-padding-inline: 0.6rem;
+  font-size: 0.9rem;
+}
+#copiar-enlace::part(button) {
+  color: var(--texto);
+  border-color: var(--texto);
+}
+#copiar-enlace:hover::part(button) {
+  color: var(--acento);
+  border-color: var(--acento);
+}
+
+/* Las propiedades clave («Estado: Privado») y las etiquetas, como fichas (.note-properties-tags). */
+.meta-segunda {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.75rem;
+}
+.meta-propiedades {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  margin: 0;
+  color: var(--texto);
+  font-size: 1rem;
+  line-height: 1.6rem;
+}
+.meta-etiquetas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.meta-etiqueta {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 3px;
+  background: var(--highlight);
+  color: var(--acento);
+  font-size: 0.85em;
+  font-weight: 400;
+  text-decoration: none;
+}
+.meta-etiqueta:hover,
+.meta-etiqueta:focus-visible {
+  background: var(--acento);
+  color: var(--fondo);
+}
+
+/* Sin portapapeles: el enlace en su campo, seleccionado, y qué hacer. */
+.meta-a-mano {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
+}
+.meta-a-mano input {
+  flex: 1 1 20rem;
+  min-width: 0;
+  font: inherit;
+  color: var(--texto);
+  background: var(--fondo);
+  border: 1px solid var(--borde-control);
+  border-radius: 4px;
+  padding: 0.2rem 0.4rem;
+}
+/* El campo de un momento para la orden de copiar: fuera de la vista, sin mover la página. */
+.meta-copia {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  opacity: 0;
+}
+
+/* ---------- La columna derecha: el índice de la página, a la vista («Contenido», como el sitio) ---------- */
+.seccion-esquema {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.seccion-esquema > h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--titulo);
+}
+/* Una página sin apartados no tiene índice que enseñar. */
+.seccion-esquema:has(> .esquema:empty) {
+  display: none;
+}

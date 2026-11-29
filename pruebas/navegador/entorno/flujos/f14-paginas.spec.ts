@@ -12,9 +12,14 @@ import {
   vincular,
 } from "../../../../desarrollo/demonio-lector.ts";
 import { TODO_GUARDADO } from "../../../../src/editor/estado-conexion.ts";
+import { CONTROLS_TEXT } from "../../../../src/editor/textos-controles.ts";
 import { probarFlujo } from "../../../flujos/flujo.ts";
+import { editar } from "../../editar.ts";
 import { montarEntornoServidor, type EntornoServidor } from "../entorno-servidor.ts";
 import { entrarComo } from "./sesion.ts";
+
+/** Los textos de los diálogos (en inglés, el idioma por omisión). */
+const T = CONTROLS_TEXT.en;
 
 test.use({ ignoreHTTPSErrors: true, launchOptions: { args: ["--ignore-certificate-errors"] } });
 
@@ -36,7 +41,7 @@ test.afterAll(async () => {
 interface Estado {
   titulo: string;
 }
-const lista = (page: import("@playwright/test").Page) => page.locator("#nodos li a");
+const lista = (page: import("@playwright/test").Page) => page.locator("#nodos [data-nodo] a");
 
 probarFlujo<Estado>({
   id: "Flujo 14",
@@ -65,12 +70,10 @@ probarFlujo<Estado>({
         if (!(await page.locator("#nueva-pagina").isVisible()))
           await page.locator("#plegar-izq").click();
         await page.locator("#nueva-pagina").click();
-        await page.getByRole("button", { name: "Crear", exact: true }).click();
+        await page.getByRole("button", { name: T.newPage.create, exact: true }).click();
       },
       esperar: async ({ page }) => {
-        await expect(page.locator("#error-nueva-pagina")).toHaveText(
-          "Escribe el título de la página.",
-        );
+        await expect(page.locator("#error-nueva-pagina")).toHaveText(T.newPage.emptyTitle);
         await expect(page.locator("#titulo-nueva-pagina")).toBeFocused();
       },
     },
@@ -78,7 +81,7 @@ probarFlujo<Estado>({
       nombre: "con su título: se crea y se va a ella",
       hacer: async ({ page, estado }) => {
         await page.locator("#titulo-nueva-pagina").fill(estado.titulo);
-        await page.getByRole("button", { name: "Crear", exact: true }).click();
+        await page.getByRole("button", { name: T.newPage.create, exact: true }).click();
       },
       esperar: async ({ page, estado }) => {
         await expect(page).toHaveURL(new RegExp(`/_/editor/${KB_LECTOR}/nodo/[0-9a-f-]{36}`), {
@@ -93,6 +96,8 @@ probarFlujo<Estado>({
     {
       nombre: "escribir en ella: se guarda",
       hacer: async ({ page }) => {
+        // Se abre leyendo: a editar (y la dirección lo dice, ?modo=editar, para renombrarla después).
+        await editar(page);
         await page.locator(".cm-content").click();
         await page.keyboard.insertText("Escrito en una página nueva.");
       },
@@ -122,13 +127,19 @@ probarFlujo<Estado>({
         const der = page.locator("#plegar-der");
         if ((await der.isVisible()) && (await der.getAttribute("aria-expanded")) === "false")
           await der.click();
+        // Los campos de la página, en su grupo plegado (vista-derecha.ts): se abre si está cerrado.
+        const grupo = page.locator("#propiedades-pagina");
+        if ((await grupo.getAttribute("open")) === null)
+          await grupo.locator("[slot=summary]").click();
         const seccion = page.locator("details.seccion", { has: page.locator("#borrar-pagina") });
         if ((await seccion.getAttribute("open")) === null) await seccion.locator("summary").click();
         await page.locator("#borrar-pagina").click();
         const dialogo = page.locator("#dialogo-borrar-pagina");
-        await expect(dialogo).toBeVisible();
+        // wa-dialog: lo que se ve es su ventana (role=dialog, con su título), no el elemento, que no
+        // ocupa sitio en la página.
+        await expect(page.getByRole("dialog", { name: T.deletePage.title })).toBeVisible();
         await expect(dialogo).toContainText(estado.titulo);
-        await dialogo.getByRole("button", { name: "Borrar", exact: true }).click();
+        await dialogo.getByRole("button", { name: T.deletePage.confirm, exact: true }).click();
       },
       esperar: async ({ page, estado }) => {
         await expect(page).toHaveURL(`${ORIGEN}/_/editor/${KB_LECTOR}/`, { timeout: 30_000 });

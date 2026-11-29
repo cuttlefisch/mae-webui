@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Las reglas de la vista previa de un enlace al pasar por encima, con los componentes de Web Awesome y
+   nuestros tokens (estilos.css, tema-wa.css). Se carga después de estilos.css: lo de aquí gana a lo de
+   allí sin tocarlo. (Ampliar un diagrama espera, en la rama m-ampliar.) */
+
+/* ---------- La vista previa de un enlace (vista-enlace.ts) ----------
+   Como el globo del sitio (Quartz, .popover-inner): 30rem de ancho, hasta 20rem de alto, borde fino,
+   radio de 5 px y su sombra; en una pantalla estrecha no sale (el sitio tampoco lo saca). */
+.vista-enlace {
+  position: fixed;
+  z-index: 999;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: min(30rem, calc(100vw - 16px));
+  max-height: 20rem;
+  overflow: hidden;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 5px;
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: var(--fuente-texto);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  box-shadow: 6px 6px 36px color-mix(in srgb, var(--ui-foreground) 25%, transparent);
+  pointer-events: none;
+}
+.vista-enlace[hidden],
+.vista-enlace-titulo[hidden] {
+  display: none;
+}
+.vista-enlace-titulo {
+  margin: 0 0 0.5rem;
+  font-family: var(--headerFont);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--titulo);
+}
+.vista-enlace-texto {
+  margin: 0;
+  overflow-wrap: break-word;
+}
+@media (max-width: 800px) {
+  .vista-enlace {
+    display: none;
+  }
+}

@@ -16,11 +16,21 @@
 // Se importa una vez, desde app.ts: define los elementos (customElements) antes de que se pinte la vista.
 import { registerIconLibrary } from "@awesome.me/webawesome/dist/components/icon/library.js";
 import "@awesome.me/webawesome/dist/translations/es.js";
+import "@awesome.me/webawesome/dist/components/badge/badge.js";
+import "@awesome.me/webawesome/dist/components/button/button.js";
 import "@awesome.me/webawesome/dist/components/callout/callout.js";
 import "@awesome.me/webawesome/dist/components/details/details.js";
+import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
+import "@awesome.me/webawesome/dist/components/divider/divider.js";
+import "@awesome.me/webawesome/dist/components/dropdown/dropdown.js";
+import "@awesome.me/webawesome/dist/components/dropdown-item/dropdown-item.js";
+import "@awesome.me/webawesome/dist/components/input/input.js";
 import "@awesome.me/webawesome/dist/components/radio/radio.js";
 import "@awesome.me/webawesome/dist/components/radio-group/radio-group.js";
 import "@awesome.me/webawesome/dist/components/tag/tag.js";
+import "@awesome.me/webawesome/dist/components/tooltip/tooltip.js";
+import "@awesome.me/webawesome/dist/components/tree/tree.js";
+import "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
 
 /** The icon libraries Web Awesome's components ask for: replaced by one that resolves nothing. */
 export const ICON_LIBRARIES = ["default", "system"] as const;

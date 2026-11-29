@@ -1,0 +1,591 @@
+.chord-graph {
+  --chord-ink: var(--chord-ink-light);
+  --chord-accent: var(--chord-accent-light);
+  --chord-neighbour: var(--chord-neighbour-light);
+  --chord-visited: var(--chord-visited-light);
+  --chord-edge: var(--chord-edge-light);
+}
+.chord-graph > h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+.chord-graph .chord-graph-frame {
+  position: relative;
+  border: 1px solid var(--lightgray);
+  border-radius: 5px;
+  aspect-ratio: 1;
+}
+.chord-graph .chord-graph-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.chord-graph .chord-graph-find {
+  position: absolute;
+  top: 0.25rem;
+  left: 0.25rem;
+  z-index: 2;
+  width: min(26rem, 75%);
+}
+.chord-graph .chord-graph-find-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 0.3rem 0.6rem;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--dark);
+  background: var(--light);
+  border: 1px solid var(--darkgray);
+  border-radius: 6px;
+}
+.chord-graph .chord-graph-find-input::placeholder {
+  color: var(--darkgray);
+  opacity: 1;
+}
+.chord-graph .chord-graph-find-input:focus-visible {
+  outline: 2px solid var(--chord-accent);
+  outline-offset: 1px;
+}
+.chord-graph .chord-graph-find-list {
+  margin: 0.25rem 0 0;
+  padding: 0.2rem 0;
+  list-style: none;
+  max-height: 24rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--light);
+  border: 1px solid var(--darkgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--dark) 25%, transparent);
+}
+.chord-graph .chord-graph-find-list[hidden] {
+  display: none;
+}
+.chord-graph .chord-graph-find-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.55rem 0.7rem;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+.chord-graph .chord-graph-find-list li + li {
+  border-top: 1px solid var(--lightgray);
+}
+.chord-graph .chord-graph-find-list li[aria-selected=true], .chord-graph .chord-graph-find-list li:hover {
+  background: var(--lightgray);
+  border-left-color: var(--dark);
+}
+.chord-graph .chord-graph-find-title {
+  color: var(--dark);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.chord-graph .chord-graph-find-path {
+  color: var(--darkgray);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.chord-graph .chord-graph-find-snippet {
+  color: var(--darkgray);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.chord-graph .chord-graph-expand,
+.chord-graph .chord-graph-close {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  border: none;
+  background: transparent;
+  color: var(--darkgray);
+  font-size: 1.1rem;
+  cursor: pointer;
+  padding: 0.2rem 0.35rem;
+  border-radius: 4px;
+}
+.chord-graph .chord-graph-expand:hover, .chord-graph .chord-graph-expand:focus-visible,
+.chord-graph .chord-graph-close:hover,
+.chord-graph .chord-graph-close:focus-visible {
+  background: var(--highlight);
+}
+.chord-graph .chord-graph-caption {
+  min-height: 1.5em;
+  margin: 0.3rem 0 0;
+  font-size: 0.85rem;
+  color: var(--darkgray);
+  overflow-wrap: anywhere;
+}
+.chord-graph .chord-graph-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.chord-graph .chord-graph-edge {
+  fill: none;
+  stroke: var(--chord-edge);
+  stroke-width: 0.75px;
+  stroke-opacity: 0.35;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: stroke-opacity 130ms ease, stroke 130ms ease;
+}
+.chord-graph .chord-graph-edge.hover {
+  stroke: var(--chord-ink);
+  stroke-width: 1.25px;
+  stroke-opacity: 0.85;
+}
+.chord-graph .chord-graph-edge.found {
+  stroke: var(--chord-ink);
+  stroke-width: 1.75px;
+  stroke-opacity: 1;
+}
+.chord-graph .chord-graph-edge.current {
+  stroke: var(--chord-accent);
+  stroke-width: 1.5px;
+  stroke-opacity: 0.9;
+}
+.chord-graph .chord-graph-edge.peek {
+  stroke: var(--chord-accent);
+  stroke-width: 3px;
+  stroke-opacity: 1;
+}
+.chord-graph .chord-graph-view.dense .chord-graph-edge:not(.current):not(.hover):not(.found) {
+  stroke-opacity: 0.06;
+}
+.chord-graph .chord-graph-view.has-current .chord-graph-edge:not(.current):not(.hover):not(.found):not(.peek) {
+  stroke-opacity: 0;
+}
+.chord-graph .chord-graph-group-arc {
+  fill: var(--gray);
+  fill-opacity: 0.6;
+}
+.chord-graph .chord-graph-group-label {
+  fill: var(--darkgray);
+  font-size: 3.4px;
+  font-family: var(--bodyFont, system-ui);
+}
+.chord-graph .chord-graph-wedge {
+  cursor: pointer;
+}
+.chord-graph .chord-graph-wedge .chord-graph-shape {
+  fill: var(--chord-ink);
+  transition: d 130ms ease, fill 130ms ease, filter 130ms ease;
+}
+.chord-graph .chord-graph-wedge.current .chord-graph-shape {
+  fill: var(--chord-accent);
+}
+.chord-graph .chord-graph-wedge.neighbour .chord-graph-shape {
+  fill: var(--chord-neighbour);
+}
+.chord-graph .chord-graph-wedge.hover .chord-graph-shape, .chord-graph .chord-graph-wedge.found .chord-graph-shape, .chord-graph .chord-graph-wedge.peek .chord-graph-shape, .chord-graph .chord-graph-wedge:focus-visible .chord-graph-shape {
+  filter: drop-shadow(0 0.6px 1.2px rgba(0, 0, 0, 0.45));
+}
+.chord-graph .chord-graph-wedge .chord-graph-visited {
+  fill: var(--chord-visited);
+  pointer-events: none;
+}
+.chord-graph .chord-graph-wedge:focus {
+  outline: none;
+}
+.chord-graph .chord-graph-wedge:focus-visible:not(.found) .chord-graph-shape {
+  stroke: var(--chord-accent);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+.chord-graph .chord-graph-wedge.current:focus-visible:not(.found) .chord-graph-shape {
+  stroke: var(--chord-ink);
+}
+.chord-graph .chord-graph-zoom {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chord-graph .chord-graph-zoom[hidden] {
+  display: none;
+}
+.chord-graph .chord-graph-zoom button {
+  border: 1px solid var(--lightgray);
+  background: var(--light);
+  color: var(--darkgray);
+  font-size: 0.95rem;
+  line-height: 1;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.chord-graph .chord-graph-zoom button:hover, .chord-graph .chord-graph-zoom button:focus-visible {
+  background: var(--highlight);
+}
+.chord-graph .chord-graph-zoom button[hidden] {
+  display: none;
+}
+.chord-graph .chord-graph-zoom .chord-graph-flip {
+  margin-top: 4px;
+}
+.chord-graph .chord-graph-zoom .chord-graph-flip[aria-pressed=true] {
+  color: var(--dark);
+  border-color: var(--darkgray);
+  background: var(--highlight);
+}
+.chord-graph .chord-graph-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 1rem;
+}
+.chord-graph .chord-graph-names[hidden] {
+  display: none;
+}
+.chord-graph .chord-graph-layouts,
+.chord-graph .chord-graph-names {
+  display: flex;
+  width: fit-content;
+  margin: 0.5rem auto 0;
+  border: 1px solid var(--darkgray);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.chord-graph .chord-graph-layouts button,
+.chord-graph .chord-graph-names button {
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  min-height: 28px;
+  padding: 0.35rem 0.75rem;
+  color: var(--darkgray);
+  background: var(--light);
+  border: none;
+  cursor: pointer;
+}
+.chord-graph .chord-graph-layouts button + button,
+.chord-graph .chord-graph-names button + button {
+  border-left: 1px solid var(--darkgray);
+}
+.chord-graph .chord-graph-layouts button:hover,
+.chord-graph .chord-graph-names button:hover {
+  color: var(--dark);
+  background: var(--lightgray);
+}
+.chord-graph .chord-graph-layouts button[aria-pressed=true],
+.chord-graph .chord-graph-names button[aria-pressed=true] {
+  color: var(--light);
+  background: var(--darkgray);
+  cursor: default;
+}
+.chord-graph .chord-graph-layouts button:focus-visible,
+.chord-graph .chord-graph-names button:focus-visible {
+  outline: 2px solid var(--chord-accent);
+  outline-offset: -3px;
+}
+.chord-graph .chord-graph-here {
+  display: flex;
+  margin: 0.5rem auto 0;
+}
+.chord-graph .chord-graph-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 28px;
+  padding: 0.2rem 0.5rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--dark);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.chord-graph .chord-graph-switch:hover {
+  background: var(--lightgray);
+}
+.chord-graph .chord-graph-switch:focus-visible {
+  outline: 2px solid var(--chord-accent);
+  outline-offset: 2px;
+}
+.chord-graph .chord-graph-switch-track {
+  position: relative;
+  box-sizing: border-box;
+  width: 2.2rem;
+  height: 1.2rem;
+  border: 2px solid var(--darkgray);
+  border-radius: 999px;
+  background: var(--light);
+  transition: background 130ms ease;
+}
+.chord-graph .chord-graph-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.2rem - 8px);
+  height: calc(1.2rem - 8px);
+  border-radius: 50%;
+  background: var(--darkgray);
+  transition: transform 130ms ease, background 130ms ease;
+}
+.chord-graph .chord-graph-switch-on,
+.chord-graph .chord-graph-switch-off {
+  min-width: 1.6em;
+  color: var(--darkgray);
+}
+.chord-graph .chord-graph-switch[aria-checked=true] .chord-graph-switch-track {
+  background: var(--darkgray);
+}
+.chord-graph .chord-graph-switch[aria-checked=true] .chord-graph-switch-thumb {
+  background: var(--light);
+  transform: translateX(1rem);
+}
+.chord-graph .chord-graph-switch[aria-checked=true] .chord-graph-switch-off {
+  display: none;
+}
+.chord-graph .chord-graph-switch[aria-checked=false] .chord-graph-switch-on {
+  display: none;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-svg {
+  touch-action: pan-y;
+  cursor: grab;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-edge,
+.chord-graph .chord-graph-view.hier .chord-graph-tree,
+.chord-graph .chord-graph-view.hier .chord-graph-leader {
+  vector-effect: non-scaling-stroke;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-shape {
+  stroke: var(--light);
+  stroke-width: 0.5px;
+  transition: fill 130ms ease;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.folder .chord-graph-shape {
+  fill: var(--lightgray);
+  stroke: var(--chord-ink);
+  stroke-width: 1px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.folder.hover .chord-graph-shape {
+  fill: var(--highlight);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre .chord-graph-shape {
+  fill: transparent;
+  stroke: none;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre.current .chord-graph-shape {
+  stroke: var(--chord-accent);
+  stroke-width: 3px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre.neighbour .chord-graph-shape {
+  stroke: var(--chord-neighbour);
+  stroke-width: 3px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre.hover .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre.found .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre:focus-visible .chord-graph-shape {
+  fill: var(--highlight);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.hover .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.found .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.peek .chord-graph-shape {
+  filter: none;
+  stroke: var(--light);
+  stroke-width: 1.5px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge:focus-visible:not(.found) .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.current:focus-visible:not(.found) .chord-graph-shape {
+  filter: drop-shadow(0 0.6px 1.2px rgba(0, 0, 0, 0.45));
+  stroke: var(--light);
+  stroke-width: 2px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.folder.hover .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.folder:focus-visible .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre:not(.current):not(.neighbour).hover .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre:not(.current):not(.neighbour).found .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre:not(.current):not(.neighbour):focus-visible:not(.found) .chord-graph-shape {
+  stroke: var(--chord-ink);
+  stroke-width: 3px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre.current:focus-visible:not(.found) .chord-graph-shape,
+.chord-graph .chord-graph-view.hier .chord-graph-wedge.centre.neighbour:focus-visible:not(.found) .chord-graph-shape {
+  filter: drop-shadow(0 0.6px 1.2px rgba(0, 0, 0, 0.45));
+}
+.chord-graph .chord-graph-view.hier .chord-graph-tree {
+  fill: none;
+  stroke: var(--darkgray);
+  stroke-width: 1px;
+  stroke-dasharray: 3 3;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-label,
+.chord-graph .chord-graph-view.hier .chord-graph-callout {
+  font-family: var(--bodyFont, system-ui);
+  font-size: calc(11px / var(--k, 1));
+  fill: var(--darkgray);
+  paint-order: stroke;
+  stroke: var(--light);
+  stroke-width: calc(3px / var(--k, 1));
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-label.on-shape {
+  fill: var(--light);
+  stroke: none;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-callout {
+  font-size: calc(12px / var(--k, 1));
+  font-weight: 600;
+  fill: var(--chord-ink);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-dot {
+  fill: var(--chord-ink);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-dot.current {
+  fill: var(--chord-accent);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-dot.neighbour {
+  fill: var(--chord-neighbour);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-leader {
+  fill: none;
+  stroke: var(--chord-ink);
+  stroke-width: 1px;
+}
+.chord-graph .chord-graph-view.hier .chord-graph-leader.current {
+  stroke: var(--chord-accent);
+}
+.chord-graph .chord-graph-view.hier .chord-graph-leader.neighbour {
+  stroke: var(--chord-neighbour);
+}
+.chord-graph .chord-graph-dialog {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--light);
+  color: var(--dark);
+  padding: 0.75rem;
+  overscroll-behavior: contain;
+}
+.chord-graph .chord-graph-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.chord-graph .chord-graph-dialog::backdrop {
+  background: var(--light);
+}
+.chord-graph .chord-graph-dialog > .chord-graph-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chord-graph .chord-graph-dialog .chord-graph-frame {
+  border: none;
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+.chord-graph .chord-graph-dialog .chord-graph-view.hier .chord-graph-svg {
+  touch-action: none;
+}
+.chord-graph .chord-graph-dialog .chord-graph-caption {
+  font-size: 1rem;
+  text-align: center;
+  line-height: 1.5;
+  height: 1.5em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:root[saved-theme=dark] .chord-graph {
+  --chord-ink: var(--chord-ink-dark);
+  --chord-accent: var(--chord-accent-dark);
+  --chord-neighbour: var(--chord-neighbour-dark);
+  --chord-visited: var(--chord-visited-dark);
+  --chord-edge: var(--chord-edge-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chord-graph .chord-graph-edge,
+  .chord-graph .chord-graph-wedge .chord-graph-shape {
+    transition: none;
+  }
+  .chord-graph .chord-graph-view.hier .chord-graph-shape {
+    transition: none;
+  }
+  .chord-graph .chord-graph-switch-track,
+  .chord-graph .chord-graph-switch-thumb {
+    transition: none;
+  }
+}
+.chord-graph .chord-graph-aqui {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-aro-fondo,
+.chord-graph .chord-graph-aqui .chord-graph-aqui-guia-fondo {
+  fill: none;
+  stroke: var(--light);
+  stroke-width: 6px;
+  stroke-linecap: round;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-aro {
+  fill: none;
+  stroke: var(--chord-accent);
+  stroke-width: 3px;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-guia {
+  fill: none;
+  stroke: var(--chord-accent);
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-chincheta {
+  fill: var(--chord-accent);
+  stroke: var(--light);
+  stroke-width: 1.5px;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-chincheta-ojo {
+  fill: var(--light);
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-caja {
+  fill: var(--light);
+  stroke: var(--chord-accent);
+  stroke-width: 2px;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-glifo {
+  fill: var(--chord-accent);
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-texto,
+.chord-graph .chord-graph-aqui .chord-graph-aqui-titulo {
+  font-family: var(--bodyFont, system-ui);
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-texto {
+  fill: var(--chord-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+.chord-graph .chord-graph-aqui .chord-graph-aqui-titulo {
+  fill: var(--dark);
+  font-size: 12px;
+  font-weight: 600;
+}

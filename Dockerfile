@@ -25,6 +25,8 @@ COPY vendor/ vendor/
 COPY src/ src/
 # El origen del lector para el enlace «Ver» del editor (opcional; vacío, sin enlace).
 ARG MAE_WEB_LECTOR_URL=""
+# La versión (el commit de la imagen, como la del servidor, más abajo): el pie de la columna izquierda.
+ARG MAE_WEB_VERSION=desarrollo
 RUN npm run construir:editor
 
 # --- Lo que corre: Node, el código del servidor y el editor construido. Ningún paquete de npm: el

@@ -16,6 +16,9 @@
 // La lógica está en ControlVistaPrevia, sin DOM (la prueban las pruebas de Node).
 import { htmlDeVistaPrevia } from "./confianza.ts";
 import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { uiLanguage } from "./idioma.ts";
+import { afterCollapseAll, collapseAllAction, countWords } from "./modo-pagina.ts";
+import { PAGE_TEXT } from "./textos-pagina.ts";
 import type { Composicion, Destino, EntradaComposicion } from "../mae-org/componer.ts";
 
 export type Componedor = (entrada: EntradaComposicion) => Promise<Composicion>;
@@ -182,20 +185,61 @@ export const VARIABLES_DEL_TEMA: Readonly<Record<string, string>> = {
   "--marco-borde": "--lightgray",
   "--marco-codigo-fondo": "--codigo-fondo",
   "--marco-codigo-texto": "--codigo-texto",
+  "--marco-enlace-encima": "--tertiary",
+  "--marco-resalte": "--highlight",
+  "--marco-panel": "--lightgray",
+  "--marco-letra": "--bodyFont",
+  "--marco-letra-titulos": "--headerFont",
+  "--marco-letra-codigo": "--codeFont",
 };
 
+// El ritmo de la página del sitio de Quartz (sus estilos: texto de 1rem con 1,6rem de interlínea,
+// párrafos a 1rem, títulos de 1,4/1,12/1rem con su margen de arriba, enlaces en negrita sin subrayar).
+// mae-org compone los apartados de primer nivel como h1: van a la medida del h2 del sitio, porque el
+// título de la página (fuera del marco) es el h1. Leyendo, el marco no tiene márgenes ni desplazamiento
+// propios: crece con la página (pintorDeMarco) y se lee en la columna del título.
 const ESTILO_MARCO = `
-body { margin: 0; padding: 1em 1.5em; font-family: system-ui, sans-serif; line-height: 1.5;
-  background: var(--marco-fondo, #fff); color: var(--marco-texto, #111); }
-h1, h2, h3, h4, h5, h6 { color: var(--marco-titulo, inherit); }
-a { color: var(--marco-enlace, #0645ad); }
-pre, code { font-family: ui-monospace, monospace; background: var(--marco-codigo-fondo, #f2f2f2);
-  color: var(--marco-codigo-texto, inherit); }
-pre { padding: 0.5em; overflow-x: auto; }
-table { border-collapse: collapse; }
-td, th { border: 1px solid var(--marco-borde, #ccc); padding: 0.2em 0.5em; }
-blockquote { color: var(--marco-apagado, #555); border-left: 3px solid var(--marco-borde, #ccc);
-  margin-left: 0; padding-left: 1em; }
+body { margin: 0; padding: 1em 1.5em; font-family: var(--marco-letra, system-ui, sans-serif);
+  font-size: 1rem; background: var(--marco-fondo, #fff); color: var(--marco-texto, #111);
+  overflow-wrap: break-word; }
+html[data-lectura] { overflow: hidden; }
+html[data-lectura] body { padding: 0 0 1rem; }
+p, li, tbody { line-height: 1.6rem; }
+p { margin: 1rem 0; }
+li > p { margin: 0; }
+h1, h2, h3, h4, h5, h6 { font-family: var(--marco-letra-titulos, inherit);
+  color: var(--marco-titulo, inherit); line-height: normal; margin-bottom: 1rem; }
+h1 { font-size: 1.4rem; margin-top: 1.9rem; }
+h2 { font-size: 1.12rem; margin-top: 1.62rem; }
+h3, h4, h5, h6 { font-size: 1rem; margin-top: 1.5rem; }
+a { color: var(--marco-enlace, #0645ad); font-weight: 600; text-decoration: none;
+  transition: color 0.2s; }
+a:hover { color: var(--marco-enlace-encima, #0645ad); }
+a[href^="/"]:not([href^="//"]) { background: var(--marco-resalte, transparent); border-radius: 5px;
+  padding: 0 0.1rem; line-height: 1.4rem; }
+pre, code { font-family: var(--marco-letra-codigo, ui-monospace, monospace); }
+code { font-size: 0.9em; background: var(--marco-panel, #f2f2f2); border-radius: 5px;
+  padding: 0.1rem 0.2rem; }
+pre { background: var(--marco-codigo-fondo, #f2f2f2); color: var(--marco-codigo-texto, inherit);
+  border: 1px solid var(--marco-panel, #ccc); border-radius: 5px; padding: 0.5rem; overflow-x: auto; }
+pre > code { background: none; padding: 0; font-size: 0.85rem; color: inherit; }
+table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; margin: 1rem 0; }
+th { text-align: left; border-bottom: 2px solid var(--marco-apagado, #888); padding: 0.4rem 0.7rem; }
+td { padding: 0.2rem 0.7rem; }
+blockquote { border-left: 3px solid var(--marco-enlace, #ccc); margin: 1rem 0; padding-left: 1rem; }
+hr { border: none; height: 1px; background: var(--marco-panel, #ccc); margin: 2rem auto; }
+img { max-width: 100%; }
+.plegar { float: left; clear: left; box-sizing: border-box; display: flex; align-items: center;
+  justify-content: center; width: 1.5rem; min-width: 24px; height: 1.5rem; min-height: 24px;
+  margin: 0.2rem 0.35rem 0 0; padding: 0; border: 1px solid transparent; border-radius: 4px;
+  background: none; color: var(--marco-texto, inherit); font: inherit; cursor: pointer; }
+.plegar::before { content: ""; width: 0.45rem; height: 0.45rem; border-right: 2px solid;
+  border-bottom: 2px solid; transform: translateX(-0.1rem) rotate(-45deg); }
+.plegar[aria-expanded="true"]::before { transform: translateY(-0.1rem) rotate(45deg); }
+.plegar:hover { color: var(--marco-enlace, inherit); border-color: var(--marco-panel, #ccc); }
+.plegar:focus-visible { outline: 2px solid var(--marco-enlace, #0645ad); outline-offset: 1px; }
+.plegar + :is(h1, h2, h3, h4, h5, h6) { cursor: pointer; }
+section[data-plegada] > :not(.plegar, .plegar + *) { display: none; }
 `;
 
 /** Copia el tema de esta página (sus variables, resueltas) en la raíz del documento del marco. */
@@ -287,39 +331,145 @@ export function enlaceDelClic(objetivo: unknown): { href: string } | undefined {
   return undefined;
 }
 
+/** Lo que la página necesita saber de lo pintado: para el tiempo de lectura y «Contraer todo». */
+export interface LoPintado {
+  /** Las palabras del texto compuesto (modo-pagina.ts, countWords). */
+  words: number;
+  /** Cuántos apartados se pueden plegar. */
+  sections: number;
+  /** Lo que haría «Contraer todo» ahora. */
+  collapseAll: "collapse" | "expand";
+}
+
+/** Un apartado plegable: una sección de mae-org que empieza por su encabezado (tras su botón, si ya lo
+ * lleva). */
+function encabezadoDe(seccion: Element): Element | undefined {
+  let h = seccion.firstElementChild;
+  if (h?.classList.contains("plegar")) h = h.nextElementSibling;
+  return h && /^H[1-6]$/.test(h.tagName) ? h : undefined;
+}
+
 /**
  * El pintor de la página: crea el iframe dentro de `contenedor` (con el sandbox y el documento puestos
  * antes de entrar en la página, así su única carga es la suya), lleva los clics en sus enlaces y
  * pinta el estado en `elEstado`. `html()`: lo último que se pintó, tal cual (para las pruebas de la misma composición).
+ *
+ * Leyendo (`leer(true)`), el marco crece con la página: su alto es el de su documento, medido cada
+ * vez que se pinta, se pliega algo o cambia su ancho. Cada apartado lleva su botón de plegar (creado
+ * con createElement en el documento del marco, sin HTML de un texto), y lo plegado sigue plegado
+ * cuando la página se vuelve a componer. `alPintar`, con lo pintado, tras cada cambio.
  */
 export function pintorDeMarco(
   contenedor: HTMLElement,
   elEstado: HTMLElement,
-): PintorVistaPrevia & { html(): string | undefined } {
+  alPintar: (p: LoPintado) => void = () => undefined,
+): PintorVistaPrevia & {
+  html(): string | undefined;
+  leer(activa: boolean): void;
+  plegarTodo(): void;
+  irAlApartado(n: number): void;
+  trasPintar(f: (doc: Document) => void): void;
+} {
+  const t = PAGE_TEXT[uiLanguage()];
   const marco = document.createElement("iframe");
-  marco.title = "vista previa";
+  marco.title = t.frameTitle;
   marco.setAttribute("sandbox", SANDBOX_MARCO);
   marco.setAttribute("referrerpolicy", "no-referrer");
   marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia());
   let ultimo: string | undefined;
+  let leyendo = false;
+  // Los apartados plegados, por el id de su encabezado (o su orden, si no lo tiene).
+  let plegados = new Set<string>();
+  // Lo que se hace en el documento tras cada pintado (las ayudas de lectura:
+  // vista-enlace.ts), antes de medir.
+  const trasPintar: ((doc: Document) => void)[] = [];
   // Solo en su documento (el de srcdoc, con su CSP): si el marco se fue a otra parte (un enlace que
   // escapó), ese no tiene la CSP, y lo de mae-org no se escribe ahí.
   const suyo = () => {
     const doc = marco.contentDocument;
     return doc?.URL === "about:srcdoc" ? doc : undefined;
   };
+  const secciones = (doc: Document) =>
+    [...((doc.body as HTMLElement | null)?.querySelectorAll("section.org-section") ?? [])].flatMap(
+      (s, i) => {
+        const h = encabezadoDe(s);
+        return h ? [{ seccion: s, encabezado: h, clave: h.id || `#${String(i)}` }] : [];
+      },
+    );
+  // El alto, el del documento: solo leyendo (editando, el marco llena su panel y se desplaza solo).
+  const medir = () => {
+    if (!leyendo) {
+      marco.style.removeProperty("height");
+      return;
+    }
+    // Mientras su documento se carga, aún sin raíz (o sin cuerpo): se queda el alto de antes, y load
+    // vuelve a medir.
+    const raiz = suyo()?.documentElement as HTMLElement | null | undefined;
+    if (!raiz) return;
+    marco.style.height = `${String(Math.ceil(raiz.getBoundingClientRect().height))}px`;
+  };
+  // Con otro ancho, otras líneas: se vuelve a medir. Solo el ancho (el alto lo pone medir) y en el
+  // fotograma siguiente, no dentro del aviso (sería un bucle de ResizeObserver).
+  let ancho = -1;
+  new ResizeObserver((cambios) => {
+    const w = cambios[0]?.contentRect.width ?? ancho;
+    if (w === ancho) return;
+    ancho = w;
+    requestAnimationFrame(medir);
+  }).observe(marco);
+  const avisar = (doc: Document) => {
+    const claves = secciones(doc).map((s) => s.clave);
+    alPintar({
+      words: countWords(doc.body.textContent),
+      sections: claves.length,
+      collapseAll: collapseAllAction(claves, plegados),
+    });
+  };
+  const plegar = (doc: Document) => {
+    for (const { seccion, clave } of secciones(doc)) {
+      const plegado = plegados.has(clave);
+      seccion.toggleAttribute("data-plegada", plegado);
+      seccion.querySelector(":scope > .plegar")?.setAttribute("aria-expanded", String(!plegado));
+    }
+    medir();
+    avisar(doc);
+  };
+  // Ir a `destino`: lo que está en un apartado plegado no se ve, y se despliegan los suyos antes.
+  const irA = (doc: Document, destino: Element | null | undefined) => {
+    let cambio = false;
+    for (let s = destino?.parentElement; s; s = s.parentElement) {
+      const clave = s.querySelector(":scope > .plegar")?.getAttribute("data-seccion");
+      if (clave && plegados.delete(clave)) cambio = true;
+    }
+    if (cambio) plegar(doc);
+    destino?.scrollIntoView();
+  };
   // El tema de la página, también cuando cambian el modo o la paleta (los atributos de <html>) o el
   // modo del sistema: sin recargar el marco.
   const retemar = () => {
     const doc = suyo();
     if (doc) temaDelMarco(doc.documentElement);
+    medir();
   };
   new MutationObserver(retemar).observe(document.documentElement, { attributes: true });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retemar);
   // Mientras el documento se carga, ya es el suyo pero aún sin cuerpo: entonces se espera a su load.
   const escribir = () => {
-    const cuerpo = suyo()?.body as HTMLElement | null | undefined;
-    if (cuerpo && ultimo !== undefined) cuerpo.innerHTML = htmlDeVistaPrevia(ultimo);
+    const doc = suyo();
+    const cuerpo = doc?.body as HTMLElement | null | undefined;
+    if (!doc || !cuerpo || ultimo === undefined) return;
+    cuerpo.innerHTML = htmlDeVistaPrevia(ultimo);
+    // Las palabras, antes de los botones (que no tienen texto, pero así no depende de ello).
+    for (const { seccion, encabezado, clave } of secciones(doc)) {
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.className = "plegar";
+      b.dataset["seccion"] = clave;
+      b.setAttribute("aria-label", encabezado.textContent);
+      seccion.insertBefore(b, encabezado);
+    }
+    for (const f of trasPintar) f(doc);
+    plegar(doc);
   };
   // Cada carga: si no es la suya, vuelve a su documento; si lo es, se llevan sus clics y vuelve a
   // tener lo último.
@@ -330,18 +480,32 @@ export function pintorDeMarco(
       return;
     }
     temaDelMarco(doc.documentElement);
+    doc.documentElement.toggleAttribute("data-lectura", leyendo);
     const llevar = (ev: MouseEvent) => {
       const enlace = enlaceDelClic(ev.target);
       if (!enlace) return;
       ev.preventDefault();
       const d = destinoDelClic(enlace.href, location.href);
-      if (d?.tipo === "dentro") doc.getElementById(d.id)?.scrollIntoView();
+      if (d?.tipo === "dentro") irA(doc, doc.getElementById(d.id));
       // Sin opener ni referer: la pestaña nueva no llega a esta página.
       else if (d?.tipo === "fuera") window.open(d.url, "_blank", "noopener,noreferrer");
     };
     // El botón central no pasa por aquí: el navegador abre otra pestaña por su cuenta, también sin
     // opener ni sandbox, y no la abre para javascript: ni data: (lo fija vista-previa.spec.ts).
     doc.addEventListener("click", llevar, true);
+    // Plegar un apartado: su botón, o su encabezado (fuera de un enlace).
+    doc.addEventListener("click", (ev) => {
+      const objetivo = ev.target as Element | null;
+      if (!objetivo || enlaceDelClic(objetivo)) return;
+      let boton = objetivo.closest(".plegar");
+      const h = objetivo.closest("h1, h2, h3, h4, h5, h6");
+      if (!boton && h?.previousElementSibling?.classList.contains("plegar"))
+        boton = h.previousElementSibling;
+      const clave = boton?.getAttribute("data-seccion");
+      if (!clave) return;
+      if (!plegados.delete(clave)) plegados.add(clave);
+      plegar(doc);
+    });
     escribir();
   });
   contenedor.append(marco);
@@ -351,16 +515,41 @@ export function pintorDeMarco(
       escribir();
     },
     html: () => ultimo,
+    trasPintar(f) {
+      trasPintar.push(f);
+    },
+    leer(activa) {
+      leyendo = activa;
+      // Mientras se carga, sin raíz: load lo pone.
+      (suyo()?.documentElement as HTMLElement | null | undefined)?.toggleAttribute(
+        "data-lectura",
+        activa,
+      );
+      medir();
+    },
+    irAlApartado(n) {
+      const doc = suyo();
+      if (doc) irA(doc, secciones(doc)[n]?.encabezado);
+    },
+    plegarTodo() {
+      const doc = suyo();
+      if (!doc) return;
+      plegados = afterCollapseAll(
+        secciones(doc).map((s) => s.clave),
+        plegados,
+      );
+      plegar(doc);
+    },
     estado(e) {
       elEstado.dataset["estado"] = e.estado;
       elEstado.textContent =
         e.estado === "al-dia"
           ? e.diagnosticos.length > 0
-            ? `al día; mae-org avisa: ${e.diagnosticos.join(", ")}`
-            : "al día"
+            ? t.upToDateWarns(e.diagnosticos.join(", "))
+            : t.upToDate
           : e.estado === "actualizando"
-            ? "actualizando…"
-            : `mae-org no pudo componer: ${e.mensaje}`;
+            ? t.updating
+            : t.renderFailed(e.mensaje);
     },
   };
 }

@@ -7,11 +7,11 @@ import { expect, type Page } from "@playwright/test";
  * guardó. Desde entonces se puede vincular (la vinculación va tras la copia).
  */
 export async function guardarCopia(page: Page, frase: string): Promise<void> {
-  await page.getByLabel("Frase de la copia").fill(frase);
-  await page.getByLabel("Repite la frase").fill(frase);
+  await page.getByLabel("Copy passphrase").fill(frase);
+  await page.getByLabel("Repeat the passphrase").fill(frase);
   const descarga = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Descargar la copia", exact: true }).click();
+  await page.getByRole("button", { name: "Download the copy", exact: true }).click();
   await descarga;
-  await expect(page.getByRole("status")).toContainText("Copia descargada");
-  await page.getByLabel("He guardado la copia y sé su frase").check();
+  await expect(page.getByRole("status")).toContainText("Copy downloaded");
+  await page.getByLabel("I have saved the copy and know its passphrase").check();
 }

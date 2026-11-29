@@ -20,7 +20,7 @@ import {
   type VistaDeClave,
 } from "./clave.ts";
 import { mountFilePicker } from "./file-picker.ts";
-import { TEXTOS_CLAVE } from "./textos-clave.ts";
+import { TEXTOS_CLAVE, TEXTOS_PAGINA_CLAVE as P } from "./textos-clave.ts";
 
 export interface OpcionesVista {
   /** La sesión del SharedWorker para vincular; sin ella (con los tokens de desarrollo), no se puede. */
@@ -77,13 +77,8 @@ export function descargarFichero(c: Copia): void {
 
 /** Lo que se dice cuando la clave se olvidó sola. */
 export function avisoDeOlvido(o: Olvido): string {
-  const por =
-    o.motivo === "salida"
-      ? "La clave se olvidó al salir de la página"
-      : `La clave se olvidó tras ${String(INACTIVIDAD_MS / 60_000)} minutos sin actividad`;
-  return o.vista?.guardada === true
-    ? `${por}: ya no está en esta página. Para volver a usarla, abre su copia.`
-    : `${por}, sin copia guardada: se ha perdido. Si estaba vinculada, un administrador tiene que desvincularla.`;
+  const por = o.motivo === "salida" ? P.forgotOnLeave : P.forgotIdle(INACTIVIDAD_MS / 60_000);
+  return o.vista?.guardada === true ? P.forgotSaved(por) : P.forgotLost(por);
 }
 
 /**
@@ -91,12 +86,8 @@ export function avisoDeOlvido(o: Olvido): string {
  * se presentó sin respuesta (vinculacionIncierta), que pudo hacerse.
  */
 export function avisoAlOlvidar(v: VistaDeClave | undefined, sinCopia: boolean): string {
-  const hecho = sinCopia
-    ? "Clave descartada sin copia."
-    : "Clave olvidada: ya no está en esta página.";
-  return v?.vinculacionIncierta === true
-    ? `${hecho} La vinculación no tuvo respuesta: ${SI_SE_VINCULO}.`
-    : hecho;
+  const hecho = sinCopia ? P.discarded : P.forgotten;
+  return v?.vinculacionIncierta === true ? P.bindUncertain(hecho, SI_SE_VINCULO) : hecho;
 }
 
 function el(raiz: ParentNode, id: string): HTMLElement {
@@ -158,7 +149,7 @@ export function montarClave(
   const olvidar = boton(raiz, "clave-olvidar");
   const descartar = boton(raiz, "clave-descartar");
   const fichero = entrada(raiz, "clave-fichero");
-  // El botón en español en lugar del control nativo (file-picker.ts).
+  // El botón en el idioma de la página en lugar del control nativo (file-picker.ts).
   const elegirFichero = mountFilePicker(fichero, {
     choose: TEXTOS_CLAVE.elegirCopia,
     none: TEXTOS_CLAVE.ningunFichero,
@@ -209,13 +200,13 @@ export function montarClave(
       !op.vinculador;
     vinculacion.textContent =
       v?.vinculada !== undefined
-        ? "Vinculada a tu cuenta."
+        ? P.bound
         : op.vinculador === undefined
-          ? "Vincular necesita la entrada con tu cuenta (la sesión del servidor)."
+          ? P.bindNeedsSession
           : !dentro
-            ? "Entra con tu cuenta para vincular."
+            ? P.signInToBind
             : v !== undefined && !conCopia
-              ? "Primero guarda su copia (el paso 2): sin ella, perder la clave vinculada deja tu cuenta sin poder firmar."
+              ? P.saveFirst
               : "";
     frase.disabled = ocupada || v === undefined;
     fraseOtra.disabled = ocupada || v === undefined;
@@ -281,9 +272,9 @@ export function montarClave(
 
   generar.addEventListener("click", () => {
     void accion(async () => {
-      decir("Generando la clave…");
+      decir(P.generating);
       const v = await clave.generar(etiqueta.value.trim());
-      decir(`Clave generada. Su huella es ${v.huella}. Ahora, guarda su copia.`);
+      decir(P.generated(v.huella));
       return "h-copia";
     });
   });
@@ -292,11 +283,9 @@ export function montarClave(
     void accion(async () => {
       const v = op.vinculador;
       if (v === undefined) return undefined;
-      decir("Vinculando la clave a tu cuenta…");
+      decir(P.binding);
       await clave.vincular(v);
-      decir(
-        `Clave vinculada a tu cuenta. Para editar en una KB, su propietario tiene que darte de alta como editora o editor; después, en el editor, abre tu clave con su copia.`,
-      );
+      decir(P.boundDone);
       return "h-listo";
     });
   });
@@ -307,13 +296,11 @@ export function montarClave(
       const otra = fraseOtra.value;
       frase.value = "";
       fraseOtra.value = "";
-      decir("Cifrando la copia…");
+      decir(P.encrypting);
       const copia = await clave.guardar(f, otra);
       bajar(copia);
       ultimaCopia = copia.texto;
-      decir(
-        `Copia descargada: ${copia.nombre} (en tu carpeta de descargas). Muévela a un sitio seguro y tuyo (ver arriba), comprueba que está y confírmalo.`,
-      );
+      decir(P.downloaded(copia.nombre));
       return "clave-guardada";
     });
   });
@@ -335,8 +322,8 @@ export function montarClave(
       ultimaCopia = undefined;
       decir(
         op.vinculador !== undefined && dentro && clave.vista?.vinculada === undefined
-          ? "Copia guardada. Ahora, vincula la clave a tu cuenta (el paso 3)."
-          : "Copia guardada. Ya puedes olvidar la clave.",
+          ? P.savedBindNext
+          : P.savedCanForget,
       );
     } catch (e) {
       fallar(e);
@@ -360,13 +347,13 @@ export function montarClave(
       fraseAbrir.value = "";
       const archivo = fichero.files?.[0];
       if (archivo === undefined) {
-        error.textContent = "Elige el fichero de la copia.";
+        error.textContent = P.chooseFile;
         return undefined;
       }
-      decir("Abriendo la copia…");
+      decir(P.openingCopy);
       // Una copia es pequeña (unos cientos de bytes): una más grande no se lee.
       if (archivo.size > 64 * 1024) {
-        error.textContent = "El fichero pasa de 64 KiB: no es una copia de una clave.";
+        error.textContent = P.tooBig;
         estado.textContent = "";
         return undefined;
       }
@@ -376,7 +363,7 @@ export function montarClave(
       const v = await clave.abrir(texto, f);
       fichero.value = "";
       elegirFichero.refresh();
-      decir(`Copia abierta. La huella de la clave es ${v.huella}.`);
+      decir(P.opened(v.huella));
       return "h-olvidar";
     });
   });

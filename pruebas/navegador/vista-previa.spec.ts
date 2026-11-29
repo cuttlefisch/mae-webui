@@ -10,6 +10,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { CSP_MARCO, documentoVistaPrevia, SANDBOX_MARCO } from "../../src/editor/vista-previa";
 import { abrir, type Pruebas } from "./comun";
+import { TEXTOS_PAGINA } from "./editar.ts";
+
+/** El marco, por su título (del catálogo de la página, en el idioma de las pruebas). */
+const MARCO = `iframe[title="${TEXTOS_PAGINA.frameTitle}"]`;
 
 function contestadas(page: Page): string[] {
   const rutas: string[] = [];
@@ -162,7 +166,7 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
         `<math><mrow id="mrow" href="/mrow-x"><mi>x</mi></mrow></math>`,
     );
   });
-  const f = page.frameLocator('iframe[title="vista previa"]');
+  const f = page.frameLocator(MARCO);
   await expect(f.locator("#fn-1")).toHaveCount(1);
   // Cada pestaña que se abre, por su URL (no "la siguiente": Firefox abre y cierra una vacía con el
   // botón central en data:, y esa no es ninguna de las que se esperan).
@@ -177,18 +181,16 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
   };
   const enSuDocumento = () =>
     page.evaluate(
-      () =>
-        (document.querySelector('iframe[title="vista previa"]') as HTMLIFrameElement)
-          .contentDocument?.URL,
+      (sel) => (document.querySelector(sel) as HTMLIFrameElement).contentDocument?.URL,
+      MARCO,
     );
   // La nota: el marco se desplaza, y no se abre nada.
   await f.locator("#nota").click();
   await expect
     .poll(() =>
       page.evaluate(
-        () =>
-          (document.querySelector('iframe[title="vista previa"]') as HTMLIFrameElement)
-            .contentWindow?.scrollY ?? 0,
+        (sel) => (document.querySelector(sel) as HTMLIFrameElement).contentWindow?.scrollY ?? 0,
+        MARCO,
       ),
     )
     .toBeGreaterThan(0);
@@ -266,8 +268,8 @@ test("si el marco se va de su documento, lo de mae-org no se escribe allí: vuel
     Object.assign(globalThis, { pintor });
     pintor.pintar("<p id='antes'>antes</p>");
   });
-  const marco = () => page.locator('iframe[title="vista previa"]');
-  const f = page.frameLocator('iframe[title="vista previa"]');
+  const marco = () => page.locator(MARCO);
+  const f = page.frameLocator(MARCO);
   await expect(f.locator("#antes")).toHaveCount(1);
   // Como si un enlace hubiera escapado: el marco, a otra página del mismo origen (sin la CSP). Lo
   // siguiente se pinta cuando el marco ya está allí (en la carga de esa página), con una imagen que,

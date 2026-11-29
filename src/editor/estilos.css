@@ -2278,7 +2278,7 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 /* En el teléfono, los desplegables de la cabecera (la clave, las KB) van bajo ella a todo el ancho de
    la pantalla: anclados a su botón, que queda en medio, se salían por la izquierda (la clave, a 390 px:
-   «Abrir» fuera de la pantalla, el 28/11). */
+   «Abrir» fuera de la pantalla). */
 @media (max-width: 760px) {
   #panel-clave,
   #menu-kb {
@@ -2622,10 +2622,10 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   color: var(--apagado);
 }
 
-/* La vista en 3D de las plantas (vendor/mae-floors): los colores, de la paleta (claro y oscuro); la
+/* La vista en 3D de las plantas (vendor/mae-floors-v2; sin WebGL, la de antes, vendor/mae-floors): la
    escena y, al lado, los documentos del elemento elegido. La página no va en la columna de lectura:
-   la escena (cuadrada, hasta 85vh: el módulo) se lleva el ancho, y con él más nombres a la vista en
-   una planta densa (mae-87: 25 de 61 en 650 px, 34–42 en 1100 px). */
+   la escena se lleva el ancho, y con él más nombres a la vista en una planta densa (medido: 25 de 61
+   en 650 px, 34–42 en 1100 px). */
 #plantas.hoja {
   max-width: none;
 }
@@ -2634,8 +2634,11 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 .plantas-ancho {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 18rem;
-  grid-template-areas: "pisos escena lado";
-  gap: 1.5rem;
+  grid-template-areas:
+    "pisos mandos lado"
+    "pisos escena lado";
+  grid-template-rows: auto 1fr;
+  gap: 0.75rem 1.5rem;
   align-items: start;
   margin-top: 1rem;
 }
@@ -2644,6 +2647,46 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 .plantas-escena {
   grid-area: escena;
+}
+/* Sobre la escena en 3D, nuestros mandos: la disposición (Cuerdas, Anillos, Globos) y «Estás aquí».
+   Sin una fila propia cuando están ocultos (con la vista de antes). */
+.plantas-mandos {
+  grid-area: mandos;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+.plantas-mandos[hidden] {
+  display: none;
+}
+.plantas-aqui {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--borde-control);
+  border-radius: 6px;
+  background: var(--fondo);
+  color: var(--texto);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.plantas-aqui[aria-pressed="true"] {
+  background: var(--fondo-elegido);
+  font-weight: 600;
+}
+.plantas-aqui:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 2px;
+}
+/* La escena en 3D mide lo que le den (el módulo, el 100 % de su caja): su alto, el de la ventana bajo
+   la cabecera y el título, nunca menos de 28rem (448 px: lo que mide el flujo 15). */
+.plantas-escena[data-vista="3d"] {
+  height: clamp(28rem, calc(100vh - 14rem), 60rem);
+}
+/* Los botones y los nombres del plano de encima, dentro de la escena: acercándose, un elemento sale
+   de ella y su botón se iría encima del grafo de la planta enfocada (al lado, en la misma vista). */
+.plantas-escena[data-vista="3d"] .mae-floors3d-stage {
+  overflow: hidden;
 }
 .plantas-lado {
   grid-area: lado;
@@ -2654,16 +2697,69 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 @media (max-width: 1180px) {
   .plantas-ancho {
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "pisos escena" "lado lado";
+    grid-template-areas:
+      "pisos mandos"
+      "pisos escena"
+      "lado lado";
+    grid-template-rows: auto 1fr auto;
   }
 }
 .plantas-ancho[hidden] {
   display: none;
 }
-/* Los colores del módulo, de los papeles de nuestra paleta (claro y oscuro). En .plantas-escena
+/* En pantalla ancha, con la escena a la vista, la hoja entera es una rejilla: lo de al lado empieza a
+   la altura del título, no debajo de él y de la línea del estado (sin un hueco vacío encima de
+   la columna de al lado). .plantas-ancho deja de ser una caja y sus tres partes van a
+   la rejilla de la hoja. Más estrecho, como antes: lo de al lado, bajo la escena. */
+@media (min-width: 1181px) {
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) {
+    /* El margen de arriba del título (el del navegador para un h1: 0,67em de 2em), para los dos. */
+    --plantas-arriba: 1.34rem;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 18rem;
+    grid-template-areas:
+      "titulo titulo lado"
+      "estado estado lado"
+      "pisos mandos lado"
+      "pisos escena lado";
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: 1.5rem;
+    align-items: start;
+  }
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) > h1 {
+    grid-area: titulo;
+    margin-top: var(--plantas-arriba);
+  }
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) > #plantas-estado {
+    grid-area: estado;
+  }
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) > .plantas-ancho {
+    display: contents;
+  }
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-pisos,
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-mandos:not([hidden]),
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-mandos[hidden] + .plantas-escena {
+    margin-top: 1rem;
+  }
+  #plantas.hoja:has(> .plantas-ancho:not([hidden]))
+    .plantas-mandos:not([hidden])
+    + .plantas-escena {
+    margin-top: 0.75rem;
+  }
+  /* Lo de al lado, desde arriba: su primera línea, a la altura del título (el mismo margen). */
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-lado {
+    margin-top: var(--plantas-arriba);
+  }
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-rail > :first-child {
+    margin-top: 0;
+  }
+}
+/* La vista de antes (de respaldo, sin WebGL: data-vista="respaldo"). Lo que sigue es solo suyo: la de
+   ahora toma sus colores de FLOORS_THEME (vista-plantas.ts) y no tiene listas ni escaleras propias.
+   Los colores del módulo, de los papeles de nuestra paleta (claro y oscuro). En .plantas-escena
    .mae-floors y no en .plantas-escena: el módulo declara los suyos en .mae-floors, y lo declarado en el
    propio elemento gana a lo heredado (así no se aplicaban: el plano enfocado, claro en oscuro). */
-.plantas-escena .mae-floors {
+.plantas-escena[data-vista="respaldo"] .mae-floors {
   --floors-node: var(--secondary);
   --floors-accent: var(--tertiary);
   --floors-floor: color-mix(in srgb, var(--gray) 12%, transparent);
@@ -2675,12 +2771,12 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 /* Sus listas (las plantas, los documentos, los aspectos y lo que no tiene sitio): las pintamos nosotros,
    con Web Awesome (vista-plantas.ts), y las del módulo no se ven; la escena se queda con su rejilla. */
-.plantas-escena .mae-floors-list,
-.plantas-escena .mae-floors-rail,
-.plantas-escena .mae-floors-aside {
+.plantas-escena[data-vista="respaldo"] .mae-floors-list,
+.plantas-escena[data-vista="respaldo"] .mae-floors-rail,
+.plantas-escena[data-vista="respaldo"] .mae-floors-aside {
   display: none;
 }
-.plantas-escena .mae-floors-body {
+.plantas-escena[data-vista="respaldo"] .mae-floors-body {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "stage";
   grid-template-rows: auto;
@@ -2688,8 +2784,8 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 /* Sus escaleras de un documento a lo que cubre salen de la entrada del documento en su lista, que no
    se ve: irían a una esquina de la escena. Lo ligado se ve en lo nuestro (la lista, marcada, y lo
    elegido al lado) y en la escena (lo ligado, opaco; lo demás, atenuado). */
-.plantas-escena .mae-floors-stair-covers,
-.plantas-escena .mae-floors-stair-links-to {
+.plantas-escena[data-vista="respaldo"] .mae-floors-stair-covers,
+.plantas-escena[data-vista="respaldo"] .mae-floors-stair-links-to {
   display: none;
 }
 /* Los nombres de las plantas, de arriba abajo, como en la pila: la de lo elegido, marcada (--tertiary). */

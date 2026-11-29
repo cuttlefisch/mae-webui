@@ -375,6 +375,47 @@ describe("el núcleo del editor contra el demonio de verdad", () => {
     expect((sockets.get("editor-c") ?? []).length).toBe(1);
   });
 
+  it("kb/query.graph por la sesión: siempre de la KB de la sesión, nunca de la que pida la pestaña; a quien no es miembro, rechazado", async () => {
+    // La lectura del grafo (vista-derecha.ts) pasa por la sesión del SharedWorker (proveedor.leer): el
+    // kb_id lo pone el proveedor, el de su sesión. Pedir otra KB da la propia.
+    const b = proveedor("editor-b");
+    await b.abrirNodo("n1");
+    const g = (await b.leer("kb/query.graph", { kb_id: kbTope })) as {
+      kb_id: string;
+      nodes: string[];
+      edges: unknown[];
+    };
+    expect(g.kb_id).toBe(kb);
+    expect(g.nodes).toContain("n1");
+    expect(Array.isArray(g.edges)).toBe(true);
+    // editor-c no es miembro: ni abre la KB ni lee su grafo.
+    const c = proveedor("editor-c");
+    await expect(c.abrirNodo("n1")).rejects.toThrow(/no es miembro/);
+    await expect(c.leer("kb/query.graph", {})).rejects.toThrow();
+  });
+
+  it("kb/query.search por la sesión: solo la KB de la sesión, aunque la pestaña pida otra que también lo tiene; a quien no es miembro, rechazado", async () => {
+    // El buscador de la columna izquierda (buscar.ts) lee por la sesión del SharedWorker: el kb_id lo
+    // pone el proveedor. Otra KB de editor-b con una página que también coincide no debe salir.
+    const kbBusca = `busca-${randomBytes(4).toString("hex")}`;
+    await compartir(kbBusca, [
+      { id: "x1", titulo: "Seis de la otra", cuerpo: "seis", creado: "0" },
+    ]);
+    const b = proveedor("editor-b");
+    await b.abrirNodo("n1");
+    const r = (await b.leer("kb/query.search", { kb_id: kbBusca, query: "seis" })) as {
+      kb_id: string;
+      results: { id: string; title: string; excerpt: string }[];
+    };
+    expect(r.kb_id).toBe(kb);
+    expect(r.results.map((x) => x.id)).toContain("n6");
+    expect(r.results.map((x) => x.id)).not.toContain("x1");
+    // editor-c no es miembro: no busca en la KB.
+    const c = proveedor("editor-c");
+    await expect(c.abrirNodo("n1")).rejects.toThrow(/no es miembro/);
+    await expect(c.leer("kb/query.search", { query: "seis" })).rejects.toThrow();
+  });
+
   it("la dueña quita un nodo que editor-b tiene abierto: se para solo ese, con su texto; el otro sigue", async () => {
     cerrarDe("editor-b");
     const b = proveedor("editor-b");

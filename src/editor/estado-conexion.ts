@@ -3,34 +3,93 @@
 // data-estado para el estilo y las pruebas), en palabras: si está todo guardado, si se está guardando,
 // si espera a la conexión o a la clave. Nunca el nombre interno del estado. Y lo que dice la página de
 // un nodo parado o de solo lectura.
+import { uiLanguage, type Language } from "./idioma.ts";
 import { MENSAJE_SIN_CLAVE, type ModoNodo } from "./mensajes.ts";
 import type { EstadoProveedor } from "./proveedor.ts";
+import { HEADER_TEXT } from "./textos-cabecera.ts";
 
-export const TEXTO_CONEXION: Readonly<Record<EstadoProveedor, string>> = {
-  conectando: "Conectando…",
-  "en-linea": "Conectado",
-  sincronizando: "Guardando…",
-  "sin-conexion": "Sin conexión",
-  bloqueado: "Detenido",
-  cerrado: "Cerrado",
-};
-
+// Los textos, del catálogo de la cabecera (textos-cabecera.ts), en el idioma de la interfaz. Las
+// constantes son las del idioma de esta página: las pruebas de navegador las comparan con lo que se
+// ve (el inglés, por omisión).
+export const TEXTO_CONEXION: Readonly<Record<EstadoProveedor, string>> =
+  HEADER_TEXT[uiLanguage()].connection;
 // Corto: es lo que se tiene que ver en cualquier ancho (con la conexión, que se da por dicha).
-export const TODO_GUARDADO = "Todo guardado";
-export const SE_GUARDARA = "Sin conexión · lo escrito se guardará al volver";
-export const ABRE_TU_CLAVE = "Abre tu clave para guardar";
+export const TODO_GUARDADO = HEADER_TEXT[uiLanguage()].allSaved;
+export const SE_GUARDARA = HEADER_TEXT[uiLanguage()].willSave;
+export const ABRE_TU_CLAVE = HEADER_TEXT[uiLanguage()].openKey;
 
 /**
  * El texto del estado. `pendiente` (del SharedWorker): hay algo sin mandar. Con el detalle de un estado
  * parado (el porqué, que ya está en palabras) detrás.
  */
-export function textoDeConexion(estado: string, detalle?: string, pendiente?: boolean): string {
-  if (detalle === MENSAJE_SIN_CLAVE) return ABRE_TU_CLAVE;
-  if (estado === "en-linea" && !detalle) return pendiente === true ? "Guardando…" : TODO_GUARDADO;
-  if (estado === "sin-conexion" && pendiente === true) return SE_GUARDARA;
-  if (estado === "sincronizando" && !detalle) return "Guardando…";
-  const base = (TEXTO_CONEXION as Record<string, string | undefined>)[estado] ?? estado;
+export function textoDeConexion(
+  estado: string,
+  detalle?: string,
+  pendiente?: boolean,
+  idioma: Language = uiLanguage(),
+): string {
+  const t = HEADER_TEXT[idioma];
+  if (detalle === MENSAJE_SIN_CLAVE) return t.openKey;
+  if (estado === "en-linea" && !detalle)
+    return pendiente === true ? t.connection.sincronizando : t.allSaved;
+  if (estado === "sin-conexion" && pendiente === true) return t.willSave;
+  if (estado === "sincronizando" && !detalle) return t.connection.sincronizando;
+  const base = (t.connection as Record<string, string | undefined>)[estado] ?? estado;
   return detalle ? `${base}: ${detalle}` : base;
+}
+
+/** El tono de la ficha del estado: neutro (de paso), de marca (guardando), aviso o fallo. */
+export type ChipTone = "neutral" | "brand" | "warning" | "danger";
+
+/**
+ * La ficha del estado en la cabecera: callada (sin ficha) con todo guardado; a la vista mientras se
+ * guarda, se conecta, falta la conexión o la clave, o algo falla. `label`: unas palabras (la frase
+ * entera sigue en #estado, para el lector de pantalla y las pruebas, y en el title de la ficha).
+ * `delayed`: «guardando» solo sale si dura (CHIP_DELAY_MS); si no, la ficha parpadearía con cada tecla.
+ */
+export interface StatusChip {
+  show: boolean;
+  tone: ChipTone;
+  label: string;
+  delayed: boolean;
+}
+
+/**
+ * Lo que tarda en salir «guardando» (ms). Lo que se escribe llega en bastante menos con la conexión
+ * en línea: la ficha sale solo si algo tarda de verdad, y no aparece y desaparece con cada tecla.
+ */
+export const CHIP_DELAY_MS = 1200;
+
+export function statusChip(
+  estado: string,
+  detalle?: string,
+  pendiente?: boolean,
+  idioma: Language = uiLanguage(),
+): StatusChip {
+  const t = HEADER_TEXT[idioma];
+  const ficha = (tone: ChipTone, label: string, delayed = false): StatusChip => ({
+    show: true,
+    tone,
+    label,
+    delayed,
+  });
+  if (detalle === MENSAJE_SIN_CLAVE) return ficha("warning", t.keyNeeded);
+  const base = (t.connection as Record<string, string | undefined>)[estado] ?? estado;
+  switch (estado) {
+    case "en-linea":
+    case "sincronizando":
+      if (detalle) return ficha("warning", base);
+      if (estado === "en-linea" && pendiente !== true)
+        return { show: false, tone: "neutral", label: t.allSaved, delayed: false };
+      return ficha("brand", t.connection.sincronizando, true);
+    case "sin-conexion":
+      return ficha("warning", pendiente === true ? t.offlinePending : base);
+    case "bloqueado":
+    case "cerrado":
+      return ficha("danger", base);
+    default:
+      return ficha("neutral", base);
+  }
 }
 
 /** Lo que dice la página de un nodo que no se puede editar, o null si se puede. */
@@ -52,15 +111,16 @@ export function textoDePresentes(nombres: readonly string[]): string {
 }
 
 /**
- * Cuánto hace que se guardó, en palabras («Guardado hace un momento», «… hace 3 min», «… hace 2 h»),
- * para la cabecera, como «Guardado» de un documento compartido. `ms`: los milisegundos desde entonces.
+ * Cuánto hace que se guardó, en palabras («Saved just now», «… 3 min ago», «… 2 h ago»), para la
+ * cabecera, como «Guardado» de un documento compartido. `ms`: los milisegundos desde entonces.
  */
-export function guardadoHace(ms: number): string {
+export function guardadoHace(ms: number, idioma: Language = uiLanguage()): string {
+  const t = HEADER_TEXT[idioma];
   const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 45) return "Guardado hace un momento";
+  if (s < 45) return t.savedJustNow;
   const min = Math.round(s / 60);
-  if (min < 60) return `Guardado hace ${String(Math.max(1, min))} min`;
-  return `Guardado hace ${String(Math.floor(min / 60))} h`;
+  if (min < 60) return t.savedMinutesAgo(Math.max(1, min));
+  return t.savedHoursAgo(Math.floor(min / 60));
 }
 
 /** Cada cuánto se vuelve a decir cuánto hace (ms). */

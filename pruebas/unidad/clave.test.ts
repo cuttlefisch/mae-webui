@@ -45,6 +45,7 @@ import {
   VIDA_ENLACE_COPIA_MS,
 } from "../../src/editor/clave-vista.ts";
 import { cargarMaeCrypto, HuellaIncorrecta } from "../../src/mae-crypto/cargar.ts";
+import { KEY_PAGE_TEXT, KEY_TEXT } from "../../src/editor/textos-clave.ts";
 import { WASM_SHA256 } from "../../src/mae-crypto/huella.ts";
 import { huellaDeLinea } from "../../desarrollo/entorno.ts";
 import { entropiaFija } from "../comun/entropia-de-prueba.ts";
@@ -656,7 +657,9 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
           else await new Promise((r) => setTimeout(r, 0));
           const olvidada = clave.olvidar({ sinCopia });
           const aviso = avisoAlOlvidar(olvidada, sinCopia);
-          expect(aviso).toMatch(sinCopia ? /^Clave descartada sin copia\./ : /^Clave olvidada/);
+          // En inglés: la página de la clave no lee el idioma elegido (textos-clave.ts).
+          const p = KEY_PAGE_TEXT.en;
+          expect(aviso.startsWith(sinCopia ? p.discarded : p.forgotten)).toBe(true);
           if (colgado === "vincular") {
             expect(olvidada?.vinculacionIncierta).toBe(true);
             expect(aviso).toContain(SI_SE_VINCULO);
@@ -804,10 +807,10 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
       guardada: true,
     };
     expect(avisoDeOlvido({ motivo: "inactividad", vista })).toBe(
-      "La clave se olvidó tras 10 minutos sin actividad: ya no está en esta página. Para volver a usarla, abre su copia.",
+      "The key was forgotten after 10 minutes without activity: it is no longer on this page. To use it again, open its copy.",
     );
     expect(avisoDeOlvido({ motivo: "salida", vista: { ...vista, guardada: false } })).toMatch(
-      /^La clave se olvidó al salir de la página, sin copia guardada: se ha perdido\./,
+      /^The key was forgotten when you left the page, with no saved copy: it is lost\./,
     );
     expect(VIDA_ENLACE_COPIA_MS).toBe(60_000);
   });
@@ -875,7 +878,7 @@ describe("los errores no llevan secretos", () => {
         `el mensaje de ${String(casos.indexOf(e))}`,
       ).toBe(false);
     }
-    expect(mensajeDeError(casos[0])).toMatch(/frase no abre/);
+    expect(mensajeDeError(casos[0])).toBe(KEY_TEXT.en.fraseNoAbre);
     expect(mensajeDeError(casos[1])).toMatch(/otro demonio/);
     expect(mensajeDeError(casos[3])).toMatch(
       /ya está vinculada a otra clave.*\(409 binding_conflict\)/,

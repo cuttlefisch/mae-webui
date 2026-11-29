@@ -8,7 +8,12 @@ import {
   MENSAJE_TERMINADA,
   type Estado,
 } from "../../src/editor/oidc";
+import { TEXTO_CONEXION } from "../../src/editor/estado-conexion";
 import type { PruebasSesion } from "./pagina-sesion";
+import { CONTROLS_TEXT } from "../../src/editor/textos-controles";
+
+/** Los textos de la barra de la sesión (en inglés, el idioma por omisión). */
+const T = CONTROLS_TEXT.en.session;
 
 type Accion =
   | { t: "montar" }
@@ -25,7 +30,7 @@ function hacer(page: Page, a: Accion): Promise<void> {
 }
 
 async function cajaEntrar(page: Page) {
-  const b = await page.getByRole("button", { name: "Entrar", exact: true }).boundingBox();
+  const b = await page.getByRole("button", { name: T.signIn, exact: true }).boundingBox();
   if (b === null) throw new Error("«Entrar» no se ve");
   return b;
 }
@@ -39,13 +44,13 @@ for (const pagina of ["la carcasa"] as const) {
     await hacer(page, { t: "montar" });
     // El SharedWorker no ha contestado: el estado de la sesión, vacío; el de la conexión, el del HTML.
     await expect(page.locator("#sesion-estado")).toHaveText("");
-    await expect(page.locator("#estado")).toHaveText("Conectando…");
+    await expect(page.locator("#estado")).toHaveText(TEXTO_CONEXION.conectando);
     const antes = await cajaEntrar(page);
 
     // La primera respuesta: «fuera», con su aviso (el clic que caía en la cabecera, en Firefox).
     await hacer(page, { t: "contestar", estado: { estado: "fuera", mensaje: MENSAJE_FUERA } });
     await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
-    await expect(page.locator("#sesion-estado")).toHaveText("No has entrado");
+    await expect(page.locator("#sesion-estado")).toHaveText(T.states.fuera);
     expect(await cajaEntrar(page), "con «fuera»").toEqual(antes);
 
     // El estado de la conexión, que la página escribe delante, cuando le llega.

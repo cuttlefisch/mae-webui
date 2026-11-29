@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutantes del Worker de mae-org y sus módulos (src/mae-org/), y de lo del editor que se prueba sin
-el demonio (src/editor/vista-previa.ts, formato-cm.ts, ordenes-cm.ts, barra.ts; la entrada OIDC:
-oidc.ts, sesion.ts, identidad.ts, y la pasarela y el authentik de desarrollo que la acompañan), la
-cabecera de org-literal-v1 (src/lector/org-literal.ts) y lo que fija vendor/mae-crypto/fijado.env:
-cada uno quita un mecanismo y alguna prueba (unitaria o de navegador) tiene que caer.
+el demonio (src/editor/vista-previa.ts, ampliar.ts, vista-enlace.ts, formato-cm.ts, ordenes-cm.ts,
+barra.ts; la entrada OIDC: oidc.ts, sesion.ts, identidad.ts, y la pasarela y el authentik de
+desarrollo que la acompañan), la cabecera de org-literal-v1 (src/lector/org-literal.ts) y lo que
+fija vendor/mae-crypto/fijado.env: cada uno quita un mecanismo y alguna prueba (unitaria o de
+navegador) tiene que caer.
 
 ADR-0013: una prueba que no cae cuando se rompe su mecanismo no prueba nada. Cada mutante se aplica
 a una copia del repositorio (con node_modules enlazado) y se corren las pruebas unitarias (Vitest) y
@@ -649,6 +650,12 @@ M = {
     "lecturas: cualquier método": ("src/editor/proveedor.ts",
         "    if (!LECTURAS_POR_SESION.has(metodo))\n",
         "    if (false)\n"),
+    "lecturas: sin el grafo de la KB": ("src/editor/mensajes.ts",
+        '  "kb/query.graph",\n',
+        ""),
+    "lecturas: sin la búsqueda de la KB": ("src/editor/mensajes.ts",
+        '  "kb/query.search",\n',
+        ""),
     "lecturas: la KB de la pestaña": ("src/editor/proveedor.ts",
         "    return this.pedir(metodo, { ...params, kb_id: this.op.kb }, false);",
         "    return this.pedir(metodo, { kb_id: this.op.kb, ...params }, false);"),
@@ -1988,8 +1995,8 @@ M = {
         "{ href: hrefNodo(n.id), title: n.titulo }", "{ href: hrefNodo(n.id) }"),
     # el marco de la vista previa del editor (src/editor/vista-previa.ts), en el navegador
     "el marco pierde lo pintado antes de cargar": ("src/editor/vista-previa.ts",
-        '    doc.addEventListener("click", llevar, true);\n    escribir();\n',
-        '    doc.addEventListener("click", llevar, true);\n'),
+        '      plegar(doc);\n    });\n    escribir();\n',
+        '      plegar(doc);\n    });\n'),
     "el sandbox del marco deja enviar": ("src/editor/vista-previa.ts",
         'export const SANDBOX_MARCO = "allow-same-origin";', 'export const SANDBOX_MARCO = "allow-same-origin allow-forms";'),
     "el sandbox del marco deja abrir ventanas": ("src/editor/vista-previa.ts",
@@ -2004,7 +2011,7 @@ M = {
     "el marco abre con opener": ("src/editor/vista-previa.ts",
         'window.open(d.url, "_blank", "noopener,noreferrer")', 'window.open(d.url, "_blank")'),
     "las notas no se desplazan dentro": ("src/editor/vista-previa.ts",
-        'if (d?.tipo === "dentro") doc.getElementById(d.id)?.scrollIntoView();', 'if (d?.tipo === "dentro") void 0;'),
+        'if (d?.tipo === "dentro") irA(doc, doc.getElementById(d.id));', 'if (d?.tipo === "dentro") void 0;'),
     "los enlaces SVG no se llevan": ("src/editor/vista-previa.ts",
         ' ?? n.getAttributeNS?.(XLINK, "href")', ""),
     "el marco escribe donde se fue": ("src/editor/vista-previa.ts",
@@ -2016,7 +2023,7 @@ M = {
     "el espacio antes de # no se quita": ("src/editor/vista-previa.ts",
         "const href = enlace?.trim();", "const href = enlace;"),
     "el marco escribe sin cuerpo": ("src/editor/vista-previa.ts",
-        "if (cuerpo && ultimo !== undefined) cuerpo.innerHTML", "if (ultimo !== undefined) cuerpo.innerHTML"),
+        "    if (!doc || !cuerpo || ultimo === undefined) return;\n", "    if (!doc || ultimo === undefined) return;\n"),
     "solo los <a> y <area> se llevan": ("src/editor/vista-previa.ts",
         "    if (n.nodeType !== 1) continue;\n", '    if (n.nodeType !== 1 || (n.localName !== "a" && n.localName !== "area")) continue;\n'),
     "el sandbox del marco deja ejecutar": ("src/editor/vista-previa.ts",
@@ -2341,6 +2348,17 @@ M = {
     "revisiones: sin tope de peticiones": ("src/servicio/bff/pasarela-revisiones.ts",
         "    if (!cubos.de(sesion.quien.sub).tomar()) {\n      responderJson(res, 429);\n      return null;",
         "    if (false) {\n      responderJson(res, 429);\n      return null;"),
+    # La vista previa de un enlace (src/editor/vista-enlace.ts): la espera, qué enlace es de una página,
+    # el texto plano y las lecturas. Mata vista-enlace.test.ts.
+    "vista de enlace: salir no cancela la espera": ("src/editor/vista-enlace.ts",
+        "      this.clock.quitar(this.waiting.timer);\n", ""),
+    "vista de enlace: cualquier ruta es una página": ("src/editor/vista-enlace.ts",
+        "/^\\/([^/?#]+)(?:#.*)?$/s", "/^\\/([^?#]+)(?:#.*)?$/s"),
+    "vista de enlace: los cajones, como texto": ("src/editor/vista-enlace.ts",
+        "    if (inDrawer) {", "    if (inDrawer && false) {"),
+    "vista de enlace: un cuerpo cifrado, como texto": ("src/editor/vista-enlace.ts",
+        ' || a["encryption"] === "e2e"', ""),
+    "vista de enlace: una lectura fallida, guardada": ("src/editor/vista-enlace.ts", "      cache.delete(id);\n", ""),
 }
 
 # Sin caché de módulos en disco (ver arriba): va detrás del subcomando de Vitest.

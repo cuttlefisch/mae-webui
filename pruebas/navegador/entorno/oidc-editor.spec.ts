@@ -18,6 +18,7 @@
 // editor termina con su mensaje.
 import { usableKbTitle } from "../../../src/editor/titulo-kb.ts";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { editar } from "../editar.ts";
 import type { Usuario } from "../../../desarrollo/authentik.ts";
 import { origenLector } from "../../../desarrollo/bff.ts";
 import {
@@ -29,11 +30,16 @@ import {
   vincular,
   type DemonioLector,
 } from "../../../desarrollo/demonio-lector.ts";
-import { TODO_GUARDADO } from "../../../src/editor/estado-conexion.ts";
+import { TEXTO_CONEXION, TODO_GUARDADO } from "../../../src/editor/estado-conexion.ts";
+import { HEADER_TEXT } from "../../../src/editor/textos-cabecera.ts";
 import { montarEntornoServidor, type EntornoServidor } from "./entorno-servidor.ts";
 import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 import { guardarCopia } from "../clave-pasos.ts";
+import { KEY_PAGE_TEXT } from "../../../src/editor/textos-clave.ts";
+
+/** Lo que dice la página de la clave (en inglés: la página no lee el idioma elegido). */
+const P = KEY_PAGE_TEXT.en;
 
 test.describe.configure({ mode: "serial", timeout: 240_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
@@ -156,14 +162,14 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
     await entrar(page, "usuario1");
     await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
     const estado = page.getByRole("status");
-    await boton(page, "Generar la clave").click();
-    await expect(estado).toContainText("Clave generada");
+    await boton(page, "Generate the key").click();
+    await expect(estado).toContainText("Key generated");
     const huella = (await page.locator("#clave-huella").textContent()) ?? "";
     expect(huella).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
     // Vincular va tras guardar la copia.
     await guardarCopia(page, "una frase de prueba bastante larga");
-    await boton(page, "Vincular a mi cuenta").click();
-    await expect(estado).toContainText("Clave vinculada", { timeout: 30_000 });
+    await boton(page, "Bind to my account").click();
+    await expect(estado).toContainText(P.boundDone, { timeout: 30_000 });
     expect(
       (await filas(d))
         .filter((f) => f.issuer === cuenta.iss && f.subject === cuenta.sub)
@@ -200,6 +206,8 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
         w.estados.push(el.dataset["estado"] ?? "");
       }).observe(el, { attributes: true, attributeFilter: ["data-estado"] });
     });
+    // La página se abre leyendo: a editar.
+    await editar(editor);
     const escribir = async (texto: string) => {
       await editor.locator(".cm-content").click();
       await editor.keyboard.press("ControlOrMeta+End");
@@ -339,7 +347,7 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
     }, KB_LECTOR);
     // Con la regla de titulo-kb.ts: un título igual al identificador (el de la KB de pruebas) no dice
     // nada, y no se enseña.
-    const visto = usableKbTitle(titulo, KB_LECTOR) ?? "la KB";
+    const visto = usableKbTitle(titulo, KB_LECTOR) ?? HEADER_TEXT.en.kbFallback;
     await expect(page.locator("#nombre-kb")).toHaveText(visto);
     await expect(page.locator("#ruta-kb")).toHaveText(visto);
     await expect(page.locator("#nombre-kb")).toHaveAttribute("title", KB_LECTOR);
@@ -494,8 +502,10 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
     // La vista previa, con el tema de la página: el mismo fondo y el mismo texto, también al cambiar
     // de modo, sin recargarla.
     await page.setViewportSize({ width: 1920, height: 1080 });
+    // Leyendo (la página se abre así), la página compuesta ya es la vista previa; editando, se pide.
     const verPrevia = page.locator("#ver-vista-previa");
-    if ((await verPrevia.getAttribute("aria-pressed")) !== "true") await verPrevia.click();
+    if ((await verPrevia.isVisible()) && (await verPrevia.getAttribute("aria-pressed")) !== "true")
+      await verPrevia.click();
     const marco = page.frameLocator("#vista-previa iframe");
     await expect(marco.locator("body")).not.toBeEmpty({ timeout: 30_000 });
     const colores = async () => {
@@ -510,7 +520,9 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
     };
     const antes = await colores();
     expect(antes.suyo).toEqual(antes.pagina);
-    await page.locator("#mae-mode-toggle").click();
+    // El modo, en el menú del icono del tema (la columna izquierda: columna-izquierda.ts).
+    await page.locator("#tema-boton").click({ timeout: 5000 });
+    await page.locator("#mae-mode-toggle").click({ timeout: 5000 });
     await expect.poll(async () => (await colores()).suyo).not.toEqual(antes.suyo);
     const despues = await colores();
     expect(despues.suyo).toEqual(despues.pagina);
@@ -530,7 +542,7 @@ test("sin vincular, el editor termina con su mensaje (403 identity_not_bound), s
   // El ticket de /_/ws/ticket lo rechaza el demonio, y el servidor pasa su negativa: reconectar no lo
   // arregla, y el editor termina.
   await expect(page.locator("#estado")).toHaveText(
-    `Detenido: ${String(NEGATIVAS_TERMINALES["identity_not_bound"])} (/ws/ticket: 403 identity_not_bound)`,
+    `${TEXTO_CONEXION.bloqueado}: ${String(NEGATIVAS_TERMINALES["identity_not_bound"])} (/ws/ticket: 403 identity_not_bound)`,
     { timeout: 30_000 },
   );
 });
@@ -545,7 +557,7 @@ test("usuario3, vinculada pero fuera del grupo del demonio: el editor termina co
     await entrar(page, "usuario3");
     await page.goto(editorDe(PAGINAS_LECTOR.portada.id));
     await expect(page.locator("#estado")).toHaveText(
-      `Detenido: ${String(NEGATIVAS_TERMINALES["group_required"])} (/ws/ticket: 403 group_required)`,
+      `${TEXTO_CONEXION.bloqueado}: ${String(NEGATIVAS_TERMINALES["group_required"])} (/ws/ticket: 403 group_required)`,
       { timeout: 30_000 },
     );
     // Y mis KB por /_/kb/query, también: la puerta del demonio está en cada ruta.

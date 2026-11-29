@@ -1,0 +1,39 @@
+#+title: Procedencia de vendor/mae-floors-v2
+
+La vista de las plantas de MAE en 3D (ADR-122, enmienda 1): =floors.js= (el módulo entero, con three.js
+dentro), sus tipos (=floors.d.ts= y lo que reexporta, =types/=), su hoja (=floors.css=) y lo de terceros
+que lleva (=THIRD_PARTY.md=: three.js, MIT), copiados byte a byte de =dist/= en el commit de fijado.env,
+junto con el =LICENSE= de MAE de ese commit (el texto de la GPL v3). Las cuatro primeras huellas son las
+del =dist/SHA256SUMS= de MAE en ese commit. No se editan aquí: un cambio se pide a MAE y se vuelve a
+copiar entero.
+
+Es la vista de pantalla ancha del editor (src/editor/vista-plantas.ts). Sin WebGL, su =mount= lanza
+=FloorsWebGLUnavailable= y el editor monta la de antes (vendor/mae-floors), que se queda de respaldo.
+
+=floors.js= no lleva nada que haga HTML de un texto, ni código de un texto, ni trabajadores, ni
+peticiones (pruebas/unidad/vendor-mae-floors-v2.test.ts lo comprueba). Lo único con «data:» que no es
+una clave de objeto es =/^data:/i.test(e.src)= de =ImageUtils.getDataURL= de three.js: mira si una
+imagen ya es una URL data:, no carga nada.
+
+* Las huellas (sha256)
+
+- =floors.css= =94656cd5836b9e25ce6dd907c19a4a39b1203ac030fdad93ca88081b1037e29d=
+- =floors.d.ts= =e89f9bad8a1dfc2f4897a042e1eaeca3831ffdb26bb2795949342550f732d145=
+- =floors.js= =5f3fab25d5a4935c0b14017bd8e348ee397081773a81148c9d0411b46783c210=
+- =LICENSE= =900af30f18c43395ca480f9f2d5b784ef515abc0cd6d17071608056c46a2705f=
+- =THIRD_PARTY.md= =1cf69ece13eb1e5572e5d1a18185a3aaa89c81bf8a79fd13f8463df26264c0da=
+- =types/labels.d.ts= =22c134c133694a27a7502b2a386860ddad9dd73070e295d9e80a504da8e9b5d5=
+- =types/model.d.ts= =0b4f8a0186e8b94151ce7c49eb41f3cea419570da998953483af4215ec7f92d4=
+- =types/selection.d.ts= =ad000287b8724c83fd00f76252efd65547be237eafada1fee8c2b3c2efd18d31=
+- =types/stack/batches.d.ts= =b6f77070bd8167df514543040ebc2a517846bf1d3c5186acc0ca5d27f63a4618=
+- =types/stack/contract.d.ts= =cb7f2b42e9ad5621b1c7cc0d0b71f9f96fbd9b562c213ae8ad2cc821f9d888e8=
+- =types/stack/focus-graph.d.ts= =6b1208c095247703e8e30a63c8de6727c3d59982e94c335c6032d2d30a20339c=
+- =types/stack/here-dom.d.ts= =d7c5c7702f4c29806c56b02e2404f71c2dcb5728253c4fde795f860944b1708e=
+- =types/stack/here.d.ts= =0f1afa06caa01ddd909888e02e1961ae5adc04dcb741fecbf4482e77b093544b=
+- =types/stack/index.d.ts= =96e0892d374993a4fca9ffa07651591cda8926794c72eb5e69514681dc2dc1a6=
+- =types/stack/labels-grid.d.ts= =23b7bcaf49fbc8df759f057d36153d9439a9b5928b0070e39ded959490333509=
+- =types/stack/layouts.d.ts= =9cddf0552f22c8741a1f4d99aa4f6d4d60003e48243c6fc61e7a7d78922f7555=
+- =types/stack/lit.d.ts= =404c0d6a03d01f028fa48c1b049c92f5c09db7d29d6623b772be3c07cd799f49=
+- =types/stack/mount.d.ts= =e832c2a018388d0ac1763d5837952580a5b2ac77aa0d6e79ad7ac4728824dc43=
+- =types/stack/switches.d.ts= =b73faa65e89e0c011cfe958aa53502e75c35f4a474a06a27b97831d80b98912d=
+- =types/stack/three-renderer.d.ts= =ca035d975a425ae65f2549b4f1382525b2f92643c06716c1ffadb2d88e2f19ef=

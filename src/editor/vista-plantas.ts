@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Las plantas de una KB (ADR-122 de MAE: el mapa de su sistema, por plantas): la vista lee el modelo
 // (floor_model/1, un artefacto de la KB que se lee por la sesión del SharedWorker, con el permiso de la
-// KB) y lo enseña. En pantalla ancha, el componente de MAE (la vista en 3D, de vendor/mae-sitio); en
-// el teléfono, una planta a la vez, con sus elementos como enlaces a sus páginas. Todo con textContent.
+// KB) y lo enseña. En pantalla ancha, la vista en 3D de MAE (vendor/mae-floors-v2: three.js, tres
+// disposiciones, «Estás aquí»), con nuestros mandos alrededor; sin WebGL, la de antes
+// (vendor/mae-floors), de respaldo. En el teléfono, una planta a la vez, con sus elementos como enlaces
+// a sus páginas. Todo con textContent.
 //
 // Lo que depende del contrato floor_model/1 está en parseFloorModel (se fija con el ejemplo de MAE).
 import {
@@ -12,6 +14,8 @@ import {
   ties,
   type FloorsHandle,
 } from "../../vendor/mae-floors/src/index.ts";
+import type { LayoutName, StackHandle, StackOptions } from "../../vendor/mae-floors-v2/floors.js";
+import { mount as mountGraph } from "../../vendor/quartz-chord-graph/mount.js";
 import type WaRadioGroup from "@awesome.me/webawesome/dist/components/radio-group/radio-group.js";
 import { crearIcono } from "../componentes/iconos.ts";
 import type { ClientePestana } from "./pestana.ts";
@@ -364,15 +368,164 @@ export function floorsRefusal(e: unknown, t: FloorsText = FLOORS_TEXT[uiLanguage
   return t.readFailed(detail.replace(/\s+/g, " ").trim().slice(0, 160));
 }
 
+/** The 3D view's layouts, in the switch's order (MAE's LAYOUTS: a unit test holds them equal). */
+export const FLOORS_LAYOUTS: readonly LayoutName[] = ["chords", "rings", "bubbles"];
+
+/** The layout when the reader has chosen none in this browser (MAE's DEFAULT_LAYOUT). */
+export const DEFAULT_FLOORS_LAYOUT: LayoutName = "chords";
+
+/** Where this browser keeps the reader's layout (only the name of one of FLOORS_LAYOUTS). */
+export const FLOORS_LAYOUT_KEY = "mae-web-plantas-disposicion";
+
+export function isFloorsLayout(v: unknown): v is LayoutName {
+  return FLOORS_LAYOUTS.includes(v as LayoutName);
+}
+
+/**
+ * The layout chosen in this browser, or the default: with nothing stored, something else stored, or
+ * storage absent or throwing (private, blocked site data). Never throws.
+ */
+export function storedLayout(storage: Pick<Storage, "getItem"> | undefined): LayoutName {
+  try {
+    const v = storage?.getItem(FLOORS_LAYOUT_KEY);
+    return isFloorsLayout(v) ? v : DEFAULT_FLOORS_LAYOUT;
+  } catch {
+    return DEFAULT_FLOORS_LAYOUT;
+  }
+}
+
+/** Keeps the layout chosen; whether it was kept (without storage, it holds for this page only). */
+export function storeLayout(
+  storage: Pick<Storage, "setItem"> | undefined,
+  layout: LayoutName,
+): boolean {
+  if (storage === undefined || !isFloorsLayout(layout)) return false;
+  try {
+    storage.setItem(FLOORS_LAYOUT_KEY, layout);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function browserStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A box on screen (a DOMRect's fields). */
+export interface ScreenBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where the 3D view draws a selected document's tie lines from (its anchorFor): our list entry's box,
+ * only while the reader can see it, drawn (a folded group's entry has no size) and crossing `within`
+ * (the window). Otherwise null, and the view draws no line to a place out of sight.
+ */
+export function visibleAnchor<R extends ScreenBox>(
+  rect: R | null | undefined,
+  within: ScreenBox,
+): R | null {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const crosses =
+    rect.right > within.left &&
+    rect.left < within.right &&
+    rect.bottom > within.top &&
+    rect.top < within.bottom;
+  return crosses ? rect : null;
+}
+
+/**
+ * The 3D view's theme (its THEME_VARS, and the two more its stylesheet reads): our palette's roles, as
+ * var() set on the view's root. The view reads them back computed, so they come as the palette's
+ * colours; three.js reads only plain colours (hex, rgb(), hsl(); never color-mix() or 8-digit hex), so
+ * each one is a token that is a plain #rrggbb in every palette (pruebas/unidad/vista-plantas.test.ts).
+ * When the mode or the palette changes, setTheme() reads them again.
+ */
+export const FLOORS_THEME: Readonly<Record<string, string>> = {
+  "--floors-background": "var(--fondo)",
+  "--floors-ink": "var(--texto)",
+  "--floors-accent": "var(--tertiary)",
+  "--floors-neighbour": "var(--secondary)",
+  "--floors-slab": "var(--panel)",
+  "--floors-rim": "var(--apagado)",
+  "--floors-text": "var(--texto)",
+  "--floors-panel": "var(--fondo)",
+};
+
+/** What changes the palette on <html> (vendor/mae-sitio/palette.css): the mode, the palette, its accent. */
+export const THEME_ATTRIBUTES: readonly string[] = ["data-mode", "data-theme", "data-emphasis"];
+
+/** The model as MAE's modules read it (for ties()). */
+type ModuleModel = ReturnType<typeof parseModuleModel>;
+
+/**
+ * What hovering an entry marks in the 3D view (its highlight): the map's elements tied to it (ties()
+ * of MAE: the same as the view lights when it is selected), itself among them when it is one. Sorted.
+ */
+export function hoverTargets(model: ModuleModel, id: string): string[] {
+  const nodes = new Set(model.nodes.map((n) => n.id));
+  return [...ties(model, id).ids].filter((x) => nodes.has(x)).sort();
+}
+
+/** «Estás aquí»: on the selection when it is an element of the map; on nothing otherwise. */
+export function hereFor(model: FloorModel, selected: string | null): string[] | null {
+  return selected !== null && model.nodes.some((n) => n.id === selected) ? [selected] : null;
+}
+
+/** What webgl2Available asks a canvas: a WebGL2 context, and how to let it go. */
+interface ProbeCanvas {
+  getContext(type: "webgl2"): {
+    getExtension(name: "WEBGL_lose_context"): { loseContext(): void } | null;
+  } | null;
+}
+
+/**
+ * Whether this browser gives a WebGL2 context (three.js, in MAE's 3D view, needs one): asked once of a
+ * canvas of its own and let go at once. Without it, the earlier view is mounted straight away, without
+ * loading the 3D one: three.js would log its failure as console errors before the view throws
+ * FloorsWebGLUnavailable (Firefox headless), and the flows count those as failures. That catch
+ * stays, for a context that the probe gets and three.js doesn't.
+ */
+export function webgl2Available(
+  canvas: () => ProbeCanvas = () => document.createElement("canvas"),
+): boolean {
+  try {
+    const gl = canvas().getContext("webgl2");
+    if (gl === null) return false;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The value of the floors picker that means no floor focused (all of them). */
 const ALL_FLOORS = "";
 
+/** MAE's 3D module (three.js, ~550 kB): loaded the first time a wide floors view opens, once. */
+let stackModule: Promise<typeof import("../../vendor/mae-floors-v2/floors.js")> | undefined;
+const loadStack = () => (stackModule ??= import("../../vendor/mae-floors-v2/floors.js"));
+
+/** Lo que la vista ancha tiene montado: la de MAE en 3D, o la de antes (sin WebGL). */
+type Mounted =
+  { kind: "3d"; handle: StackHandle } | { kind: "fallback"; handle: FloorsHandle } | undefined;
+
 /**
  * Mounts the floors view in `root` (the t-plantas template). `nodeHref` gives the editor link of a
- * KB page. Wide, MAE's 3D module (vendor/mae-floors) with our controls around it (Web Awesome:
- * src/componentes/web-awesome.ts): the floors picker, the documents and aspects, and the rail with
- * what the selection is tied to; the module's own lists are hidden (estilos.css). Narrow, one floor
- * at a time.
+ * KB page. Wide, MAE's 3D view (vendor/mae-floors-v2) with our controls around it (Web Awesome:
+ * src/componentes/web-awesome.ts): the floors picker, the layout switch and the «you are here» pin,
+ * the documents and aspects, and the rail with what the selection is tied to. Without WebGL, the
+ * earlier view (vendor/mae-floors; its own lists hidden, estilos.css). Narrow, one floor at a time.
  */
 export function mountFloorsView(
   root: ParentNode,
@@ -389,7 +542,7 @@ export function mountFloorsView(
   kbTitle: (kb: string) => string | undefined = () => undefined,
   /** Wide enough for the 3D view (MAE's module); narrower, one floor at a time. */
   wide: MediaQueryList = matchMedia("(min-width: 761px)"),
-  /** The view's texts, in the interface language (la propuesta de idiomas). */
+  /** The view's texts, in the interface language. */
   text: FloorsText = FLOORS_TEXT[uiLanguage()],
 ): () => void {
   const status = root.querySelector<HTMLElement>("#plantas-estado");
@@ -399,7 +552,7 @@ export function mountFloorsView(
   let alive = true;
   let model: FloorModel | undefined;
   /** The same model as MAE's module reads it, for its ties() (what a selection reaches). */
-  let moduleModel: ReturnType<typeof parseModuleModel> | undefined;
+  let moduleModel: ModuleModel | undefined;
   const flat = root.querySelector<HTMLElement>("#plantas-2d");
   const wideBox = root.querySelector<HTMLElement>("#plantas-ancho");
   const stage = root.querySelector<HTMLElement>("#plantas-3d");
@@ -407,13 +560,17 @@ export function mountFloorsView(
   const floorsPicker = root.querySelector<RadioGroup>("#plantas-pisos");
   const groupsBox = root.querySelector<HTMLElement>("#plantas-grupos");
   const unanchoredBox = root.querySelector<HTMLElement>("#plantas-sin-sitio");
+  const controls = root.querySelector<HTMLElement>("#plantas-mandos");
+  const layoutPicker = root.querySelector<RadioGroup>("#plantas-disposicion");
+  const hereButton = root.querySelector<HTMLButtonElement>("#plantas-aqui");
   // Los textos de la plantilla (t-plantas), en el idioma de la interfaz; la vista, con su idioma.
   // La raíz es la propia hoja (#plantas) en la carcasa; si no, la que lleva dentro.
   const sheet =
     root instanceof HTMLElement && root.matches("#plantas")
       ? root
       : root.querySelector<HTMLElement>("#plantas");
-  if (sheet) sheet.lang = text === FLOORS_TEXT.es ? "es" : "en";
+  const lang = text === FLOORS_TEXT.es ? "es" : "en";
+  if (sheet) sheet.lang = lang;
   const title = root.querySelector("#plantas h1");
   if (title) title.textContent = text.title;
   picker.setAttribute("label", text.floor);
@@ -421,10 +578,15 @@ export function mountFloorsView(
   list.setAttribute("aria-label", text.floorListLabel);
   stage?.setAttribute("aria-label", text.stageLabel);
   groupsBox?.setAttribute("aria-label", text.groupsLabel);
-  let view: FloorsHandle | undefined;
+  layoutPicker?.setAttribute("label", text.layout);
+  if (hereButton) hereButton.textContent = text.here;
+  let view: Mounted;
   let selected: string | null = null;
-  /** Follows the module's focused floor (it also changes it itself: PageUp, PageDown). */
-  let focusWatch: MutationObserver | undefined;
+  /** The pin's switch: on until the reader turns it off (for this page). */
+  let hereOn = hereButton?.getAttribute("aria-pressed") !== "false";
+  /** Each wide mount, numbered: a module that arrives after the view changed mounts nothing. */
+  let generation = 0;
+  const storage = browserStorage();
 
   /** A label, as a link to its page when it has one. */
   const labelled = (label: string, page: ModelPage | undefined): HTMLElement => {
@@ -452,7 +614,41 @@ export function mountFloorsView(
     return ul;
   };
 
-  /** The rail beside the 3D view: the selection, its page, and what it is tied to. */
+  /** Selects in the view mounted (the 3D one or the fallback); it calls onSelect back. */
+  const select = (id: string | null): void => {
+    view?.handle.select(id);
+  };
+  /** Hovering an entry marks, in the 3D view, what it is tied to; leaving, nothing. */
+  const highlight = (id: string | null) => {
+    if (view?.kind !== "3d") return;
+    view.handle.highlight(id === null || !moduleModel ? null : hoverTargets(moduleModel, id));
+  };
+
+  /** An entry of our lists: selecting it in the view (its ties light up, and the rail tells them). */
+  const entryButton = (id: string, label: string): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plantas-entrada";
+    b.dataset["id"] = id;
+    b.textContent = label;
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      select(selected === id ? null : id);
+    });
+    const mark = () => {
+      highlight(id);
+    };
+    const unmark = () => {
+      highlight(null);
+    };
+    b.addEventListener("pointerenter", mark);
+    b.addEventListener("pointerleave", unmark);
+    b.addEventListener("focus", mark);
+    b.addEventListener("blur", unmark);
+    return b;
+  };
+
+  /** The rail beside the 3D view: the selection, its page, and what it is tied to (each, selectable). */
   const paintRail = (id: string | null) => {
     if (!rail || !model) return;
     const summary = selectionSummary(model, id);
@@ -484,7 +680,7 @@ export function mountFloorsView(
       const ul = document.createElement("ul");
       for (const r of items) {
         const li = document.createElement("li");
-        li.append(labelled(r.label, r.page));
+        li.append(entryButton(r.id, r.label));
         ul.append(li);
       }
       section.append(h3, ul);
@@ -517,11 +713,16 @@ export function mountFloorsView(
     selected = id;
     paintRail(id);
     markSelection();
+    if (view?.kind !== "3d" || !model) return;
+    view.handle.setHere(hereFor(model, id));
+    // Lo marcado al pasar por una entrada se va: la entrada pudo irse con el rail repintado (sin «blur»).
+    view.handle.highlight(null);
   };
 
-  const radio = (value: string, label: string): HTMLElement => {
+  const radio = (value: string, label: string, appearance?: "button"): HTMLElement => {
     const r = document.createElement("wa-radio");
     r.setAttribute("value", value);
+    if (appearance) r.setAttribute("appearance", appearance);
     r.textContent = label;
     return r;
   };
@@ -537,22 +738,55 @@ export function mountFloorsView(
   };
   const pickFloor = () => {
     const v = floorsPicker?.value ?? ALL_FLOORS;
-    view?.focus(v === ALL_FLOORS ? null : String(v));
+    view?.handle.focus(v === ALL_FLOORS ? null : String(v));
+  };
+  /** The view focused a floor itself (PageUp, PageDown, Esc): the picker follows. */
+  const onFocus = (floor: string | null) => {
+    const v = floor ?? ALL_FLOORS;
+    if (floorsPicker && floorsPicker.value !== v) floorsPicker.value = v;
   };
 
-  /** A group's entry: selecting it in the view (its ties light up, and the rail tells them). */
-  const entry = (id: string, label: string): HTMLElement => {
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "plantas-entrada";
-    b.dataset["id"] = id;
-    b.textContent = label;
-    b.setAttribute("aria-pressed", "false");
-    b.addEventListener("click", () => view?.select(selected === id ? null : id));
-    li.append(b);
-    return li;
+  /** The layout switch (Cuerdas, Anillos, Globos), on the reader's choice. */
+  const paintLayoutPicker = (layout: LayoutName) => {
+    if (!layoutPicker) return;
+    layoutPicker.replaceChildren(...FLOORS_LAYOUTS.map((l) => radio(l, text.layouts[l], "button")));
+    layoutPicker.value = layout;
   };
+  const pickLayout = () => {
+    const v = layoutPicker?.value;
+    if (view?.kind === "3d" && isFloorsLayout(v)) view.handle.setLayout(v);
+  };
+  /** The view switched layouts: kept for this browser, and the switch shows it. */
+  const onLayout = (layout: LayoutName) => {
+    storeLayout(storage, layout);
+    if (layoutPicker && layoutPicker.value !== layout) layoutPicker.value = layout;
+  };
+  const toggleHere = () => {
+    hereOn = !hereOn;
+    hereButton?.setAttribute("aria-pressed", String(hereOn));
+    if (view?.kind === "3d") view.handle.showHere(hereOn);
+  };
+
+  /** Our entry for a document or an aspect, for the view's tie lines, while it is in sight. */
+  const anchorFor = (id: string): DOMRect | null => {
+    const b = [...(groupsBox?.querySelectorAll<HTMLElement>("button[data-id]") ?? [])].find(
+      (e) => e.dataset["id"] === id,
+    );
+    if (!b) return null;
+    // Dentro de un grupo plegado no se ve, aunque el navegador le dé caja.
+    if (b.closest("wa-details:not([open])")) return null;
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    return visibleAnchor(b.getBoundingClientRect(), {
+      left: 0,
+      top: 0,
+      right: vw,
+      bottom: vh,
+      width: vw,
+      height: vh,
+    });
+  };
+
   const group = (
     summary: string,
     where: string,
@@ -593,6 +827,11 @@ export function mountFloorsView(
     };
     d.append(s, icon("expand-icon"), icon("collapse-icon"), ul);
     return d;
+  };
+  const entry = (id: string, label: string): HTMLElement => {
+    const li = document.createElement("li");
+    li.append(entryButton(id, label));
+    return li;
   };
   /** The documents, by their `tied` group, and the aspects: each group folds. */
   const paintGroups = () => {
@@ -646,47 +885,133 @@ export function mountFloorsView(
     unanchoredBox.hidden = false;
   };
 
+  /** The model can't be drawn: said in the status line, and nothing half-drawn. */
+  const refuse = (e: unknown) => {
+    status.textContent = floorsRefusal(e, text);
+    if (wideBox) wideBox.hidden = true;
+    if (flat) flat.hidden = true;
+  };
+
+  /** The view mounted, and our controls on a clean selection. */
+  const mounted = (v: NonNullable<Mounted>) => {
+    view = v;
+    if (stage) stage.dataset["vista"] = v.kind === "3d" ? "3d" : "respaldo";
+    // El cambio de disposición y el «Estás aquí» son de la vista en 3D; la de antes no los tiene.
+    if (controls) controls.hidden = v.kind !== "3d";
+    selected = null;
+    paintFloorsPicker();
+    paintGroups();
+    onSelect(null);
+  };
+
+  /** Without WebGL, the earlier view (vendor/mae-floors), as before the 3D one. */
+  const mountFallback = () => {
+    if (!model || !stage) return;
+    mounted({ kind: "fallback", handle: mountFloors(stage, model.raw, { onSelect }) });
+  };
+
+  const mountStack = (mod: Awaited<ReturnType<typeof loadStack>>) => {
+    if (!model || !stage) return;
+    const layout = storedLayout(storage);
+    paintLayoutPicker(layout);
+    const options: StackOptions = {
+      controls: "host",
+      layout,
+      theme: { ...FLOORS_THEME },
+      locale: lang,
+      here: null,
+      showHere: hereOn,
+      onSelect,
+      onFocus,
+      onLayout,
+      anchorFor,
+      focusGraph: mountGraph,
+    };
+    let handle: StackHandle;
+    try {
+      handle = mod.mount(stage, model.raw, options);
+    } catch (e) {
+      if (e instanceof mod.FloorsWebGLUnavailable) {
+        mountFallback();
+        return;
+      }
+      if (e instanceof mod.ModelError) {
+        refuse(new InvalidFloorModel(e.message));
+        return;
+      }
+      throw e;
+    }
+    mounted({ kind: "3d", handle });
+  };
+
+  const unmount = () => {
+    generation++;
+    view?.handle.destroy();
+    view = undefined;
+    if (stage) delete stage.dataset["vista"];
+  };
+
   /** 3D on a wide screen (MAE's module), one floor at a time on a narrow one; switches with the width. */
   const applyMode = () => {
     if (!model || !flat || !wideBox || !stage) return;
-    focusWatch?.disconnect();
-    view?.destroy();
-    view = undefined;
-    if (wide.matches) {
-      try {
-        moduleModel = parseModuleModel(model.raw);
-        view = mountFloors(stage, model.raw, { onSelect });
-      } catch (e) {
-        if (!(e instanceof ModelError)) throw e;
-        status.textContent = floorsRefusal(new InvalidFloorModel(e.message), text);
-        wideBox.hidden = true;
-        flat.hidden = true;
-        return;
-      }
-      selected = null;
-      paintFloorsPicker();
-      paintGroups();
-      onSelect(null);
-      // El módulo cambia la planta enfocada también por su cuenta (RePág, AvPág): el selector la sigue.
-      focusWatch = new MutationObserver(() => {
-        if (!floorsPicker) return;
-        const f = stage.querySelector<HTMLElement>(".mae-floors-floor.is-focused")?.dataset[
-          "floor"
-        ];
-        const v = f ?? ALL_FLOORS;
-        if (floorsPicker.value !== v) floorsPicker.value = v;
-      });
-      focusWatch.observe(stage, { subtree: true, attributes: true, attributeFilter: ["class"] });
-      // Lo que no tiene sitio, al lado, bajo los documentos; en el teléfono, bajo la lista.
-      if (unanchoredBox) root.querySelector(".plantas-lado")?.append(unanchoredBox);
-      wideBox.hidden = false;
-      flat.hidden = true;
-    } else {
+    unmount();
+    if (!wide.matches) {
       if (unanchoredBox) flat.append(unanchoredBox);
       wideBox.hidden = true;
       flat.hidden = false;
+      return;
     }
+    try {
+      moduleModel = parseModuleModel(model.raw);
+    } catch (e) {
+      if (!(e instanceof ModelError)) throw e;
+      refuse(new InvalidFloorModel(e.message));
+      return;
+    }
+    // Lo que no tiene sitio, al lado, bajo los documentos; en el teléfono, bajo la lista.
+    if (unanchoredBox) root.querySelector(".plantas-lado")?.append(unanchoredBox);
+    // A la vista antes de montar: la vista en 3D mide su escena al montarse.
+    wideBox.hidden = false;
+    flat.hidden = true;
+    if (!webgl2Available()) {
+      mountFallback();
+      return;
+    }
+    const mine = generation;
+    loadStack().then(
+      (mod) => {
+        if (!alive || mine !== generation) return;
+        // Lo que falle al montarla (un error del módulo que no es el de sin WebGL), dicho como cualquier
+        // negativa, sin dejar la escena vacía ni un rechazo sin atender.
+        try {
+          mountStack(mod);
+        } catch (e) {
+          refuse(e);
+        }
+      },
+      (e: unknown) => {
+        if (alive && mine === generation) refuse(e);
+      },
+    );
   };
+
+  /** Esc out of the view (in our lists, the rail): nothing selected. Inside it, the view's own. */
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || selected === null) return;
+    select(null);
+    e.preventDefault();
+  };
+
+  /** The palette or the mode changed: the 3D view reads its colours again (three.js has no CSS). */
+  const retheme = () => {
+    if (view?.kind === "3d") view.handle.setTheme();
+  };
+  const themeWatch = new MutationObserver(retheme);
+  themeWatch.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [...THEME_ATTRIBUTES],
+  });
+  const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
   const paintFloor = () => {
     if (!model) return;
@@ -740,14 +1065,22 @@ export function mountFloorsView(
   });
   picker.addEventListener("change", paintFloor);
   floorsPicker?.addEventListener("change", pickFloor);
+  layoutPicker?.addEventListener("change", pickLayout);
+  hereButton?.addEventListener("click", toggleHere);
+  wideBox?.addEventListener("keydown", onKey);
   wide.addEventListener("change", applyMode);
+  systemDark.addEventListener("change", retheme);
   return () => {
     alive = false;
     cancelRead();
-    focusWatch?.disconnect();
-    view?.destroy();
+    unmount();
+    themeWatch.disconnect();
+    systemDark.removeEventListener("change", retheme);
     wide.removeEventListener("change", applyMode);
     picker.removeEventListener("change", paintFloor);
     floorsPicker?.removeEventListener("change", pickFloor);
+    layoutPicker?.removeEventListener("change", pickLayout);
+    hereButton?.removeEventListener("click", toggleHere);
+    wideBox?.removeEventListener("keydown", onKey);
   };
 }

@@ -145,6 +145,14 @@ exigir_authentik() {
 
 case "$modo" in
 construir)
+    # La etiqueta es la huella de todo lo que entra en la imagen (el commit de MAE, compilado con
+    # --locked; su Dockerfile, arrancar.sh y daemon.toml; las imágenes base fijadas): si ya está, es la
+    # que saldría de compilar otra vez. Cada copia de trabajo nueva (las de las puertas) recompilaba el
+    # demonio entero, ~5 min por puerta. MAE_WEB_RECONSTRUIR=1 la construye de todos modos.
+    if [ "${MAE_WEB_RECONSTRUIR:-}" != 1 ] && docker image inspect "$imagen" >/dev/null 2>&1; then
+        echo "imagen: $imagen (ya construida; la etiqueta lleva el commit de MAE y la huella de su configuración)"
+        exit 0
+    fi
     : "${MAE_FUENTE_URL:?falta MAE_FUENTE_URL: la URL del repositorio de MAE}"
     fuente="$cache/fuente"
     mkdir -p "$cache"

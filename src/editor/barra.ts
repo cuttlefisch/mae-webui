@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La barra de formato (ADR-0014, paso 3): un botón por orden (ordenes-cm.ts), con su atajo de
-// título. Se ve solo con el formato a la vista y se desactiva en solo lectura. Un botón no se lleva
-// el foco ni la selección del editor: la orden se aplica a lo seleccionado y el foco vuelve al texto.
+// título. Se ve solo editando (vista-nodo.ts) y con el formato a la vista, y se desactiva en solo
+// lectura. Un botón no se lleva el foco ni la selección del editor: la orden se aplica a lo
+// seleccionado y el foco vuelve al texto.
 import type { EditorView } from "@codemirror/view";
 import { crearIcono } from "../componentes/iconos.ts";
+import { uiLanguage } from "./idioma.ts";
 import { abrirEnlace, type NodoEnlazable, ORDENES } from "./ordenes-cm.ts";
+import { PAGE_TEXT } from "./textos-pagina.ts";
 
 export interface Barra {
   /** Se ve con el modo puesto; sus botones, desactivados en solo lectura. */
@@ -46,7 +49,7 @@ export function montarBarra(
   elegirNodo?: () => Promise<NodoEnlazable | null>,
 ): Barra {
   contenedor.setAttribute("role", "group");
-  contenedor.setAttribute("aria-label", "Formato");
+  contenedor.setAttribute("aria-label", PAGE_TEXT[uiLanguage()].formattingGroup);
   // Lo que se desplaza es la barra entera (.barra, con el formato y la vista), no este grupo.
   watchOverflow(contenedor.closest<HTMLElement>(".barra") ?? contenedor, contenedor);
   // Los botones por grupos y con su icono (del spike de UX); el nombre, en aria-label y title, y a la

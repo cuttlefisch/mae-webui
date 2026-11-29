@@ -17,6 +17,8 @@ export interface NodoListado {
    * textos, para buscar (el buscador del enlace). */
   aliases?: string[];
   tags?: string[];
+  /** Su tipo (:KIND:, «procedure», «term»…), si viene: el explorador agrupa por él. */
+  kind?: string;
 }
 
 /** Los textos de una lista que viene del demonio; lo que no sea texto se deja fuera. Si no es una
@@ -74,6 +76,7 @@ export async function listarPagina(
       ...(unavailable ? { unavailable } : {}),
       ...(aliases ? { aliases } : {}),
       ...(tags ? { tags } : {}),
+      ...(typeof o["kind"] === "string" && o["kind"] !== "" ? { kind: o["kind"] } : {}),
     };
   });
   const siguiente = r["next_after"];

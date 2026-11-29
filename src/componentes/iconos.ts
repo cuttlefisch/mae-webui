@@ -41,6 +41,11 @@ export const ICONOS: Record<string, Icono> = {
   buscar: { trazo: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z M20 20l-4-4" },
   menu: { trazo: "M4 6h16 M4 12h16 M4 18h16" },
   detalles: { trazo: "M4 5h16 M4 10h10 M4 15h16 M4 20h10" },
+  mas: { trazo: "M12 5v14 M5 12h14" },
+  // El modo lector (un libro abierto, como el icono del de Quartz).
+  lector: {
+    trazo: "M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z",
+  },
 };
 
 const NS = "http://www.w3.org/2000/svg";
