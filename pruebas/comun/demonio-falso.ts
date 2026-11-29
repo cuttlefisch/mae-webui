@@ -78,6 +78,29 @@ interface Sesion {
 }
 
 export class DemonioFalso {
+  /** Respuestas de lecturas que pone la prueba, por método (lo que no está: «method not found»). */
+  readonly lecturas = new Map<
+    string,
+    (
+      params: Record<string, unknown>,
+    ) => { result: unknown } | { error: { message: string; kind: string } }
+  >();
+  /** Las escrituras, en el orden en que llegaron: «método:nodo». */
+  readonly escrituras: string[] = [];
+  /** Las altas y bajas de la lista que llegaron, en orden, con sus params. */
+  readonly listas: { metodo: string; params: Record<string, unknown> }[] = [];
+  /** Los nodos con revisiones de la revisión de documentos (no se borran). */
+  readonly conRevisiones = new Set<string>();
+  /** The restore requests that arrived (kb/history.rollback), with their params. */
+  readonly rollbacks: Record<string, unknown>[] = [];
+  /** The latest version a restore must be based on (stale_version otherwise). */
+  latestVersion = 3;
+  /** Si está, MAE niega las altas y bajas de la lista con esto (una firma que no vale, un rol). */
+  negarLista: { message: string; kind: string } | undefined;
+  /** Si es true, la próxima alta en la lista no contesta (el cliente la da por perdida); y vuelve a false. */
+  callarUnaAlta = false;
+  /** Las lecturas que llegaron, con sus params. */
+  readonly leidas: { metodo: string; params: Record<string, unknown> }[] = [];
   readonly kb: string;
   readonly nodos = new Map<string, Y.Doc>();
   readonly coleccion = new Y.Doc();
@@ -136,6 +159,11 @@ export class DemonioFalso {
   cambiarPaginaJoin: ((r: Record<string, unknown>) => Record<string, unknown>) | undefined;
   /** Los parámetros de cada kb/join, con la huella y la conexión (1, 2, …) de quien lo pide. */
   readonly uniones: { huella: string; conexion: number; params: Record<string, unknown> }[] = [];
+  /**
+   * The principals that only read the published view (MAE, ADR-113 amendment 5): kb/join admits them
+   * without the collection (published_view_only: true) and kb/node_fetch refuses them.
+   */
+  readonly publishedViewOnly = new Set<string>();
   /** Documento → clientID de presencia → huella de quien lo usó primero (B5). */
   private readonly dueñosPresencia = new Map<string, Map<number, string>>();
   private readonly quitados = new Set<string>();
@@ -529,6 +557,17 @@ export class DemonioFalso {
           ok({ kb_id: this.kb, status: "pending" });
           return;
         }
+        if (this.publishedViewOnly.has(s.huella)) {
+          ok({
+            kb_id: this.kb,
+            principal: s.huella,
+            role: "viewer",
+            epoch: (this.miembro(s.huella) as { epoch: string }).epoch,
+            review_enabled: true,
+            published_view_only: true,
+          });
+          return;
+        }
         s.unida = true;
         s.sorda = false;
         s.tipos.add("sync_update");
@@ -684,6 +723,13 @@ export class DemonioFalso {
           mal("not a member");
           return;
         }
+        if (this.publishedViewOnly.has(s.huella)) {
+          mal("a reader of this KB has the published view only", -32603, {
+            kind: "published_view_only",
+            required: "editor",
+          });
+          return;
+        }
         if (this.demasiadosDocsFetch) {
           mal("this session already holds its 1 open documents", -32603, {
             kind: "too_many_open_docs",
@@ -702,9 +748,76 @@ export class DemonioFalso {
         ok({ state: estado });
         return;
       }
+      case "kb/history.rollback": {
+        this.rollbacks.push(p);
+        if (typeof p["sig"] !== "string") {
+          mal("a restore request is signed", -32603, { kind: "signature_required" });
+          return;
+        }
+        if (p["base_seq"] !== this.latestVersion) {
+          mal("the page changed since", -32603, { kind: "stale_version" });
+          return;
+        }
+        this.latestVersion++;
+        ok({
+          kb_id: this.kb,
+          node_id: p["node_id"],
+          seq: this.latestVersion,
+          kind: "rollback",
+          restored_from: p["seq"],
+          requested_by: p["author"],
+          request_verified: true,
+        });
+        return;
+      }
+      case "kb/collection_node_add":
+      case "kb/collection_node_remove": {
+        const nodo = String(p["node_id"]);
+        const metodo = m["method"] as string;
+        this.listas.push({ metodo, params: p });
+        this.escrituras.push(`${metodo}:${nodo}`);
+        if (this.callarUnaAlta && metodo === "kb/collection_node_add") {
+          this.callarUnaAlta = false;
+          return;
+        }
+        if (this.negarLista) {
+          mal(this.negarLista.message, -32603, { kind: this.negarLista.kind });
+          return;
+        }
+        const miembro = this.miembro(s.huella);
+        if (miembro?.role !== "editor") {
+          mal(`role '${miembro?.role ?? "none"}' may not Edit KB '${this.kb}'`, -32603, {
+            kind: "role_forbidden",
+            required: "editor",
+          });
+          return;
+        }
+        const nodos = this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>;
+        if (m["method"] === "kb/collection_node_add") {
+          // Un alta de un id que ya está es un cambio de título (un upsert).
+          nodos.set(nodo, typeof p["title"] === "string" ? p["title"] : "");
+          ok({ added: true, kb_id: this.kb, node_id: nodo });
+          return;
+        }
+        if (this.conRevisiones.has(nodo)) {
+          mal("a node with a revision is never deleted; derogate it", -32603, {
+            kind: "invalid_transition",
+            act: "delete",
+            reason: "has_revisions",
+          });
+          return;
+        }
+        nodos.delete(nodo);
+        ok({ added: false, kb_id: this.kb, node_id: nodo });
+        return;
+      }
       case "kb/node_update": {
         const nodo = String(p["node_id"]);
         s.docs.add(`kbn:${this.kb}:${nodo}`);
+        // Una página nueva (ADR-036, enmienda 2): su contenido llega antes que su alta en la lista; como
+        // MAE, se acepta (sin listar) a quien puede editar.
+        if (!this.nodos.has(nodo) && this.miembro(s.huella)?.role === "editor")
+          this.nodos.set(nodo, new Y.Doc());
         const doc = this.nodos.get(nodo);
         const miembro = this.miembro(s.huella);
         if (!doc || !miembro) {
@@ -762,6 +875,7 @@ export class DemonioFalso {
         }
         Y.applyUpdate(doc, update);
         this.updates.push({ huella: s.huella, nodo, bytes: update.length });
+        this.escrituras.push(`kb/node_update:${nodo}`);
         this.paramsUpdate.push({ ...p });
         this.repartir(`kbn:${this.kb}:${nodo}`, update, this.eco ? undefined : s);
         if (this.perderRespuestaUpdate) {
@@ -773,8 +887,20 @@ export class DemonioFalso {
         ok({ applied: true });
         return;
       }
-      default:
-        mal(`method not found: ${String(m["method"])}`);
+      default: {
+        // Las lecturas que pone la prueba (el historial…): lo que recibieron, y su respuesta.
+        const metodo = String(m["method"]);
+        const lectura = this.lecturas.get(metodo);
+        if (lectura !== undefined) {
+          const params = (m["params"] ?? {}) as Record<string, unknown>;
+          this.leidas.push({ metodo, params });
+          const r = lectura(params);
+          if ("error" in r) mal(r.error.message, -32603, { kind: r.error.kind });
+          else ok(r.result);
+          return;
+        }
+        mal(`method not found: ${metodo}`);
+      }
     }
   }
 }

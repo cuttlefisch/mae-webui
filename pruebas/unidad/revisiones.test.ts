@@ -246,8 +246,11 @@ function otroTipo(x: unknown): unknown {
   if (typeof x === "string") return 42;
   return "x";
 }
-/** Los campos que pueden faltar: el revision_id de una espera solo lo trae kb/review.pending. */
-const PUEDE_FALTAR = [/\.waiting_for\.\d+\.revision_id$/];
+/**
+ * Los campos que pueden faltar: el revision_id de una espera solo lo trae kb/review.pending; el draft
+ * de kb/review.status, MAE no lo da a quien solo lee la versión publicada (ADR-113 enmienda 5).
+ */
+const PUEDE_FALTAR = [/\.waiting_for\.\d+\.revision_id$/, /^draft$/];
 
 describe("lo estricto", () => {
   for (const e of BIEN)

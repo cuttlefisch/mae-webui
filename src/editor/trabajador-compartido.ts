@@ -70,6 +70,8 @@ const despacho = new Despachador(
             firma: {
               debe: () => sesion?.debeFirmar(c.kb) ?? true,
               firmar: (o) => llavero.firmar(o),
+              firmarManifiesto: (o) => llavero.firmarManifiesto(o),
+              signRollback: (o) => llavero.signRollback(o),
               alCerrar: (codigo) => {
                 llavero.olvidar(codigo === 4403 ? "principal" : "sesion");
               },

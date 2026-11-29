@@ -23,6 +23,13 @@ export interface Pruebas {
     ): { vista: EditorView; pegar(t: string): void; soltar(url: string, pos: number): void };
   };
   filaRevision: { montar(respuesta: unknown): void };
+  historial: {
+    montar(
+      paginas: Record<string, unknown>,
+      negativa?: string,
+      restoreKind?: string,
+    ): { pedidas: unknown[]; restauradas: { node: string; seq: number; baseSeq: number }[] };
+  };
   formato: {
     montar(
       texto: string,

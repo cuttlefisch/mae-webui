@@ -15,7 +15,15 @@
 //
 // Puro salvo por el reloj y los temporizadores, que se pasan (las pruebas ponen los suyos).
 import { textoOtraCuenta } from "./textos-clave.ts";
-import type { ContentOpHeader, KeyHandle, KeyInfo } from "mae-crypto";
+import type {
+  ContentOpHeader,
+  KeyHandle,
+  KeyInfo,
+  ManifestOpRequest,
+  RollbackOpRequest,
+  SignedManifestOp,
+  SignedRollbackOp,
+} from "mae-crypto";
 
 /** Lo que usa de mae-crypto: abrir la copia, firmar, y olvidar. */
 export interface CriptoDeFirma {
@@ -29,8 +37,30 @@ export interface CriptoDeFirma {
     update: string;
     issued_at?: number;
   }): ContentOpHeader;
+  /** Alta o baja de una página en la lista de la KB (maemanifest/v1; mae-crypto 0.4.0). */
+  signManifestOp(r: ManifestOpRequest & { key: KeyHandle }): SignedManifestOp;
+  signRollbackOp(r: RollbackOpRequest & { key: KeyHandle }): SignedRollbackOp;
   forget(key: KeyHandle): void;
   dispose(): void;
+}
+
+/** Un alta o una baja de una página en la lista de la KB, por firmar. */
+/** A restore request to sign (ADR-116 P4 of MAE): restore version `seq`, seen with `baseSeq` the latest. */
+export interface RollbackToSign {
+  kb: string;
+  node: string;
+  seq: number;
+  baseSeq: number;
+  epoch: bigint;
+}
+
+export interface ManifiestoPorFirmar {
+  kb: string;
+  nodo: string;
+  accion: "add" | "remove";
+  /** El título con que se lista (solo el alta). */
+  titulo?: string;
+  epoca: bigint;
 }
 
 /** Sin una edición durante esto, se olvida (ADR-0017, enmienda del 2026-11-21). */
@@ -192,6 +222,42 @@ export class Llavero {
       base_sv: o.baseSv,
       epoch: o.epoca.toString(),
       update: o.update,
+    });
+  }
+
+  /**
+   * La operación de lista firmada (crear, renombrar o borrar una página), o null si no hay clave
+   * abierta. Lanza si mae-crypto no la firma.
+   */
+  firmarManifiesto(o: ManifiestoPorFirmar): SignedManifestOp | null {
+    if (!this.abierta) return null;
+    if (this.caducada()) return null;
+    const { cripto, info } = this.abierta;
+    return cripto.signManifestOp({
+      key: info.key,
+      kb_id: o.kb,
+      node_id: o.nodo,
+      action: o.accion,
+      ...(o.accion === "add" && o.titulo !== undefined ? { title: o.titulo } : {}),
+      epoch: o.epoca.toString(),
+    });
+  }
+
+  /**
+   * Firma la petición de restaurar una versión (mae-crypto signRollbackOp, operaciones 23 y 24): null
+   * sin la clave abierta (o caducada). Lo firmado son los parámetros de kb/history.rollback.
+   */
+  signRollback(o: RollbackToSign): SignedRollbackOp | null {
+    if (!this.abierta) return null;
+    if (this.caducada()) return null;
+    const { cripto, info } = this.abierta;
+    return cripto.signRollbackOp({
+      key: info.key,
+      kb_id: o.kb,
+      node_id: o.node,
+      seq: o.seq,
+      base_seq: o.baseSeq,
+      epoch: o.epoch.toString(),
     });
   }
 

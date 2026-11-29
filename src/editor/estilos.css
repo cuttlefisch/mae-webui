@@ -122,8 +122,8 @@ select {
 /* Los botones sin estilo propio, con el texto del navegador sobre su fondo de botón (ButtonText sobre
    ButtonFace, pensados juntos para el contraste en claro y en oscuro): heredar el del texto de la página
    daba, en oscuro, #e6e6e6 sobre el gris de botón de Chromium (#6b6b6b), 4,26:1 (la pasada de contraste
-   de los flujos lo vio en «Salir»). */
-button:where(:not([class]), .elegir-fichero) {
+   de los flujos lo vio en «Salir», y luego en «Nueva página», .boton-pequeno). */
+button:where(:not([class]), .elegir-fichero, .boton-pequeno) {
   color: ButtonText;
 }
 :focus-visible {
@@ -2545,4 +2545,60 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
     #000 calc(100% - 2.5rem),
     transparent
   );
+}
+/* El historial de una página (vista-historial.ts): una lista compacta, la más nueva arriba. */
+.versiones {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+.versiones li {
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--borde-panel);
+}
+.version-que {
+  font-weight: 600;
+}
+.versiones time,
+.version-quien {
+  color: var(--apagado);
+}
+.version-resumen {
+  margin: 0.15rem 0 0;
+}
+/* Las páginas: «Nueva página» junto a su título, el diálogo para crearla y «Borrar esta página». */
+.fila-paginas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.boton-pequeno {
+  font-size: 0.85rem;
+}
+#dialogo-nueva-pagina {
+  border: 1px solid var(--borde-panel);
+  border-radius: 8px;
+  background: var(--fondo);
+  color: var(--texto);
+  width: min(26rem, 92vw);
+}
+#dialogo-nueva-pagina form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+#error-nueva-pagina:not([hidden]),
+#borrar-pagina-aviso:not(:empty) {
+  color: var(--aviso-failure);
+}
+.boton-peligro {
+  color: var(--aviso-failure);
+}
+/* Bajo el título: si MAE no aceptó el título nuevo en la lista de la KB. */
+#titulo-lista-aviso {
+  margin: 0.25rem 0 0;
+  color: var(--error);
+  font-size: 0.85rem;
 }

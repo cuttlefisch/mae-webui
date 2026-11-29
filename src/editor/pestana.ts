@@ -98,6 +98,8 @@ export class NodoEnPestana {
   private esperaModo = false;
   /** Para la vista: las etiquetas, los alias, el TODO o la prioridad de la pestaña cambiaron. */
   alCambiarCabecera: () => void = () => undefined;
+  /** El título de la lista de la página no se pudo cambiar (MAE lo negó: su texto), o ya sí (null). */
+  alTituloLista: (error: string | null) => void = () => undefined;
   /** Para la vista: el modo cambió o hubo que recargar. */
   alCambiarModo: (m: ModoNodo) => void = () => undefined;
   /** Para la vista: algo que quien edita tiene que saber (lo suyo sin enviar se perdió). */
@@ -402,6 +404,10 @@ export class NodoEnPestana {
       this.recibirCampos(m);
       return;
     }
+    if (m.t === "titulo-lista") {
+      this.alTituloLista(m.error);
+      return;
+    }
     const lienzo = this.lienzo;
     if (!lienzo) {
       this.antesDeLigar.push(m);
@@ -529,7 +535,81 @@ function deSerial(c: CambioSerial): { changes: ChangeSet; clientID: string } {
   return { changes: ChangeSet.fromJSON(c.changes), clientID: c.clientID };
 }
 
+/** Una lectura que el demonio (o el SharedWorker) no dio: su texto y, si MAE lo da, su kind. */
+export class ErrorDeLectura extends Error {
+  override name = "ErrorDeLectura";
+  readonly kind: string | undefined;
+  constructor(mensaje: string, kind?: string) {
+    super(mensaje);
+    this.kind = kind;
+  }
+}
+
 export class ClientePestana {
+  /** Las lecturas («leer») que esperan su «leido», por su id. */
+  private readonly lecturas = new Map<
+    number,
+    { ok: (r: unknown) => void; mal: (e: Error) => void }
+  >();
+  private siguienteLectura = 1;
+  /**
+   * Una lectura del demonio por la sesión del SharedWorker (mensajes.ts, LECTURAS_POR_SESION): el
+   * historial de una página. Siempre de la KB de la sesión.
+   */
+  leer(metodo: string, params: Record<string, unknown>): Promise<unknown> {
+    const id = this.siguienteLectura++;
+    return new Promise((ok, mal) => {
+      this.lecturas.set(id, { ok, mal });
+      this.puerto.postMessage({ t: "leer", id, metodo, params });
+    });
+  }
+
+  /** Una operación de página en el SharedWorker (mensajes.ts, «pagina»); su respuesta, por «leido». */
+  private pagina(
+    m:
+      | { accion: "crear"; titulo: string }
+      | { accion: "renombrar"; nodo: string; titulo: string }
+      | { accion: "borrar"; nodo: string },
+  ): Promise<{ nodo: string }> {
+    const id = this.siguienteLectura++;
+    return new Promise((ok, mal) => {
+      this.lecturas.set(id, {
+        ok: (r) => {
+          ok(r as { nodo: string });
+        },
+        mal,
+      });
+      this.puerto.postMessage({ t: "pagina", id, ...m });
+    });
+  }
+
+  /**
+   * Restaura la versión `seq` de una página, vista con `baseSeq` la última: firmado por el SharedWorker
+   * con la clave abierta. Devuelve el registro de la versión nueva (kind "rollback").
+   */
+  restoreVersion(node: string, seq: number, baseSeq: number): Promise<unknown> {
+    const id = this.siguienteLectura++;
+    return new Promise((ok, mal) => {
+      this.lecturas.set(id, { ok, mal });
+      this.puerto.postMessage({ t: "restore", id, node, seq, baseSeq });
+    });
+  }
+
+  /** Crea una página con su título; devuelve su id. */
+  async crearPagina(titulo: string): Promise<string> {
+    return (await this.pagina({ accion: "crear", titulo })).nodo;
+  }
+
+  /** Pone en la lista el título nuevo de una página (el del contenido ya cambió). */
+  async renombrarEnLista(nodo: string, titulo: string): Promise<void> {
+    await this.pagina({ accion: "renombrar", nodo, titulo });
+  }
+
+  /** Quita una página de la KB. */
+  async borrarPagina(nodo: string): Promise<void> {
+    await this.pagina({ accion: "borrar", nodo });
+  }
+
   private readonly puerto: PuertoPestana;
   private readonly nodos = new Map<string, NodoEnPestana>();
   private readonly esperando = new Map<
@@ -584,6 +664,13 @@ export class ClientePestana {
     }
     if (m.t === "indice") {
       this.alIndice(m.nodos);
+      return;
+    }
+    if (m.t === "leido") {
+      const w = this.lecturas.get(m.id);
+      this.lecturas.delete(m.id);
+      if ("error" in m) w?.mal(new ErrorDeLectura(m.error, m.kind));
+      else w?.ok(m.resultado);
       return;
     }
     if (m.t === "abierto" || m.t === "no-abierto") {

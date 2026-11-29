@@ -3,6 +3,8 @@
 // un CodeMirror con el formato a la vista cuyo análisis contesta la prueba cuando quiere.
 import { enlacesAlPegar } from "../../src/editor/enlaces-pegar-cm";
 import { montarFilaRevision } from "../../src/editor/vista-fila-revision";
+import { montarHistorial } from "../../src/editor/vista-historial";
+import { ErrorDeLectura } from "../../src/editor/pestana";
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
@@ -198,11 +200,77 @@ function montarFilaRevisionPrueba(respuesta: unknown) {
   });
 }
 
+/**
+ * La sección del historial (vista-historial.ts) con un cliente de mentira: `paginas` son las
+ * respuestas de kb/history.list por before_seq ("" la primera); `negativa`, un kind con que falla.
+ */
+function montarHistorialPrueba(
+  paginas: Record<string, unknown>,
+  negativa?: string,
+  restoreKind?: string,
+) {
+  const raiz = document.createElement("div");
+  const seccion = document.createElement("details");
+  seccion.id = "seccion-historial";
+  const resumen = document.createElement("summary");
+  resumen.textContent = "Historial";
+  const estado = document.createElement("p");
+  estado.id = "historial-estado";
+  const lista = document.createElement("ol");
+  lista.id = "versiones";
+  const mas = document.createElement("button");
+  mas.id = "versiones-mas";
+  mas.type = "button";
+  mas.hidden = true;
+  mas.textContent = "Ver más";
+  seccion.append(resumen, estado, lista, mas);
+  raiz.append(seccion);
+  document.body.append(raiz);
+  // El diálogo de restaurar (en la carcasa, fuera de las columnas).
+  const dialogo = document.createElement("dialog");
+  dialogo.id = "dialogo-restaurar";
+  const form = document.createElement("form");
+  form.method = "dialog";
+  const texto = document.createElement("p");
+  texto.id = "texto-restaurar";
+  const confirmar = document.createElement("button");
+  confirmar.type = "submit";
+  confirmar.id = "confirmar-restaurar";
+  confirmar.textContent = "Restaurar";
+  const cancelar = document.createElement("button");
+  cancelar.type = "button";
+  cancelar.id = "cancelar-restaurar";
+  cancelar.textContent = "Cancelar";
+  form.append(texto, confirmar, cancelar);
+  dialogo.append(form);
+  document.body.append(dialogo);
+  const pedidas: unknown[] = [];
+  const restauradas: { node: string; seq: number; baseSeq: number }[] = [];
+  const cliente = {
+    restoreVersion: (node: string, seq: number, baseSeq: number) => {
+      restauradas.push({ node, seq, baseSeq });
+      return restoreKind === undefined
+        ? Promise.resolve({ kind: "rollback", restored_from: seq })
+        : Promise.reject(new ErrorDeLectura("no", restoreKind));
+    },
+    leer: (metodo: string, params: Record<string, unknown>) => {
+      pedidas.push({ metodo, params });
+      if (negativa !== undefined) return Promise.reject(new ErrorDeLectura("no", negativa));
+      const antes = params["before_seq"];
+      const clave = typeof antes === "number" ? String(antes) : "";
+      return Promise.resolve(paginas[clave]);
+    },
+  };
+  montarHistorial(raiz, cliente, "n1", () => "SHA256:yo");
+  return { pedidas, restauradas };
+}
+
 Object.assign(globalThis, {
   pruebas: {
     tablas: { montar: montarTablas },
     enlaces: { montar: montarEnlaces },
     filaRevision: { montar: montarFilaRevisionPrueba },
+    historial: { montar: montarHistorialPrueba },
     cliente,
     cargarAlterado,
     pintorDeMarco,

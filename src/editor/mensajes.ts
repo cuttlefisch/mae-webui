@@ -70,11 +70,39 @@ export type DePestana =
   | { t: "oculta" }
   /** Quiere la lista de nodos de la KB (el índice), ahora y cada vez que cambie. */
   | { t: "indice" }
+  /**
+   * Una lectura del demonio por la sesión (/ws) del SharedWorker: solo las de LECTURAS_POR_SESION, y
+   * siempre de la KB de la sesión (el SharedWorker pone su kb_id). Contesta «leido» con el mismo id.
+   */
+  | { t: "leer"; id: number; metodo: string; params: Record<string, unknown> }
+  /**
+   * Crear, renombrar (en la lista) o borrar una página (ADR-036, enmienda 2, de MAE): lo hace el
+   * proveedor del SharedWorker, firmado si la KB firma. Contesta «leido» con el mismo id (crear: con
+   * el id de la página nueva).
+   */
+  | { t: "pagina"; id: number; accion: "crear"; titulo: string }
+  | { t: "pagina"; id: number; accion: "renombrar"; nodo: string; titulo: string }
+  | { t: "pagina"; id: number; accion: "borrar"; nodo: string }
+  /** Restaurar la versión `seq` de una página, vista con `baseSeq` la última (ADR-116 P4 de MAE). */
+  | { t: "restore"; id: number; node: string; seq: number; baseSeq: number }
   | { t: "adios" };
+
+/**
+ * Las lecturas que una pestaña puede pedir por la sesión del SharedWorker: el historial de una página
+ * (ADR-116 de MAE, P1–P3). Ninguna escribe; lo demás se niega sin llegar al demonio.
+ */
+export const LECTURAS_POR_SESION: ReadonlySet<string> = new Set([
+  "kb/history.list",
+  "kb/history.get",
+  "kb/history.diff",
+]);
 
 export type DeTrabajador =
   /** `pendiente`: hay cambios sin mandar en el SharedWorker (se pierden si se cierra la última pestaña). */
   | { t: "estado"; estado: string; detalle?: string; pendiente?: boolean }
+  /** La respuesta a «leer»: su resultado, o el error (su texto y, si MAE lo da, su kind). */
+  | { t: "leido"; id: number; resultado: unknown }
+  | { t: "leido"; id: number; error: string; kind?: string }
   | {
       t: "abierto";
       nodo: string;
@@ -84,6 +112,8 @@ export type DeTrabajador =
       campos: CamposNodo;
     }
   | { t: "no-abierto"; nodo: string; mensaje: string }
+  /** El título de la lista de una página no se pudo cambiar (MAE lo negó), o ya sí (null). */
+  | { t: "titulo-lista"; nodo: string; error: string | null }
   /** Cambios aceptados, en orden, desde la versión `desde`. */
   | { t: "cambios"; nodo: string; desde: number; cambios: CambioSerial[] }
   /** La pestaña está tan atrás que no se la puede poner al día cambio a cambio: texto nuevo. */

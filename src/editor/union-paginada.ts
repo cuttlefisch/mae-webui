@@ -15,6 +15,7 @@
 // abierto con kb/node_fetch), así que lo que diga de cada nodo no cambia nada aquí.
 import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
+import { PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
 
 /**
  * Lo que dice que la sesión no puede unirse, y reconectar no lo arregla: no es miembro (pendiente),
@@ -98,6 +99,8 @@ export function leerPaginaUnion(
   despues: string | undefined,
 ): PaginaUnion {
   const o = (typeof r === "object" && r !== null ? r : {}) as Record<string, unknown>;
+  // Solo la versión publicada (MAE, ADR-113 enmienda 5): sin colección ni documentos; lo dice ya.
+  if (o["published_view_only"] === true) throw new UnionImposible(PUBLISHED_VIEW_ONLY_TEXT);
   const coleccion = o["collection_state"];
   if (typeof coleccion !== "string") {
     throw new UnionImposible(

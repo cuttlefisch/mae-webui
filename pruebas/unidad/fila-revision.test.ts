@@ -4,7 +4,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { filaRevision } from "../../src/editor/fila-revision.ts";
-import { leerRespuesta } from "../../src/editor/revisiones.ts";
+import {
+  condicionDelDocumento,
+  FormaInvalida,
+  leerRespuesta,
+} from "../../src/editor/revisiones.ts";
 
 const datos = JSON.parse(
   readFileSync(new URL("../datos/revisiones/status.json", import.meta.url), "utf8"),
@@ -29,5 +33,17 @@ describe("filaRevision", () => {
     const f = filaRevision(leerRespuesta("kb/review.status", ej.response));
     expect(f.codigo).toBe("PRO-1");
     expect(f.espera).toContain("aprobar");
+  });
+  it("sin draft (quien solo lee la versión publicada y actúa en una solicitud): se lee, y no se dice «borrador» por él; null no vale", () => {
+    const ej = datos.examples.find((x) => x.name === "in force, with a newer draft in review");
+    if (ej === undefined) throw new Error("falta el ejemplo");
+    const sin = structuredClone(ej.response) as { result: Record<string, unknown> };
+    delete sin.result["draft"];
+    const e = leerRespuesta("kb/review.status", sin);
+    expect(e.draft).toBeUndefined();
+    expect(condicionDelDocumento(e)).not.toBe("borrador");
+    const nulo = structuredClone(ej.response) as { result: Record<string, unknown> };
+    nulo.result["draft"] = null;
+    expect(() => leerRespuesta("kb/review.status", nulo)).toThrow(FormaInvalida);
   });
 });
