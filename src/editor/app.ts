@@ -10,6 +10,7 @@ import { PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
 import { TEXTOS_CUENTA } from "./textos-clave.ts";
 import { montarNuevaPagina } from "./vista-paginas.ts";
 import "./confianza.ts";
+import "../componentes/web-awesome.ts";
 import { barraConTeclado, ponerIconos } from "../componentes/iconos.ts";
 import { columnasRecordadas, montarPestanas } from "../componentes/marco.ts";
 import { themeControls } from "../../vendor/mae-sitio/router.js";
@@ -28,6 +29,9 @@ import {
 import { ClientePestana } from "./pestana.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
 import { FLOOR_MODEL_NODE, mountFloorsView } from "./vista-plantas.ts";
+import { FLOORS_TEXT } from "./textos-plantas.ts";
+import { uiLanguage } from "./idioma.ts";
+import { usableKbTitle } from "./titulo-kb.ts";
 import { SessionGate } from "./sesion-lista.ts";
 import { leerRuta, rutaDe, type Ruta } from "./rutas.ts";
 import { ClienteSesion, montarSesion } from "./sesion.ts";
@@ -92,10 +96,15 @@ const ponerNombreKb = () => {
   }
 };
 ponerNombreKb();
+/** Los títulos de las KB de quien entró (kb/query.my_kbs), los que dicen algo (titulo-kb.ts). */
+const titulosKbs = new Map<string, string>();
 /** La barra de la sesión, si la hay (para pedir otra vez las KB al volver la conexión). */
 let barraSesion: { refrescarKbs: () => void } | undefined;
 (porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
-(porId("a-plantas") as HTMLAnchorElement).href = enlace(parametros, { vista: "plantas" });
+const aPlantas = porId("a-plantas") as HTMLAnchorElement;
+aPlantas.href = enlace(parametros, { vista: "plantas" });
+// Su nombre, del catálogo de la vista (la propuesta de idiomas: el inglés por omisión).
+aPlantas.textContent = FLOORS_TEXT[uiLanguage()].title;
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
 
@@ -112,12 +121,21 @@ if (identidad().tipo === "servidor") {
     kbActual: kb,
     enlacesMenu: [
       { id: "menu-revision", texto: "Revisión", href: enlace(parametros, { vista: "revisiones" }) },
-      { id: "menu-plantas", texto: "Plantas", href: enlace(parametros, { vista: "plantas" }) },
+      {
+        id: "menu-plantas",
+        texto: FLOORS_TEXT[uiLanguage()].title,
+        href: enlace(parametros, { vista: "plantas" }),
+      },
       { id: "menu-clave", texto: "Tu clave de MAE", href: enlace(parametros, { vista: "clave" }) },
     ],
     enlaceKb: (otra) => enlace({ ...parametros, kb: otra }, { vista: "indice" }),
     alKbs: (kbs) => {
-      const titulo = kbs.find((k) => k.kb_id === kb)?.title ?? undefined;
+      for (const k of kbs) {
+        const t = usableKbTitle(k.title, k.kb_id);
+        if (t === undefined) titulosKbs.delete(k.kb_id);
+        else titulosKbs.set(k.kb_id, t);
+      }
+      const titulo = usableKbTitle(kbs.find((k) => k.kb_id === kb)?.title, kb);
       if (titulo === undefined || titulo === tituloKb) return;
       tituloKb = titulo;
       ponerNombreKb();
@@ -368,7 +386,7 @@ const nombreDe = (r: Ruta): string =>
     : r.vista === "revisiones"
       ? "Revisión de documentos"
       : r.vista === "plantas"
-        ? "Plantas"
+        ? FLOORS_TEXT[uiLanguage()].title
         : "Índice";
 
 const pintarCabecera = (r: Ruta) => {
@@ -446,6 +464,7 @@ function pintar(r: Ruta): void {
         `${rutaDe({ vista: "nodo", kb: pagina.kb, nodo: pagina.nodeId })}${parametros.consulta}`,
       () => Promise.resolve(FLOOR_MODEL_NODE),
       (read) => sesion.once(read),
+      (otra) => titulosKbs.get(otra),
     );
     return;
   }

@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
 import { get as httpsGet } from "node:https";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
-import { CSP_EDITOR } from "../../src/servicio/bff/estaticos.ts";
+import { CSP_CARCASA } from "../../src/servicio/bff/estaticos.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
 import { VOLVER_MAX } from "../../src/servicio/bff/volver.ts";
 import { PLAZO_CIERRE_MS } from "../../src/servicio/bff/ws.ts";
@@ -747,7 +747,7 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
       expect(r.estado).toBe(200);
       expect(r.headers.vary).toBe("Cookie");
       expect(r.cuerpo).toBe("<!doctype html><p>editor</p>");
-      expect(r.headers["content-security-policy"]).toBe(CSP_EDITOR);
+      expect(r.headers["content-security-policy"]).toBe(CSP_CARCASA);
       expect(llegadas).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

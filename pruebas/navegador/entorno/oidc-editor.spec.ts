@@ -16,6 +16,7 @@
 // huella, edita, y lo escrito se ve en el lector, por el mismo servidor. La sesión pasa del tope del demonio
 // renovando con ticket (MAE #1006), sin desconectarse. Sin vincular, o fuera del grupo del demonio, el
 // editor termina con su mensaje.
+import { usableKbTitle } from "../../../src/editor/titulo-kb.ts";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { Usuario } from "../../../desarrollo/authentik.ts";
 import { origenLector } from "../../../desarrollo/bff.ts";
@@ -245,6 +246,64 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
         }
       });
       expect(r).toBe("rechazado");
+      // Con la política de Lit admitida (Web Awesome): un
+      // texto en innerHTML sigue sin entrar; la política «lit-html» ya la creó Lit al cargar, y otra con
+      // su nombre no se puede crear (sin 'allow-duplicates'); una con otro nombre, tampoco.
+      const tt = await editor.evaluate(() => {
+        const intento = (f: () => unknown) => {
+          try {
+            f();
+            return "entró";
+          } catch (e) {
+            return e instanceof TypeError ? "rechazado" : `otro: ${String(e)}`;
+          }
+        };
+        const fabrica = (
+          globalThis as {
+            trustedTypes?: { createPolicy: (n: string, r: object) => unknown };
+          }
+        ).trustedTypes;
+        return {
+          cargado: customElements.get("wa-radio-group") !== undefined,
+          innerHTML: intento(() => {
+            document.createElement("div").innerHTML = "<img src=x onerror=alert(1)>";
+          }),
+          litOtraVez: intento(() =>
+            fabrica?.createPolicy("lit-html", { createHTML: (x: string) => x }),
+          ),
+          otraPolitica: intento(() =>
+            fabrica?.createPolicy("otra", { createHTML: (x: string) => x }),
+          ),
+        };
+      });
+      expect(tt).toEqual({
+        cargado: true,
+        innerHTML: "rechazado",
+        litOtraVez: "rechazado",
+        otraPolitica: "rechazado",
+      });
+      // La página de la clave no carga Lit, y su CSP no admite su política: allí nadie la crea, y un
+      // guion inyectado tampoco podría crearla. Lo hecho aquí da avisos de la
+      // CSP: va después de comprobar que no los había.
+      const clave = await context.newPage();
+      await clave.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
+      // La página, servida (su CSP llega con ella); su estado, aún vacío, no se ve: basta con que esté.
+      await expect(clave.locator("#clave-estado")).toBeAttached();
+      const enLaClave = await clave.evaluate(() => {
+        const fabrica = (
+          globalThis as {
+            trustedTypes?: { createPolicy: (n: string, r: object) => unknown };
+          }
+        ).trustedTypes;
+        try {
+          fabrica?.createPolicy("lit-html", { createHTML: (x: string) => x });
+          return "entró";
+        } catch (e) {
+          return e instanceof TypeError ? "rechazado" : `otro: ${String(e)}`;
+        }
+      });
+      expect(enLaClave).toBe("rechazado");
+      await clave.close();
     }
     await editor.close();
   } finally {
@@ -278,8 +337,11 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
       const j = (await r.json()) as { result: { kbs: { kb_id: string; title: string | null }[] } };
       return j.result.kbs.find((k) => k.kb_id === kb)?.title ?? null;
     }, KB_LECTOR);
-    await expect(page.locator("#nombre-kb")).toHaveText(titulo ?? "la KB");
-    await expect(page.locator("#ruta-kb")).toHaveText(titulo ?? "la KB");
+    // Con la regla de titulo-kb.ts: un título igual al identificador (el de la KB de pruebas) no dice
+    // nada, y no se enseña.
+    const visto = usableKbTitle(titulo, KB_LECTOR) ?? "la KB";
+    await expect(page.locator("#nombre-kb")).toHaveText(visto);
+    await expect(page.locator("#ruta-kb")).toHaveText(visto);
     await expect(page.locator("#nombre-kb")).toHaveAttribute("title", KB_LECTOR);
     // El estado, en palabras.
     await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO);

@@ -38,6 +38,7 @@
     "ws": "8.22.1"
   },
   "dependencies": {
+    "@awesome.me/webawesome": "3.15.0",
     "@codemirror/collab": "6.1.1",
     "@codemirror/commands": "6.11.1",
     "@codemirror/state": "6.7.6",

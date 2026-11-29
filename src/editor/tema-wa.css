@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Los componentes de Web Awesome (src/componentes/web-awesome.ts) con el aspecto del sitio de Quartz:
+   su tema de base y, encima, sus variables con los papeles de nuestra paleta (estilos.css, ADR-0019),
+   de modo que cambian solas con el modo y la paleta: ningún color suelto, y ninguna clase .wa-dark.
+
+   El tema de Web Awesome va en sus capas (@layer wa-*): lo de aquí y lo de estilos.css, sin capa, gana
+   siempre, también el color-scheme y la letra de :root y de body.
+
+   Las medidas, las del sitio (sus estilos de Quartz): bordes de 1 px, radios de 3 a 5 px (las etiquetas,
+   el buscador, las cajas de aviso), enlaces en --secondary y, al pasar, --tertiary. */
+@import "@awesome.me/webawesome/dist/styles/themes/default.css";
+
+:root {
+  --wa-color-surface-default: var(--fondo);
+  --wa-color-surface-raised: var(--fondo);
+  --wa-color-surface-lowered: var(--panel);
+  --wa-color-surface-border: var(--borde-panel);
+
+  --wa-color-text-normal: var(--texto);
+  --wa-color-text-quiet: var(--apagado);
+  --wa-color-text-link: var(--acento);
+  --wa-color-focus: var(--acento);
+
+  /* La marca: el color de los enlaces del sitio. Lo «quiet», el resalte del sitio (sus etiquetas: el
+     enlace sobre --highlight). */
+  --wa-color-brand-fill-quiet: var(--highlight);
+  --wa-color-brand-fill-normal: var(--fondo-elegido);
+  --wa-color-brand-fill-loud: var(--acento);
+  --wa-color-brand-border-quiet: color-mix(in srgb, var(--acento) 30%, var(--fondo));
+  --wa-color-brand-border-normal: color-mix(in srgb, var(--acento) 55%, var(--fondo));
+  --wa-color-brand-border-loud: var(--acento);
+  --wa-color-brand-on-quiet: var(--acento);
+  --wa-color-brand-on-normal: var(--acento);
+  --wa-color-brand-on-loud: var(--fondo);
+
+  /* Lo neutro: el panel y el texto. El borde «loud», el de los controles (P-101: 3:1). */
+  --wa-color-neutral-fill-quiet: var(--panel);
+  --wa-color-neutral-fill-normal: color-mix(in srgb, var(--gray) 25%, var(--fondo));
+  --wa-color-neutral-fill-loud: var(--texto);
+  --wa-color-neutral-border-quiet: var(--linea);
+  --wa-color-neutral-border-normal: var(--borde-panel);
+  --wa-color-neutral-border-loud: var(--borde-control);
+  --wa-color-neutral-on-quiet: var(--texto);
+  --wa-color-neutral-on-normal: var(--texto);
+  --wa-color-neutral-on-loud: var(--fondo);
+
+  --wa-font-family-body: var(--bodyFont);
+  --wa-font-family-heading: var(--headerFont);
+  --wa-font-family-code: var(--codeFont);
+  --wa-font-family-longform: var(--bodyFont);
+
+  --wa-border-radius-s: 3px;
+  --wa-border-radius-m: 5px;
+  --wa-border-radius-l: 8px;
+
+  --wa-form-control-background-color: var(--fondo);
+  --wa-form-control-border-color: var(--borde-control);
+  --wa-form-control-activated-color: var(--acento);
+  --wa-form-control-label-color: var(--texto);
+  --wa-form-control-value-color: var(--texto);
+  --wa-form-control-hint-color: var(--apagado);
+  --wa-form-control-placeholder-color: var(--apagado);
+
+  --wa-focus-ring-width: 2px;
+  --wa-focus-ring-offset: 2px;
+}

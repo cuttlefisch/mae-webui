@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { leerRuta, rutaDe } from "../../src/editor/rutas.ts";
 import {
+  CSP_CARCASA,
   CSP_EDITOR,
   crearEstaticos,
   leerConstruccion,
@@ -100,7 +101,10 @@ describe("lo que sirve", () => {
       expect(r.estado, ruta).toBe(200);
       expect(r.h["content-type"], ruta).toBe(tipo);
       expect(r.cuerpo, ruta).toBe(cuerpo);
-      expect(r.h["content-security-policy"], ruta).toBe(CSP_EDITOR);
+      // La de Lit, solo en la carcasa (la única que lo carga); en la clave y en lo demás, no.
+      expect(r.h["content-security-policy"], ruta).toBe(
+        cuerpo === PAGINA ? CSP_CARCASA : CSP_EDITOR,
+      );
       expect(r.h["x-content-type-options"], ruta).toBe("nosniff");
       expect(r.h["referrer-policy"], ruta).toBe("no-referrer");
       expect(r.h["cross-origin-resource-policy"], ruta).toBe("same-origin");
@@ -133,6 +137,8 @@ describe("lo que sirve", () => {
       "require-trusted-types-for": "'script'",
       "trusted-types": "default mae-web-vista-previa",
     });
+    // La carcasa: la misma, más la política de Lit (Web Awesome), sin 'allow-duplicates'.
+    expect(CSP_CARCASA).toBe(`${CSP_EDITOR} lit-html`);
   });
 
   it("HEAD: las cabeceras, sin cuerpo; otro método: 405", async () => {

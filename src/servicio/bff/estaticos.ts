@@ -17,7 +17,12 @@
 //   y lo demás solo dejan el propio origen);
 //   ningún marco, ninguna base, y los formularios solo al propio origen (salir, POST /_/salir); y
 //   Trusted Types en todo sumidero de guion o de HTML, con solo las dos políticas del editor
-//   (src/editor/confianza.ts): con la clave abierta, un script inyectado podría hacer firmar (ADR-0017);
+//   (src/editor/confianza.ts): con la clave abierta, un script inyectado podría hacer firmar (ADR-0017).
+//   La carcasa, además, la de Lit, «lit-html», con la que Web Awesome escribe sus plantillas
+//   (src/componentes/web-awesome.ts): solo ella carga Lit, que
+//   crea la política al cargar, antes que nadie; sin 'allow-duplicates', nadie la vuelve a crear. En
+//   las demás respuestas (la página de la clave, los guiones de los Worker) ese nombre no se admite: allí
+//   nadie la crea, y un guion inyectado podría crearla él, sin comprobar nada;
 // - lo de /assets/ lleva su huella: inmutable; una página se vuelve a pedir siempre (no-cache).
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -30,6 +35,9 @@ export const CSP_EDITOR =
   "connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; " +
   "form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; " +
   "trusted-types default mae-web-vista-previa";
+
+/** La CSP de la carcasa (app.html): la del editor y, además, la política de Lit (Web Awesome). */
+export const CSP_CARCASA = `${CSP_EDITOR} lit-html`;
 
 /** Los tipos que se sirven, por extensión: ninguno más. */
 export const TIPOS: Readonly<Record<string, string>> = {
@@ -156,7 +164,7 @@ export function crearEstaticos(dir: string, op: OpcionesEstaticos = {}): Estatic
             : ficheros.get(ruta);
       if (f === undefined) return false;
       const comunes = {
-        "Content-Security-Policy": CSP_EDITOR,
+        "Content-Security-Policy": pagina === PAGINA_CARCASA ? CSP_CARCASA : CSP_EDITOR,
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
         "Cross-Origin-Resource-Policy": "same-origin",
