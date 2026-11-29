@@ -95,11 +95,13 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
 }
+/* Lo encontrado, resaltado: un fondo suave del color terciario y el texto en la tinta de siempre (no
+   el apagado del trozo ni el azul del título), para leerse a 4,5:1 en claro y en oscuro. */
 .buscar-panel mark {
   padding: 0 0.1em;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--tertiary) 60%, transparent);
-  color: inherit;
+  background: color-mix(in srgb, var(--tertiary) 30%, var(--panel));
+  color: var(--texto);
 }
 .buscar-teclas {
   flex: none;

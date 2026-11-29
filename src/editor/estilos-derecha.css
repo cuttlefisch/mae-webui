@@ -57,3 +57,23 @@
 .grafo-lienzo .chord-graph > h3 {
   display: none;
 }
+
+/* Lo oscuro del grafo: el CSS del paquete lo pone con el atributo de Quartz (:root[saved-theme=dark]);
+   aquí el modo oscuro es el nuestro (data-mode, o el del sistema sin elegir). Sin esto, en oscuro, «You
+   are here» y las etiquetas quedaban con la tinta del claro sobre el fondo oscuro (1,44:1). */
+:root[data-mode="dark"] .chord-graph {
+  --chord-ink: var(--chord-ink-dark);
+  --chord-accent: var(--chord-accent-dark);
+  --chord-neighbour: var(--chord-neighbour-dark);
+  --chord-visited: var(--chord-visited-dark);
+  --chord-edge: var(--chord-edge-dark);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) .chord-graph {
+    --chord-ink: var(--chord-ink-dark);
+    --chord-accent: var(--chord-accent-dark);
+    --chord-neighbour: var(--chord-neighbour-dark);
+    --chord-visited: var(--chord-visited-dark);
+    --chord-edge: var(--chord-edge-dark);
+  }
+}
