@@ -26,9 +26,9 @@ const joined = (ps: Piece[]) => ps.map((p) => p.text).join("");
 
 describe("el resaltado: el texto en trozos, con lo buscado marcado", () => {
   it("cada aparición, sin mayúsculas; el texto entero se conserva", () => {
-    const ps = highlightPieces("La Receta de galletas y la política de claves", "política");
+    const ps = highlightPieces("La Política nueva y la política de claves", "política");
     expect(marks(ps)).toEqual(["Política", "política"]);
-    expect(joined(ps)).toBe("La Receta de galletas y la política de claves");
+    expect(joined(ps)).toBe("La Política nueva y la política de claves");
     expect(ps[0]).toEqual({ text: "La ", mark: false });
   });
   it("lo buscado entero, con sus blancos, como lo compara MAE (no palabra a palabra)", () => {
