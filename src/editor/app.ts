@@ -45,6 +45,7 @@ import { RightColumn } from "./vista-derecha.ts";
 import { uiLanguage } from "./idioma.ts";
 import { RIGHT_TEXT } from "./textos-derecha.ts";
 import { leftText, mountLeftColumn, setLeftColumnText } from "./columna-izquierda.ts";
+import { folderOf } from "./explorador.ts";
 import { mountIndexView } from "./vista-indice.ts";
 
 const porId = (id: string): HTMLElement => {
@@ -357,6 +358,11 @@ const columnaDerecha = (): RightColumn =>
     whenSession: (read) => sesion.once(read),
     nodeHref: (nodo) => enlace(parametros, { vista: "nodo", nodo }),
     go: irA,
+    // Las carpetas del grafo, las del explorador (su tipo; sin él, «Other pages» si hay otras).
+    grouping: {
+      folderOf: (n) => folderOf(n, leftText().kinds),
+      otherFolder: leftText().otherPages,
+    },
   }));
 porId("titulo-panel").textContent = RIGHT_TEXT[uiLanguage()].panelTitle;
 
