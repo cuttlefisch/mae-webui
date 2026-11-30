@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   backlinksOf,
   BACKLINKS_SHOWN,
+  foldersOf,
   graphData,
   graphLocale,
   GraphSource,
@@ -77,6 +78,54 @@ describe("los slugs", () => {
     const { bySlug, byId } = slugMap(ids);
     expect(new Set(byId.values()).size).toBe(ids.length);
     for (const id of ids) expect(bySlug.get(byId.get(id) ?? "")).toBe(id);
+  });
+});
+
+describe("las carpetas del grafo, las del explorador", () => {
+  const conTipo = (id: string, tipo?: string): NodoDelIndice => ({
+    ...nodo(id),
+    ...(tipo === undefined ? {} : { tipo }),
+  });
+  const grouping = {
+    folderOf: (n: NodoDelIndice) =>
+      n.tipo === undefined ? undefined : `${n.tipo.charAt(0).toUpperCase()}${n.tipo.slice(1)}s`,
+    otherFolder: "Other pages",
+  };
+  const u1 = "00000000-0000-4000-8000-000000000001";
+  const u2 = "00000000-0000-4000-8000-000000000002";
+  const u3 = "00000000-0000-4000-8000-000000000003";
+
+  it("sin prefijo, «carpeta/id»; con prefijo, el prefijo manda; «index» y lo sin carpeta, tal cual", () => {
+    expect(slugCandidate(u1, "Procedures")).toBe(`Procedures/${u1}`);
+    expect(slugCandidate("hub:a", "Procedures")).toBe("hub/a");
+    expect(slugCandidate("index", "Other pages")).toBe("index");
+    expect(slugCandidate(u1)).toBe(u1);
+    expect(slugCandidate(u1, "a/b")).toBe(`a-b/${u1}`);
+  });
+
+  it("como el explorador: el tipo da la carpeta; sin él, «Other pages» si hay otras, y si no, ninguna", () => {
+    const f = foldersOf([conTipo(u1, "procedure"), conTipo(u2)], grouping);
+    expect(f.get(u1)).toBe("Procedures");
+    expect(f.get(u2)).toBe("Other pages");
+    expect(foldersOf([conTipo(u1), conTipo(u2)], grouping).size).toBe(0);
+    expect(foldersOf([conTipo(u1, "procedure")], undefined).size).toBe(0);
+  });
+
+  it("una KB de UUID con tipos: varios grupos (antes, uno solo), de ida y vuelta, con sus enlaces", () => {
+    const index = [conTipo(u1, "procedure"), conTipo(u2, "diagram"), conTipo(u3)];
+    const answer = respuesta([
+      [u1, u2],
+      [u3, u1],
+    ]);
+    const grupos = (b: ReturnType<typeof graphData>) =>
+      new Set(Object.keys(b.data).map((k) => (k.includes("/") ? k.split("/")[0] : "")));
+    // Sin agrupar, como hasta ahora: todo en un mismo grupo (el anillo único que se veía).
+    expect([...grupos(graphData(index, answer))]).toEqual([""]);
+    const b = graphData(index, answer, grouping);
+    expect([...grupos(b)].sort()).toEqual(["Diagrams", "Other pages", "Procedures"]);
+    for (const n of index) expect(b.idOf(b.slugOf(n.id))).toBe(n.id);
+    expect(b.data[b.slugOf(u1)]?.links).toEqual([b.slugOf(u2)]);
+    expect(b.data[b.slugOf(u3)]?.links).toEqual([b.slugOf(u1)]);
   });
 });
 

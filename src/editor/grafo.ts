@@ -30,11 +30,16 @@ const PREFIXED = /^([A-Za-z0-9_-]+):([\s\S]+)$/;
 
 /**
  * El slug que se le querría dar a un id: «prefijo:resto» pasa a «prefijo/resto» (así el paquete agrupa
- * por carpetas las notas hub:, atom:, source:… en Rings y Bubbles); cualquier otro, tal cual.
+ * por carpetas las notas hub:, atom:, source:… en Rings y Bubbles). Sin prefijo, con la carpeta que le
+ * da el explorador (`folder`: su tipo, o «Other pages»), «carpeta/id»: el paquete agrupa por el primer
+ * tramo, y una KB de ids sin prefijo (UUID) salía en un solo anillo. Sin carpeta, tal cual.
  */
-export function slugCandidate(id: string): string {
+export function slugCandidate(id: string, folder?: string): string {
   const m = PREFIXED.exec(id);
-  return m ? `${m[1] ?? ""}/${m[2] ?? ""}` : id;
+  if (m) return `${m[1] ?? ""}/${m[2] ?? ""}`;
+  // «carpeta/index» sería la página de la carpeta para el paquete: un id «index» queda tal cual.
+  if (folder === undefined || folder.trim() === "" || id === "index") return id;
+  return `${folder.replace(/\//g, "-")}/${id}`;
 }
 
 /**
@@ -43,7 +48,11 @@ export function slugCandidate(id: string): string {
  * cual. Con este orden, su id siempre está libre («/» va antes que «:»: «a/b» se reparte antes que
  * «a:b»); el «~2», «~3»… de detrás es solo por si eso dejara de ser así.
  */
-export function slugMap(ids: readonly string[]): {
+export function slugMap(
+  ids: readonly string[],
+  /** La carpeta de cada id sin prefijo (la del explorador), si la tiene. */
+  folders: ReadonlyMap<string, string> = new Map(),
+): {
   bySlug: ReadonlyMap<string, string>;
   byId: ReadonlyMap<string, string>;
 } {
@@ -51,7 +60,7 @@ export function slugMap(ids: readonly string[]): {
   const byId = new Map<string, string>();
   const order = [...new Set(ids)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const id of order) {
-    let slug = slugCandidate(id);
+    let slug = slugCandidate(id, folders.get(id));
     if (bySlug.has(slug)) slug = id;
     const base = slug;
     for (let n = 2; bySlug.has(slug); n++) slug = `${base}~${String(n)}`;
@@ -70,8 +79,41 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
  * en el índice (roto, o de otra KB), desde algo que no está, a sí misma o repetido, fuera. Lo que no
  * tiene la forma de la respuesta no lanza: datos vacíos e `invalid`.
  */
-export function graphData(index: readonly NodoDelIndice[], answer: unknown): GraphBuild {
-  const { bySlug, byId } = slugMap(index.map((n) => n.id));
+/** Cómo agrupa el explorador (explorador.ts groupPages): el grafo agrupa igual. */
+export interface Grouping {
+  /** La carpeta de una página (folderOf con los tipos del catálogo), o undefined si no tiene. */
+  folderOf(n: NodoDelIndice): string | undefined;
+  /** La de las páginas sin carpeta cuando la KB tiene otras («Other pages»). */
+  otherFolder?: string;
+}
+
+/** La carpeta de cada página, como en el explorador: sin la suya, «Other pages» si hay otras. */
+export function foldersOf(
+  index: readonly NodoDelIndice[],
+  g: Grouping | undefined,
+): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  if (!g) return out;
+  const loose: string[] = [];
+  for (const n of index) {
+    const f = g.folderOf(n);
+    if (f === undefined) loose.push(n.id);
+    else out.set(n.id, f);
+  }
+  if (g.otherFolder !== undefined && out.size > 0)
+    for (const id of loose) out.set(id, g.otherFolder);
+  return out;
+}
+
+export function graphData(
+  index: readonly NodoDelIndice[],
+  answer: unknown,
+  grouping?: Grouping,
+): GraphBuild {
+  const { bySlug, byId } = slugMap(
+    index.map((n) => n.id),
+    foldersOf(index, grouping),
+  );
   const idOf = (slug: string) => bySlug.get(slug);
   const slugOf = (id: string) => byId.get(id) ?? id;
   const base = { idOf, slugOf };
@@ -172,6 +214,8 @@ export interface GraphSourceDeps {
   /** Corre lo que lee una sola vez, cuando hay sesión con MAE (SessionGate.once). */
   whenSession(read: () => void): () => void;
   onChange(s: GraphState): void;
+  /** Cómo agrupa el explorador: el grafo, igual (sin él, solo por los prefijos de los ids). */
+  grouping?: Grouping;
 }
 
 /**
@@ -206,7 +250,9 @@ export class GraphSource {
 
   /** La última respuesta, con el índice de ahora (o undefined, si falta una de las dos). */
   current(): GraphBuild | undefined {
-    return this.hasAnswer && this.index ? graphData(this.index, this.answer) : undefined;
+    return this.hasAnswer && this.index
+      ? graphData(this.index, this.answer, this.d.grouping)
+      : undefined;
   }
 
   destroy(): void {

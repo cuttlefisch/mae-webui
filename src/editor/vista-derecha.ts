@@ -21,6 +21,7 @@ import {
   shownBacklinks,
   type GraphBuild,
   type GraphState,
+  type Grouping,
 } from "./grafo.ts";
 import { uiLanguage, type Language } from "./idioma.ts";
 import type { NodoDelIndice } from "./mensajes.ts";
@@ -44,6 +45,8 @@ export interface RightColumnDeps {
   go(href: string): void;
   mountGraph?: (el: HTMLElement, o: MountOptions) => GraphHandle;
   language?: Language;
+  /** Cómo agrupa el explorador: las carpetas del grafo (Rings, Bubbles) son las mismas. */
+  grouping?: Grouping;
 }
 
 /** What is said when the graph can't be read: MAE's kind, or its message, short. */
@@ -145,6 +148,7 @@ export class RightColumn {
         this.state = s;
         this.paint();
       },
+      ...(d.grouping ? { grouping: d.grouping } : {}),
     });
   }
 
