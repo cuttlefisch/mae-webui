@@ -2753,6 +2753,12 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-rail > :first-child {
     margin-top: 0;
   }
+  /* Lo de some_hidden es de la escena: debajo de ella, en su columna. Suelto en la rejilla caía en la
+     primera (la de las plantas, a su contenido) y la ensanchaba con su frase: la escena se quedaba en
+     unos 300 px a 1366 (el flujo 15 lo vio). */
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) > .plantas-oculto {
+    grid-column: 2;
+  }
 }
 /* La vista de antes (de respaldo, sin WebGL: data-vista="respaldo"). Lo que sigue es solo suyo: la de
    ahora toma sus colores de FLOORS_THEME (vista-plantas.ts) y no tiene listas ni escaleras propias.

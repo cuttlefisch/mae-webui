@@ -77,7 +77,7 @@ probarFlujo<Record<string, never>>({
         });
         await expect(page.locator("#grafo-aviso")).toHaveText("");
         // Las vistas del grafo, en inglés como en el sitio de la documentación: lo que se dibuja.
-        await expect(page.locator("#grafo .chord-graph-layouts button")).toHaveText([
+        await expect(page.locator("#grafo .chord-graph-layouts button:visible")).toHaveText([
           "Chords",
           "Rings",
           "Bubbles",
