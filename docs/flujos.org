@@ -181,6 +181,8 @@ Para: ver, desde una página, con qué está enlazada en la KB, e ir a las pági
    marcada.
 4. Debajo, plegado, «Properties»: lo de antes (estado, etiquetas, propiedades, esquema, página,
    historial).
+5. En el índice, la columna («This KB») tiene solo el grafo, el de toda la KB, como la portada del
+   sitio: sin página marcada (salvo la de id «index», si la KB la tiene) y con todos los enlaces.
 
 Estados: nadie enlaza con ella («No page links here yet.»); la KB tiene más enlaces de los que MAE da
 en una lectura (se ve una parte, y se dice); una KB cifrada de extremo a extremo (MAE no puede leer sus

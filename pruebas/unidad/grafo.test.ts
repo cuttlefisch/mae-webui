@@ -16,7 +16,12 @@ import {
 } from "../../src/editor/grafo.ts";
 import type { NodoDelIndice } from "../../src/editor/mensajes.ts";
 import { ErrorDeLectura } from "../../src/editor/pestana.ts";
-import { graphNotice, graphReadFailure } from "../../src/editor/vista-derecha.ts";
+import {
+  graphCurrent,
+  graphNotice,
+  graphReadFailure,
+  INDEX_CURRENT,
+} from "../../src/editor/vista-derecha.ts";
 import { RIGHT_TEXT } from "../../src/editor/textos-derecha.ts";
 
 const nodo = (id: string, titulo = id, etiquetas: string[] = []): NodoDelIndice => ({
@@ -239,6 +244,20 @@ describe("lo que se dice", () => {
     expect(graphReadFailure(new Error("sin  conexión\ncon MAE"), RIGHT_TEXT.es)).toBe(
       RIGHT_TEXT.es.readFailed("sin conexión con MAE"),
     );
+  });
+});
+
+describe("la página actual del grafo", () => {
+  it("en una página, su slug; en el índice, «index»: la portada de la KB si la tiene, y si no, ninguna", () => {
+    const conPortada = graphData([nodo("index", "Inicio"), nodo("hub:a")], respuesta([]));
+    expect(graphCurrent("hub:a", conPortada)).toBe("hub/a");
+    expect(graphCurrent(undefined, conPortada)).toBe(INDEX_CURRENT);
+    // Con una página de id «index», el índice la marca, como la portada del sitio de Quartz.
+    expect(Object.keys(conPortada.data)).toContain(INDEX_CURRENT);
+    // Sin ella, el índice no marca ninguna: ningún slug es «index».
+    const sinPortada = graphData([nodo("a"), nodo("hub:index")], respuesta([]));
+    expect(graphCurrent(undefined, sinPortada)).toBe(INDEX_CURRENT);
+    expect(Object.keys(sinPortada.data)).not.toContain(INDEX_CURRENT);
   });
 });
 

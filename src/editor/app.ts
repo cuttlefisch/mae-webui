@@ -348,8 +348,16 @@ const pintarCabecera = (r: Ruta) => {
 };
 
 let desmontar: () => void = () => undefined;
-/** La columna derecha de las páginas (vista-derecha.ts): la misma, con su grafo, de una a otra. */
+/** La columna derecha de las páginas y del índice (vista-derecha.ts): la misma, con su grafo, de una a otra. */
 let derecha: RightColumn | undefined;
+const columnaDerecha = (): RightColumn =>
+  (derecha ??= new RightColumn({
+    client: cliente,
+    onIndex: alIndice,
+    whenSession: (read) => sesion.once(read),
+    nodeHref: (nodo) => enlace(parametros, { vista: "nodo", nodo }),
+    go: irA,
+  }));
 porId("titulo-panel").textContent = RIGHT_TEXT[uiLanguage()].panelTitle;
 
 const plantilla = (id: string): DocumentFragment =>
@@ -366,23 +374,21 @@ function pintar(r: Ruta): void {
   delete document.body.dataset["listo"];
   actual = r;
   pintarCabecera(r);
-  // La columna derecha es de la vista de un nodo: en las demás, vacía y fuera.
+  // La columna derecha es de la vista de un nodo y del índice (su grafo): en las demás, vacía y fuera.
   elDerecha.replaceChildren();
-  elMarco.toggleAttribute("data-sin-derecha", r.vista !== "nodo");
-  porId("plegar-der").hidden = r.vista !== "nodo";
+  const conDerecha = r.vista === "nodo" || r.vista === "indice";
+  elMarco.toggleAttribute("data-sin-derecha", !conDerecha);
+  porId("plegar-der").hidden = !conDerecha;
+  porId("titulo-panel").textContent =
+    r.vista === "indice"
+      ? RIGHT_TEXT[uiLanguage()].panelTitleIndex
+      : RIGHT_TEXT[uiLanguage()].panelTitle;
   if (r.vista === "nodo") {
     elVista.replaceChildren(plantilla("t-nodo"));
     elDerecha.replaceChildren(plantilla("t-nodo-der"));
     ponerIconos(elVista);
     barraConTeclado(porId("barra"));
-    derecha ??= new RightColumn({
-      client: cliente,
-      onIndex: alIndice,
-      whenSession: (read) => sesion.once(read),
-      nodeHref: (nodo) => enlace(parametros, { vista: "nodo", nodo }),
-      go: irA,
-    });
-    const soltarDerecha = derecha.show(elDerecha, r.nodo);
+    const soltarDerecha = columnaDerecha().show(elDerecha, r.nodo);
     const desmontarNodo = montarNodo(
       { centro: elVista, derecha: elDerecha },
       {
@@ -403,9 +409,11 @@ function pintar(r: Ruta): void {
     };
     return;
   }
-  // Fuera de las páginas, la columna derecha (y su grafo) se va.
-  derecha?.destroy();
-  derecha = undefined;
+  if (r.vista !== "indice") {
+    // Fuera de las páginas y del índice, la columna derecha (y su grafo) se va.
+    derecha?.destroy();
+    derecha = undefined;
+  }
   if (r.vista === "plantas") {
     elVista.replaceChildren(plantilla("t-plantas"));
     // La página del mapa, por su id fijo en la KB (acordado con MAE: FLOOR_MODEL_NODE).
@@ -431,11 +439,13 @@ function pintar(r: Ruta): void {
     return;
   }
   elVista.replaceChildren(plantilla("t-indice"));
+  elDerecha.replaceChildren(plantilla("t-indice-der"));
+  const soltarDerecha = columnaDerecha().show(elDerecha, undefined);
   // El centro del índice (vista-indice.ts): sus páginas, con el filtro de la columna (en el teléfono la
   // columna es un cajón cerrado: sin esto, el índice no enseñaba ninguna).
   const etiqueta = etiquetaDe(location);
   etiquetaPintada = etiqueta;
-  desmontar = mountIndexView(elVista, {
+  const desmontarIndice = mountIndexView(elVista, {
     ...(etiqueta !== undefined ? { tag: etiqueta } : {}),
     allHref: enlace(parametros, { vista: "indice" }),
     onIndex: alIndice,
@@ -446,6 +456,10 @@ function pintar(r: Ruta): void {
       lista("1");
     },
   });
+  desmontar = () => {
+    desmontarIndice();
+    soltarDerecha();
+  };
 }
 
 /** La clave de una ruta: dos rutas con la misma son la misma vista (no se vuelve a montar). */

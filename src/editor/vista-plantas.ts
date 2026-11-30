@@ -53,6 +53,11 @@ export interface FloorModel {
   nodes: FloorModelNode[];
   /** Nodes with no place on the map, listed aside (with where they live instead). */
   unanchored: { node: string; host: string }[];
+  /**
+   * Something the model links to is in a KB the reader can't read (`some_hidden`, ADR-122): only
+   * that, with no count and no floor, because a count would itself say what the reader can't see.
+   */
+  someHidden: boolean;
   /** The whole validated answer, for MAE's 3D module (it reads the rest of floor_model/1 itself). */
   raw: Record<string, unknown>;
 }
@@ -127,7 +132,16 @@ export function parseFloorModel(raw: unknown): FloorModel {
       };
     },
   );
-  return { kb, floors, nodes, unanchored, raw: o };
+  // Solo `true` dice que falta algo: lo demás (ausente, false, otro tipo) no lo dice.
+  return { kb, floors, nodes, unanchored, someHidden: o["some_hidden"] === true, raw: o };
+}
+
+/**
+ * What the view says when part of the map is in KBs the reader can't read: the same words whatever is
+ * hidden and however much (no number, no floor, no name), or nothing when nothing is.
+ */
+export function hiddenNotice(model: Pick<FloorModel, "someHidden">, t: FloorsText): string | null {
+  return model.someHidden ? t.someHidden : null;
 }
 
 /** A document tied to a node (ADR-121 D16: the rail), with how it relates: it covers it, or links to it. */
@@ -560,6 +574,7 @@ export function mountFloorsView(
   const floorsPicker = root.querySelector<RadioGroup>("#plantas-pisos");
   const groupsBox = root.querySelector<HTMLElement>("#plantas-grupos");
   const unanchoredBox = root.querySelector<HTMLElement>("#plantas-sin-sitio");
+  const hiddenBox = root.querySelector<HTMLElement>("#plantas-oculto");
   const controls = root.querySelector<HTMLElement>("#plantas-mandos");
   const layoutPicker = root.querySelector<RadioGroup>("#plantas-disposicion");
   const hereButton = root.querySelector<HTMLButtonElement>("#plantas-aqui");
@@ -885,6 +900,14 @@ export function mountFloorsView(
     unanchoredBox.hidden = false;
   };
 
+  /** Part of the map is in KBs the reader can't read: said, and only that. */
+  const paintHidden = () => {
+    if (!model || !hiddenBox) return;
+    const notice = hiddenNotice(model, text);
+    hiddenBox.textContent = notice ?? "";
+    hiddenBox.hidden = notice === null;
+  };
+
   /** The model can't be drawn: said in the status line, and nothing half-drawn. */
   const refuse = (e: unknown) => {
     status.textContent = floorsRefusal(e, text);
@@ -1056,6 +1079,7 @@ export function mountFloorsView(
           status.textContent = text.counts(model.floors.length, model.nodes.length);
           paintFloor();
           paintUnanchored();
+          paintHidden();
           applyMode();
         },
         (e: unknown) => {

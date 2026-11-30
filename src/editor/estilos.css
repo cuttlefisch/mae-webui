@@ -2874,11 +2874,16 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   margin-top: 1.25rem;
 }
 /* Su borde, el de los paneles del sitio (sus cajas de aviso: 1 px suave), no el de un control. */
-.plantas-sin-sitio {
+.plantas-sin-sitio,
+.plantas-oculto {
   --wa-color-neutral-border-loud: var(--borde-panel);
 }
-.plantas-sin-sitio[hidden] {
+.plantas-sin-sitio[hidden],
+.plantas-oculto[hidden] {
   display: none;
+}
+.plantas-oculto {
+  margin-top: 0.75rem;
 }
 .plantas-sin-sitio li {
   padding: 0.1rem 0;

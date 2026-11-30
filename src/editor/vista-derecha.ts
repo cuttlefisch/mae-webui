@@ -75,13 +75,38 @@ const storage = (): Pick<Storage, "getItem" | "setItem"> | undefined => {
 
 /** Lo de la columna de la página que se ve ahora (la plantilla de esa página). */
 interface Shown {
-  nodeId: string;
+  /** La página que se ve; sin ella, el índice: el grafo entero, sin «aquí» ni retroenlaces. */
+  nodeId: string | undefined;
   graphSlot: HTMLElement;
   graphNotice: HTMLElement;
+  /** Los retroenlaces de la página; el índice no los tiene. */
+  backlinks: Backlinks | undefined;
+}
+
+interface Backlinks {
   list: HTMLElement;
   listNotice: HTMLElement;
   toggle: HTMLButtonElement;
   all: boolean;
+}
+
+/**
+ * La página actual del índice: la del id «index» si la KB la tiene (la portada, como en el sitio de
+ * Quartz, donde el índice es esa página); si no, ninguna, y el grafo entero con todos sus enlaces (el
+ * paquete solo marca «aquí» y deja solo los enlaces de la actual cuando está entre sus páginas).
+ */
+export const INDEX_CURRENT = "index";
+
+/** El slug de la página actual del grafo: el de la página, o en el índice (sin página) INDEX_CURRENT. */
+export function graphCurrent(nodeId: string | undefined, b: Pick<GraphBuild, "slugOf">): string {
+  return nodeId === undefined ? INDEX_CURRENT : b.slugOf(nodeId);
+}
+
+function clearBacklinks(l: Backlinks | undefined): void {
+  if (!l) return;
+  l.list.replaceChildren();
+  l.listNotice.textContent = "";
+  l.toggle.hidden = true;
 }
 
 export class RightColumn {
@@ -123,8 +148,11 @@ export class RightColumn {
     });
   }
 
-  /** Pinta la columna de `nodeId` en `root` (la plantilla t-nodo-der); devuelve cómo soltarla. */
-  show(root: ParentNode, nodeId: string): () => void {
+  /**
+   * Pinta la columna de `nodeId` en `root` (la plantilla t-nodo-der), o la del índice sin `nodeId`
+   * (t-indice-der: solo el grafo, como en la portada del sitio); devuelve cómo soltarla.
+   */
+  show(root: ParentNode, nodeId: string | undefined): () => void {
     const t = this.text;
     const byId = (id: string) => root.querySelector<HTMLElement>(`#${id}`);
     const titles: [string, string][] = [
@@ -151,30 +179,27 @@ export class RightColumn {
     const listNotice = byId("retroenlaces-aviso");
     const toggle = byId("retroenlaces-todos") as HTMLButtonElement | null;
     const unfold = this.mountProperties(byId("propiedades-pagina"));
-    if (!graphSlot || !notice || !list || !listNotice || !toggle) return unfold;
+    if (!graphSlot || !notice) return unfold;
     graphSlot.setAttribute("aria-label", t.graphLabel);
     graphSlot.replaceChildren(this.canvas);
-    const shown: Shown = {
-      nodeId,
-      graphSlot,
-      graphNotice: notice,
-      list,
-      listNotice,
-      toggle,
-      all: false,
-    };
+    const backlinks: Backlinks | undefined =
+      nodeId !== undefined && list && listNotice && toggle
+        ? { list, listNotice, toggle, all: false }
+        : undefined;
+    const shown: Shown = { nodeId, graphSlot, graphNotice: notice, backlinks };
     const onToggle = () => {
-      shown.all = !shown.all;
+      if (!backlinks || nodeId === undefined) return;
+      backlinks.all = !backlinks.all;
       // Solo la lista: el grafo no cambia.
       const st = this.state;
       if (st.kind === "ready" && !st.build.invalid)
-        this.paintBacklinks(shown, st.build, st.build.slugOf(nodeId));
+        this.paintBacklinks(backlinks, st.build, st.build.slugOf(nodeId));
     };
-    toggle.addEventListener("click", onToggle);
+    backlinks?.toggle.addEventListener("click", onToggle);
     this.shown = shown;
     this.paint();
     return () => {
-      toggle.removeEventListener("click", onToggle);
+      backlinks?.toggle.removeEventListener("click", onToggle);
       unfold();
       if (this.shown === shown) this.shown = undefined;
     };
@@ -231,29 +256,23 @@ export class RightColumn {
       s.graphNotice.textContent = this.pagesRead
         ? t.readingPages(this.pagesRead.done, this.pagesRead.total)
         : t.reading;
-      s.list.replaceChildren();
-      s.listNotice.textContent = "";
-      s.toggle.hidden = true;
+      clearBacklinks(s.backlinks);
       return;
     }
     if (st.kind === "failed") {
       s.graphNotice.textContent = graphReadFailure(st.error, t);
-      s.list.replaceChildren();
-      s.listNotice.textContent = "";
-      s.toggle.hidden = true;
+      clearBacklinks(s.backlinks);
       return;
     }
     const b = st.build;
     s.graphNotice.textContent = graphNotice(b, t);
     if (b.invalid) {
-      s.list.replaceChildren();
-      s.listNotice.textContent = "";
-      s.toggle.hidden = true;
+      clearBacklinks(s.backlinks);
       return;
     }
-    const current = b.slugOf(s.nodeId);
+    const current = graphCurrent(s.nodeId, b);
     this.paintGraph(b, current);
-    this.paintBacklinks(s, b, current);
+    if (s.backlinks) this.paintBacklinks(s.backlinks, b, current);
   }
 
   private paintGraph(b: GraphBuild, current: string): void {
@@ -282,7 +301,7 @@ export class RightColumn {
     });
   }
 
-  private paintBacklinks(s: Shown, b: GraphBuild, current: string): void {
+  private paintBacklinks(s: Backlinks, b: GraphBuild, current: string): void {
     const t = this.text;
     if (b.noLinks) {
       // Sin enlaces que leer, «ninguna enlaza aquí» no sería verdad: lo dice el aviso del grafo.

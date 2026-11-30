@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Flujo 16 — El grafo y los retroenlaces de una página (docs/flujos.org): en la columna derecha de una
-// página (en el teléfono, su cajón), arriba, «Graph» con el dibujo del paquete quartz-chord-graph y,
-// debajo, «Backlinks»: las páginas que enlazan con ella. Un clic en una lleva a esa página, sin
-// recargar. La KB es la del lector, tal como se siembra (desarrollo/demonio-lector.ts): la portada
-// enlaza con «La otra página», así que la otra tiene un retroenlace, la portada.
+// Flujo 16 — El grafo y los retroenlaces de una página (docs/flujos.org): en la columna derecha de
+// una página (en el teléfono, su cajón), arriba, «Graph» con el dibujo del paquete
+// quartz-chord-graph y, debajo, «Backlinks»: las páginas que enlazan con ella. Un clic en una lleva
+// a esa página, sin recargar. En el índice, la columna tiene solo el grafo, el de toda la KB. La KB
+// es la del lector, tal como se siembra (desarrollo/demonio-lector.ts): la portada enlaza con «La
+// otra página», así que la otra tiene un retroenlace, la portada.
 import { expect, test, type Page } from "@playwright/test";
 import { origenLector } from "../../../../desarrollo/bff.ts";
 import {
@@ -75,6 +76,12 @@ probarFlujo<Record<string, never>>({
           timeout: 30_000,
         });
         await expect(page.locator("#grafo-aviso")).toHaveText("");
+        // Las vistas del grafo, en inglés como en el sitio de la documentación: lo que se dibuja.
+        await expect(page.locator("#grafo .chord-graph-layouts button")).toHaveText([
+          "Chords",
+          "Rings",
+          "Bubbles",
+        ]);
         await expect(page.locator("#h-retroenlaces")).toHaveText(T.backlinks);
         await expect(page.locator("#retroenlaces li a")).toHaveText([portada.titulo], {
           timeout: 30_000,
@@ -117,6 +124,31 @@ probarFlujo<Record<string, never>>({
           timeout: 30_000,
         });
         await expect(page.locator("#grafo .grafo-lienzo > *").first()).toBeAttached();
+      },
+    },
+    {
+      nombre: "al índice: el grafo de toda la KB, sin página actual ni retroenlaces",
+      hacer: async ({ page }) => {
+        await page.locator("#nombre-kb").click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page).toHaveURL(new RegExp(`/_/editor/${KB_LECTOR}/?(\\?|$)`), {
+          timeout: 30_000,
+        });
+        expect(
+          await page.evaluate(() => (window as unknown as { sinRecargar?: boolean }).sinRecargar),
+          "sin recargar",
+        ).toBe(true);
+        await abrirDerecha(page);
+        await expect(page.locator("#titulo-panel")).toHaveText(T.panelTitleIndex);
+        await expect(page.locator("#h-grafo")).toHaveText(T.graph);
+        await expect(page.locator("#grafo .grafo-lienzo > *").first()).toBeAttached({
+          timeout: 30_000,
+        });
+        // Ninguna página es la actual (la KB del lector no tiene «index»): todos los enlaces a la vista.
+        await expect(page.locator("#grafo .has-current")).toHaveCount(0);
+        const orden = await page.locator("#col-der > *").evaluateAll((els) => els.map((e) => e.id));
+        expect(orden).toEqual(["seccion-grafo"]);
       },
     },
   ],
