@@ -4,8 +4,10 @@
 // enlace». Va en el #meta-pagina de la plantilla t-nodo; lo monta vista-nodo.ts con el nodo abierto.
 //
 // De dónde sale cada cosa:
-// - Las fechas, de kb/query.get por la sesión del SharedWorker (sus created_at y modified_at, RFC 3339
-//   o null; en MAE, kb_query_node_fields.rs). El índice no las tiene, y kb/query.list no es una lectura
+// - La fecha, la del documento si la tiene (su propiedad ACTUALIZADO, AAAA-MM-DD, como la lee el sitio:
+//   quartz-org actualizado.ts); si no, las de MAE, de kb/query.get por la sesión del SharedWorker (sus
+//   created_at y modified_at, RFC 3339 o null; en MAE, kb_query_node_fields.rs). En una KB sembrada,
+//   las de MAE son las de la siembra, no las del documento. El índice no las tiene, y kb/query.list no es una lectura
 //   de la pestaña. Si la respuesta no las trae (una KB cifrada, una lectura que falla), no se dice
 //   nada: nunca una fecha inventada.
 // - Las propiedades y las etiquetas, del documento del nodo que el editor ya tiene abierto (las mismas
@@ -144,6 +146,55 @@ export function dateLine(
   return out;
 }
 
+/**
+ * The keys of the page's own date, as the docs site reads it (quartz-org actualizado.ts: the file's
+ * ACTUALIZADO; UPDATED for a KB written in English).
+ */
+export const UPDATED_KEYS: readonly string[] = ["ACTUALIZADO", "UPDATED"];
+
+const STRICT_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * The page's own date: the first ACTUALIZADO (or UPDATED) whose value is exactly a calendar day,
+ * YYYY-MM-DD and nothing around it, as the site takes it; null otherwise (then MAE's dates are said).
+ */
+export function updatedFrom(props: readonly Propiedad[]): string | null {
+  for (const key of UPDATED_KEYS) {
+    const p = props.find((x) => x.clave.toUpperCase() === key);
+    if (p === undefined) continue;
+    const m = STRICT_DAY.exec(p.valor);
+    if (!m) continue;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const day = new Date(Date.UTC(y, mo - 1, d));
+    if (
+      y < 1 ||
+      day.getUTCFullYear() !== y ||
+      day.getUTCMonth() !== mo - 1 ||
+      day.getUTCDate() !== d
+    )
+      continue;
+    return p.valor;
+  }
+  return null;
+}
+
+/**
+ * The date line with the page's own date: when it has one, that date only («Updated …», the same day
+ * whatever the time zone), as on the site; MAE's created and modified are when the node entered or
+ * changed in MAE (a seeded KB: the seeding), not when the document did. Without it, MAE's dates.
+ */
+export function dateLineWith(
+  updated: string | null,
+  d: PageDates,
+  lang: Language,
+  t: MetaText,
+  timeZone?: string,
+): DateEntry[] {
+  if (updated === null) return dateLine(d, lang, t, timeZone);
+  const text = formatDate(`${updated}T00:00:00Z`, lang, "UTC");
+  return text === null ? [] : [{ label: t.updated, iso: updated, text }];
+}
+
 /** The query every link between views carries: `?editor=…` if the URL has it, otherwise nothing. */
 const viewQuery = (kb: string, search: string): string => leerParametros(kb, search).consulta;
 
@@ -271,8 +322,16 @@ export function montarMetaPagina(root: HTMLElement, nodo: NodoEnPestana, d: Meta
   byHand.hidden = true;
   root.replaceChildren(line, second, byHand);
 
+  // Las fechas de MAE, cuando llegan (una lectura al abrir); la del documento, de sus propiedades.
+  let maeDates: PageDates = { created: null, modified: null };
   const paint = () => {
-    const shown = pickProperties(nodo.propiedades(), d.config);
+    const all = nodo.propiedades();
+    const updated = updatedFrom(all);
+    // La fecha propia va en la línea de las fechas: no se repite entre las propiedades.
+    const shown = pickProperties(
+      updated === null ? all : all.filter((p) => !UPDATED_KEYS.includes(p.clave.toUpperCase())),
+      d.config,
+    );
     props.replaceChildren(
       ...shown.map((p) => {
         const span = doc.createElement("span");
@@ -303,10 +362,11 @@ export function montarMetaPagina(root: HTMLElement, nodo: NodoEnPestana, d: Meta
     );
     tags.hidden = list.length === 0;
     second.hidden = props.hidden && tags.hidden;
+    paintDates(updated);
   };
 
-  const paintDates = (pd: PageDates) => {
-    const entries = dateLine(pd, lang, t);
+  function paintDates(updated: string | null): void {
+    const entries = dateLineWith(updated, maeDates, lang, t);
     dates.replaceChildren(
       ...entries.map((e) => {
         const span = doc.createElement("span");
@@ -319,7 +379,7 @@ export function montarMetaPagina(root: HTMLElement, nodo: NodoEnPestana, d: Meta
       }),
     );
     dates.hidden = entries.length === 0;
-  };
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const copySelected = (text: string): boolean => {
@@ -370,7 +430,8 @@ export function montarMetaPagina(root: HTMLElement, nodo: NodoEnPestana, d: Meta
   // Las fechas: una lectura al abrir (el nodo ya está abierto: hay sesión). Si falla, nada.
   d.read("kb/query.get", { node_id: nodo.id }).then(
     (answer) => {
-      paintDates(datesFrom(answer));
+      maeDates = datesFrom(answer);
+      paintDates(updatedFrom(nodo.propiedades()));
     },
     () => undefined,
   );

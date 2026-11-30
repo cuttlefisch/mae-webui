@@ -11,6 +11,8 @@ export interface MetaText {
   /** Before each date, in the quiet line under the title. */
   created: string;
   modified: string;
+  /** The page's own date (its ACTUALIZADO property), as the docs site shows it. */
+  updated: string;
   /** The tag chips' list, for a screen reader. */
   tagsLabel: string;
   /** The title of a tag chip: where it goes. */
@@ -31,6 +33,7 @@ const es: MetaText = {
   regionLabel: "Sobre esta página",
   created: "Creada",
   modified: "Modificada",
+  updated: "Actualizada",
   tagsLabel: "Etiquetas",
   tagTitle: (tag) => `Las páginas con la etiqueta «${tag}»`,
   copyLink: "Copiar enlace",
@@ -45,6 +48,7 @@ const en: MetaText = {
   regionLabel: "About this page",
   created: "Created",
   modified: "Modified",
+  updated: "Updated",
   tagsLabel: "Tags",
   tagTitle: (tag) => `Pages tagged “${tag}”`,
   copyLink: "Copy link",

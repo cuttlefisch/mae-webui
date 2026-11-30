@@ -117,6 +117,20 @@ probarFlujo<Record<string, never>>({
           await page.evaluate(() => (window as unknown as { sinRecargar?: boolean }).sinRecargar),
           "sin recargar",
         ).toBe(true);
+        // Los enlaces de la página, como en el sitio de la documentación: subrayados, con el peso del
+        // texto y sin fondo.
+        const enlace = page.frameLocator("#vista-previa iframe").locator("a[href]").first();
+        await expect(enlace).toBeVisible({ timeout: 30_000 });
+        const estilo = await enlace.evaluate((a) => {
+          const c = getComputedStyle(a);
+          const p = getComputedStyle(a.parentElement ?? a);
+          return {
+            subrayado: c.textDecorationLine.includes("underline"),
+            mismoPeso: c.fontWeight === p.fontWeight,
+            fondo: c.backgroundColor,
+          };
+        });
+        expect(estilo).toEqual({ subrayado: true, mismoPeso: true, fondo: "rgba(0, 0, 0, 0)" });
         // La portada: nadie enlaza con ella.
         await abrirDerecha(page);
         await expect(page.locator("#retroenlaces li")).toHaveCount(0);

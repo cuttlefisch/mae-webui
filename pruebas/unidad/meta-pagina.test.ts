@@ -8,6 +8,7 @@ import type { Propiedad } from "../../src/editor/campos.ts";
 import {
   copyText,
   dateLine,
+  dateLineWith,
   datesFrom,
   formatDate,
   KEY_PROPERTIES,
@@ -17,6 +18,7 @@ import {
   plainValue,
   propertyLabel,
   tagHref,
+  updatedFrom,
 } from "../../src/editor/meta-pagina.ts";
 import { leerRuta } from "../../src/editor/rutas.ts";
 import { META_TEXT } from "../../src/editor/textos-meta.ts";
@@ -247,5 +249,39 @@ describe("el catálogo de lo de bajo el título", () => {
         expect(String(s).trim(), `${lang}.${k}`).not.toBe("");
       }
     }
+  });
+});
+
+describe("la fecha del documento (ACTUALIZADO), como en el sitio", () => {
+  const sembrada = { created: "2026-11-30T09:00:00Z", modified: "2026-11-30T09:00:00Z" };
+
+  it("solo un día del calendario, AAAA-MM-DD y nada más", () => {
+    expect(updatedFrom([prop("ACTUALIZADO", "2026-11-29")])).toBe("2026-11-29");
+    expect(updatedFrom([prop("actualizado", "2026-11-29")])).toBe("2026-11-29");
+    expect(updatedFrom([prop("UPDATED", "2024-02-29")])).toBe("2024-02-29");
+    for (const v of [
+      "2026-11-31",
+      "2023-02-29",
+      "29/11/2026",
+      " 2026-11-29",
+      "2026-11-29 ",
+      "*2026-11-29*",
+      "0000-01-01",
+      "",
+    ])
+      expect(updatedFrom([prop("ACTUALIZADO", v)]), v).toBeNull();
+    expect(updatedFrom([prop("FECHA", "2026-11-29")])).toBeNull();
+  });
+
+  it("con ella, solo ella («Updated»), el mismo día en cualquier zona; sin ella, las de MAE", () => {
+    const t = META_TEXT.en;
+    for (const tz of ["Pacific/Kiritimati", "America/Adak", "UTC"])
+      expect(dateLineWith("2026-11-29", sembrada, "en", t, tz)).toEqual([
+        { label: "Updated", iso: "2026-11-29", text: "Nov 29, 2026" },
+      ]);
+    expect(dateLineWith(null, sembrada, "en", t, "UTC")).toEqual(
+      dateLine(sembrada, "en", t, "UTC"),
+    );
+    expect(dateLineWith("2026-11-29", sembrada, "es", META_TEXT.es)[0]?.label).toBe("Actualizada");
   });
 });
