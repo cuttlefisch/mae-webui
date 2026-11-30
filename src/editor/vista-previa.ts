@@ -194,7 +194,9 @@ export const VARIABLES_DEL_TEMA: Readonly<Record<string, string>> = {
 };
 
 // El ritmo de la página del sitio de Quartz (sus estilos: texto de 1rem con 1,6rem de interlínea,
-// párrafos a 1rem, títulos de 1,4/1,12/1rem con su margen de arriba, enlaces en negrita sin subrayar).
+// párrafos a 1rem, títulos de 1,4/1,12/1rem con su margen de arriba). Los enlaces, como en el sitio de
+// la documentación (su enlaces.scss): con el peso del texto, sin fondo y con un subrayado fino; en
+// seminegrita y resaltados, en una página con muchas referencias parecían seleccionados.
 // mae-org compone los apartados de primer nivel como h1: van a la medida del h2 del sitio, porque el
 // título de la página (fuera del marco) es el h1. Leyendo, el marco no tiene márgenes ni desplazamiento
 // propios: crece con la página (pintorDeMarco) y se lee en la columna del título.
@@ -212,11 +214,9 @@ h1, h2, h3, h4, h5, h6 { font-family: var(--marco-letra-titulos, inherit);
 h1 { font-size: 1.4rem; margin-top: 1.9rem; }
 h2 { font-size: 1.12rem; margin-top: 1.62rem; }
 h3, h4, h5, h6 { font-size: 1rem; margin-top: 1.5rem; }
-a { color: var(--marco-enlace, #0645ad); font-weight: 600; text-decoration: none;
-  transition: color 0.2s; }
-a:hover { color: var(--marco-enlace-encima, #0645ad); }
-a[href^="/"]:not([href^="//"]) { background: var(--marco-resalte, transparent); border-radius: 5px;
-  padding: 0 0.1rem; line-height: 1.4rem; }
+a { color: var(--marco-enlace, #0645ad); font-weight: inherit; text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 0.18em; transition: color 0.2s; }
+a:hover { color: var(--marco-enlace-encima, #0645ad); text-decoration-thickness: 2px; }
 pre, code { font-family: var(--marco-letra-codigo, ui-monospace, monospace); }
 code { font-size: 0.9em; background: var(--marco-panel, #f2f2f2); border-radius: 5px;
   padding: 0.1rem 0.2rem; }
