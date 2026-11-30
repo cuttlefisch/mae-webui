@@ -129,6 +129,12 @@ probarFlujo<Record<string, never>>({
     {
       nombre: "al índice: el grafo de toda la KB, sin página actual ni retroenlaces",
       hacer: async ({ page }) => {
+        // Como quien lo hace: con el cajón derecho abierto (1024 y 390), lo de detrás está inerte;
+        // primero se cierra (Escape) y, en el teléfono, se abre el de las páginas, donde está la KB.
+        if ((await page.locator("#plegar-der").getAttribute("aria-expanded")) === "true")
+          await page.keyboard.press("Escape");
+        if (!(await page.locator("#nombre-kb").isVisible()))
+          await page.locator("#plegar-izq").click();
         await page.locator("#nombre-kb").click();
       },
       esperar: async ({ page }) => {
