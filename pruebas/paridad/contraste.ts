@@ -249,10 +249,22 @@ export function estimarEnPagina({
     const elementos = selectores.map(resolver);
     // Una primera pasada sin desplazar, para medir lo que está bajo el puntero mientras lo está; el
     // resto se trae a la vista después.
+    // Un diálogo modal abierto (el nuestro, o el de Web Awesome en su sombra) deja todo lo demás
+    // inerte y tras su velo: no se presenta, y lo de detrás no se mide (como lo de dentro de [inert]).
+    const modales: Element[] = [...document.querySelectorAll("dialog")].filter((d) =>
+      d.matches(":modal"),
+    );
+    for (const host of document.querySelectorAll("wa-dialog[open]")) {
+      const d = host.shadowRoot?.querySelector("dialog");
+      if (d?.matches(":modal")) modales.push(host);
+    }
+    const detrasDeModal = (el: Element): boolean =>
+      modales.length > 0 && !modales.some((m) => m.contains(el));
     const resultados = elementos.map((el): Estimacion | null => {
       if (!el) return { sinResolver: "no se encuentra el elemento" };
       const campo = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
       if (!campo && !el.textContent.trim()) return { vacio: true };
+      if (detrasDeModal(el)) return { oculto: true, ocultoPor: "detrás de un diálogo modal" };
       return medir(el, false);
     });
     return resultados.map((r, i) => {

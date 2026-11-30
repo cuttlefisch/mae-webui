@@ -255,6 +255,8 @@ probarFlujo<Estado>({
           ESCENA_MINIMA.ancho,
         );
         expect(escena?.height ?? 0, "alto de la escena").toBeGreaterThanOrEqual(ESCENA_MINIMA.alto);
+        // El ejemplo de MAE tiene some_hidden: el aviso, con sus palabras y nada más (ADR-122).
+        await expect(page.locator("#plantas-oculto")).toHaveText(T.someHidden);
         // Los colores son los de la página (FLOORS_THEME): su texto, el de la hoja; su fondo, claro en
         // claro y oscuro en oscuro.
         const colores = await page.evaluate(() => {

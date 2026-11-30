@@ -7,6 +7,8 @@ import type { Language } from "./idioma.ts";
 export interface RightText {
   /** The column's title, in the top row. */
   panelTitle: string;
+  /** The column's title on the index, where it shows the whole KB's graph. */
+  panelTitleIndex: string;
   graph: string;
   /** The graph's region, for a screen reader. */
   graphLabel: string;
@@ -36,6 +38,7 @@ export interface RightText {
 
 const es: RightText = {
   panelTitle: "Esta página",
+  panelTitleIndex: "Esta KB",
   graph: "Grafo",
   graphLabel: "El grafo de los enlaces de la KB",
   backlinks: "Retroenlaces",
@@ -63,6 +66,7 @@ const es: RightText = {
 
 const en: RightText = {
   panelTitle: "This page",
+  panelTitleIndex: "This KB",
   graph: "Graph",
   graphLabel: "The graph of the KB's links",
   backlinks: "Backlinks",

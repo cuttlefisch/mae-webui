@@ -35,6 +35,8 @@ export interface FloorsText {
   aspects: string;
   unanchored: string;
   unanchoredWhere: (host: string) => string;
+  /** Part of the map is in KBs the reader can't read (`some_hidden`): no number, no floor. */
+  someHidden: string;
   /** The phone's list: a document under a node. */
   coversIt: string;
   linksHere: string;
@@ -86,6 +88,7 @@ const es: FloorsText = {
   aspects: "Aspectos",
   unanchored: "Sin sitio en el mapa",
   unanchoredWhere: (host) => ` (en ${host})`,
+  someHidden: "Algunos elementos están en KBs que no puedes leer.",
   coversIt: "Lo cubre: ",
   linksHere: "Enlaza aquí: ",
   layout: "Disposición",
@@ -133,6 +136,7 @@ const en: FloorsText = {
   aspects: "Aspects",
   unanchored: "Not on the map",
   unanchoredWhere: (host) => ` (on ${host})`,
+  someHidden: "Some items are in KBs you can't read.",
   coversIt: "Covered by: ",
   linksHere: "Linked from: ",
   layout: "Layout",

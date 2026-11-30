@@ -287,6 +287,16 @@
          el sitio: arriba, lo que ayuda a leer (el grafo, los retroenlaces y el índice de la página);
          debajo, plegado, lo de los campos de la página. Los títulos salen de los catálogos
          (textos-derecha.ts; el del índice, textos-meta.ts). -->
+    <!-- La columna derecha del índice, como la portada del sitio: el grafo de toda la KB (sin página
+         actual, salvo la de id «index» si la hay). Sin retroenlaces: el índice no es una página. -->
+    <template id="t-indice-der">
+      <section class="seccion-grafo" id="seccion-grafo" aria-labelledby="h-grafo">
+        <h3 id="h-grafo">Graph</h3>
+        <div class="grafo" id="grafo" role="region" aria-label="Graph"></div>
+        <p class="grafo-aviso" id="grafo-aviso" role="status"></p>
+      </section>
+    </template>
+
     <template id="t-nodo-der">
       <section class="seccion-grafo" id="seccion-grafo" aria-labelledby="h-grafo">
         <h3 id="h-grafo">Graph</h3>
@@ -410,6 +420,16 @@
           <wa-callout
             class="plantas-sin-sitio"
             id="plantas-sin-sitio"
+            variant="neutral"
+            appearance="outlined"
+            size="s"
+            hidden
+          ></wa-callout>
+          <!-- Parte del mapa está en KBs que quien lee no puede leer (some_hidden): solo eso, sin
+               número ni planta (vista-plantas.ts, hiddenNotice). -->
+          <wa-callout
+            class="plantas-oculto"
+            id="plantas-oculto"
             variant="neutral"
             appearance="outlined"
             size="s"

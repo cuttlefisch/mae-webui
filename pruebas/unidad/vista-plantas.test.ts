@@ -8,6 +8,7 @@ import { ErrorDeLectura } from "../../src/editor/pestana.ts";
 import {
   FLOOR_MODEL_NODE,
   floorsRefusal,
+  hiddenNotice,
   modelFromNodeAnswer,
   InvalidFloorModel,
   parseFloorModel,
@@ -68,6 +69,43 @@ describe("parseFloorModel, con el ejemplo de MAE (pruebas/datos/plantas/example.
     expect(org).toContain(`:ID:       ${FLOOR_MODEL_NODE}`);
     const m = parseFloorModel(modelFromNodeAnswer({ body: org, body_truncated: false }));
     expect(m.kb).toBe(example["kb"]);
+  });
+});
+
+describe("some_hidden: algo está en KBs que no se pueden leer (ADR-122)", () => {
+  const example = JSON.parse(
+    readFileSync(new URL("../datos/plantas/example.json", import.meta.url), "utf-8"),
+  ) as Record<string, unknown>;
+
+  it("solo `true` lo dice; ausente, false o de otro tipo, no", () => {
+    expect(parseFloorModel(example).someHidden).toBe(true);
+    for (const v of [false, undefined, "true", 1, null, {}]) {
+      expect(
+        parseFloorModel({ ...example, some_hidden: v }).someHidden,
+        `${typeof v}:${JSON.stringify(v as never)}`,
+      ).toBe(false);
+    }
+  });
+
+  it("el aviso es el mismo sea lo que sea lo que se ve: sin número, sin planta, sin nombre", () => {
+    for (const lang of ["en", "es"] as const) {
+      const t = FLOORS_TEXT[lang];
+      // Un mapa con todo y otro casi vacío (como si casi todo estuviera oculto): el mismo aviso.
+      const lleno = parseFloorModel(example);
+      const vacio = parseFloorModel({
+        ...example,
+        floors: [{ id: "f", label: "Solo", order: 0 }],
+        nodes: [{ id: "n", kind: "k", label: "Uno", floor: "f" }],
+        unanchored: [],
+      });
+      const a = hiddenNotice(lleno, t);
+      expect(a).toBe(t.someHidden);
+      expect(hiddenNotice(vacio, t)).toBe(a);
+      expect(a).not.toMatch(/\d/);
+      for (const f of lleno.floors) expect(a).not.toContain(f.label);
+      expect(hiddenNotice({ someHidden: false }, t)).toBeNull();
+    }
+    expect(FLOORS_TEXT.en.someHidden).toBe("Some items are in KBs you can't read.");
   });
 });
 
