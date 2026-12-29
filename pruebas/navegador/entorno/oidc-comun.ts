@@ -24,6 +24,7 @@ import {
 import { causaDelFallo } from "../../../desarrollo/demonio-lector.ts";
 import { huellaEditor, type Identidad } from "../../../desarrollo/entorno.ts";
 import { origenVite } from "../../../desarrollo/ws.ts";
+import { CodeWait, type Verdict } from "./espera-codigo.ts";
 import { ALCANCES } from "../../../src/editor/oidc.ts";
 
 export const AUTHENTIK = `http://localhost:${String(puertoAuthentik())}`;
@@ -40,12 +41,84 @@ export async function irAEntrar(p: Page, origen: string): Promise<void> {
 /** Rellena la entrada de authentik en `p` (la ventana): usuario, contraseña y, si `totp`, el código. */
 export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promise<void> {
   const s = secretosDe(u);
-  await campo(p, "uidField").fill(u);
-  await campo(p, "uidField").press("Enter");
-  await campo(p, "password").fill(s.contrasena);
-  await campo(p, "password").press("Enter");
+  // Las peticiones del ejecutor del flujo, desde antes de la contraseña: la etapa del código manda su
+  // propio reto (selected_challenge) en cuanto se pinta, y el código no sale hasta que ese POST acabe; y
+  // si el código entró lo dice la etapa que se sirve después (espera-codigo.ts, incidencia #18).
+  const espera = new CodeWait();
+  const delEjecutor = (r: Request) => /\/api\/v3\/flows\/executor\//.test(r.url());
+  const camposDe = new WeakMap<Request, string[]>();
+  const alEmpezar = (r: Request) => {
+    if (!delEjecutor(r) || r.method() !== "POST") return;
+    let campos: string[] = [];
+    try {
+      const j: unknown = r.postDataJSON();
+      if (typeof j === "object" && j !== null) campos = Object.keys(j);
+    } catch {
+      campos = [];
+    }
+    camposDe.set(r, campos);
+    espera.postStarted(campos);
+  };
+  const alAcabar = (r: Request) => {
+    const campos = camposDe.get(r);
+    if (campos !== undefined) espera.postFinished(campos);
+  };
+  const alServir = (r: Response) => {
+    if (!delEjecutor(r.request()) || r.request().method() !== "GET") return;
+    void r
+      .json()
+      .then((j: Record<string, unknown>) => {
+        if (typeof j["component"] === "string") espera.stageServed(j["component"]);
+      })
+      .catch(() => undefined);
+  };
   if (totp) {
+    p.on("request", alEmpezar);
+    p.on("requestfinished", alAcabar);
+    p.on("requestfailed", alAcabar);
+    p.on("response", alServir);
+  }
+  try {
+    await campo(p, "uidField").fill(u);
+    await campo(p, "uidField").press("Enter");
+    await campo(p, "password").fill(s.contrasena);
+    await campo(p, "password").press("Enter");
+    if (totp) await enviarCodigo(p, u, espera);
+  } finally {
+    p.off("request", alEmpezar);
+    p.off("requestfinished", alAcabar);
+    p.off("requestfailed", alAcabar);
+    p.off("response", alServir);
+  }
+}
+
+/** Una promesa que falla a los `ms` con `motivo`: solo corta un cuelgue, no decide nada (lo que se espera
+ * es un evento del flujo). */
+function plazo(ms: number, motivo: string): { promesa: Promise<never>; quitar: () => void } {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const promesa = new Promise<never>((_, rechazar) => {
+    t = setTimeout(() => {
+      rechazar(new Error(motivo));
+    }, ms);
+  });
+  return {
+    promesa,
+    quitar: () => {
+      clearTimeout(t);
+    },
+  };
+}
+
+/** La etapa del código: espera al reto de la página, manda el código y lee lo que contestó authentik. */
+async function enviarCodigo(p: Page, u: Usuario, espera: CodeWait): Promise<void> {
+  {
     const codigo = campo(p, "code");
+    const g1 = plazo(60_000, "la etapa del código no pidió su reto (selected_challenge) en 60 s");
+    try {
+      await Promise.race([espera.readyForCode(), g1.promesa]);
+    } finally {
+      g1.quitar();
+    }
     let { codigo: valor, paso: pasoDelCodigo } = await codigoYPasoNuevos(u);
     // Lo que contestó authentik al código (si llegó a mandarse): su etapa y sus errores, sin el resto
     // de la respuesta. Para saber, si se queda en la etapa del código, si se negó o no se mandó; y
@@ -130,10 +203,19 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
           ({ codigo: valor, paso: pasoDelCodigo } = await codigoYPasoNuevos(u));
         pasoAlMandar = await mandar();
       }
-      // Hasta que la etapa del código ya no está: si sigue, se dice en qué etapa del flujo se quedó
-      // (etapaDelFlujo), qué contestó authentik al código, cuántas veces se mandó y en qué paso TOTP se
-      // hizo y se mandó (sin el código).
-      await codigo.waitFor({ state: "detached", timeout: 30_000 });
+      // Lo que contestó authentik lo dice la etapa que sirve después del código: otra, entró; la del código
+      // otra vez, no entró, y se dice en seguida. Sin plazo para un servidor lento: el de abajo solo corta
+      // un cuelgue. Si no entró, se dice en qué etapa del flujo se quedó (etapaDelFlujo), qué contestó al
+      // código, cuántas veces se mandó y en qué paso TOTP se hizo y se mandó (sin el código).
+      const g2 = plazo(180_000, "authentik no sirvió ninguna etapa tras el código en 180 s");
+      let veredicto: Verdict;
+      try {
+        veredicto = await Promise.race([espera.verdict(), g2.promesa]);
+      } finally {
+        g2.quitar();
+      }
+      if (veredicto === "repeated")
+        throw new Error("authentik volvió a servir la etapa del código");
     } catch (e) {
       // Con lo que falló de verdad (su primera línea): que no se diga «se quedó» de otra cosa.
       const causa = (e instanceof Error ? e.message : String(e)).split("\n")[0] ?? "";
