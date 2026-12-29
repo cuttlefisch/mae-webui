@@ -1492,7 +1492,7 @@ export class ProveedorMae {
   private etiquetaDe(principal: string): string {
     const roles = this.coleccion.getMap("collection").get("member_roles");
     const e: unknown = roles instanceof Y.Map ? roles.get(principal) : undefined;
-    const etiqueta: unknown =
+    const etiqueta =
       e instanceof Y.Map
         ? (e as Y.Map<unknown>).get("label")
         : typeof e === "object" && e !== null

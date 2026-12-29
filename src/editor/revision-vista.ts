@@ -54,7 +54,7 @@ import { REVISION_TEXT, type RevisionText } from "./textos-revision.ts";
  * idioma de la interfaz: son registros de la revisión de documentos, en español, y
  * quien los procese no debe ver cambiar las cabeceras ni los valores según quién los descargó.
  */
-export const CSV_TEXT: RevisionText = REVISION_TEXT.es;
+export const CSV_TEXT = REVISION_TEXT.es;
 import {
   ErrorRevision,
   llamarConsultaRevision,

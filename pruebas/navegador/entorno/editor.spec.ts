@@ -1312,6 +1312,8 @@ test("etiquetas y alias: fichas que se ponen con Intro y se quitan con su botón
     // El Intro que cierra una composición en Safari (keyCode 229) no añade nada.
     await nueva.fill("cuatro");
     const codigo = await nueva.evaluate((e) => {
+      // keyCode 229 is what Safari sends for an Enter that ends a composition: deprecated on purpose here.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const ev = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true });
       e.dispatchEvent(ev);
       // eslint-disable-next-line @typescript-eslint/no-deprecated

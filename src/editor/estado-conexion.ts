@@ -6,7 +6,6 @@
 import { uiLanguage, type Language } from "./idioma.ts";
 import type { ModoNodo, Motivo } from "./mensajes.ts";
 import { isNoAccess, noAccessSentence } from "./no-access.ts";
-import type { EstadoProveedor } from "./proveedor.ts";
 import { PUBLISHED_VIEW_TEXT } from "./published-view.ts";
 import { WITHDRAWN_TEXT } from "./retirada.ts";
 import { HEADER_TEXT } from "./textos-cabecera.ts";
@@ -16,8 +15,7 @@ import { PAGE_TEXT } from "./textos-pagina.ts";
 // Los textos, del catálogo de la cabecera (textos-cabecera.ts), en el idioma de la interfaz. Las
 // constantes son las del idioma de esta página: las pruebas de navegador las comparan con lo que se
 // ve (el inglés, por omisión).
-export const TEXTO_CONEXION: Readonly<Record<EstadoProveedor, string>> =
-  HEADER_TEXT[uiLanguage()].connection;
+export const TEXTO_CONEXION = HEADER_TEXT[uiLanguage()].connection;
 // Corto: es lo que se tiene que ver en cualquier ancho (con la conexión, que se da por dicha).
 export const TODO_GUARDADO = HEADER_TEXT[uiLanguage()].allSaved;
 export const SE_GUARDARA = HEADER_TEXT[uiLanguage()].willSave;

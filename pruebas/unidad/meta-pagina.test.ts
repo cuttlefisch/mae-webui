@@ -244,7 +244,7 @@ describe("el catálogo de lo de bajo el título", () => {
     expect(keys(META_TEXT.en)).toEqual(keys(META_TEXT.es));
     for (const lang of ["en", "es"] as const) {
       for (const [k, v] of Object.entries(META_TEXT[lang]) as [string, unknown][]) {
-        const s: unknown = typeof v === "function" ? (v as (x: string) => string)("x") : v;
+        const s = typeof v === "function" ? (v as (x: string) => string)("x") : v;
         expect(typeof s, `${lang}.${k}`).toBe("string");
         expect(String(s).trim(), `${lang}.${k}`).not.toBe("");
       }

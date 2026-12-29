@@ -84,7 +84,7 @@ describe("some_hidden: algo está en KBs que no se pueden leer (ADR-122)", () =>
     for (const v of [false, undefined, "true", 1, null, {}]) {
       expect(
         parseFloorModel({ ...example, some_hidden: v }).someHidden,
-        `${typeof v}:${JSON.stringify(v as never)}`,
+        `${typeof v}:${JSON.stringify(v)}`,
       ).toBe(false);
     }
   });
