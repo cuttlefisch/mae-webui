@@ -25,6 +25,25 @@
   align-items: center;
   gap: 0.4rem 0.75rem;
 }
+/* Estrecho (el teléfono): las fechas de MAE llegan con «Editar» ya activo, y al ponerse no lo bajan
+   La línea guarda dos de texto desde el principio, con «Copiar enlace» a la derecha y las
+   fechas a su lado, una por línea. */
+.meta-pagina {
+  container-type: inline-size;
+}
+@container (max-width: 31rem) {
+  .meta-linea {
+    flex-wrap: nowrap;
+    min-height: 3.2rem;
+  }
+  .meta-fechas {
+    flex: 1;
+    min-width: 0;
+  }
+  .meta-fecha {
+    display: block;
+  }
+}
 .meta-fechas {
   margin: 0;
   color: var(--texto);

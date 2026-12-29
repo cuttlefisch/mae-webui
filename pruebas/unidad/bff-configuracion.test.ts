@@ -17,10 +17,12 @@ import {
   resumen,
   SECRETO_MAX,
   SECRETO_MIN,
+  TLS_APAGADO,
   TOPES,
   VARIABLES,
   type LeerFichero,
 } from "../../src/servicio/bff/configuracion.ts";
+import { TODAS } from "../../src/servicio/bff/pasarela.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
 
 // Al azar en cada pasada (32 caracteres de base64url, visibles): un literal con forma de secreto
@@ -91,6 +93,8 @@ describe("con todo en orden", () => {
       MAE_WEB_PROXY_DE_CONFIANZA: "2",
       MAE_WEB_VERSION: "0123abc",
       MAE_WEB_INICIO: "/kb/documentos/",
+      MAE_WEB_CONTACTO_ACCESO: "acceso@empresa.example",
+      MAE_WEB_ESPERA_ALTA_MIN: "20",
     });
     expect(c.opciones.demonio).toBeInstanceOf(URL);
     expect(c.opciones.demonio.href).toBe("https://mae.example:8443/");
@@ -113,6 +117,8 @@ describe("con todo en orden", () => {
       editor: { origenes: ["https://servidor.example"], construccion: "/app/dist-editor" },
       registro: { version: "0123abc", proxies: 2 },
       inicio: "/kb/documentos/",
+      contactoAcceso: "acceso@empresa.example",
+      esperaAltaMin: 20,
     });
     expect(c.escucha).toStrictEqual({ direccion: "0.0.0.0", puerto: 8080 });
     // Sin la construcción (no hay carpeta en la prueba), crearServidor acepta el resto tal cual.
@@ -161,13 +167,13 @@ describe("con todo en orden", () => {
       version: "desarrollo",
       proxies: 0,
     });
-    expect(resumen(leer())).toMatch(/; registro de actividad sí$/);
+    expect(resumen(leer())).toMatch(/; registro de actividad sí; interno no$/);
   });
 
   it("MAE_WEB_REGISTRO=0 lo apaga, y la línea del arranque lo dice", () => {
     const c = leer({ MAE_WEB_REGISTRO: "0" });
     expect(c.opciones.registro).toBeUndefined();
-    expect(resumen(c)).toMatch(/; registro de actividad no$/);
+    expect(resumen(c)).toMatch(/; registro de actividad no; interno no$/);
   });
 
   it("el secreto, sin un salto de línea final (\\n o \\r\\n), y nada más quitado", () => {
@@ -256,6 +262,18 @@ describe("MAE_WEB_FIRMAR_KBS: las KB en las que el editor firma (ADR-0017)", () 
     });
     expect(resumen(sin)).toContain("firma en ninguna KB");
   });
+  it("«*»: en todas (un demonio con require_signed_content_ops; una KB nueva no queda sin firmar)", () => {
+    for (const v of ["*", " * "]) {
+      const c = leer({ MAE_WEB_EDITOR: "/app/dist-editor", MAE_WEB_FIRMAR_KBS: v });
+      expect(c.opciones.editor?.firmar).toBe(TODAS);
+      expect(resumen(c)).toContain("firma en todas las KB");
+    }
+  });
+  it.each(["*,kb-a", "kb-a,*", "**", "kb-*"])("«%s»: ni todas ni una lista, no arranca", (v) => {
+    expect(() => leer({ MAE_WEB_EDITOR: "/app/dist-editor", MAE_WEB_FIRMAR_KBS: v })).toThrow(
+      "MAE_WEB_FIRMAR_KBS",
+    );
+  });
   it.each([
     ["una que no es un kb-id", "kb-a,KB-B"],
     ["una vacía", "kb-a,,kb-b"],
@@ -268,6 +286,68 @@ describe("MAE_WEB_FIRMAR_KBS: las KB en las que el editor firma (ADR-0017)", () 
   });
   it("sin el editor no tiene sentido: no arranca", () => {
     expect(() => leer({ MAE_WEB_FIRMAR_KBS: "kb-a" })).toThrow(ConfiguracionInvalida);
+  });
+});
+
+describe("MAE_WEB_CONTACTO_ACCESO: el buzón de la 404 de quien no es de la KB", () => {
+  it("sin ella, ninguno", () => {
+    expect(leer({}).opciones.contactoAcceso).toBeUndefined();
+  });
+  it("una dirección sencilla, tal cual", () => {
+    for (const v of [
+      "it@empresa.example",
+      "acceso.kb+mae@sub.empresa.example",
+      "a@b.co",
+      // 254 caracteres: el tope, que vale (255, en lo que no vale).
+      `a@${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.${"e".repeat(61)}.example`,
+      `${"a".repeat(64)}@x.example`,
+    ])
+      expect(leer({ MAE_WEB_CONTACTO_ACCESO: v }).opciones.contactoAcceso, v).toBe(v);
+  });
+  it("lo demás no arranca, y el mensaje no repite el valor", () => {
+    for (const v of [
+      "it",
+      "@empresa.example",
+      "it@",
+      "it@localhost",
+      "it@empresa.example.",
+      "it@-empresa.example",
+      "it@empresa-.example",
+      "it@@empresa.example",
+      "it @empresa.example",
+      "it@empresa.example?subject=x",
+      "it%40@empresa.example",
+      '"it"@empresa.example',
+      "it@empresa.example\n",
+      "<it@empresa.example>",
+      "it@empresa.example,otro@empresa.example",
+      "ñ@empresa.example",
+      `${"a".repeat(65)}@x.example`,
+      `a@${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.${"e".repeat(62)}.example`,
+      "javascript:alert(1)//@x.example",
+    ]) {
+      const p = problemas({ MAE_WEB_CONTACTO_ACCESO: v });
+      expect(p, v).toStrictEqual([
+        "MAE_WEB_CONTACTO_ACCESO: una dirección de correo (un buzón: nombre@dominio, en ASCII)",
+      ]);
+    }
+    expect(problemas({ MAE_WEB_CONTACTO_ACCESO: "" })).toStrictEqual([
+      "MAE_WEB_CONTACTO_ACCESO: está vacía (para no darla, quítala)",
+    ]);
+  });
+});
+
+describe("MAE_WEB_ESPERA_ALTA_MIN: lo que la página de la clave espera el alta", () => {
+  it("sin ella, nada (la página, lo suyo); de 1 a 240 minutos", () => {
+    expect(leer({}).opciones.esperaAltaMin).toBeUndefined();
+    for (const [v, n] of [
+      ["1", 1],
+      ["20", 20],
+      ["240", 240],
+    ] as const)
+      expect(leer({ MAE_WEB_ESPERA_ALTA_MIN: v }).opciones.esperaAltaMin).toBe(n);
+    for (const v of ["0", "241", "-5", "1.5", "20m", "1e2", " 20"])
+      expect(problemas({ MAE_WEB_ESPERA_ALTA_MIN: v }), v).toHaveLength(1);
   });
 });
 
@@ -471,6 +551,19 @@ describe("lo que no vale", () => {
   });
 });
 
+describe("NODE_TLS_REJECT_UNAUTHORIZED: no se arranca sin comprobar certificados", () => {
+  it("con 0 no arranca, y el mensaje nombra la variable", () => {
+    expect(problemas({ [TLS_APAGADO]: "0" })).toEqual([
+      "NODE_TLS_REJECT_UNAUTHORIZED: con 0, Node no comprueba los certificados TLS; quítala del entorno",
+    ]);
+  });
+
+  // Node solo apaga la comprobación con la cadena exacta "0": lo demás la deja puesta.
+  it.each([undefined, "1", "", "00", " 0", "0 ", "false"])("con %j arranca", (v) => {
+    expect(() => leer({ [TLS_APAGADO]: v })).not.toThrow();
+  });
+});
+
 describe("el secreto no sale", () => {
   /** Lo que no tiene que aparecer: el secreto y cualquier trozo suyo de 8 caracteres. */
   function sinSecreto(texto: string, secreto: string): void {
@@ -526,7 +619,162 @@ describe("el secreto no sale", () => {
     expect(l).not.toContain(RUTA_SECRETO);
     expect(l).toBe(
       "servidor: http://0.0.0.0:8080 para https://servidor.example; demonio https://mae.example:8443; " +
-        "emisor https://idp.example/application/o/mae-web/; editor sí; firma en ninguna KB; registro de actividad sí",
+        "emisor https://idp.example/application/o/mae-web/; editor sí; firma en ninguna KB; registro de actividad sí; " +
+        "interno no",
     );
+  });
+});
+
+describe("el puerto interno (la salud y las métricas)", () => {
+  const RUTA_TOKEN = "/run/secretos/metricas";
+  const TOKEN = randomBytes(24).toString("base64url");
+
+  it("sin MAE_WEB_INTERNO_PUERTO, no hay", () => {
+    const c = leer();
+    expect(c.interno).toBeUndefined();
+    expect(c.opciones.interno).toBeUndefined();
+  });
+
+  it("con él: en la dirección pública, salvo otra; la versión, la del registro", () => {
+    const c = leer({ MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_VERSION: "0123abc" });
+    expect(c.interno).toStrictEqual({ direccion: "0.0.0.0", puerto: 9464 });
+    expect(c.opciones.interno).toStrictEqual({ version: "0123abc" });
+    const d = leer({ MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_INTERNO_ESCUCHA: "127.0.0.1" });
+    expect(d.interno).toStrictEqual({ direccion: "127.0.0.1", puerto: 9464 });
+    expect(resumen(d)).toContain("; interno http://127.0.0.1:9464 (métricas sin token)");
+    // Con el registro apagado, la versión sigue en las métricas.
+    expect(
+      leer({ MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_REGISTRO: "0" }).opciones.interno,
+    ).toStrictEqual({
+      version: "desarrollo",
+    });
+  });
+
+  it("un puerto que no vale, el mismo que el público, o una dirección sin puerto: no arranca", () => {
+    for (const v of ["0", "65536", "x", "09464", "-1"])
+      expect(problemas({ MAE_WEB_INTERNO_PUERTO: v }), v).toEqual([
+        "MAE_WEB_INTERNO_PUERTO: tiene que ser un entero entre 1 y 65535",
+      ]);
+    expect(problemas({ MAE_WEB_INTERNO_PUERTO: "8080" })).toEqual([
+      "MAE_WEB_INTERNO_PUERTO: tiene que ser otro que MAE_WEB_PUERTO (las métricas no van al puerto público)",
+    ]);
+    expect(problemas({ MAE_WEB_INTERNO_ESCUCHA: "127.0.0.1" })).toEqual([
+      "MAE_WEB_INTERNO_ESCUCHA: solo con MAE_WEB_INTERNO_PUERTO",
+    ]);
+    expect(
+      problemas({ MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_INTERNO_ESCUCHA: "localhost" }),
+    ).toEqual([
+      "MAE_WEB_INTERNO_ESCUCHA: tiene que ser una dirección IP (0.0.0.0, ::, 127.0.0.1…)",
+    ]);
+  });
+
+  it("el token de /metricas, de un fichero, sin el salto final; nunca en un mensaje", () => {
+    const f = { [RUTA_SECRETO]: SECRETO, [RUTA_TOKEN]: `${TOKEN}\n` };
+    const c = leer(
+      { MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_METRICAS_TOKEN_FICHERO: RUTA_TOKEN },
+      f,
+    );
+    expect(c.opciones.interno).toStrictEqual({ version: "desarrollo", token: TOKEN });
+    const l = resumen(c);
+    expect(l).toContain("(métricas con token)");
+    expect(l).not.toContain(TOKEN.slice(0, 12));
+    expect(l).not.toContain(RUTA_TOKEN);
+    // Uno corto: no arranca, y el mensaje no lo repite.
+    const corto = TOKEN.slice(0, SECRETO_MIN - 1);
+    const p = problemas(
+      { MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_METRICAS_TOKEN_FICHERO: RUTA_TOKEN },
+      { [RUTA_SECRETO]: SECRETO, [RUTA_TOKEN]: corto },
+    );
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatch(/^MAE_WEB_METRICAS_TOKEN_FICHERO: el fichero no tiene un token válido/);
+    expect(p.join("\n")).not.toContain(corto.slice(0, 12));
+  });
+
+  it("el token sin el puerto, en una ruta relativa o en un fichero que no está: no arranca", () => {
+    expect(
+      problemas(
+        { MAE_WEB_METRICAS_TOKEN_FICHERO: RUTA_TOKEN },
+        { [RUTA_SECRETO]: SECRETO, [RUTA_TOKEN]: TOKEN },
+      ),
+    ).toEqual(["MAE_WEB_METRICAS_TOKEN_FICHERO: solo con MAE_WEB_INTERNO_PUERTO"]);
+    expect(
+      problemas({ MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_METRICAS_TOKEN_FICHERO: "metricas" }),
+    ).toEqual(["MAE_WEB_METRICAS_TOKEN_FICHERO: tiene que ser una ruta absoluta"]);
+    expect(
+      problemas({ MAE_WEB_INTERNO_PUERTO: "9464", MAE_WEB_METRICAS_TOKEN_FICHERO: RUTA_TOKEN }),
+    ).toEqual(["MAE_WEB_METRICAS_TOKEN_FICHERO: no se puede leer el fichero (ENOENT)"]);
+  });
+});
+
+describe("MAE_WEB_KB_POR_OMISION y MAE_WEB_KBS_ANTIGUAS: las direcciones del sitio de antes", () => {
+  const KB = "0eecc885-b0f2-49e0-982d-e3918374cded";
+
+  it("sin ninguna, ninguna redirección", () => {
+    expect(leer({}).opciones.antiguas).toBeUndefined();
+  });
+
+  it("la de omisión, la lista, o las dos", () => {
+    expect(leer({ MAE_WEB_KB_POR_OMISION: KB }).opciones.antiguas).toStrictEqual({
+      porOmision: KB,
+      kbs: [],
+    });
+    expect(leer({ MAE_WEB_KBS_ANTIGUAS: `${KB}, otra` }).opciones.antiguas).toStrictEqual({
+      kbs: [KB, "otra"],
+    });
+    expect(
+      leer({ MAE_WEB_KB_POR_OMISION: "otra", MAE_WEB_KBS_ANTIGUAS: KB }).opciones.antiguas,
+    ).toStrictEqual({ porOmision: "otra", kbs: [KB] });
+  });
+
+  it("lo que no es un kb-id, o una lista con repetidos o huecos, no arranca", () => {
+    for (const v of ["Mayus", "-a", "a/b", "a b", "x".repeat(64)])
+      expect(problemas({ MAE_WEB_KB_POR_OMISION: v }), v).toStrictEqual([
+        "MAE_WEB_KB_POR_OMISION: un kb-id (minúsculas, cifras y «-»)",
+      ]);
+    for (const v of [`${KB},${KB}`, `${KB},`, "a,,b", "A"])
+      expect(problemas({ MAE_WEB_KBS_ANTIGUAS: v }), v).toStrictEqual([
+        "MAE_WEB_KBS_ANTIGUAS: kb-id distintos, separados por comas (minúsculas, cifras y «-»)",
+      ]);
+  });
+});
+
+describe("MAE_WEB_RUTAS_ANTIGUAS: el mapa de las rutas por nombre del sitio de antes", () => {
+  const KB = "0eecc885-b0f2-49e0-982d-e3918374cded";
+  const RUTA = "/run/config/rutas-antiguas.json";
+  const MAPA = JSON.stringify({ schema: 1, rutas: { "/a/b": { kb: KB, id: "x" } } });
+  const conMapa = (texto: string | Buffer) => ({ [RUTA_SECRETO]: SECRETO, [RUTA]: texto });
+
+  it("leído al arrancar: con él, las redirecciones, aunque no haya KB por omisión", () => {
+    const a = leer({ MAE_WEB_RUTAS_ANTIGUAS: RUTA }, conMapa(MAPA)).opciones.antiguas;
+    expect(a?.kbs).toEqual([]);
+    expect(a?.porOmision).toBeUndefined();
+    expect(a?.mapa?.rutas.get("/a/b")?.lector).toBe(`/kb/${KB}/x`);
+  });
+
+  const DETALLE = (n: number) =>
+    `MAE_WEB_RUTAS_ANTIGUAS: el mapa no vale (MapaInvalido, ${String(n)} problema(s)); ` +
+    "el detalle, con comprobar-rutas-antiguas.ts";
+
+  it("la línea del arranque no dice nada del fichero: ni rutas, ni nombres de página, ni claves", () => {
+    for (const texto of [
+      JSON.stringify({ schema: 1, rutas: { "/pagina-reservada": { kb: "K", id: "x" } } }),
+      JSON.stringify({ schema: 1, rutas: {}, "clave-reservada": 1 }),
+    ])
+      expect(problemas({ MAE_WEB_RUTAS_ANTIGUAS: RUTA }, conMapa(texto))).toEqual([DETALLE(1)]);
+  });
+
+  it("un mapa que no vale, que no es UTF-8, que no está o una ruta relativa: no arranca", () => {
+    expect(problemas({ MAE_WEB_RUTAS_ANTIGUAS: RUTA }, conMapa('{"schema":2,"rutas":{}}'))).toEqual(
+      [DETALLE(1)],
+    );
+    expect(
+      problemas({ MAE_WEB_RUTAS_ANTIGUAS: RUTA }, conMapa(Buffer.from([0x7b, 0xff, 0x7d]))),
+    ).toEqual(["MAE_WEB_RUTAS_ANTIGUAS: el fichero no es UTF-8"]);
+    expect(problemas({ MAE_WEB_RUTAS_ANTIGUAS: RUTA })[0]).toMatch(
+      /^MAE_WEB_RUTAS_ANTIGUAS: no se puede leer el fichero/,
+    );
+    expect(problemas({ MAE_WEB_RUTAS_ANTIGUAS: "rutas.json" })).toEqual([
+      "MAE_WEB_RUTAS_ANTIGUAS: tiene que ser una ruta absoluta (el fichero del mapa)",
+    ]);
   });
 });

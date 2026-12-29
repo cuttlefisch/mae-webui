@@ -4,9 +4,10 @@
   <head>
     <meta charset="utf-8" />
     <title>mae-web: your MAE key</title>
-    <!-- Sin el guion de antes de pintar de MAE (app.html sí lo lleva): lee localStorage, y en esta página
-         nadie toca ningún almacén del navegador (ADR-0017). La paleta sigue el modo del sistema.
-         Por eso también, en inglés (el idioma por omisión): el elegido se recuerda en el navegador.
+    <!-- Sin el guion de antes de pintar de MAE (app.html sí lo lleva): lee localStorage, y esta página
+         no lee ni escribe ningún almacén del navegador (ADR-0017: la clave de este dispositivo la
+         guarda el SharedWorker). La paleta sigue el modo del sistema. Por eso también, en inglés (el
+         idioma por omisión): el elegido se recuerda en el navegador.
          Sin Web Awesome (su CSP no admite la política de Lit): sus controles, con estilos-controles.css. -->
     <link rel="stylesheet" href="/vendor/mae-sitio/palette.css" />
     <link rel="stylesheet" href="/src/editor/estilos.css" />
@@ -23,147 +24,126 @@
         <h2 id="h-que-es">What it is for</h2>
         <p>
           In KBs that sign, what you write is signed with your key: anyone can check that you wrote
-          it and that nobody changed it afterwards. The key is yours: it is created in this browser,
-          and neither mae-web nor MAE keeps it.
-        </p>
-        <p>
-          You set it up once, in three steps: create it, save its copy (a file encrypted with a
-          passphrase you choose) and bind it to your account. After that, each day, you open it in
-          the editor with that file and its passphrase.
-        </p>
-        <p class="clave-aviso">
-          <strong>Keep the copy and its passphrase.</strong> If you lose both, the key is lost:
-          nobody can recover it, and whoever administers mae-web will have to unbind it so you can
-          set up another.
+          it and that nobody changed it afterwards. The key is yours: it is created in this browser
+          and kept here, encrypted. Neither mae-web nor MAE keeps it.
         </p>
       </section>
       <p id="clave-estado" role="status" aria-live="polite"></p>
       <p id="clave-error" role="alert"></p>
+      <p id="clave-otra" class="clave-aviso" hidden></p>
 
-      <section class="clave-paso" aria-labelledby="h-generar">
-        <h2 id="h-generar" tabindex="-1">1. Create the key</h2>
-        <div class="clave-fila">
-          <label for="clave-etiqueta">Label</label>
-          <input
-            id="clave-etiqueta"
-            type="text"
-            value="mae-web"
-            autocomplete="off"
-            spellcheck="false"
-            aria-describedby="clave-etiqueta-ayuda"
-          />
-          <button id="clave-generar" type="button">Generate the key</button>
-        </div>
-        <p id="clave-etiqueta-ayuda" class="clave-ayuda">
-          A name to recognise it by (it goes in the copy's file name): unaccented letters, digits,
-          dots or hyphens.
+      <section id="clave-sustituir" class="clave-paso" aria-labelledby="h-sustituir" hidden>
+        <h2 id="h-sustituir" tabindex="-1">Replace your key</h2>
+        <p class="clave-ayuda">
+          If you no longer have your key (it was in another browser, or on a computer you lost),
+          replace it with a new one created here. The old key stops working everywhere at once, and
+          can't be used again.
         </p>
-        <dl id="clave-datos" hidden>
-          <dt>Fingerprint</dt>
-          <dd><code id="clave-huella"></code></dd>
-          <dt>Public key</dt>
-          <dd><code id="clave-publica"></code></dd>
-        </dl>
+        <div class="clave-fila">
+          <button id="clave-sustituir-boton" type="button">Replace my key</button>
+        </div>
+        <div id="clave-sustituir-confirmar" class="clave-fila" hidden>
+          <p id="clave-sustituir-aviso" class="clave-aviso">
+            The old key will stop working everywhere. Continue?
+          </p>
+          <button id="clave-sustituir-si" type="button" aria-describedby="clave-sustituir-aviso">
+            Yes, replace it
+          </button>
+          <button id="clave-sustituir-no" type="button">Cancel</button>
+        </div>
       </section>
 
-      <section class="clave-paso" aria-labelledby="h-copia">
-        <h2 id="h-copia" tabindex="-1">2. Save your key's copy</h2>
+      <section id="clave-crear" class="clave-paso" aria-labelledby="h-crear" hidden>
+        <h2 id="h-crear" tabindex="-1">Create your key</h2>
         <p class="clave-ayuda">
-          The copy is a file, <code>clave-mae-&lt;label&gt;.json</code>, encrypted with the
-          passphrase you choose here. It downloads to your downloads folder: move it somewhere safe
-          and yours, such as your password manager or a folder of yours that is backed up. Not a
-          shared folder, and not email.
-        </p>
-        <p id="clave-frase-ayuda" class="clave-ayuda">
-          The passphrase: at least 12 characters; better several words only you know. Without it the
-          copy doesn't open, and nobody can recover it.
+          One click: the key is created in this browser, kept here (encrypted, under a key the
+          browser does not let anyone read) and bound to your account. Then you go back to where you
+          were.
         </p>
         <div class="clave-fila">
-          <label for="clave-frase"
-            >Copy passphrase <span class="obligatorio">(required)</span></label
-          >
+          <button id="clave-crear-boton" type="button">Create my key</button>
+          <span id="clave-crear-porque"></span>
+        </div>
+      </section>
+
+      <section id="clave-esperando" class="clave-paso" aria-labelledby="h-esperando" hidden>
+        <h2 id="h-esperando" tabindex="-1">Waiting for access</h2>
+        <p id="clave-esperando-texto" class="clave-ayuda"></p>
+        <p class="clave-ayuda">
+          The KB's owner adds you with your key's fingerprint. This page checks by itself and takes
+          you to the KB as soon as you are in.
+        </p>
+        <div class="clave-fila">
+          <button id="clave-comprobar" type="button">Check again</button>
+        </div>
+      </section>
+
+      <section id="clave-aqui" class="clave-paso" aria-labelledby="h-aqui" hidden>
+        <h2 id="h-aqui" tabindex="-1">Your key on this browser</h2>
+        <dl id="clave-datos">
+          <dt>Fingerprint</dt>
+          <dd><code id="clave-huella"></code></dd>
+        </dl>
+        <p id="clave-vinculacion" class="clave-ayuda"></p>
+      </section>
+
+      <section id="clave-copia" class="clave-paso" aria-labelledby="h-copia" hidden>
+        <h2 id="h-copia" tabindex="-1">Backup (optional)</h2>
+        <p class="clave-ayuda clave-aviso">
+          Without a backup, if this browser's data is cleared, you create a new key in one click and
+          an administrator unbinds the old one. With one, you can also open your key in another
+          browser.
+        </p>
+        <p id="clave-frase-ayuda" class="clave-ayuda">
+          The backup is a file, <code>clave-mae-&lt;label&gt;.json</code>, encrypted with a
+          passphrase you choose here: at least 12 characters; better several words only you know.
+          Keep it somewhere safe and yours, such as your password manager. Not a shared folder, and
+          not email.
+        </p>
+        <div class="clave-fila">
+          <label for="clave-frase">Backup passphrase</label>
           <input
             id="clave-frase"
             type="password"
             autocomplete="new-password"
             spellcheck="false"
             aria-describedby="clave-frase-ayuda"
-            required
-            disabled
           />
         </div>
         <div class="clave-fila">
-          <label for="clave-frase-otra"
-            >Repeat the passphrase <span class="obligatorio">(required)</span></label
-          >
+          <label for="clave-frase-otra">Repeat the passphrase</label>
           <input
             id="clave-frase-otra"
             type="password"
             autocomplete="new-password"
             spellcheck="false"
-            required
-            disabled
           />
-          <button id="clave-descargar" type="button" disabled>Download the copy</button>
-        </div>
-        <div class="clave-fila">
-          <input id="clave-guardada" type="checkbox" disabled />
-          <label for="clave-guardada">I have saved the copy and know its passphrase</label>
-        </div>
-        <div class="clave-fila">
-          <input
-            id="clave-recordar-pagina"
-            type="checkbox"
-            checked
-            aria-describedby="clave-recordar-pagina-ayuda"
-          />
-          <label for="clave-recordar-pagina">Remember the copy in this browser</label>
-        </div>
-        <p id="clave-recordar-pagina-ayuda" class="clave-ayuda">
-          Then, in the editor, the passphrase is enough. The encrypted copy is stored, never the
-          passphrase. Untick it if this computer is shared: the copy stays encrypted with your
-          passphrase, but someone else using this browser could try to open it.
-        </p>
-        <p id="clave-estado-copia" class="clave-ayuda" aria-live="polite"></p>
-      </section>
-
-      <section class="clave-paso" aria-labelledby="h-vincular">
-        <h2 id="h-vincular" tabindex="-1">3. Bind it to your account</h2>
-        <p class="clave-ayuda">
-          It tells MAE this key is yours: this browser signs a proof and presents it with your
-          session. You can do it once the copy is saved. Binding gives you access to no KB: to edit
-          in one, its owner adds you with your key's fingerprint.
-        </p>
-        <div class="clave-fila">
-          <button id="clave-vincular" type="button" disabled>Bind to my account</button>
-          <span id="clave-vinculacion"></span>
+          <button id="clave-descargar" type="button">Download the backup</button>
         </div>
       </section>
 
-      <section class="clave-paso" aria-labelledby="h-listo">
-        <h2 id="h-listo" tabindex="-1">Done</h2>
+      <section id="clave-olvidar-seccion" class="clave-paso" aria-labelledby="h-olvidar" hidden>
+        <h2 id="h-olvidar" tabindex="-1">Forget the key on this browser</h2>
         <p class="clave-ayuda">
-          Go back to the KB (at the top, “← index”). In the editor, open your key from the header
-          with your copy and its passphrase, and what you write is signed.
-        </p>
-      </section>
-
-      <section class="clave-paso" aria-labelledby="h-olvidar">
-        <h2 id="h-olvidar" tabindex="-1">Forget the key on this page</h2>
-        <p class="clave-ayuda">
-          Removes the key from this page (it is forgotten by itself when you leave, or after ten
-          minutes without activity). To use it again, open its copy.
+          Deletes your key from this browser. Without a backup it is lost: to edit again, you
+          replace it with a new one on this page.
         </p>
         <div class="clave-fila">
-          <button id="clave-olvidar" type="button" disabled>Forget the key</button>
-          <button id="clave-descartar" type="button" hidden>Discard the key without a copy</button>
+          <button id="clave-olvidar" type="button">Forget the key on this browser</button>
+        </div>
+        <div id="clave-olvidar-confirmar" class="clave-fila" hidden>
+          <p id="clave-olvidar-aviso" class="clave-aviso">Are you sure? This cannot be undone.</p>
+          <button id="clave-olvidar-si" type="button" aria-describedby="clave-olvidar-aviso">
+            Yes, forget it
+          </button>
+          <button id="clave-olvidar-no" type="button">Cancel</button>
         </div>
       </section>
 
-      <section class="clave-paso" aria-labelledby="h-abrir">
-        <h2 id="h-abrir" tabindex="-1">Already have the copy? Open it here</h2>
+      <section id="clave-abrir-seccion" class="clave-paso" aria-labelledby="h-abrir" hidden>
+        <h2 id="h-abrir" tabindex="-1">Have a backup? Open it here</h2>
         <p class="clave-ayuda">
-          To see its fingerprint, or to bind it if it isn't yet (for example, from another browser).
+          For a key you created in another browser: it is kept in this one too.
         </p>
         <div class="clave-fila">
           <label for="clave-fichero">Backup file</label>
@@ -177,7 +157,7 @@
             autocomplete="current-password"
             spellcheck="false"
           />
-          <button id="clave-abrir" type="button">Open the copy</button>
+          <button id="clave-abrir" type="button">Open the backup</button>
         </div>
       </section>
     </main>

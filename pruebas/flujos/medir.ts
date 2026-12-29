@@ -190,7 +190,10 @@ export function medir(capas: readonly string[] = []): Medida {
     // dejaba bajo la cabecera, recortado: flujo 15).
     if (!fueraDeLado && !centroAlaVista(el, cx, cy)) return [];
     let pulsable: boolean | null = null;
-    if (control) {
+    // Lo que no toma el puntero (pointer-events: none) no se pulsa con él, y no se juzga si algo lo tapa:
+    // es del teclado (un botón de la vista en 3D desde la PR #1213 de MAE: el clic va al lienzo, que elige
+    // lo dibujado). Su foco sí se mira, abajo (focoOculto).
+    if (control && getComputedStyle(el).pointerEvents !== "none") {
       const hit = document.elementFromPoint(cx, cy);
       const suyo =
         hit !== null &&
@@ -239,22 +242,38 @@ export function medir(capas: readonly string[] = []): Medida {
   const h1 = [...document.querySelectorAll("h1")].filter(
     (h) => getComputedStyle(h).display !== "none",
   ).length;
-  // El foco: lo que lo tiene (no el body), si su centro se ve y nada lo tapa. Un campo dentro de un
-  // control compuesto (el editor) cuenta como suyo.
+  // El foco: lo que lo tiene (no el body), si se ve y nada lo tapa entero (WCAG 2.4.11). Se mira en dos
+  // puntos: cerca de su borde de arriba (en lo alto, si es largo) y en su centro. Uno basta: una pieza
+  // girada (un paralelogramo, como las de un armario en la vista en 3D) puede no tener nada suyo junto
+  // al borde de arriba de su caja. Un campo dentro de un control compuesto (el editor) cuenta como suyo.
+  // Si está tapado, se dice qué lo tapa.
   const activo = document.activeElement;
   let foco: Medida["foco"] = null;
   if (activo !== null && activo !== document.body && activo !== document.documentElement) {
     const r = activo.getBoundingClientRect();
     const cx = r.left + r.width / 2;
-    const cy = r.top + Math.min(r.height / 2, 10);
-    const hit = document.elementFromPoint(cx, cy);
+    const puntos = [r.top + Math.min(r.height / 2, 10), r.top + r.height / 2];
+    const hits = puntos.map((cy) => ({ cy, hit: document.elementFromPoint(cx, cy) }));
+    const suyo = (hit: Element | null) =>
+      hit !== null && (hit === activo || activo.contains(hit) || hit.contains(activo));
+    // Lo de otra capa encima (un nombre de la vista en 3D sobre su lienzo enfocado) no lo tapa: la misma
+    // regla que para pulsar (se proyecta encima a propósito, y el anillo del foco sigue a la vista).
+    const capaDelActivo = capaDe(activo);
+    const deOtraCapa = (hit: Element | null) =>
+      hit !== null &&
+      capaDelActivo !== undefined &&
+      capaDe(hit) !== undefined &&
+      capaDe(hit) !== capaDelActivo;
+    const aLaVista =
+      visible(activo) &&
+      hits.some(({ cy, hit }) => centroAlaVista(activo, cx, cy) && (suyo(hit) || deOtraCapa(hit)));
+    const tapa = hits[0]?.hit;
     foco = {
-      quien: quien(activo),
-      aLaVista:
-        visible(activo) &&
-        centroAlaVista(activo, cx, cy) &&
-        hit !== null &&
-        (hit === activo || activo.contains(hit) || hit.contains(activo)),
+      quien:
+        aLaVista || tapa === null || tapa === undefined || suyo(tapa)
+          ? quien(activo)
+          : `${quien(activo)} (encima: ${quien(tapa)})`,
+      aLaVista,
     };
   }
   // Lo que se sale por la derecha (lo de más arriba de cada rama), para decir qué desborda.

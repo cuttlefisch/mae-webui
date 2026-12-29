@@ -11,6 +11,7 @@ import {
   validarConjunto,
 } from "./campos.ts";
 import type { NodoEnPestana } from "./pestana.ts";
+import { UNSENT_TEXT_ATTR } from "./texto-sin-mandar.ts";
 
 const NOMBRES: Record<Conjunto, { titulo: string; uno: string }> = {
   etiquetas: { titulo: "Etiquetas", uno: "la etiqueta" },
@@ -36,6 +37,7 @@ export function montarFichas(raiz: HTMLElement, campo: Conjunto, nodo: NodoEnPes
   nuevo.type = "text";
   nuevo.autocomplete = "off";
   nuevo.placeholder = "añadir…";
+  nuevo.setAttribute(UNSENT_TEXT_ATTR, "");
   nuevo.setAttribute("aria-label", `Añadir ${uno}`);
   const aviso = doc.createElement("span");
   aviso.className = "conjunto-aviso";

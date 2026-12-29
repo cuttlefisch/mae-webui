@@ -8,6 +8,7 @@
 import { CampoInvalido, claveGuardada, comprobarPropiedad, type Propiedad } from "./campos.ts";
 import type { Fichas } from "./fichas.ts";
 import type { NodoEnPestana } from "./pestana.ts";
+import { UNSENT_TEXT_ATTR } from "./texto-sin-mandar.ts";
 
 interface Fila {
   tr: HTMLTableRowElement;
@@ -56,6 +57,7 @@ export function montarPropiedades(raiz: HTMLElement, nodo: NodoEnPestana): Ficha
     c.placeholder = pista;
     c.setAttribute("aria-label", etiqueta);
     c.setAttribute("aria-describedby", aviso.id);
+    c.setAttribute(UNSENT_TEXT_ATTR, "");
     c.addEventListener("input", () => {
       if (aviso.textContent) decir("");
     });

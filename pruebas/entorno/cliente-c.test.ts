@@ -20,6 +20,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
 } from "../../src/demonio/kb.ts";
 import type { NodoCompartido } from "../../src/editor/nodo.ts";
 import { type Conexion, epocaDe, ProveedorMae } from "../../src/editor/proveedor.ts";
@@ -51,13 +52,19 @@ async function kbNueva(nodos: Record<string, string>): Promise<string> {
       cuerpo,
       creado: "0",
     }));
-    await a.pedir("kb/share", {
+    const compartida = await a.pedir("kb/share", {
       kb_id: kb,
       name: kb,
       creator: "editor-a",
       collection_state: estadoBase64(docColeccion(kb, "editor-a", lista, id)),
       nodes: lista.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      kb,
+      lista.map((n) => n.id),
+      compartida,
+    );
     await a.pedir("kb/add_member", {
       kb_id: kb,
       member: huellaEditor("editor-b"),

@@ -3,9 +3,24 @@
 // src/componentes/marco.ts): el nombre de cada vista y el título de la pestaña; el icono y el nombre de
 // cada pestaña; cuándo un clic cierra el cajón.
 import { describe, expect, it } from "vitest";
-import { tabTitle, viewName } from "../../src/editor/cabecera.ts";
+import { rememberTitles, tabTitle, viewName } from "../../src/editor/cabecera.ts";
 import { clickClosesDrawer, inertBehind, tabIcon, tabLabel } from "../../src/componentes/marco.ts";
 import { HEADER_TEXT } from "../../src/editor/textos-cabecera.ts";
+
+describe("rememberTitles", () => {
+  it("guarda el último título de una página que deja el índice: la ruta no pasa a su id", () => {
+    const vistos = new Map<string, string>();
+    rememberTitles(vistos, [
+      { id: "n1", titulo: "Plan de copias" },
+      { id: "n2", titulo: "Otra" },
+    ]);
+    rememberTitles(vistos, [{ id: "n2", titulo: "Otra, renombrada" }]);
+    const titulo = (id: string) => vistos.get(id);
+    expect(viewName({ vista: "nodo", kb: "k", nodo: "n1" }, titulo, "en")).toBe("Plan de copias");
+    expect(viewName({ vista: "nodo", kb: "k", nodo: "n2" }, titulo, "en")).toBe("Otra, renombrada");
+    expect(viewName({ vista: "nodo", kb: "k", nodo: "n3" }, titulo, "en")).toBe("n3");
+  });
+});
 
 describe("viewName y tabTitle", () => {
   const titulos = new Map([["n1", "Plan de copias"]]);

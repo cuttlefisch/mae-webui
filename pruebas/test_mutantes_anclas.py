@@ -96,6 +96,14 @@ def problemas_de_anclas(listas, raiz):
                 problemas.append(f"{lista}: «{nombre}»: el ancla está {veces} veces en {fichero}")
             if ancla == cambio:
                 problemas.append(f"{lista}: «{nombre}»: el cambio es igual que el ancla")
+        # Dos nombres para el mismo cambio en el mismo sitio: uno de los dos no prueba nada más.
+        por_cambio = {}
+        for nombre, entrada in sorted(entradas.items()):
+            por_cambio.setdefault(tuple(entrada), []).append(nombre)
+        for nombres in por_cambio.values():
+            if len(nombres) > 1:
+                problemas.append(f"{lista}: el mismo cambio en el mismo sitio, con dos nombres: "
+                                 + ", ".join(f"«{n}»" for n in nombres))
     return problemas
 
 
@@ -174,6 +182,12 @@ class Comprobador(unittest.TestCase):
     def test_un_nombre_repetido_falla(self):
         self.lista("mutar_x.py", 'M = {"r": ("src/a.ts", "uno", "1"), "r": ("src/a.ts", "uno", "2")}\n')
         self.assertEqual(self.problemas(), ["mutar_x.py:M: el mutante «r» está más de una vez"])
+
+    def test_el_mismo_cambio_con_dos_nombres_falla(self):
+        self.lista("mutar_x.py", 'M = {"a": ("src/a.ts", "uno", "1"), "b": ("src/a.ts", "uno", "1"),'
+                   ' "c": ("src/a.ts", "uno", "2")}\n')
+        self.assertEqual(self.problemas(),
+                         ["mutar_x.py:M: el mismo cambio en el mismo sitio, con dos nombres: «a», «b»"])
 
     def test_cada_lista_M_y_M_algo_se_lee_y_sin_importarla(self):
         # Importarla correría sus mutantes (o fallaría): aquí, una que lanza al importarse.

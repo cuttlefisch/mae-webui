@@ -1,4 +1,5 @@
 #+title: ADR-0015 — Imágenes: adjuntos de la KB, nunca dentro del texto
+#+ESTADO_ADR: Propuesta
 
 * Estado
 

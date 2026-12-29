@@ -18,6 +18,7 @@
 // demonio se le habla con NODE_EXTRA_CA_CERTS=<su certificado>, si es autofirmado.
 import { VERSION_DESARROLLO } from "../src/servicio/bff/registro.ts";
 import { crearServidor, type OpcionesServidor } from "../src/servicio/bff/servidor.ts";
+import { TODAS } from "../src/servicio/bff/pasarela.ts";
 import {
   APLICACION_LECTOR,
   CLIENTE_LECTOR,
@@ -38,10 +39,16 @@ export const origenLector = () => `https://127.0.0.1:${String(puertoLector())}`;
  * Las opciones del servidor del lector de desarrollo (sin el secreto en ningún otro sitio). Con
  * `construccion` (la carpeta de npm run construir:editor), también el editor a través del servidor:
  * sus páginas, /ws y las rutas del editor bajo /_/, solo desde su propio origen. Con `registro`, el
- * registro de actividad en la salida (sin proxy delante: la dirección, la del socket).
+ * registro de actividad en la salida (sin proxy delante: la dirección, la del socket). Con
+ * `kbPorOmision`, las direcciones del sitio de antes (MAE_WEB_KB_POR_OMISION; antiguas.ts).
  */
 export function opcionesDesarrollo(
-  o: { construccion?: string; registro?: boolean; firmar?: readonly string[] } = {},
+  o: {
+    construccion?: string;
+    registro?: boolean;
+    firmar?: readonly string[] | typeof TODAS;
+    kbPorOmision?: string;
+  } = {},
 ): OpcionesServidor {
   const origen = origenLector();
   const demonio = `https://127.0.0.1:${String(puertoDemonioLector())}`;
@@ -72,24 +79,36 @@ export function opcionesDesarrollo(
           },
         }),
     ...(o.registro === true ? { registro: { version: VERSION_DESARROLLO, proxies: 0 } } : {}),
+    ...(o.kbPorOmision === undefined ? {} : { antiguas: { porOmision: o.kbPorOmision } }),
   };
 }
 
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
   // Con --editor, el editor construido (npm run construir:editor, en dist-editor/).
   const conEditor = process.argv.includes("--editor");
-  // Con --firmar=<kb>,<kb>, el editor firma cada edición en esas KB (como MAE_WEB_FIRMAR_KBS).
-  const firmar = process.argv
+  // Con --firmar=<kb>,<kb>, el editor firma cada edición en esas KB (como MAE_WEB_FIRMAR_KBS); con
+  // --firmar=*, en todas (como en producción: MAE_WEB_FIRMAR_KBS=*).
+  const textoFirmar = process.argv
     .find((a) => a.startsWith("--firmar="))
     ?.slice("--firmar=".length)
-    .split(",")
-    .map((k) => k.trim())
-    .filter((k) => k !== "");
+    .trim();
+  const firmar =
+    textoFirmar === "*"
+      ? TODAS
+      : textoFirmar
+          ?.split(",")
+          .map((k) => k.trim())
+          .filter((k) => k !== "");
+  // Con --kb-por-omision=<kb>, las direcciones del sitio de antes (como MAE_WEB_KB_POR_OMISION).
+  const kbPorOmision = process.argv
+    .find((a) => a.startsWith("--kb-por-omision="))
+    ?.slice("--kb-por-omision=".length);
   const { servidor } = crearServidor(
     opcionesDesarrollo({
       ...(conEditor ? { construccion: join(RAIZ, "dist-editor") } : {}),
       registro: process.argv.includes("--registro"),
       ...(firmar === undefined ? {} : { firmar }),
+      ...(kbPorOmision === undefined ? {} : { kbPorOmision }),
     }),
   );
   servidor.listen(puertoLector(), "127.0.0.1", () => {

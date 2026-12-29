@@ -16,6 +16,7 @@
 // huella, edita, y lo escrito se ve en el lector, por el mismo servidor. La sesión pasa del tope del demonio
 // renovando con ticket (MAE #1006), sin desconectarse. Sin vincular, o fuera del grupo del demonio, el
 // editor termina con su mensaje.
+import { esAvisoDeCsp } from "../../comun/avisos-csp.ts";
 import { usableKbTitle } from "../../../src/editor/titulo-kb.ts";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { editar } from "../editar.ts";
@@ -35,13 +36,14 @@ import { HEADER_TEXT } from "../../../src/editor/textos-cabecera.ts";
 import { montarEntornoServidor, type EntornoServidor } from "./entorno-servidor.ts";
 import { NEGATIVAS_TERMINALES } from "../../../src/editor/transporte-c.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
-import { guardarCopia } from "../clave-pasos.ts";
-import { KEY_PAGE_TEXT } from "../../../src/editor/textos-clave.ts";
+import { KEY_PAGE_TEXT, KEY_TEXT } from "../../../src/editor/textos-clave.ts";
 
 /** Lo que dice la página de la clave (en inglés: la página no lee el idioma elegido). */
 const P = KEY_PAGE_TEXT.en;
 
-test.describe.configure({ mode: "serial", timeout: 240_000 });
+// Cada prueba se prepara sola (vincula, desvincula, entra): una que falla no deja sin correr a las
+// demás. De una en una lo hace la configuración (workers: 1 con OIDC), no el modo.
+test.describe.configure({ mode: "default", timeout: 240_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
 test.use({
   ignoreHTTPSErrors: true,
@@ -86,12 +88,7 @@ function vigilar(ctx: BrowserContext, page: Page): { cuerpos: string[]; csp: str
       .catch(() => undefined);
   });
   page.on("console", (m) => {
-    // El favicon que Firefox pide solo (no es de la página; /_/ y el lector no tienen) no cuenta.
-    if (
-      /Content Security Policy|Content-Security-Policy|CSP/i.test(m.text()) &&
-      !/favicon\.ico/.test(m.text())
-    )
-      csp.push(m.text());
+    if (esAvisoDeCsp(m.text())) csp.push(m.text());
   });
   return { cuerpos, csp };
 }
@@ -109,10 +106,18 @@ const editorDe = (nodo: string) =>
 const boton = (page: Page, nombre: string) =>
   page.getByRole("button", { name: nombre, exact: true });
 
-test("sin sesión, el enlace de un nodo del editor lleva a authentik y, al entrar, vuelve a él en la misma pestaña", async ({
+test("sin sesión, el enlace de un nodo del editor lleva a authentik y, al entrar, vuelve a él en la misma pestaña; en una KB que no firma, sin clave no se crea ninguna sola", async ({
   page,
   context,
 }) => {
+  // Usuario 1, sin vincular. Este servidor no firma en ninguna KB (sin MAE_WEB_FIRMAR_KBS): la clave sola
+  // no va (auto-key.ts, autoKeyAllowed), y la página se queda, con el aviso de la cuenta. Lo de una
+  // KB que firma, oidc-clave-sola.spec.ts. Se mira el estado final, no un momento: el 15/12 esta
+  // prueba miraba la dirección justo al entrar, antes de que la KB decidiera, y pasaba o no según
+  // quién llegaba antes.
+  const d = elDemonio();
+  const usuario1 = await cuentaLector("usuario1");
+  await desvincular(d, usuario1);
   // Como el enlace «Editar» del lector: sin ?editor= (eso es de las pruebas, no de producción).
   const ruta = `/_/editor/${KB_LECTOR}/nodo/${encodeURIComponent(PAGINAS_LECTOR.portada.id)}`;
   const r = await page.request.get(`${ORIGEN}${ruta}`, { maxRedirects: 0 });
@@ -125,6 +130,23 @@ test("sin sesión, el enlace de un nodo del editor lleva a authentik y, al entra
   await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "dentro", {
     timeout: 30_000,
   });
+  // El estado final: el aviso de la cuenta (la KB ya decidió: sin clave sola), en la misma página.
+  await expect(page.locator("#preparar-cuenta")).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(`${ORIGEN}${ruta}`);
+  // Ninguna clave se creó ni se vinculó.
+  expect(
+    (await filas(d)).filter((f) => f.issuer === usuario1.iss && f.subject === usuario1.sub),
+  ).toEqual([]);
+  // El control: la misma lectura ve una vinculación cuando la hay. Si filas no leyera nada,
+  // lo de arriba no probaría nada.
+  await vincular(d, usuario1, d.lectora);
+  try {
+    expect(
+      (await filas(d)).filter((f) => f.issuer === usuario1.iss && f.subject === usuario1.sub),
+    ).toHaveLength(1);
+  } finally {
+    await desvincular(d, usuario1);
+  }
   // Ninguna ventana de más (antes, la de entrar se quedaba abierta en la página de inicio).
   expect(context.pages()).toEqual([page]);
 });
@@ -148,7 +170,227 @@ test("usuario1 entra por el servidor: el índice, servido por él, dice quién e
   expect(csp).toEqual([]);
 });
 
-test("usuario1 vincula una clave generada en el navegador por prueba de posesión; vinculada a una editora, el editor edita por /ws y el lector lo ve; pasa del tope renovando con ticket", async ({
+/**
+ * Usuario 1 crea su clave en el navegador (prueba de posesión) y la vinculación queda como «proof»; después,
+ * su cuenta se vincula a la huella editora de la KB (con el demonio en marcha, la CLI no puede dar de
+ * alta miembros: la editora se dio de alta al arrancar). Devuelve el estado de la página de la clave.
+ */
+async function claveDeAnaYEditora(
+  page: Page,
+  d: ReturnType<typeof elDemonio>,
+  cuenta: Awaited<ReturnType<typeof cuentaLector>>,
+) {
+  await entrar(page, "usuario1");
+  await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
+  const estado = page.getByRole("status");
+  // Un solo paso (ADR-0017, enmienda del 2026-12-04): se crea, se guarda en este navegador y se
+  // vincula; sin el alta en la KB, la página espera el acceso.
+  await boton(page, "Create my key").click();
+  await expect(page.locator("#clave")).toHaveAttribute("data-fase", "esperando", {
+    timeout: 30_000,
+  });
+  const huella = (await page.locator("#clave-huella").textContent())?.trim() ?? "";
+  expect(huella).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
+  await expect(estado).toHaveText(P.created(huella));
+  expect(
+    (await filas(d))
+      .filter((f) => f.issuer === cuenta.iss && f.subject === cuenta.sub)
+      .map((f) => [f.fingerprint, f.bound_by]),
+  ).toEqual([[huella, "proof"]]);
+  const editora = d.editora;
+  if (editora === undefined) throw new Error("el demonio no tiene huella editora");
+  await vincular(d, cuenta, editora);
+  return estado;
+}
+
+// #73 (incidencia de GitHub): en cuarentena del 28/12/2026 al 29/12/2026. La causa: vincular() desvincula
+// antes la cuenta, y eso revoca la clave del navegador; si llegaba con la sesión de la página abierta,
+// MAE la cerraba con 4410 y la sesión terminaba sin poder reanudarse, así que «Check again» no pedía
+// nada. Arreglado (la clave revocada se reanuda desde fuera); la siguiente prueba fuerza ese cruce.
+// Al fallar, esta dice la fase de la página, su texto y si «Check again» estaba activo.
+test("con el acceso, la página de la clave vuelve sola a la KB al pulsar «Check again» (#73)", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const d = elDemonio();
+  const cuenta = await cuentaLector("usuario1");
+  await desvincular(d, cuenta);
+  try {
+    const estado = await claveDeAnaYEditora(page, d, cuenta);
+    // Con el acceso, la página de la clave vuelve sola a la KB (sin esperar al siguiente reintento:
+    // «Check again»); la sesión vuelve a conectar sin cerrar la pestaña.
+    await boton(page, "Check again").click();
+    try {
+      await expect(page).toHaveURL(`${ORIGEN}/_/editor/${KB_LECTOR}/?editor=usuario1`, {
+        timeout: 30_000,
+      });
+    } catch (e) {
+      // #73: cómo estaba la página al no volver (sin tokens ni huellas: la fase, el texto y el botón).
+      const fase = await page
+        .locator("#clave")
+        .getAttribute("data-fase")
+        .catch(() => "?");
+      const texto = (await estado.textContent().catch(() => "?"))?.trim().slice(0, 300);
+      const activo = await boton(page, "Check again")
+        .isEnabled()
+        .catch(() => "?");
+      throw new Error(
+        `la página de la clave no volvió a la KB (#73): fase ${String(fase)}, estado «${String(texto)}», «Check again» activo: ${String(activo)}; ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
+    await expect(page.locator("#estado")).toHaveAttribute("data-estado", "en-linea", {
+      timeout: 30_000,
+    });
+  } finally {
+    await desvincular(d, cuenta);
+  }
+});
+
+// #73, lo que ve quien no tiene otra clave: su clave se revoca mientras la página
+// de la clave espera el acceso, y ninguna otra queda vinculada a la cuenta. La página lo dice (la cuenta
+// ya no tiene clave) y deja de esperar, en un plazo, en los dos navegadores; antes se quedaba en
+// «Comprobando…».
+test("la clave revocada mientras la página de la clave espera, sin otra vinculada: lo dice y deja de esperar (#73)", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const d = elDemonio();
+  const cuenta = await cuentaLector("usuario1");
+  await desvincular(d, cuenta);
+  try {
+    await entrar(page, "usuario1");
+    await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
+    await boton(page, "Create my key").click();
+    await expect(page.locator("#clave")).toHaveAttribute("data-fase", "esperando", {
+      timeout: 30_000,
+    });
+    // La sesión de después de vincular, terminada sin acceso: la clave aún no es de la KB.
+    await expect(page.locator("#clave")).toHaveAttribute("data-motivo-sesion", "pendiente", {
+      timeout: 30_000,
+    });
+    // Un administrador la quita (y la revoca); no vincula otra.
+    await desvincular(d, cuenta);
+    await boton(page, "Check again").click();
+    await expect(page.getByRole("status")).toHaveText(P.keyNoLongerBound, { timeout: 15_000 });
+    await expect(page.locator("#clave")).not.toHaveAttribute("data-fase", "esperando");
+    await expect(boton(page, "Create my key")).toBeVisible();
+  } finally {
+    await desvincular(d, cuenta);
+  }
+});
+
+// #73, a propósito: la clave del navegador se revoca (desvincular la cuenta la revoca, MAE v0.14.309)
+// justo cuando la página de la clave abre su sesión tras vincularla, como un administrador que la
+// sustituye mientras se espera el acceso. MAE cierra esa sesión con 4410 (key_revoked) en lugar de
+// contestar kb/join. Antes, la página se quedaba en «Comprobando…» y «Check again» no pedía nada; ahora,
+// con la cuenta vinculada a otra clave que es de la KB, vuelve a ella. Si el cierre no llegó a cruzarse
+// (la sesión acabó antes), la prueba vale igual y lo dice en su anotación.
+test("la clave revocada mientras la página de la clave abre su sesión: con otra vinculada, «Check again» vuelve a la KB (#73)", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const d = elDemonio();
+  const cuenta = await cuentaLector("usuario1");
+  const editora = d.editora;
+  if (editora === undefined) throw new Error("el demonio no tiene huella editora");
+  await desvincular(d, cuenta);
+  try {
+    await entrar(page, "usuario1");
+    await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
+    // Los motivos por los que terminó la sesión, todos (no solo el último).
+    // En sessionStorage: sigue ahí si la página vuelve sola a la KB (misma pestaña, mismo origen).
+    await page.evaluate(() => {
+      const m = document.getElementById("clave");
+      sessionStorage.setItem("motivos-73", "[]");
+      if (m === null) return;
+      new MutationObserver(() => {
+        const v = m.dataset["motivoSesion"];
+        const vistos = JSON.parse(sessionStorage.getItem("motivos-73") ?? "[]") as string[];
+        if (v !== undefined && v !== "" && vistos.at(-1) !== v) {
+          vistos.push(v);
+          sessionStorage.setItem("motivos-73", JSON.stringify(vistos));
+        }
+      }).observe(m, { attributes: true, attributeFilter: ["data-motivo-sesion"] });
+    });
+    await boton(page, "Create my key").click();
+    // En cuanto la vinculación por prueba está en la tabla, se revoca (sin esperar a nada más).
+    const fin = Date.now() + 30_000;
+    for (;;) {
+      const f = await filas(d);
+      if (
+        f.some((x) => x.issuer === cuenta.iss && x.subject === cuenta.sub && x.bound_by === "proof")
+      )
+        break;
+      if (Date.now() > fin) throw new Error("la vinculación por prueba no llegó a la tabla");
+    }
+    await desvincular(d, cuenta);
+    await vincular(d, cuenta, editora);
+    // Esperando el acceso; o ya dijo que la cuenta no tiene clave (su comprobación cayó entre
+    // desvincular y vincular la otra: uno de los finales buenos, abajo).
+    await expect
+      .poll(
+        async () =>
+          (await page
+            .locator("#clave")
+            .getAttribute("data-fase")
+            .catch(() => null)) === "esperando" ||
+          (
+            (await page
+              .getByRole("status")
+              .textContent()
+              .catch(() => null)) ?? ""
+          ).trim() === P.keyNoLongerBound,
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    // La sesión de después de vincular ya terminó (por la clave revocada, o sin acceso aún), o la página
+    // ya volvió sola a la KB: en Firefox la revocación puede llegar como un corte (sin-conexion) y la
+    // reconexión de siempre entra ya con la otra clave (la suite entera del 29/12). Por el motivo, no
+    // por «bloqueado», que también es el de antes de vincular (sin-vincular).
+    const enLaKb = () => page.url().startsWith(`${ORIGEN}/_/editor/${KB_LECTOR}/?editor=usuario1`);
+    const estadoClave = () =>
+      enLaKb()
+        ? Promise.resolve(null)
+        : page
+            .getByRole("status")
+            .textContent({ timeout: 1_000 })
+            .catch(() => null);
+    // Lo que puede pasar, todo bien: la página vuelve a la KB (la cuenta tiene otra clave, la de la
+    // editora), o dice que la cuenta ya no tiene clave (si su comprobación cayó entre desvincular y
+    // vincular la otra). Nunca quedarse callada esperando (el fallo de #73).
+    const acabo = async () =>
+      enLaKb() || ((await estadoClave()) ?? "").trim() === P.keyNoLongerBound;
+    const motivoAhora = () =>
+      page
+        .locator("#clave")
+        .getAttribute("data-motivo-sesion", { timeout: 1_000 })
+        .catch(() => null);
+    await expect
+      .poll(
+        async () =>
+          (await acabo()) || /^(?:pendiente|clave-sustituida)$/.test((await motivoAhora()) ?? ""),
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    if (!(await acabo())) await boton(page, "Check again").click();
+    await expect.poll(acabo, { timeout: 30_000 }).toBe(true);
+    const motivos = await page
+      .evaluate(() => JSON.parse(sessionStorage.getItem("motivos-73") ?? "[]") as string[])
+      .catch(() => [] as string[]);
+    const final = enLaKb() ? "volvió a la KB" : "dijo que la cuenta ya no tiene clave";
+    test.info().annotations.push({
+      type: "#73",
+      description: motivos.includes("clave-sustituida")
+        ? `el cierre 4410 se cruzó con la sesión de la página (lo que se prueba); ${final}`
+        : `no se cruzó como 4410 (${motivos.join(", ") || "sin motivo"}); ${final}`,
+    });
+  } finally {
+    await desvincular(d, cuenta);
+  }
+});
+
+test("usuario1 vincula una clave generada en el navegador por prueba de posesión; vinculada a una editora, el editor edita por /ws y el lector lo ve; pasa del tope renovando con ticket; la CSP exige Trusted Types", async ({
   page,
   context,
 }) => {
@@ -159,37 +401,13 @@ test("usuario1 vincula una clave generada en el navegador por prueba de posesió
   const { portada } = PAGINAS_LECTOR;
   try {
     const { csp } = vigilar(context, page);
-    await entrar(page, "usuario1");
-    await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave?editor=usuario1`);
-    const estado = page.getByRole("status");
-    await boton(page, "Generate the key").click();
-    await expect(estado).toContainText("Key generated");
-    const huella = (await page.locator("#clave-huella").textContent()) ?? "";
-    expect(huella).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
-    // Vincular va tras guardar la copia.
-    await guardarCopia(page, "una frase de prueba bastante larga");
-    await boton(page, "Bind to my account").click();
-    await expect(estado).toContainText(P.boundDone, { timeout: 30_000 });
-    expect(
-      (await filas(d))
-        .filter((f) => f.issuer === cuenta.iss && f.subject === cuenta.sub)
-        .map((f) => [f.fingerprint, f.bound_by]),
-    ).toEqual([[huella, "proof"]]);
-
-    // Para editar, la cuenta, vinculada a una huella editora de la KB (con el demonio en marcha, la CLI
-    // no puede dar de alta miembros: la editora se dio de alta al arrancar). El editor, con la misma
-    // sesión, entra por /ws como esa huella.
-    const editora = d.editora;
-    if (editora === undefined) throw new Error("el demonio no tiene huella editora");
-    await vincular(d, cuenta, editora);
+    await claveDeAnaYEditora(page, d, cuenta);
+    // Sin pasar por «Check again» (#73, la prueba de arriba): al editor, con la misma sesión, que
+    // entra por /ws como la huella editora.
     const editor = await context.newPage();
     const cspEditor: string[] = [];
     editor.on("console", (m) => {
-      if (
-        /Content Security Policy|Content-Security-Policy|CSP|Trusted ?Type/i.test(m.text()) &&
-        !/favicon\.ico/.test(m.text())
-      )
-        cspEditor.push(m.text());
+      if (esAvisoDeCsp(m.text())) cspEditor.push(m.text());
     });
     await editor.goto(editorDe(portada.id));
     await expect(editor.locator("#sesion")).toHaveAttribute("data-estado", "dentro");
@@ -473,9 +691,11 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
           m.barraBajoCabecera,
           `${vista}, ${String(ancho)} px: la barra, bajo la cabecera`,
         ).toBe(true);
-        // El panel derecho: columna en pantalla ancha, cajón cerrado en la mediana y en la estrecha.
+        // El panel derecho: columna en pantalla ancha, cajón cerrado en la mediana y en la estrecha. En
+        // las dos vistas de aquí (una página y el índice, con su grafo de toda la KB, como en la portada
+        // del sitio).
         expect(m.derecho, `${vista}, ${String(ancho)} px: el panel derecho a la vista`).toBe(
-          vista === "un nodo" && ancho >= 1280,
+          ancho >= 1280,
         );
       }
 
@@ -491,7 +711,9 @@ test("la disposición a 1920, 1366, 1024 y 390 px: nada se pisa ni se sale; la K
       await page.locator("#clave-resumen").click({ timeout: 5000 });
       await page.locator("#clave-abrir").click({ timeout: 5000 });
       await expect(page.locator("#clave-copia-elegir")).toBeVisible();
-      await page.getByRole("button", { name: "Cancelar" }).click({ timeout: 5000 });
+      await page
+        .getByRole("button", { name: KEY_TEXT.en.cancelar, exact: true })
+        .click({ timeout: 5000 });
       await page.locator("#clave-resumen").click({ timeout: 5000 });
       await page.locator("#kb-actual").click({ timeout: 5000 });
       await expect(page.locator(`#mis-kbs a[aria-current="page"]`)).toBeVisible();
@@ -567,6 +789,60 @@ test("usuario3, vinculada pero fuera del grupo del demonio: el editor termina co
     });
   } finally {
     await desvincular(d, cuenta);
+  }
+});
+
+// ADR-0023, paso 2: con el editor, una navegación a la portada o a una página de una KB de la persona
+// (aquí sin la revisión) va a la app, y sus etiquetas también (enmienda de ADR-0023 del 28/12); lo que no
+// navega sigue en el sitio; y quien no
+// pasa la puerta de grupo no va a la app (el demonio le niega también kb/query.my_kbs).
+test("ADR-0023, paso 2: navegando, una página, la portada y las etiquetas de una KB de usuario1 van a la app; un programa, al sitio; usuario3, fuera del grupo, a la 404", async ({
+  browser,
+}) => {
+  const d = elDemonio();
+  const { portada, otra } = PAGINAS_LECTOR;
+  const lector = (id: string) => `${ORIGEN}/kb/${KB_LECTOR}/${encodeURIComponent(id)}`;
+  const editora = d.editora;
+  if (editora === undefined) throw new Error("el demonio no tiene huella editora");
+  const usuario1 = await cuentaLector("usuario1");
+  const usuario3 = await cuentaLector("usuario3");
+  await vincular(d, usuario1, editora);
+  const ctxA = await browser.newContext({ ignoreHTTPSErrors: true });
+  const ctxC = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const page = await ctxA.newPage();
+    await entrar(page, "usuario1");
+    await page.goto(lector(otra.id));
+    await expect(page).toHaveURL(
+      `${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${encodeURIComponent(otra.id)}`,
+    );
+    await expect(page.locator("#titulo")).toHaveValue(otra.titulo, { timeout: 30_000 });
+    await page.goto(`${ORIGEN}/kb/${KB_LECTOR}/`);
+    await expect(page).toHaveURL(`${ORIGEN}/_/editor/${KB_LECTOR}/`);
+    // Un programa (sin Sec-Fetch-Mode: navigate): la página del sitio, como antes.
+    const r = await ctxA.request.get(lector(portada.id), { maxRedirects: 0 });
+    expect(r.status()).toBe(200);
+    expect(await r.text()).toContain(portada.titulo);
+    // Las etiquetas, navegando, también a la app (ADR-0023, enmienda del 28/12): /tags, a su índice.
+    await page.goto(`${ORIGEN}/kb/${KB_LECTOR}/tags`);
+    await expect(page).toHaveURL(`${ORIGEN}/_/editor/${KB_LECTOR}/`);
+    // Lo que no navega sigue recibiendo la página de etiquetas del sitio.
+    const rt = await ctxA.request.get(`${ORIGEN}/kb/${KB_LECTOR}/tags`, { maxRedirects: 0 });
+    expect(rt.status()).toBe(200);
+
+    // Usuario 3, con la misma clave (de la KB), pero fuera del grupo del demonio: sin la puerta, iría a la app.
+    await desvincular(d, usuario1);
+    await vincular(d, usuario3, editora);
+    const pc = await ctxC.newPage();
+    await entrar(pc, "usuario3");
+    const rc = await pc.goto(lector(otra.id));
+    expect(rc?.status()).toBe(404);
+    await expect(pc).toHaveURL(lector(otra.id));
+  } finally {
+    await ctxA.close();
+    await ctxC.close();
+    await desvincular(d, usuario1);
+    await desvincular(d, usuario3);
   }
 });
 

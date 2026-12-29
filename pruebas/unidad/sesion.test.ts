@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { desdeEntorno, leerIdentidad } from "../../src/editor/identidad.ts";
 import type { Estado } from "../../src/editor/oidc.ts";
 import { CONTROLS_TEXT } from "../../src/editor/textos-controles.ts";
+import { pageHasUnsentText } from "../../src/editor/texto-sin-mandar.ts";
 import {
+  AVISO_ACTIVIDAD_MS,
   ClienteSesion,
   consultarKb,
   ControlSesion,
@@ -16,8 +18,10 @@ import {
   leerMisKbs,
   type PedirConsulta,
   type PuertoSesion,
+  refrescoPeriodico,
   RUTA_CONSULTA_SERVIDOR,
   type SesionDelTrabajador,
+  vigilarActividad,
 } from "../../src/editor/sesion.ts";
 
 /** Un texto del demonio que no tiene que llegar a ninguna pestaña. */
@@ -203,6 +207,27 @@ describe("ControlSesion", () => {
     expect(a.recibido).toEqual([
       { t: "sesion/error", que: "mis-kbs", mensaje: "kb/query.my_kbs: 401 invalid_token" },
     ]);
+  });
+
+  it("mis KB sin sesión (401): se mira la sesión otra vez, para que la página diga que terminó; con otro fallo (403, 502), no", async () => {
+    for (const [estado, veces] of [
+      [401, 1],
+      [403, 0],
+      [502, 0],
+    ] as const) {
+      let miradas = 0;
+      const { s } = sesionFalsa();
+      s.refrescar = () => {
+        miradas++;
+        return Promise.resolve();
+      };
+      const c = new ControlSesion(s, "https://mae-web.example", () => respuesta(estado, {}));
+      const a = puerto();
+      c.conectar(a.p);
+      await a.mandar({ t: "sesion/mis-kbs" });
+      expect(a.recibido, String(estado)).toHaveLength(1);
+      expect(miradas, String(estado)).toBe(veces);
+    }
   });
 });
 
@@ -426,6 +451,23 @@ describe("entrar desde la pestaña (ClienteSesion)", () => {
     expect(t.ventanas[0]?.cerrada).toBe(true);
   });
 
+  it("con texto sin mandar en un formulario (y el cuerpo ya mandado), también en una ventana aparte", () => {
+    const t = pestana();
+    t.c.unsentText = () => true;
+    t.c.entrar();
+    t.llegar({ t: "sesion/autorizar", url: URL_ENTRAR, pendiente: false });
+    expect(t.idas).toEqual([]);
+    expect(t.ventanas).toEqual([
+      { url: URL_ENTRAR, nombre: "mae-web-entrar", cerrada: false, opener: null },
+    ]);
+    t.llegar({ t: "sesion/estado", estado: DENTRO });
+    expect(t.ventanas[0]?.cerrada).toBe(true);
+  });
+
+  it("mira los formularios de la página por omisión (texto-sin-mandar.ts)", () => {
+    expect(pestana().c.unsentText).toBe(pageHasUnsentText);
+  });
+
   it("una ventana bloqueada lo dice (y no se va de la pestaña: perdería los cambios)", () => {
     const t = pestana();
     t.bloquear();
@@ -450,5 +492,138 @@ describe("entrar desde la pestaña (ClienteSesion)", () => {
     expect(t.errores).toEqual(
       urls.flatMap(() => Array<string>(2).fill(CONTROLS_TEXT.en.session.signInElsewhere)),
     );
+  });
+});
+
+describe("la actividad de la sesión: lo de fondo va marcado; lo que hace la persona, se avisa", () => {
+  it("mis KB de fondo llevan X-Mae-Web-Fondo: 1; las que pide la persona, no", async () => {
+    const { s } = sesionFalsa();
+    const cabeceras: (Record<string, string> | undefined)[] = [];
+    const c = new ControlSesion(s, "https://mae-web.example", (_url, init) => {
+      cabeceras.push(init.headers);
+      return respuesta(200, { jsonrpc: "2.0", id: 1, result: { kbs: [] } });
+    });
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/mis-kbs", fondo: true });
+    await a.mandar({ t: "sesion/mis-kbs" });
+    expect(cabeceras.map((h) => h?.["X-Mae-Web-Fondo"])).toEqual(["1", undefined]);
+  });
+
+  it("sesion/actividad mira /_/yo como de la persona, y solo con sesión", async () => {
+    const { s, entrar } = sesionFalsa();
+    const mirados: (boolean | undefined)[] = [];
+    s.refrescar = (fondo?: boolean) => {
+      mirados.push(fondo);
+      return Promise.resolve();
+    };
+    const c = new ControlSesion(s, "https://mae-web.example");
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/actividad" });
+    expect(mirados).toEqual([]);
+    entrar();
+    await a.mandar({ t: "sesion/actividad" });
+    expect(mirados).toEqual([undefined]);
+    expect(a.recibido).toEqual([]);
+  });
+
+  it("el temporizador no pide nada con la pestaña oculta; a la vista, pide de fondo", () => {
+    const doc = { visibilityState: "hidden" };
+    const pedidas: boolean[] = [];
+    const tic = refrescoPeriodico(doc, (fondo) => pedidas.push(fondo));
+    tic();
+    expect(pedidas).toEqual([]);
+    doc.visibilityState = "visible";
+    tic();
+    expect(pedidas).toEqual([true]);
+  });
+
+  it("teclado y puntero avisan, a lo más una vez por minuto; lo de un script, nunca", () => {
+    const oyentes = new Map<string, (e: Event) => void>();
+    let ahora = 1000;
+    let avisos = 0;
+    vigilarActividad(
+      {
+        addEventListener: (t: string, f: unknown) => {
+          oyentes.set(t, f as (e: Event) => void);
+        },
+      },
+      () => avisos++,
+      () => ahora,
+    );
+    expect([...oyentes.keys()].sort()).toEqual([
+      "keydown",
+      "load",
+      "pointerdown",
+      "touchstart",
+      "wheel",
+    ]);
+    const usar = (t: string, isTrusted = true) => oyentes.get(t)?.({ isTrusted } as Event);
+    usar("keydown", false);
+    expect(avisos).toBe(0);
+    usar("keydown");
+    ahora += AVISO_ACTIVIDAD_MS - 1;
+    usar("pointerdown");
+    expect(avisos).toBe(1);
+    ahora += 1;
+    usar("wheel");
+    expect(avisos).toBe(2);
+  });
+});
+
+describe("la actividad también es la de los marcos, y sigue tras un fallo de /_/yo", () => {
+  function documento(marcos: unknown[] = []) {
+    const oyentes = new Map<string, (e: Event) => void>();
+    return {
+      oyentes,
+      addEventListener: (t: string, f: unknown) => {
+        oyentes.set(t, f as (e: Event) => void);
+      },
+      querySelectorAll: () => marcos,
+      usar: (t: string, isTrusted = true) => oyentes.get(t)?.({ isTrusted } as Event),
+    };
+  }
+
+  it("lo de la persona en un marco que ya está, o que carga después o de nuevo, avisa", () => {
+    const antes = documento();
+    const pagina = documento([{ contentDocument: antes }, { contentDocument: null }]);
+    let ahora = 0;
+    let avisos = 0;
+    vigilarActividad(
+      pagina,
+      () => avisos++,
+      () => (ahora += AVISO_ACTIVIDAD_MS),
+    );
+    antes.usar("wheel");
+    antes.usar("keydown", false);
+    expect(avisos).toBe(1);
+    for (const tipo of ["keydown", "pointerdown", "touchstart"]) {
+      const despues = documento();
+      pagina.oyentes.get("load")?.({ target: { contentDocument: despues } } as unknown as Event);
+      despues.usar(tipo);
+    }
+    expect(avisos).toBe(4);
+    // La carga de otra cosa (una imagen) no es un marco.
+    pagina.oyentes.get("load")?.({ target: {} } as unknown as Event);
+  });
+
+  it("sesion/actividad tras un fallo de /_/yo («error») lo vuelve a leer; fuera, no", async () => {
+    const { s } = sesionFalsa();
+    let estado: Estado = { estado: "error", mensaje: "sin servidor" };
+    let leidas = 0;
+    Object.defineProperty(s, "estado", { get: () => estado });
+    s.refrescar = () => {
+      leidas++;
+      return Promise.resolve();
+    };
+    const c = new ControlSesion(s, "https://mae-web.example");
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/actividad" });
+    expect(leidas).toBe(1);
+    estado = { estado: "fuera", mensaje: "fuera" };
+    await a.mandar({ t: "sesion/actividad" });
+    expect(leidas).toBe(1);
   });
 });

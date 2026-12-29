@@ -1,0 +1,10 @@
+Procedencia de los ficheros de esta carpeta: las respuestas esperadas de kb/query.search de MAE (ADR-053
+enmienda 1: las reglas de la búsqueda por palabras, #1237), copiadas byte a byte, sin tocar. No se edita
+aquí: si MAE lo cambia, se vuelve a copiar de su commit y se cambian juntos esta nota y su huella. La
+prueba pruebas/unidad/busqueda-datos.test.ts comprueba la huella y lee cada caso.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: v0.14.296 (commit 9c77257e9845c7168ecfdbf8675734cf2e00b811)
+Ruta: docs/verification/fixtures/kb-search/query_search.json
+Copiado: 2026-12-09.
+sha256: d7f740caf5e7e0999026e2fcc24ec978295b9ca6c7981adef77314223155a474

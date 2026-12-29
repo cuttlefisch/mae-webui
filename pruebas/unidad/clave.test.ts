@@ -4,7 +4,8 @@
 // y el sujeto de la sesión (sin audiencia, no se vincula), diga lo que diga el reto; el suelo de la frase,
 // el de mae-crypto; que olvidar borra la clave y pone a cero la memoria de su instancia; que nada se
 // escribe en ningún almacén del navegador; y que los errores no llevan secretos. Y la carga del WASM
-// (src/mae-crypto/cargar.ts), con su huella.
+// (src/mae-crypto/cargar.ts), con su huella. Y guardarla en el dispositivo (ADR-0017, enmienda del
+// 2026-12-04): al SharedWorker solo va la clave envuelta, y se vuelve a abrir solo bajo su huella.
 //
 // Y las salidas: olvidar no espera a lo que está en curso (lo cancela), y la clave se olvida sola al
 // salir de la página (pagehide, también hacia la caché de ida y vuelta; freeze) y tras INACTIVIDAD_MS
@@ -39,13 +40,14 @@ import {
   type RetoDeLaSesion,
   SinRespuesta,
 } from "../../src/editor/sesion.ts";
+import { avisoDeOlvido, VIDA_ENLACE_COPIA_MS } from "../../src/editor/clave-vista.ts";
 import {
-  avisoAlOlvidar,
-  avisoDeOlvido,
-  VIDA_ENLACE_COPIA_MS,
-} from "../../src/editor/clave-vista.ts";
+  type ClaveEnvuelta,
+  esClaveEnvuelta,
+  RegistroIlegible,
+} from "../../src/editor/clave-dispositivo.ts";
 import { cargarMaeCrypto, HuellaIncorrecta } from "../../src/mae-crypto/cargar.ts";
-import { KEY_PAGE_TEXT, KEY_TEXT } from "../../src/editor/textos-clave.ts";
+import { KEY_TEXT } from "../../src/editor/textos-clave.ts";
 import { WASM_SHA256 } from "../../src/mae-crypto/huella.ts";
 import { huellaDeLinea } from "../../desarrollo/entorno.ts";
 import { entropiaFija } from "../comun/entropia-de-prueba.ts";
@@ -341,7 +343,6 @@ describe("la clave de la página (clave.ts)", () => {
         expect(await fallo(clave.guardar(f, otra))).toBeInstanceOf(FalloDeClave);
       }
       expect(instancias[0]?.llamadas.filter((l) => l.op === "backupSeal")).toHaveLength(0);
-      expect(clave.vista?.copiaHecha).toBe(false);
       const copia = await clave.guardar(FRASE, FRASE);
       const sobre = JSON.parse(copia.texto) as Record<string, unknown>;
       expect([sobre["v"], sobre["kdf"], sobre["fingerprint"]]).toEqual([
@@ -355,55 +356,76 @@ describe("la clave de la página (clave.ts)", () => {
     PLAZO_KDF,
   );
 
-  it(
-    "olvidar: solo con la copia guardada y confirmada (o descartando una sin vincular); borra la clave del módulo y pone a cero la memoria de su instancia",
-    async () => {
-      const { clave, instancias } = claveDePrueba();
-      await clave.generar("a");
-      const c = instancias[0];
-      if (c === undefined) throw new Error("sin instancia");
-      // La prueba ve la semilla en la memoria del módulo: si no, no probaría nada.
-      expect(c.contiene(c.semilla)).toBe(true);
-      expect(() => {
-        clave.olvidar();
-      }).toThrow(FalloDeClave);
-      expect(() => {
-        clave.confirmarGuardada();
-      }).toThrow(FalloDeClave);
-      await clave.guardar(FRASE, FRASE);
-      expect(() => {
-        clave.olvidar();
-      }).toThrow(FalloDeClave);
-      clave.confirmarGuardada();
-      clave.olvidar();
-      expect(clave.vista).toBeUndefined();
-      // forget del asa, y después la instancia entera retirada: su memoria, toda a cero.
-      const ops = c.llamadas.map((l) => l.op);
-      expect(ops.slice(-2)).toEqual(["forget", "dispose"]);
-      expect(c.contiene(c.semilla)).toBe(false);
-      expect(c.memoria().every((b) => b === 0)).toBe(true);
-      expect(() => c.m.generate()).toThrow(/retired/);
-      // Otra clave, en otra instancia.
-      await clave.generar("b");
-      expect(instancias).toHaveLength(2);
-    },
-    PLAZO_KDF,
-  );
-
-  it("descartar sin copia: solo una clave sin vincular; una vinculada pide su copia", async () => {
+  it("olvidarYa: sin condiciones (no hay copia obligatoria); borra la clave del módulo y pone a cero la memoria de su instancia", async () => {
     const { clave, instancias } = claveDePrueba();
     await clave.generar("a");
-    clave.olvidar({ sinCopia: true });
+    const c = instancias[0];
+    if (c === undefined) throw new Error("sin instancia");
+    // La prueba ve la semilla en la memoria del módulo: si no, no probaría nada.
+    expect(c.contiene(c.semilla)).toBe(true);
+    expect(clave.olvidarYa()?.etiqueta).toBe("a");
     expect(clave.vista).toBeUndefined();
-    expect(instancias[0]?.memoria().every((b) => b === 0)).toBe(true);
-    const { v } = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD));
+    // forget del asa, y después la instancia entera retirada: su memoria, toda a cero.
+    const ops = c.llamadas.map((l) => l.op);
+    expect(ops.slice(-2)).toEqual(["forget", "dispose"]);
+    expect(c.contiene(c.semilla)).toBe(false);
+    expect(c.memoria().every((b) => b === 0)).toBe(true);
+    expect(() => c.m.generate()).toThrow(/retired/);
+    // Otra clave, en otra instancia; olvidar sin clave no falla.
     await clave.generar("b");
-    await clave.vincular(v);
-    expect(() => {
-      clave.olvidar({ sinCopia: true });
-    }).toThrow(FalloDeClave);
-    expect(clave.vista?.huella).toMatch(/^SHA256:/);
-    expect(instancias[1]?.contiene(instancias[1].semilla)).toBe(true);
+    expect(instancias).toHaveLength(2);
+    clave.olvidarYa();
+    expect(clave.olvidarYa()).toBeUndefined();
+  });
+
+  it("guardar en el dispositivo: al SharedWorker solo va la clave envuelta (nunca la semilla), y abre otra vez la misma clave; la de otra huella, no", async () => {
+    const { clave, instancias } = claveDePrueba();
+    const v = await clave.generar("a");
+    const c = instancias[0];
+    if (c === undefined) throw new Error("sin instancia");
+    const dado: ClaveEnvuelta[] = [];
+    const vista = await clave.guardarEnDispositivo((e) => {
+      dado.push(e);
+      return Promise.resolve();
+    });
+    expect(vista.enDispositivo).toBe(true);
+    expect(dado).toHaveLength(1);
+    const e = dado[0] as ClaveEnvuelta;
+    expect(esClaveEnvuelta(e)).toBe(true);
+    expect(e.huella).toBe(v.huella);
+    expect(Object.keys(e).sort()).toEqual(["cifrado", "envoltura", "huella", "iv", "v"]);
+    // La semilla (la de la entropía fija de la prueba) no va en lo envuelto.
+    expect(Buffer.from(e.cifrado).includes(Buffer.from(c.semilla))).toBe(false);
+    expect(Buffer.from(e.iv).includes(Buffer.from(c.semilla))).toBe(false);
+    // Un fallo al guardar se dice, y la clave no queda como guardada.
+    const { clave: otra } = claveDePrueba();
+    await otra.generar("b");
+    await expect(
+      otra.guardarEnDispositivo(() => Promise.reject(new Error("lleno"))),
+    ).rejects.toThrow("lleno");
+    expect(otra.vista?.enDispositivo).toBe(false);
+    otra.olvidarYa();
+    // Olvidada, se vuelve a abrir de lo envuelto: la misma huella, en una instancia nueva.
+    clave.olvidarYa();
+    const abierta = await clave.abrirDeDispositivo(e, v.huella);
+    expect([abierta.huella, abierta.origen, abierta.enDispositivo]).toEqual([
+      v.huella,
+      "dispositivo",
+      true,
+    ]);
+    expect(instancias).toHaveLength(2);
+    clave.olvidarYa();
+    // Pedida como de otra huella: no se abre, ni se crea una instancia.
+    const otraHuella = `SHA256:${createHash("sha256").update("otra").digest("base64").replace(/=+$/, "")}`;
+    expect(await fallo(clave.abrirDeDispositivo(e, otraHuella))).toBeInstanceOf(RegistroIlegible);
+    expect(instancias).toHaveLength(2);
+    // Alterada, tampoco.
+    const alterada = { ...e, cifrado: Uint8Array.from(e.cifrado, (b, i) => (i === 0 ? b ^ 1 : b)) };
+    expect(await fallo(clave.abrirDeDispositivo(alterada, v.huella))).toBeInstanceOf(
+      RegistroIlegible,
+    );
+    expect(instancias).toHaveLength(2);
+    expect(clave.vista).toBeUndefined();
   });
 
   it(
@@ -412,9 +434,8 @@ describe("la clave de la página (clave.ts)", () => {
       const { clave, instancias } = claveDePrueba();
       const k = await clave.generar("a");
       const copia = await clave.guardar(FRASE, FRASE);
-      clave.confirmarGuardada();
       await expect(clave.abrir(copia.texto, FRASE)).rejects.toThrow(FalloDeClave);
-      clave.olvidar();
+      clave.olvidarYa();
 
       const mala = await fallo(clave.abrir(copia.texto, FRASE + "x"));
       expect((mala as MaeCryptoError).code).toBe("open");
@@ -437,13 +458,12 @@ describe("la clave de la página (clave.ts)", () => {
       expect(clave.vista).toBeUndefined();
 
       const abierta = await clave.abrir(copia.texto, FRASE);
-      expect([abierta.huella, abierta.origen, abierta.guardada]).toEqual([
+      expect([abierta.huella, abierta.origen, abierta.enDispositivo]).toEqual([
         k.huella,
         "abierta",
-        true,
+        false,
       ]);
-      // Abierta de una copia, se puede olvidar sin más.
-      clave.olvidar();
+      clave.olvidarYa();
       expect(clave.vista).toBeUndefined();
     },
     PLAZO_KDF,
@@ -503,7 +523,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
       expect(clave.vista).toBeUndefined();
       expect(c.llamadas.map((l) => l.op).slice(-2)).toEqual(["forget", "dispose"]);
       expect(aCero(c)).toBe(true);
-      expect(s.dichos.map((d) => [d.motivo, d.vista?.guardada])).toEqual([["salida", false]]);
+      expect(s.dichos.map((d) => [d.motivo, d.vista?.etiqueta])).toEqual([["salida", "a"]]);
     }
   });
 
@@ -618,7 +638,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
           s.ventana.dispatchEvent(new Event("pagehide"));
           expect(s.dichos.map((d) => [d.motivo, d.vista?.huella])).toEqual([["salida", v.huella]]);
         } else {
-          expect(clave.olvidar({ sinCopia: true })?.huella).toBe(v.huella);
+          expect(clave.olvidarYa()?.huella).toBe(v.huella);
         }
         expect(clave.vista).toBeUndefined();
       }
@@ -631,50 +651,31 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
     }
   });
 
-  it(
-    "descartar u olvidar con la vinculación presentada y sin respuesta: la vista y lo que se dice, que pudo hacerse; cancelada antes de presentarse (en el reto), no",
-    async () => {
-      const d = new DemonioDeVinculacion(ISS, SUB, AUD);
-      const { v } = vinculadorCon(d);
-      for (const colgado of ["reto", "vincular"] as const) {
-        for (const sinCopia of [true, false]) {
-          const { clave } = claveDePrueba();
-          const presentada = diferida<undefined>();
-          const vinculador: Vinculador = {
-            reto: (h) => (colgado === "reto" ? new Promise(() => undefined) : v.reto(h)),
-            vincular: () => {
-              presentada.ok(undefined);
-              return new Promise(() => undefined);
-            },
-          };
-          await clave.generar("a");
-          if (!sinCopia) {
-            await clave.guardar(FRASE, FRASE);
-            clave.confirmarGuardada();
-          }
-          void clave.vincular(vinculador).catch(() => undefined);
-          if (colgado === "vincular") await presentada.p;
-          else await new Promise((r) => setTimeout(r, 0));
-          const olvidada = clave.olvidar({ sinCopia });
-          const aviso = avisoAlOlvidar(olvidada, sinCopia);
-          // En inglés: la página de la clave no lee el idioma elegido (textos-clave.ts).
-          const p = KEY_PAGE_TEXT.en;
-          expect(aviso.startsWith(sinCopia ? p.discarded : p.forgotten)).toBe(true);
-          if (colgado === "vincular") {
-            expect(olvidada?.vinculacionIncierta).toBe(true);
-            expect(aviso).toContain(SI_SE_VINCULO);
-          } else {
-            expect(olvidada?.vinculacionIncierta).not.toBe(true);
-            expect(aviso).not.toContain(SI_SE_VINCULO);
-          }
-        }
-      }
-      expect(SI_SE_VINCULO).toBe(
-        "si la vinculación llegó a hacerse, un administrador tiene que desvincularla",
-      );
-    },
-    PLAZO_KDF,
-  );
+  it("olvidar con la vinculación presentada y sin respuesta: la vista dice que pudo hacerse; cancelada antes de presentarse (en el reto), no", async () => {
+    const d = new DemonioDeVinculacion(ISS, SUB, AUD);
+    const { v } = vinculadorCon(d);
+    for (const colgado of ["reto", "vincular"] as const) {
+      const { clave } = claveDePrueba();
+      const presentada = diferida<undefined>();
+      const vinculador: Vinculador = {
+        reto: (h) => (colgado === "reto" ? new Promise(() => undefined) : v.reto(h)),
+        vincular: () => {
+          presentada.ok(undefined);
+          return new Promise(() => undefined);
+        },
+      };
+      await clave.generar("a");
+      void clave.vincular(vinculador).catch(() => undefined);
+      if (colgado === "vincular") await presentada.p;
+      else await new Promise((r) => setTimeout(r, 0));
+      const olvidada = clave.olvidarYa();
+      if (colgado === "vincular") expect(olvidada?.vinculacionIncierta).toBe(true);
+      else expect(olvidada?.vinculacionIncierta).not.toBe(true);
+    }
+    expect(SI_SE_VINCULO).toBe(
+      "si la vinculación llegó a hacerse, un administrador tiene que desvincularla",
+    );
+  });
 
   it("la vinculación sin respuesta a tiempo lo dice (pudo hacerse), y una negativa después no lo borra; el reto sin respuesta, no; una negativa sola, tampoco", async () => {
     const d = new DemonioDeVinculacion(ISS, SUB, AUD);
@@ -693,8 +694,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
     expect(clave.vista?.vinculacionIncierta).toBe(true);
     // Otra vez, y el demonio dice que no (quizá porque la primera se hizo): sigue sin saberse.
     await fallo(clave.vincular(con(() => Promise.reject(negativa))));
-    expect(clave.vista?.vinculacionIncierta).toBe(true);
-    expect(avisoAlOlvidar(clave.olvidar({ sinCopia: true }), true)).toContain(SI_SE_VINCULO);
+    expect(clave.olvidarYa()?.vinculacionIncierta).toBe(true);
 
     // Una negativa sola: el demonio no vinculó.
     await clave.generar("b");
@@ -735,7 +735,7 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
       const enCurso = clave.vincular(colgado);
       await Promise.resolve();
       expect(senales.map((x) => x.aborted)).toEqual([false]);
-      clave.olvidar({ sinCopia: true });
+      clave.olvidarYa();
       expect(clave.vista).toBeUndefined();
       expect(instancias[0] !== undefined && aCero(instancias[0])).toBe(true);
       expect(senales.map((x) => x.aborted)).toEqual([true]);
@@ -797,20 +797,19 @@ describe("las salidas: olvidar no espera, y la clave se olvida sola al salir y s
     expect(aCero(c)).toBe(true);
   });
 
-  it("lo que se dice al olvidarla sola: por qué, y si había copia; el enlace de la copia vive un minuto (clave.spec.ts lo escribe)", () => {
+  it("lo que se dice al olvidarla sola a medio paso: por qué, y que se vuelva a probar; el enlace de la copia vive un minuto (clave.spec.ts lo escribe)", () => {
     const vista = {
       huella: "SHA256:x",
       publica: "p",
       etiqueta: "a",
       origen: "generada" as const,
-      copiaHecha: true,
-      guardada: true,
+      enDispositivo: true,
     };
     expect(avisoDeOlvido({ motivo: "inactividad", vista })).toBe(
-      "The key was forgotten after 10 minutes without activity: it is no longer on this page. To use it again, open its copy.",
+      "The key was forgotten from this page after 10 minutes without activity: what was in progress was cancelled. Try again.",
     );
-    expect(avisoDeOlvido({ motivo: "salida", vista: { ...vista, guardada: false } })).toMatch(
-      /^The key was forgotten when you left the page, with no saved copy: it is lost\./,
+    expect(avisoDeOlvido({ motivo: "salida", vista })).toBe(
+      "The key was forgotten from this page when you left: what was in progress was cancelled. Try again.",
     );
     expect(VIDA_ENLACE_COPIA_MS).toBe(60_000);
   });
@@ -829,7 +828,7 @@ describe("nada en los almacenes del navegador", () => {
   });
 
   it(
-    "en todo el flujo (generar, vincular, guardar, olvidar, abrir, olvidar) nadie toca localStorage, sessionStorage, IndexedDB, la caché ni las cookies",
+    "en todo el flujo (generar, vincular, guardar en el dispositivo, la copia, olvidar, abrir, olvidar) nadie toca localStorage, sessionStorage, IndexedDB, la caché ni las cookies",
     async () => {
       const espia = espiarAlmacenes();
       restaurar = espia.restaurar;
@@ -837,11 +836,13 @@ describe("nada en los almacenes del navegador", () => {
       const { v } = vinculadorCon(new DemonioDeVinculacion(ISS, SUB, AUD));
       await clave.generar("a");
       await clave.vincular(v);
+      // Lo que se guarda en el dispositivo va al SharedWorker (aquí, a una función): la página no
+      // toca ningún almacén.
+      await clave.guardarEnDispositivo(() => Promise.resolve());
       const copia = await clave.guardar(FRASE, FRASE);
-      clave.confirmarGuardada();
-      clave.olvidar();
+      clave.olvidarYa();
       await clave.abrir(copia.texto, FRASE);
-      clave.olvidar();
+      clave.olvidarYa();
       expect(espia.tocados).toEqual([]);
     },
     PLAZO_KDF,
@@ -901,13 +902,12 @@ describe("los errores no llevan secretos", () => {
       await anotar(clave.guardar(FRASE, FRASE + "?"));
       await clave.vincular(v);
       const copia = await clave.guardar(FRASE, FRASE);
-      clave.confirmarGuardada();
-      clave.olvidar();
+      clave.olvidarYa();
       await anotar(clave.abrir(copia.texto, `${FRASE}-otra`));
       await clave.generar("b");
       await anotar(clave.vincular(v));
       d.retoDado = { aud: "https://otro.example" };
-      clave.olvidar({ sinCopia: true });
+      clave.olvidarYa();
       await clave.generar("c");
       await anotar(clave.vincular(v));
       expect(mensajes).toHaveLength(4);

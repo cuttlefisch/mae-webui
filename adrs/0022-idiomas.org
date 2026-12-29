@@ -1,0 +1,91 @@
+#+title: ADR-0022 — Los idiomas de la interfaz: inglés por omisión, español por persona
+#+ESTADO_ADR: Decidida
+
+* Estado
+
+Decidida (2026-12-07): la interfaz en inglés por omisión, el español a elección de cada persona, y
+los catálogos terminados para que ninguna pantalla mezcle los dos.
+
+La propuesta del 2026-11-28 (español por omisión, inglés por persona) no llegó a fusionarse; el
+código ya tomó el inglés por omisión (=idioma.ts=). Este ADR recoge lo decidido el 7/12 en lugar de
+aquella propuesta.
+
+* Contexto
+
+La interfaz empezó en español, escrita directamente en el código (=textContent= en cada módulo) y en
+las páginas (=app.html=, =clave.html=). Desde el 28/11 las vistas nuevas leen sus textos de catálogos
+con los dos idiomas (los doce módulos =textos-*.ts=), y el idioma lo da =idioma.ts=: el
+elegido en este navegador si lo hay, y si no, el inglés. No hay selector en la interfaz ni idioma de
+la instancia: hoy, en la práctica, todo lo que está en un catálogo sale en inglés, y lo que no, en el
+español con el que se escribió. Por eso una misma pantalla mezcla los dos (los flujos 13 y 16, por
+ejemplo).
+
+Lo que no cambia: los mensajes de MAE (sus negativas, en inglés) no se muestran tal cual; mae-web los
+dice en palabras por su =kind=, en el idioma de la interfaz.
+
+* Decisión
+
+1. *Catálogos tipados, por área*: cada área de la interfaz (la carcasa, la sesión, la clave, el
+   formato, la revisión…) tiene su catálogo, un módulo con un objeto por idioma, =en= y =es=, con las
+   mismas claves: TypeScript lo comprueba (los dos con el mismo tipo). Un texto con datos es una
+   función (=(n) => …=), no una plantilla que se rellena en la página. Sin bibliotecas de traducción
+   (una dependencia más en la cadena de suministro para lo que hace un objeto).
+2. *El idioma de cada persona*, por este orden: el que eligió en la interfaz (un selector en el menú
+   de la cuenta, recordado en este navegador: es una comodidad de quien lo usa, no un dato que se
+   deba guardar en otro sitio); si no eligió, el de su cuenta (la reclamación =locale= del proveedor
+   de identidad, si la manda); si no, el de la instancia (=MAE_WEB_IDIOMA=, en la configuración del
+   servidor, que llega en =/_/yo=); y si no, *inglés*.
+3. *Las páginas*: los textos de =app.html= y =clave.html= llevan su clave (=data-texto="…"=) y se
+   ponen al cargar la página, con =textContent= (nada se lee como marcado; la CSP y Trusted Types no
+   cambian). =lang= del documento, el del idioma elegido.
+4. *Fechas y números*, con =Intl= y el idioma elegido.
+5. *Ninguna pantalla mezcla*: todo texto a la vista sale de un catálogo. Una prueba unitaria lo
+   comprueba (lo que se escribe con =textContent= en =src/editor= sale de uno) y que cada catálogo tiene
+   las mismas claves en los dos idiomas.
+6. *Las pruebas de los flujos*: en inglés, la matriz entera; uno en español, en la matriz reducida (un
+   ancho y un modo), para que un texto sin traducir o un desborde por un texto más largo se vea.
+7. *Por pasos*: primero lo que más se ve (la cabecera, la sesión, la clave, el índice, el estado y los
+   avisos) y el selector; después el resto, área por área, cada una en su solicitud.
+
+* Consecuencias
+
+- Quien trabaja en español lo elige una vez en el menú de la cuenta; una instancia puede ir en español
+  con =MAE_WEB_IDIOMA=es=.
+- Cada texto nuevo se escribe dos veces; el tipo del catálogo no deja olvidar ninguno.
+- Los textos en los commits, los ADR y los comentarios siguen en español.
+- El contenido de las páginas va en su idioma; esto es solo la interfaz.
+
+* Alternativas descartadas
+
+- *Español por omisión* (la propuesta del 28/11): el inglés es lo más común en este tipo de
+  herramientas.
+- *Un catálogo único para todo*: mezcla áreas que cambian por separado, y cada cambio tocaría el
+  mismo fichero.
+- *Construir una versión por idioma*: duplica la construcción y la imagen; el idioma de cada persona
+  no se podría cambiar sin cambiar de dirección.
+- *Una biblioteca de traducción (i18next, FormatJS)*: lo que da (plurales, interpolación) lo cubren
+  las funciones de los catálogos, sin otra dependencia.
+
+* Qué la haría revisar
+
+- Un tercer idioma, o textos que necesiten reglas de plural que una función no lleve bien.
+- Que el texto lo escriban personas que no tocan el código: entonces, ficheros de traducción fuera
+  de él.
+
+* Hecho: las pantallas de lectura (2026-12-15)
+
+- La prueba del punto 5 está en =pruebas/unidad/textos-lectura.test.ts=, para los módulos de las
+  pantallas de lectura (su lista, =READER_SCREENS=). Busca en el código una frase (dos palabras seguidas)
+  escrita fuera de un catálogo. No cuentan los catálogos (un objeto con =en= y =es=), el mensaje de un
+  error que se construye (diagnóstico), la consola, ni los valores que son fichas (=class=, =rel=).
+- Fallaba en cuatro módulos (el estado de la conexión, la KB no válida, el historial y la vista de solo
+  lectura) y en los textos fijos de la sesión. Ahora el historial tiene su catálogo
+  (=textos-historial.ts=). Los textos fijos de la sesión, que el trabajador compartido da en español
+  porque no sabe el idioma de la pantalla, los dice la pantalla en el suyo (=sessionMessageIn=). Otra
+  prueba los mantiene iguales a los de =oidc.ts= y =sesion-servidor.ts=. El enlace «Ir al contenido»
+  y «Ver más» de =app.html= salen de un catálogo.
+- Límites conocidos:
+  - una palabra suelta sin acentos («Importada») no la ve la búsqueda;
+  - el detalle de un error de protocolo se enseña tal cual, tras el texto del catálogo;
+  - la página de error de la vuelta de entrar (=/_/vuelta=, la pinta el servidor) solo está en español;
+  - las pantallas del editor (propiedades, fichas, clave) quedan para su área (punto 7).

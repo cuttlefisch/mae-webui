@@ -85,6 +85,16 @@ M = {
 # Las anclas de pruebas/test_mutantes_anclas.py y el propio corredor: que caiga si deja pasar lo que
 # tiene que ver. nombre: (fichero, fragmento, sustituto, «fichero.py:Clase.prueba»)
 M_PRUEBAS = {
+ # el lector del registro de la revisión (scripts/registro-revision.py): que no
+ # pierda un evento y que no ponga a una persona por otra
+ "registro: se pierde el último evento": ("scripts/registro-revision.py", "    cabecera, cuerpo, cabeza = filas[0], filas[1:-1], filas[-1]", "    cabecera, cuerpo, cabeza = filas[0], filas[1:-2], filas[-1]", 'test_registro_revision.py:LosCasosDeLaPractica.test_ningun_evento_se_pierde'),
+ "registro: sin la excepción de quien es autor": ("scripts/registro-revision.py", "    return f\"{', '.join(partes)}, motivo: {o.get('reason')}\"", "    return \"\"", 'test_registro_revision.py:LosCasosDeLaPractica.test_e_aprobado_y_puesto_en_vigor_por_su_autor_cada_uno_con_su_motivo'),
+ "registro: las personas, contadas por evento": ("scripts/registro-revision.py", '            huellas.add(a["principal"])', '            huellas.add(str(e["linea"]))', 'test_registro_revision.py:LosCasosDeLaPractica.test_e_aprobado_y_puesto_en_vigor_por_su_autor_cada_uno_con_su_motivo'),
+ "registro: una huella sin vincular, sin decirlo": ("scripts/registro-revision.py", '        return f"sin vincular ({huella})"', "        return huella", 'test_registro_revision.py:LoQueNoSeAdivina.test_una_huella_sin_fila_sale_tal_cual'),
+ "nombres: un sujeto dos veces pasa": ("scripts/nombres-idp.py", "        if sujeto in vistos:\n            raise Fallo", "        if False:\n            raise Fallo", 'test_nombres_idp.py:NombresDelProveedor.test_un_sujeto_dos_veces_es_un_error_y_no_escribe_nada'),
+ "registro: dos personas con el mismo nombre, sin marcar": ("scripts/registro-revision.py", "    if nombre in nombres_repetidos(nombres or {}):", "    if False:", 'test_registro_revision.py:LoQueNoSeAdivina.test_dos_personas_con_el_mismo_nombre_se_marcan'),
+ "registro: nombres que no nombran a nadie, sin aviso": ("scripts/registro-revision.py", "    sin_ninguno = nombres is not None and bool(sujetos) and not (sujetos & set(nombres))", "    sin_ninguno = False", 'test_registro_revision.py:LoQueNoSeAdivina.test_un_fichero_de_nombres_que_no_nombra_a_nadie_del_documento_se_dice'),
+ "registro: una huella, a otra persona": ("scripts/registro-revision.py", "    c = cuentas.get(huella)\n", "    c = next(iter(cuentas.values()), None)\n", 'test_registro_revision.py:LosCasosDeLaPractica.test_cada_persona_por_su_huella_en_la_tabla_de_vinculaciones'),
  "anclas: una que está dos veces vale": ("pruebas/test_mutantes_anclas.py", "            if veces != 1:", "            if veces == 0:", 'test_mutantes_anclas.py:Comprobador.test_un_ancla_dos_veces_falla'),
  "anclas: una que no está vale": ("pruebas/test_mutantes_anclas.py", "            if veces != 1:", "            if veces > 1:", 'test_mutantes_anclas.py:Comprobador.test_cada_lista_M_y_M_algo_se_lee_y_sin_importarla'),
  "anclas: un nombre repetido vale": ("pruebas/test_mutantes_anclas.py", '                    problemas.append(f"{lista}: el mutante «{n}» está más de una vez")\n', "                    pass\n", 'test_mutantes_anclas.py:Comprobador.test_un_nombre_repetido_falla'),

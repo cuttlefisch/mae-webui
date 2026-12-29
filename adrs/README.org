@@ -13,7 +13,7 @@ de MAE son ADR de MAE, no de aquí ([[file:0011-mae-como-fuente-externa.org][ADR
 | [[file:0005-identidad-authentik-primero.org][0005]] | Identidad: Authentik como primer proveedor | Propuesta |
 | [[file:0006-niveles-de-acceso.org][0006]] | Niveles de acceso aplicados por el demonio; v1 sin curador | Propuesta |
 | [[file:0007-historial-papelera-retencion.org][0007]] | Historial, papelera y retención | Propuesta |
-| [[file:0008-estructura-como-proyeccion.org][0008]] | La estructura es una proyección, nunca un lugar | Propuesta |
+| [[file:0008-estructura-como-proyeccion.org][0008]] | La estructura es una proyección, nunca un lugar | Aceptada en parte |
 | [[file:0009-agente-de-estructura.org][0009]] | Agente de estructura con identidad propia y revisión humana | Propuesta |
 | [[file:0010-rendimiento-del-analizador.org][0010]] | Presupuestos de rendimiento del analizador | Propuesta |
 | [[file:0011-mae-como-fuente-externa.org][0011]] | MAE como fuente externa | Aceptada |
@@ -27,3 +27,10 @@ de MAE son ADR de MAE, no de aquí ([[file:0011-mae-como-fuente-externa.org][ADR
 | [[file:0019-sistema-de-diseno-compartido.org][0019]] | Un sistema de diseño compartido por el lector y el editor: contrato de marcado, CSS sobre tokens y comportamiento | Propuesta |
 | [[file:0020-rutas-del-editor.org][0020]] | Las rutas del editor: una carcasa y un enrutador (sin recargar entre las vistas de una KB) | Decidida |
 | [[file:0021-flujos-de-uso.org][0021]] | Los flujos de uso: definidos, probados en local en una matriz y revisados en capturas | Decidida |
+| [[file:0022-idiomas.org][0022]] | Los idiomas de la interfaz: inglés por omisión, español por persona | Decidida |
+| [[file:0023-una-sola-superficie-de-lectura.org][0023]] | Una sola superficie de lectura: los enlaces /kb/ llevan a la app | Decidida |
+| [[file:0024-lo-escrito-sin-confirmar.org][0024]] | Lo escrito sin confirmar se guarda en el dispositivo, hasta que MAE lo confirme | Aceptada |
+
+El estado de cada ADR está en su línea =#+ESTADO_ADR:=, bajo el título, y la columna «Estado» de
+arriba es ese mismo estado: Propuesta, Aceptada en parte, Aceptada, Decidida, Sustituida o Retirada.
+Lo comprueba =scripts/comprobar-adrs.py= en CI.

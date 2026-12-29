@@ -103,7 +103,7 @@ it("con SIGTERM: deja de aceptar, cierra y sale con 0; el secreto no sale en nin
   const p = arrancar(entorno(n));
   await p.hasta(`servidor: http://127.0.0.1:${String(n)} para https://servidor.example`);
   // En producción, el registro de actividad, sin pedirlo.
-  await p.hasta("; registro de actividad sí\n");
+  await p.hasta("; registro de actividad sí; interno no\n");
   p.senal("SIGTERM");
   expect(await p.codigo).toBe(0);
   expect(p.salida()).toContain("servidor: SIGTERM: se deja de aceptar y se cierra");
@@ -126,4 +126,57 @@ it("con el puerto ocupado: sale con 1 y lo dice", async () => {
   const p = arrancar(entorno(n));
   expect(await p.codigo).toBe(1);
   expect(p.errores()).toContain("servidor: no se puede escuchar: EADDRINUSE");
+});
+
+/** Un GET a 127.0.0.1:puerto: el código y el cuerpo. */
+async function get(puerto: number, ruta: string): Promise<{ estado: number; cuerpo: string }> {
+  const r = await fetch(`http://127.0.0.1:${String(puerto)}${ruta}`, { redirect: "manual" });
+  return { estado: r.status, cuerpo: await r.text() };
+}
+
+it("con MAE_WEB_INTERNO_PUERTO: la salud y las métricas allí, y no en el público", async () => {
+  const n = await puerto();
+  const i = await puerto();
+  const p = arrancar({ ...entorno(n), MAE_WEB_INTERNO_PUERTO: String(i) });
+  await p.hasta(`; interno http://127.0.0.1:${String(i)} (métricas sin token)\n`);
+  expect((await get(i, "/salud/vivo")).estado).toBe(200);
+  // El demonio (demonio.invalid) no contesta: no está listo, y las métricas lo dicen.
+  expect((await get(i, "/salud/listo")).estado).toBe(503);
+  const m = await get(i, "/metricas");
+  expect(m.estado).toBe(200);
+  expect(m.cuerpo).toContain("mae_web_demonio_listo 0\n");
+  expect((await get(n, "/metricas")).cuerpo).not.toContain("mae_web_");
+  p.senal("SIGTERM");
+  expect(await p.codigo).toBe(0);
+});
+
+it("con el puerto interno ocupado: sale con 1 y lo dice", async () => {
+  const n = await puerto();
+  const i = await puerto(true);
+  const p = arrancar({ ...entorno(n), MAE_WEB_INTERNO_PUERTO: String(i) });
+  expect(await p.codigo).toBe(1);
+  expect(p.errores()).toContain("servidor: no se puede escuchar (interno): EADDRINUSE");
+});
+
+it("con MAE_WEB_METRICAS_TOKEN_FICHERO: /metricas pide el token; la salud, no", async () => {
+  const n = await puerto();
+  const i = await puerto();
+  const token = randomBytes(24).toString("base64url");
+  writeFileSync(join(dir, "metricas"), `${token}\n`);
+  const p = arrancar({
+    ...entorno(n),
+    MAE_WEB_INTERNO_PUERTO: String(i),
+    MAE_WEB_METRICAS_TOKEN_FICHERO: join(dir, "metricas"),
+  });
+  await p.hasta("(métricas con token)\n");
+  expect((await get(i, "/metricas")).estado).toBe(401);
+  const r = await fetch(`http://127.0.0.1:${String(i)}/metricas`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(r.status).toBe(200);
+  expect(await r.text()).toContain("mae_web_info");
+  expect((await get(i, "/salud/vivo")).estado).toBe(200);
+  expect(p.salida() + p.errores()).not.toContain(token.slice(0, 12));
+  p.senal("SIGTERM");
+  expect(await p.codigo).toBe(0);
 });

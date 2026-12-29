@@ -5,7 +5,13 @@
 // lo que se rechaza antes de subir sin preguntar al demonio, los bytes que pasan tal cual, el fin de la
 // sesión y los topes.
 import { randomBytes } from "node:crypto";
-import { createServer, request, type IncomingMessage, type Server } from "node:http";
+import {
+  createServer,
+  request,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { createServer as createServerTls } from "node:https";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
@@ -13,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { crearCertificadoTls } from "../../desarrollo/tls-ws.ts";
 import { conexionesHasta, subidaMedioAbierta } from "../comun/subida-medio-abierta.ts";
+import type { Evento, Registro } from "../../src/servicio/bff/registro.ts";
 import type { SesionViva } from "../../src/servicio/sesion/sesiones.ts";
 import {
   CIERRE_SESION,
@@ -104,6 +111,8 @@ async function demonioDePrueba(): Promise<Demonio> {
 /** Sesiones de mentira: id → persona y token; terminar(id) avisa como sesiones.ts. */
 class SesionesDePrueba implements FuenteDeSesiones {
   readonly vivas = new Map<string, { sub: string; token: string | null }>();
+  /** Si va, sesion.token() no contesta hasta que se cumpla lo que devuelve. */
+  alPedirToken: (() => Promise<void>) | null = null;
   private readonly oyentes = new Set<(id: string) => void>();
   de(id: string | null): SesionViva | null {
     const v = id === null ? undefined : this.vivas.get(id);
@@ -111,7 +120,7 @@ class SesionesDePrueba implements FuenteDeSesiones {
     return {
       quien: { sub: v.sub } as SesionViva["quien"],
       csrf: "x",
-      token: () => Promise.resolve(v.token),
+      token: () => (this.alPedirToken?.() ?? Promise.resolve()).then(() => v.token),
     };
   }
   alTerminar(f: (id: string) => void): () => void {
@@ -137,6 +146,7 @@ let opciones: Partial<{
   bytesPorSegundo: number;
   rafagaBytes: number;
   plazoCierreMs: number;
+  registro: Registro;
 }> = {};
 
 async function montar(): Promise<void> {
@@ -535,6 +545,25 @@ describe("los topes", () => {
     }
   });
 
+  it("el cubo de la persona se quita ya lleno, y dos conexiones siguen compartiendo uno", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await remontar({ bytesPorSegundo: 100, rafagaBytes: 200 });
+      const a = abierto(await conTicket());
+      // Pasa de sobra lo que tarda en llenarse (2 s): la siguiente conexión barre el cubo de `a`.
+      vi.setSystemTime(Date.now() + 10_000);
+      const b = abierto(await conTicket());
+      const c = cierre(a.abierto);
+      b.abierto.send("x".repeat(150));
+      await vi.waitFor(() => {
+        expect(demonio.recibidos.join("")).toContain("x");
+      });
+      a.abierto.send("y".repeat(150));
+      expect(await c).toBe(CIERRE_TOPE);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("más bytes de los que caben a la persona: 1008, y lo de más no llega al demonio", async () => {
     await remontar({ bytesPorSegundo: 1, rafagaBytes: 200 });
     const s = abierto(await conTicket());
@@ -571,5 +600,48 @@ describe("el certificado del demonio", () => {
         }),
       );
     }
+  });
+});
+
+describe("el navegador que se va mientras se renueva el token", () => {
+  it("/_/ws/ticket: no se pide ticket al demonio, y la línea dice error, sin estado ni demonio", async () => {
+    const lineas: Evento[] = [];
+    await remontar({ registro: { anotar: (e) => lineas.push(e) } });
+    let soltar = (): void => undefined;
+    const retenida = new Promise<void>((ok) => {
+      soltar = ok;
+    });
+    let llego = (): void => undefined;
+    const enEspera = new Promise<void>((ok) => {
+      llego = ok;
+    });
+    sesiones.alPedirToken = () => {
+      llego();
+      return retenida;
+    };
+    const cerradaEnElServidor = new Promise<void>((ok) => {
+      bff.once("request", (_, res: ServerResponse) => res.once("close", ok));
+    });
+    const q = request({
+      host: "127.0.0.1",
+      port: puertoBff,
+      path: "/_/ws/ticket",
+      method: "POST",
+      headers: { Origin: ORIGEN, Cookie: "s=s1", "X-Mae-Web": "1" },
+    });
+    q.on("error", () => undefined);
+    q.end();
+    await enEspera;
+    q.destroy();
+    await cerradaEnElServidor;
+    sesiones.alPedirToken = null;
+    soltar();
+    // El control: otro ticket, entero, después: ese sí se pide.
+    expect((await pedirTicket()).estado).toBe(200);
+    expect(demonio.pedidosTicket).toHaveLength(1);
+    expect(lineas.map((l) => [l.resultado, l.estado, l.demonio !== null])).toEqual([
+      ["error", null, false],
+      ["ok", 200, true],
+    ]);
   });
 });

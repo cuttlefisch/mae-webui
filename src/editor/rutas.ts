@@ -17,6 +17,12 @@
 
 import { esKbValida } from "./parametros.ts";
 
+/**
+ * La página que lleva el mapa de las plantas de una KB (acordado con MAE; pruebas/datos/plantas): su id
+ * fijo. Aquí (y no en vista-plantas.ts) porque decide adónde lleva un enlace a ella: a las plantas.
+ */
+export const FLOOR_MODEL_NODE = "floor-model";
+
 /** Donde empiezan las rutas del editor. */
 export const PREFIJO = "/_/editor/";
 

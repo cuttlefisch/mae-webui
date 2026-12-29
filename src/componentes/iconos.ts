@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Los iconos del editor y del lector (ADR-0019: componentes compartidos; del spike de UX), dibujados aquí (trazos de
-// 24×24 en currentColor), sin biblioteca. El servidor los escribe como texto (svgIcono) y la página
-// los crea como nodos (crearIcono): nunca pasan por innerHTML (Trusted Types).
+// 24×24 en currentColor), sin biblioteca. La página los crea como nodos (crearIcono):
+// nunca pasan por innerHTML (Trusted Types).
 
 type Icono = { trazo: string } | { texto: string };
 
@@ -49,17 +49,6 @@ export const ICONOS: Record<string, Icono> = {
 };
 
 const NS = "http://www.w3.org/2000/svg";
-
-/** El icono como texto SVG (para la página que compone el servidor). */
-export function svgIcono(nombre: string): string {
-  const i = ICONOS[nombre];
-  if (!i) return "";
-  const cuerpo =
-    "trazo" in i
-      ? `<path d="${i.trazo}"/>`
-      : `<text x="12" y="17" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor" stroke="none">${i.texto}</text>`;
-  return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${cuerpo}</svg>`;
-}
 
 /** El icono como nodos del DOM. */
 export function crearIcono(nombre: string, doc: Document = document): SVGSVGElement {

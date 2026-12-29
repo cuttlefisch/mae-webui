@@ -1406,15 +1406,27 @@ class Registro(unittest.TestCase):
             self.assertNotIn(rel, base.ficheros())
 
 
-# En cuarentena en la CI (2026-11-26): con los 0,75 de CPU de un trabajo, estas pruebas dependen del
-# reloj y fallan a veces («primero SIGTERM…»; con --cpus 0.75, «otro Ctrl-C mientras espera a los
-# hilos…» falla siempre). Aquí siguen corriendo; la causa está por arreglar.
-@unittest.skipIf(os.environ.get("CI") == "true", "en cuarentena en la CI: dependen del reloj")
+# Estuvieron en cuarentena en la CI (2026-11-26, incidencia #74 de GitHub): con poca CPU dependían
+# del reloj y fallaban a veces («primero SIGTERM…»; con la CPU limitada, «otro Ctrl-C mientras espera a los hilos…» fallaba siempre), porque se sincronizaban
+# con esperas fijas («le da tiempo», sleep de 0,3 y 0,5 s, sondeos cada 10 ms con plazos de 1 a
+# 10 s). Arreglado (2026-12-29): cada espera es a algo que pasa y se ve. El grupo que se apunta en
+# _GRUPOS (que avisa); la orden que escribe en una FIFO cuando ya tiene su `trap`; el SIGTERM que
+# manda el principal (se apuntan las señales de _senal); el principal que se pone a esperar a sus
+# hilos (shutdown con wait) o que recoge un resultado (as_completed); el hijo que acaba sin que
+# nadie lo recoja (waitid con WNOWAIT). Lo que no tiene que pasar se mira cuando todo ha acabado, y
+# lo que se mataba «a tiempo» se mira en las señales que se mandaron. Los plazos que quedan (GUARDA)
+# solo cortan un cuelgue: lo que se prueba tarda milisegundos.
 class Parar(unittest.TestCase):
     """Un fallo o un Ctrl-C para la pasada en seguida: no empieza nada más, las suites en curso se
     matan (su grupo de procesos entero) y no se sale hasta que los hilos han parado."""
 
+    # Segundos, solo para que una prueba rota caiga en vez de colgarse. Menos que el `sleep 30` de
+    # las órdenes: una suite que nadie mata (y que acaba sola a los 30 s) hace caer la prueba.
+    GUARDA = 20
+
     def setUp(self):
+        import signal
+        from concurrent.futures import ThreadPoolExecutor
         self.dir = tempfile.mkdtemp(prefix="parar-")
         self.addCleanup(subprocess.run, ["rm", "-rf", self.dir], check=True)
         self.registro = os.path.join(self.dir, "m.json")
@@ -1423,11 +1435,51 @@ class Parar(unittest.TestCase):
         base.GRACIA = 1
         self.addCleanup(setattr, base, "GRACIA", antes)
         self.addCleanup(base._PARANDO.clear)
-        self.addCleanup(self.limpiar_grupos)
+        # Lo que ha pasado (ver apuntar), los grupos que se apuntan en _GRUPOS (en orden) y las
+        # señales que se mandan a grupos: (desde el hilo principal, a qué grupos, cuál).
+        self.cond = threading.Condition()
+        self.hechos, self.grupos, self.senales = set(), [], []
+        prueba = self
+
+        class Apuntados(set):
+            """_GRUPOS, que además avisa de cada grupo que se apunta («grupo»)."""
+
+            def add(self, g):
+                super().add(g)
+                with prueba.cond:
+                    prueba.grupos.append(g)
+                    prueba.hechos.add("grupo")
+                    prueba.cond.notify_all()
+
+        senal_antes = base._senal
+
+        def senal(grupos, s):
+            grupos = frozenset(grupos)
+            senal_antes(grupos, s)
+            principal = threading.current_thread() is threading.main_thread()
+            with prueba.cond:
+                prueba.senales.append((principal, grupos, s))
+                if principal and s == signal.SIGTERM:
+                    prueba.hechos.add("sigterm")  # ya mandado: el principal está dando tiempo
+                prueba.cond.notify_all()
+
+        class Hilos(ThreadPoolExecutor):
+            """Apunta «esperando» cuando alguien se pone a esperar a sus hilos."""
+
+            def shutdown(self, wait=True, *, cancel_futures=False):
+                if wait:
+                    prueba.apuntar("esperando")
+                super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+        self.Hilos = Hilos
+        grupos_antes = base._GRUPOS
+        base._GRUPOS, base._senal = Apuntados(), senal
+        self.addCleanup(setattr, base, "_senal", senal_antes)
+        self.addCleanup(setattr, base, "_GRUPOS", grupos_antes)
+        self.addCleanup(self.limpiar_grupos)  # (antes de devolver _GRUPOS: limpia el de la prueba)
         # Los Ctrl-C de estas pruebas (SIGINT al hilo principal) solo valen dentro de `ctrl_c`: uno
         # que llegue fuera (un mutante a mano que sale antes) se apunta y la prueba cae, en vez de
         # tumbar unittest entero con un KeyboardInterrupt suelto.
-        import signal
         self.armado, self.tarde = False, []
 
         def manejador(senal, marco):
@@ -1446,32 +1498,71 @@ class Parar(unittest.TestCase):
             base._senal(set(base._GRUPOS), signal.SIGKILL)
             base._GRUPOS.clear()
 
+    def apuntar(self, hecho):
+        with self.cond:
+            self.hechos.add(hecho)
+            self.cond.notify_all()
+
+    def esperar_hechos(self, *hechos, alguno=False):
+        """Espera a que hayan pasado todos los `hechos` (con `alguno`, uno), como mucho GUARDA s.
+        Devuelve si pasaron."""
+        cumple = any if alguno else all
+        with self.cond:
+            return self.cond.wait_for(lambda: cumple(h in self.hechos for h in hechos), self.GUARDA)
+
+    def del_principal(self, senal):
+        """Los grupos a los que el hilo principal mandó `senal`."""
+        with self.cond:
+            return set().union(*(g for principal, g, s in self.senales if principal and s == senal))
+
     def listo(self):
-        """Un fichero que la orden crea cuando está lista (con su `trap` puesto)."""
+        """Una FIFO que la orden escribe (`echo listo > "$L"`) cuando está lista (con su `trap`
+        puesto); en cuanto lo hace se apunta «listo». Un hilo espera en select a que haya algo que
+        leer: sin mirar el reloj."""
+        import select
         marca = tempfile.mkdtemp(prefix="listo-")  # fuera de self.dir, que tiene que quedar vacío
         self.addCleanup(subprocess.run, ["rm", "-rf", marca], check=True)
-        return os.path.join(marca, "listo"), marca
+        ruta = os.path.join(marca, "listo")
+        os.mkfifo(ruta)
+        # Con la lectura abierta desde ya, la orden no se queda esperando al abrirla para escribir;
+        # y en Linux select no la da por legible hasta que alguien la ha abierto para escribir.
+        fd = os.open(ruta, os.O_RDONLY | os.O_NONBLOCK)
+        despertar, para_despertar = os.pipe()  # para que el hilo acabe si la orden nunca escribe
 
-    def esperar(self, ruta, segundos=10):
-        import time
-        limite = time.monotonic() + segundos
-        while not os.path.exists(ruta) and time.monotonic() < limite:
-            time.sleep(0.01)
-        self.assertTrue(os.path.exists(ruta), ruta)
+        def leer():
+            legibles, _, _ = select.select([fd, despertar], [], [])
+            if fd in legibles:
+                self.apuntar("listo")
+
+        hilo = threading.Thread(target=leer)
+        hilo.start()
+
+        def cerrar():
+            os.write(para_despertar, b".")
+            hilo.join()
+            for f in (fd, despertar, para_despertar):
+                os.close(f)
+
+        self.addCleanup(cerrar)
+        return ruta
 
     @contextlib.contextmanager
-    def ctrl_c(self, cuando):
-        """Mientras dura: SIGINT al hilo principal (un Ctrl-C), una vez, cuando `cuando()` sea
-        verdad. Al salir se desarma antes que nada: lo que llegue después se apunta como tarde."""
+    def ctrl_c(self, *hechos):
+        """Mientras dura: SIGINT al hilo principal (un Ctrl-C), una vez, en cuanto han pasado todos
+        los `hechos`. Al salir se desarma antes que nada: lo que llegue después se apunta como
+        tarde.
+        Cada prueba elige hechos tras los que el principal no puede salir de donde se le quiere
+        interrumpir hasta que el Ctrl-C se atiende (espera a una suite que vive 30 s)."""
         import signal
-        import threading
-        fin = threading.Event()
+        principal = threading.main_thread().ident
+        fin = []
 
         def hilo():
-            while not fin.wait(0.01):
-                if cuando():
-                    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
-                    return
+            with self.cond:
+                self.cond.wait_for(lambda: fin or all(h in self.hechos for h in hechos),
+                                   self.GUARDA)
+                if self.armado and all(h in self.hechos for h in hechos):
+                    signal.pthread_kill(principal, signal.SIGINT)
 
         t = threading.Thread(target=hilo)
         self.armado = True
@@ -1479,8 +1570,10 @@ class Parar(unittest.TestCase):
         try:
             yield
         finally:
-            self.armado = False
-            fin.set()
+            with self.cond:
+                self.armado = False
+                fin.append(True)
+                self.cond.notify_all()
             t.join()
 
     def copia(self):
@@ -1489,45 +1582,40 @@ class Parar(unittest.TestCase):
             fh.write("uno\n")
         return d
 
-    def esperar_grupo(self):
-        """El grupo de la suite que corre en otro hilo, en cuanto está."""
-        import time
-        limite = time.monotonic() + 10
-        while time.monotonic() < limite:
-            with base._CERROJO_GRUPOS:
-                if base._GRUPOS:
-                    return next(iter(base._GRUPOS))
-            time.sleep(0.01)
-        self.fail("la suite no empezó")
-
     def test_un_fallo_no_deja_empezar_a_los_demas(self):
-        # Un hilo. m0 sale VIVO y, mientras el principal imprime su línea (aquí, retenido hasta que
-        # m1 ha fallado), el hilo, libre, coge m2: el principal aún no sabe nada. Solo lo para que m1
-        # pusiera _PARANDO antes de acabar, y que cada tarea lo mire al empezar.
-        import contextlib
-        import io
-        import threading
-        llamadas = []
-        fallo, empezo = threading.Event(), threading.Event()
+        # Un hilo. m0 sale VIVO y, mientras el principal imprime su línea (retenido ahí hasta que
+        # el hilo ha pasado por todas las demás tareas), el hilo, libre, coge m1, que falla, y luego
+        # las demás: el principal aún no sabe nada. Solo las para que m1 pusiera _PARANDO antes de
+        # acabar, y que cada tarea lo mire al empezar. m1 no falla hasta que el principal tiene lo
+        # de m0: así lo de m0 sale primero de as_completed.
+        import concurrent.futures
+        llamadas, futuros = [], []
+        imprimiendo = threading.Event()
+        de_verdad = base.as_completed
+        guarda = self.GUARDA
+
+        def as_completed(fs):
+            futuros.extend(fs)  # en el orden en que se pidieron: m0…m5
+            return de_verdad(fs)
 
         def correr(d, nombre, fichero, asesinos):
             llamadas.append(nombre)
-            if nombre == "m0":
-                return [], []
             if nombre == "m1":
-                fallo.set()
+                imprimiendo.wait(guarda)
                 raise RuntimeError("roto")
-            empezo.set()
             return [], []
 
         class Salida(io.StringIO):
             def write(self, t):
                 if t.startswith("VIVO") and " m0 (" in t:
-                    fallo.wait(5)
-                    empezo.wait(1)  # si m2 va a empezar, le da tiempo (si no, espera de balde)
+                    imprimiendo.set()
+                    _, pendientes = concurrent.futures.wait(futuros[1:], guarda)
+                    if pendientes:
+                        raise AssertionError("el hilo no pasó por todas las tareas")
                 return super().write(t)
 
-        with contextlib.redirect_stdout(Salida()), self.assertRaisesRegex(RuntimeError, "roto"):
+        with (mock.patch.object(base, "as_completed", as_completed),
+              contextlib.redirect_stdout(Salida()), self.assertRaisesRegex(RuntimeError, "roto")):
             base.ejecutar_mutantes(list(self.M), self.M, self.registro, self.copia, correr, 1)
         self.assertEqual(llamadas, ["m0", "m1"])
         self.assertEqual(os.listdir(self.dir), [], "quedan copias")
@@ -1537,15 +1625,14 @@ class Parar(unittest.TestCase):
         # El primer Ctrl-C llega al principal mientras imprime lo de m0; el segundo, mientras dice
         # «parando». Antes de imprimir nada, la cola ya está parada: de m2 en adelante no empieza
         # ninguno. m1 (el único hilo lo coge al acabar m0) sigue corriendo hasta que se para la
-        # pasada; si no se para, a los 5 s.
-        import contextlib
-        import io
+        # pasada (si no se para, lo apunta y la prueba cae). Se mira al salir, con los hilos
+        # parados.
         llamadas = []
 
         def correr(d, nombre, fichero, asesinos):
             llamadas.append(nombre)
-            if nombre == "m1":
-                base._PARANDO.wait(5)
+            if nombre == "m1" and not base._PARANDO.wait(self.GUARDA):
+                llamadas.append("m1: la pasada no se paró")
             return [], []
 
         class Salida(io.StringIO):
@@ -1560,67 +1647,67 @@ class Parar(unittest.TestCase):
 
     def test_el_fallo_de_verdad_y_no_el_parado_de_otro(self):
         # m1 ve la pasada parada (su suite siguiente no empieza) antes de que llegue el fallo de m0:
-        # lo que sale tiene que ser el fallo, no el Parado.
-        import threading
-        import time
-        parado = threading.Event()
+        # lo que sale tiene que ser el fallo, no el Parado. m0 no falla hasta que el principal ha
+        # recogido lo de m1 y pide el resultado siguiente.
+        de_verdad = base.as_completed
+
+        def as_completed(fs):
+            for f in de_verdad(fs):
+                yield f
+                self.apuntar("recogido")
 
         def correr(d, nombre, fichero, asesinos):
             if nombre == "m1":
-                parado.set()
                 raise base.Parado()
-            parado.wait(5)
-            time.sleep(0.3)  # lo bastante para que el principal recoja antes lo de m1
+            self.esperar_hechos("recogido")
             raise RuntimeError("roto")
 
-        with self.assertRaisesRegex(RuntimeError, "roto"):
+        with (mock.patch.object(base, "as_completed", as_completed),
+              self.assertRaisesRegex(RuntimeError, "roto")):
             base.ejecutar_mutantes(["m0", "m1"], self.M, self.registro, self.copia, correr, 2)
 
-    def parar_con(self, preparar, despues="exec sleep 30", otro_ctrl_c=False):
-        """Un mutante corre `sh -c "PREPARAR touch $L; DESPUES"`, con L=LISTO (con base.ejecutar);
-        otro lanza KeyboardInterrupt (como un Ctrl-C) en cuanto el primero está listo (si no, la
-        señal llegaría antes que su `trap`). Con `otro_ctrl_c`, un SIGINT de verdad al principal
-        mientras da tiempo a las suites. Devuelve (segundos hasta salir, el grupo, si el hilo del
-        primero había terminado al salir)."""
-        import time
+    def parar_con(self, preparar, despues='echo listo > "$L"; exec sleep 30', otro_ctrl_c=False):
+        """Un mutante (m0) corre `sh -c "PREPARAR DESPUES"`, con L la FIFO de `listo` (con
+        base.ejecutar); DESPUES escribe en ella cuando está lista. Otro (m1) lanza KeyboardInterrupt
+        (como un Ctrl-C) en cuanto el grupo del primero está apuntado y la orden lista (si no, la
+        señal llegaría antes que su `trap`). Con `otro_ctrl_c`, un SIGINT de verdad al principal en cuanto ha mandado SIGTERM a
+        las suites (mientras les da tiempo). El hilo de m0, al acabar su suite, sigue ocupado hasta
+        que el principal se pone a esperarlo (o ha salido sin esperarlo). Devuelve (segundos hasta
+        salir, el grupo, si el hilo de m0 había terminado al salir)."""
         terminado = []
-        listo, _ = self.listo()
-        self.ruta_listo = listo
-        orden = ["sh", "-c", f'L="{listo}"; {preparar} touch "$L"; {despues}']
-        armar = (self.ctrl_c(lambda: base._PARANDO.is_set() and time.sleep(0.5) is None)
-                 if otro_ctrl_c else contextlib.nullcontext())
+        self.ruta_listo = listo = self.listo()
+        orden = ["sh", "-c", f'L="{listo}"; {preparar} {despues}']
+        armar = self.ctrl_c("sigterm") if otro_ctrl_c else contextlib.nullcontext()
 
         def correr(d, nombre, fichero, asesinos):
             if nombre == "m0":
                 try:
                     base.ejecutar(orden, d, None, 60)
                 finally:
-                    time.sleep(0.3)  # lo que tarde en recoger: ejecutar_mutantes tiene que esperarlo
-                    terminado.append(True)
+                    if self.esperar_hechos("esperando", "salio", alguno=True):
+                        terminado.append(True)
                 return [], []
-            grupo.append(self.esperar_grupo())
-            self.esperar(listo)
+            if not self.esperar_hechos("grupo", "listo"):
+                raise AssertionError("la suite de m0 no empezó")
             raise KeyboardInterrupt()
 
-        grupo = []
         inicio = time.monotonic()
-        with self.assertRaises(KeyboardInterrupt), armar:
+        with (mock.patch.object(base, "ThreadPoolExecutor", self.Hilos),
+              self.assertRaises(KeyboardInterrupt), armar):
             base.ejecutar_mutantes(["m0", "m1", "m2", "m3"], self.M, self.registro, self.copia,
                                    correr, 2)
-        return time.monotonic() - inicio, grupo[0], terminado
+        segundos, al_salir = time.monotonic() - inicio, list(terminado)
+        self.apuntar("salio")  # (si salió sin esperarlo, el hilo de m0 acaba ahora)
+        return segundos, self.grupos[0], al_salir
 
     def test_vivo_no_cuenta_los_zombis(self):
         # Un hijo en su propio grupo que acaba y nadie recoge: un zombi. killpg(…, 0) aún lo ve; el
-        # grupo ya no tiene a nadie vivo.
+        # grupo ya no tiene a nadie vivo. waitid con WNOWAIT espera a que acabe sin recogerlo.
         p = subprocess.Popen(["true"], start_new_session=True)
         try:
-            for _ in range(200):
-                with open(f"/proc/{p.pid}/stat", encoding="utf-8") as fh:
-                    if fh.read().rsplit(")", 1)[1].split()[0] == "Z":
-                        break
-                time.sleep(0.01)
-            else:
-                self.fail("el hijo no llegó a zombi")
+            os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
+            with open(f"/proc/{p.pid}/stat", encoding="utf-8") as fh:
+                self.assertEqual(fh.read().rsplit(")", 1)[1].split()[0], "Z")
             os.killpg(p.pid, 0)  # sigue ahí para killpg
             self.assertFalse(base._vivo(p.pid))
         finally:
@@ -1636,65 +1723,97 @@ class Parar(unittest.TestCase):
             p.wait()
 
     def test_un_ctrl_c_mata_las_suites_en_curso_y_espera_a_los_hilos(self):
+        import signal
         segundos, grupo, terminado = self.parar_con("")
-        self.assertLess(segundos, 5)
+        self.assertIn(grupo, self.del_principal(signal.SIGTERM), "no se mandó parar a la suite")
+        self.assertLess(segundos, self.GUARDA)
         self.assertFalse(base._vivo(grupo), "la suite sigue viva")
         self.assertEqual(terminado, [True], "salió antes de que parara el hilo")
         self.assertEqual(os.listdir(self.dir), [], "quedan copias")
         self.assertFalse(base._PARANDO.is_set())
 
     def test_lo_que_no_para_con_sigterm_recibe_sigkill(self):
-        segundos, grupo, _ = self.parar_con("trap '' TERM;")
-        self.assertLess(segundos, 5)  # GRACIA es 1 aquí
+        import signal
+        segundos, grupo, _ = self.parar_con("trap '' TERM;")  # GRACIA es 1 aquí
+        self.assertIn(grupo, self.del_principal(signal.SIGKILL), "no recibió SIGKILL")
+        self.assertLess(segundos, self.GUARDA)
         self.assertFalse(base._vivo(grupo), "la suite sigue viva")
 
     def test_primero_sigterm_para_que_la_suite_limpie(self):
         # scripts/entorno.sh quita su demonio al recibir SIGTERM; con SIGKILL directo no podría.
-        segundos, grupo, _ = self.parar_con("""trap 'touch "$L.limpio"; exit 0' TERM;""",
-                                            "sleep 30 & wait")
-        self.assertLess(segundos, 5)
+        # GRACIA larga: la suite tiene todo el tiempo para limpiar (y sale en cuanto lo hace).
+        # Avisa de que está lista el proceso en segundo plano, después de volver a SIGTERM por
+        # defecto: con `sleep 30 & wait` y el aviso antes, un SIGTERM que llegaba entre su fork y su
+        # exec se perdía (6 de 300 veces en una CPU) y vivía sus 30 s.
+        base.GRACIA = 60
+        segundos, grupo, _ = self.parar_con(
+            """trap 'touch "$L.limpio"; exit 0' TERM;""",
+            '(trap - TERM; echo listo > "$L"; exec sleep 30) & wait')
+        self.assertLess(segundos, self.GUARDA)
         self.assertFalse(base._vivo(grupo), "la suite sigue viva")
         self.assertTrue(os.path.exists(self.ruta_listo + ".limpio"), "no recibió SIGTERM")
 
     def test_otro_ctrl_c_mientras_da_tiempo_mata_ya(self):
+        # GRACIA larga y una suite que no para con SIGTERM: solo el SIGKILL de «ya» la mata (sin él,
+        # vive sus 30 s y no recibe SIGKILL del principal).
+        import signal
         base.GRACIA = 60
         segundos, grupo, _ = self.parar_con("trap '' TERM;", otro_ctrl_c=True)
-        self.assertLess(segundos, 10)
+        self.assertIn(grupo, self.del_principal(signal.SIGKILL), "no recibió SIGKILL")
+        self.assertLess(segundos, self.GUARDA)
         self.assertFalse(base._vivo(grupo), "la suite sigue viva")
 
     def test_otro_ctrl_c_mientras_espera_a_los_hilos_para_la_cola_y_mata_ya(self):
         # Un hilo corre una suite que no para con SIGTERM; otra tarea espera en la cola. Un Ctrl-C
-        # mientras se espera a los hilos: la cola no sigue y la suite muere ya.
-        import threading
-        import time
-        from concurrent.futures import ThreadPoolExecutor
-        listo, _ = self.listo()
+        # en cuanto el principal se pone a esperar a los hilos (con la suite apuntada y lista): la
+        # cola no sigue y la suite muere ya (SIGKILL sin esperar GRACIA, que aquí es larga).
+        import signal
+        base.GRACIA = 60
+        listo = self.listo()
         empezo = threading.Event()
-        hilos = ThreadPoolExecutor(max_workers=1)
-        hilos.submit(base.ejecutar, ["sh", "-c", f"trap '' TERM; touch \"{listo}\"; exec sleep 30"],
+        hilos = self.Hilos(max_workers=1)
+        hilos.submit(base.ejecutar,
+                     ["sh", "-c", f"trap '' TERM; echo listo > \"{listo}\"; exec sleep 30"],
                      self.dir, None, 60)
         hilos.submit(empezo.set)
-        grupo = self.esperar_grupo()
         inicio = time.monotonic()
-        with self.ctrl_c(lambda: os.path.exists(listo)):
+        with self.ctrl_c("grupo", "listo", "esperando"):
             interrumpido = base.esperar_hilos(hilos)
+        segundos = time.monotonic() - inicio
         self.assertTrue(interrumpido)
-        self.assertLess(time.monotonic() - inicio, 10)
+        grupo = self.grupos[0]
+        self.assertIn(grupo, self.del_principal(signal.SIGKILL), "no recibió SIGKILL")
+        self.assertLess(segundos, self.GUARDA)
         self.assertFalse(base._vivo(grupo), "la suite sigue viva")
         self.assertFalse(empezo.is_set(), "la cola siguió")
 
     def test_un_ctrl_c_de_verdad_mientras_espera_resultados(self):
         # Otro proceso, con la pasada de verdad (ejecutar_mutantes, base.ejecutar, as_completed):
         # se le manda SIGINT como lo manda la terminal, mientras el principal espera resultados.
+        # Avisa («grupos …») cuando sus dos suites están apuntadas y el principal ya está en
+        # as_completed: hasta que alguien las mate, viven 30 s.
         import signal
-        import time
         guion = f"""
-import os, sys, tempfile, threading, time
+import os, sys, tempfile, threading
 sys.path.insert(0, {os.path.dirname(os.path.abspath(__file__))!r})
 import mutar_mae_org as base
 base.GRACIA = 1
 dir_ = {self.dir!r}
 M = {{f"m{{i}}": ("f.txt", "uno", "dos") for i in range(4)}}
+cond, esperando = threading.Condition(), []
+class Apuntados(set):
+    def add(self, g):
+        super().add(g)
+        with cond:
+            cond.notify_all()
+base._GRUPOS = Apuntados()
+de_verdad = base.as_completed
+def as_completed(fs):
+    with cond:
+        esperando.append(True)
+        cond.notify_all()
+    yield from de_verdad(fs)
+base.as_completed = as_completed
 def copia():
     d = tempfile.mkdtemp(dir=dir_)
     open(os.path.join(d, "f.txt"), "w").write("uno\\n")
@@ -1703,9 +1822,11 @@ def correr(d, nombre, f, a):
     base.ejecutar(["sleep", "30"], d, None, 60)
     return [], []
 def avisar():
-    while len(base._GRUPOS) < 2:
-        time.sleep(0.01)
-    print("grupos", *base._GRUPOS, flush=True)
+    with cond:
+        cond.wait_for(lambda: esperando and len(base._GRUPOS) >= 2)
+    with base._CERROJO_GRUPOS:
+        grupos = list(base._GRUPOS)
+    print("grupos", *grupos, flush=True)
 threading.Thread(target=avisar, daemon=True).start()
 base.ejecutar_mutantes(list(M), M, os.path.join(dir_, "m.json"), copia, correr, 2)
 """
@@ -1723,52 +1844,47 @@ base.ejecutar_mutantes(list(M), M, os.path.join(dir_, "m.json"), copia, correr, 
             self.addCleanup(base._senal, set(grupos), signal.SIGKILL)
             inicio = time.monotonic()
             hijo.send_signal(signal.SIGINT)
-            _, err = hijo.communicate(timeout=20)
+            _, err = hijo.communicate(timeout=self.GUARDA)
         finally:
             if hijo.poll() is None:
                 hijo.kill()
                 hijo.wait()
-        self.assertLess(time.monotonic() - inicio, 10)
+        self.assertLess(time.monotonic() - inicio, self.GUARDA)
         self.assertNotEqual(hijo.returncode, 0)
         self.assertIn("KeyboardInterrupt", err)
+        self.assertEqual(len(grupos), 2)
         for g in grupos:
             self.assertFalse(base._vivo(g), f"la suite {g} sigue viva")
         self.assertEqual(os.listdir(self.dir), [], "quedan copias")
 
     def test_un_ctrl_c_mientras_da_tiempo_a_su_suite_acaba_en_sigkill(self):
-        # En el hilo principal (la copia sin mutar): el Ctrl-C llega y, mientras ejecutar da tiempo
-        # a su grupo, otro (aquí, matar_grupos lanza en seguida). El grupo muere igual.
-        import time
-        listo, _ = self.listo()
+        # En el hilo principal (la copia sin mutar): el Ctrl-C llega (con el grupo apuntado y la
+        # orden lista) y, mientras ejecutar da tiempo a su grupo, otro (aquí, matar_grupos lanza en
+        # seguida). El grupo muere igual.
+        import signal
+        listo = self.listo()
         antes = base.matar_grupos
-        grupo = []
 
         def matar(*a, **k):
             raise KeyboardInterrupt()
 
-        def cuando():
-            if os.path.exists(listo):
-                with base._CERROJO_GRUPOS:
-                    grupo.extend(base._GRUPOS)
-                return True
-            return False
-
         base.matar_grupos = matar
         inicio = time.monotonic()
         try:
-            with self.assertRaises(KeyboardInterrupt), self.ctrl_c(cuando):
-                base.ejecutar(["sh", "-c", f"trap '' TERM; touch \"{listo}\"; exec sleep 30"],
-                              self.dir, None, 60)
+            with self.assertRaises(KeyboardInterrupt), self.ctrl_c("grupo", "listo"):
+                orden = f"trap '' TERM; echo listo > \"{listo}\"; exec sleep 30"
+                base.ejecutar(["sh", "-c", orden], self.dir, None, 60)
         finally:
             base.matar_grupos = antes
-        self.assertLess(time.monotonic() - inicio, 5)
-        self.assertEqual(len(grupo), 1)
-        self.assertFalse(base._vivo(grupo[0]), "la suite sigue viva")
+        segundos = time.monotonic() - inicio
+        self.assertEqual(len(self.grupos), 1)
+        self.assertIn(self.grupos[0], self.del_principal(signal.SIGKILL), "no recibió SIGKILL")
+        self.assertLess(segundos, self.GUARDA)
+        self.assertFalse(base._vivo(self.grupos[0]), "la suite sigue viva")
         self.assertEqual(base._GRUPOS, set(), "el grupo sigue apuntado")
 
     def test_un_ctrl_c_justo_tras_lanzar_mata_el_grupo(self):
         # El Ctrl-C llega con el grupo ya lanzado y apuntado, antes de esperarlo.
-        import time
         apuntados = []
 
         class Interrumpe(set):
@@ -1787,14 +1903,14 @@ base.ejecutar_mutantes(list(M), M, os.path.join(dir_, "m.json"), copia, correr, 
         finally:
             base._GRUPOS = antes
         self.addCleanup(base._senal, set(apuntados), __import__("signal").SIGKILL)
-        self.assertLess(time.monotonic() - inicio, 5)
+        self.assertLess(time.monotonic() - inicio, self.GUARDA)
         self.assertFalse(base._vivo(apuntados[0]), "la suite sigue viva")
         self.assertEqual(quedan, set())
 
     def test_el_grupo_sigue_apuntado_mientras_le_quede_un_proceso(self):
         # La suite acaba, pero deja algo en segundo plano en su grupo: parar tiene que alcanzarlo.
         import signal
-        self.assertTrue(base.ejecutar(["sh", "-c", "sleep 30 & exit 0"], self.dir, None, 10))
+        self.assertTrue(base.ejecutar(["sh", "-c", "sleep 30 & exit 0"], self.dir, None, 60))
         with base._CERROJO_GRUPOS:
             grupos = set(base._GRUPOS)
         self.addCleanup(base._senal, grupos, signal.SIGKILL)
@@ -1817,20 +1933,12 @@ base.ejecutar_mutantes(list(M), M, os.path.join(dir_, "m.json"), copia, correr, 
 
     def test_un_ctrl_c_en_el_hilo_principal_mata_su_suite(self):
         # La copia sin mutar corre en el hilo principal: el Ctrl-C de la terminal no llega a su grupo
-        # (va en su sesión), así que lo mata ejecutar.
-        import time
-        grupo = []
-
-        def cuando():
-            with base._CERROJO_GRUPOS:
-                grupo.extend(base._GRUPOS)
-            return bool(grupo)
-
+        # (va en su sesión), así que lo mata ejecutar. El Ctrl-C, con el grupo ya apuntado.
         inicio = time.monotonic()
-        with self.assertRaises(KeyboardInterrupt), self.ctrl_c(cuando):
+        with self.assertRaises(KeyboardInterrupt), self.ctrl_c("grupo"):
             base.ejecutar(["sleep", "30"], self.dir, None, 60)
-        self.assertLess(time.monotonic() - inicio, 5)
-        self.assertFalse(base._vivo(grupo[0]), "la suite sigue viva")
+        self.assertLess(time.monotonic() - inicio, self.GUARDA)
+        self.assertFalse(base._vivo(self.grupos[0]), "la suite sigue viva")
         self.assertEqual(base._GRUPOS, set())
 
 

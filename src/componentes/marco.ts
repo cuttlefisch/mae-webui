@@ -2,6 +2,12 @@
 // El marco compartido por el editor y el lector (ADR-0019; del spike de UX, ronda 2): las pestañas de
 // plegar las columnas, recordadas con las claves del sitio de referencia (el de Quartz). El modo y las paletas son
 // el componente de MAE (vendor/mae-sitio/router.js, themeControls).
+import {
+  readStorage,
+  removeStorage,
+  storageOrNone,
+  writeStorage,
+} from "../editor/almacen-navegador.ts";
 import { uiLanguage } from "../editor/idioma.ts";
 import { HEADER_TEXT, type HeaderText } from "../editor/textos-cabecera.ts";
 import { crearIcono } from "./iconos.ts";
@@ -10,20 +16,17 @@ import { crearIcono } from "./iconos.ts";
 const raiz = (): HTMLElement => document.documentElement;
 
 function guardar(clave: string, valor: string | null): void {
-  try {
-    if (valor === null) localStorage.removeItem(clave);
-    else localStorage.setItem(clave, valor);
-  } catch {
-    // Sin almacenamiento: solo esta vez.
-  }
+  // Sin almacenamiento: solo esta vez.
+  const almacen = storageOrNone(() => localStorage);
+  if (valor === null) removeStorage(almacen, clave);
+  else writeStorage(almacen, clave, valor);
 }
 
 function leer(clave: string): string | null {
-  try {
-    return localStorage.getItem(clave);
-  } catch {
-    return null;
-  }
+  return readStorage(
+    storageOrNone(() => localStorage),
+    clave,
+  );
 }
 
 /** Las claves con que el sitio de referencia (el de Quartz) recordaba cada columna plegada. */

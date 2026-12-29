@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La barra de la sesión (src/editor/sesion.ts y estilos.css) en la cabecera de verdad, sin el
+// La barra de la sesión (src/editor/sesion.ts y las hojas de estilo de app.html) en la cabecera de verdad, sin el
 // SharedWorker (pagina-sesion.ts): la prueba decide cuándo llega su primera respuesta.
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -33,6 +33,30 @@ async function cajaEntrar(page: Page) {
   const b = await page.getByRole("button", { name: T.signIn, exact: true }).boundingBox();
   if (b === null) throw new Error("«Entrar» no se ve");
   return b;
+}
+
+// En la página de la clave la barra va en la cabecera misma (clave-pagina.ts): su sitio, al final,
+// lo da su margen (estilos.css, #sesion). En la carcasa va en #zona-sesion, que ya está al final.
+for (const ancho of [1280, 390]) {
+  test(`la página de la clave, a ${String(ancho)} px: la barra de la sesión va al final de la cabecera, no tras sus textos`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: ancho, height: 800 });
+    await page.goto("/pruebas/navegador/pagina-sesion.html?pagina=clave");
+    await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+    await hacer(page, { t: "montar" });
+    await hacer(page, { t: "contestar", estado: { estado: "fuera", mensaje: MENSAJE_FUERA } });
+    await expect(page.locator("#sesion")).toHaveAttribute("data-estado", "fuera");
+    const fin = await page.evaluate(() => {
+      const c = document.getElementById("cabecera-clave");
+      const s = document.getElementById("sesion");
+      if (c === null || s === null) throw new Error("sin cabecera o sin barra");
+      const r = c.getBoundingClientRect();
+      const relleno = parseFloat(getComputedStyle(c).paddingRight) || 0;
+      return { barra: s.getBoundingClientRect().right, cabecera: r.right - relleno };
+    });
+    expect(Math.abs(fin.barra - fin.cabecera)).toBeLessThanOrEqual(1);
+  });
 }
 
 for (const pagina of ["la carcasa"] as const) {
@@ -73,3 +97,28 @@ for (const pagina of ["la carcasa"] as const) {
     }
   });
 }
+
+test("la barra dice a la carcasa que la sesión terminó solo si alguien estaba dentro y ya no; un corte no es eso; y si vuelve otra persona, también lo dice", async ({
+  page,
+}) => {
+  await page.goto("/pruebas/navegador/pagina-sesion.html");
+  await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+  await hacer(page, { t: "montar" });
+  const tras = async (estado: Estado): Promise<string[]> => {
+    await hacer(page, { t: "contestar", estado });
+    return page.evaluate(() =>
+      (globalThis as unknown as { pruebasSesion: PruebasSesion }).pruebasSesion.dicho.splice(0),
+    );
+  };
+  const fuera: Estado = { estado: "fuera", mensaje: MENSAJE_FUERA };
+  const corte: Estado = { estado: "error", mensaje: "El proveedor no contestó." };
+  const dentro = (sub: string): Estado => ({ estado: "dentro", quien: { sub, grupos: [] } });
+  // Nadie ha entrado aún: no hay sesión que haya terminado.
+  expect(await tras(fuera)).toEqual([]);
+  expect(await tras(dentro("usuario1"))).toEqual(["dentro"]);
+  expect(await tras(corte)).toEqual([]);
+  expect(await tras(fuera)).toEqual(["terminó"]);
+  expect(await tras(dentro("usuario1"))).toEqual(["dentro"]);
+  expect(await tras(fuera)).toEqual(["terminó"]);
+  expect(await tras(dentro("usuario2"))).toEqual(["dentro", "otra persona"]);
+});

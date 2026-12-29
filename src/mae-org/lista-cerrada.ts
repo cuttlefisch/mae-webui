@@ -3,7 +3,7 @@
 // previa, así que lo que sale de componer() tiene que quedarse dentro de una lista cerrada de
 // etiquetas, atributos y destinos, venga lo que venga en el texto del nodo o en el mapa de enlaces
 // (identificadores y títulos, que escribe cualquier editor). La usan componer() (una salida que no
-// pasa es un error de composición: el almacén no escribe la página), el servicio de lectura y la
+// pasa es un error de composición: el almacén no escribe la página) y la
 // prueba hostil (pruebas/unidad/componer-hostil.test.ts).
 //
 // La comprobación es estricta a propósito: un "<" que no abre una etiqueta conocida, bien formada,
@@ -11,12 +11,15 @@
 //
 // Los mensajes dicen la razón y, como mucho, el nombre de una etiqueta de la lista, nunca nada del
 // cuerpo: el almacén los apunta en su índice, que ven quienes leen la KB.
+import { esKbId } from "../comun/ids.ts";
 
 // mae-org v0.3.0, shared/org/src/render/tree.rs: Tag, ATTRIBUTES y CLASSES; hasta v0.5.1 solo cambia
 // el ancla de un encabezado sin título, h--untitled, y v0.6.0 añade data-org-params a div (los
-// parámetros de un bloque especial, solo junto a data-org-block); hasta v0.10.0 (la fijada), nada más
-// (vendor/mae-org/PROCEDENCIA.org). Si mae-org añade algo, la prueba hostil cae y se revisa antes de
-// que llegue a la página.
+// parámetros de un bloque especial, solo junto a data-org-block); v0.11.0, los adjuntos (img con src,
+// width y height; span con data-state; la clase org-attachment); v0.15.0, data-state="deleted" en
+// span.org-unresolved (un enlace a una página en la papelera, ADR-125 B3 de MAE); hasta v0.15.0 (la
+// fijada), nada más (vendor/mae-org/PROCEDENCIA.org). Si mae-org añade algo, la prueba hostil cae y se revisa
+// antes de que llegue a la página.
 const ETIQUETAS = new Set(
   (
     "a blockquote br caption code dd del div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr img li " +
@@ -26,13 +29,34 @@ const ETIQUETAS = new Set(
 const ATRIBUTOS: Record<string, readonly string[]> = {
   "*": ["class", "id"],
   a: ["href", "data-org-rel", "data-org-w", "data-org-c"],
-  // Sin imágenes en la composición (componer() no las pide): ni src.
-  img: ["alt"],
+  // Una imagen solo es un adjunto de la KB que se compone (mae-org v0.11.0, resolver.attachments):
+  // src con la ruta de este servidor (srcDeAdjunto); width y height, números.
+  img: ["alt", "src", "width", "height"],
   li: ["value"],
   th: ["scope"],
   // data-org-params: texto del autor en un atributo data-, que la página no lee (mae-org v0.6.0).
   div: ["data-org-block", "data-org-params"],
+  // Un adjunto que no se ve (mae-org v0.11.0), o un enlace a una página borrada (v0.15.0): su estado,
+  // de una lista (ESTADOS).
+  span: ["data-state"],
 };
+/**
+ * Los valores de data-state, los de mae-org (shared/org/src/render/tree.rs, DATA_STATES): los de un
+ * adjunto que no se ve (AttachmentState) y deleted (resolver.deleted, v0.15.0).
+ */
+const ESTADOS = new Set(["missing", "forbidden", "too_large", "unsupported", "deleted"]);
+/** El ancho y el alto de una imagen: un número de píxeles, sin más. */
+const MEDIDA = /^[0-9]{1,5}$/;
+/**
+ * El src de una imagen: la ruta de un adjunto de la KB `kb` en este servidor (src/mae-org/adjuntos.ts,
+ * rutaDeAdjunto), en crudo, con una huella con su forma. Nada más: ni data:, ni otra KB, ni otro
+ * sitio, ni una entidad. Sin KB (una composición sin adjuntos), ningún src.
+ */
+export function srcDeAdjunto(valor: string, kb: string | undefined): boolean {
+  // El kb-id solo lleva [a-z0-9-]: nada que una expresión regular lea de otra forma.
+  if (kb === undefined || !esKbId(kb)) return false;
+  return new RegExp(`^/_/kb/${kb}/blobs/[0-9a-f]{64}$`).test(valor);
+}
 const CLASE = /^(org-[a-z0-9-]+|language-[A-Za-z0-9_+#.-]+)$/;
 // Los id que da mae-org (mae-org.d.ts, Rendered.nodes[].anchor): id-…, cid-… y h-… (de un nodo o
 // un encabezado), t-N, r-N, fn-N y fnr-N. Con prefijo fijo, un id del cuerpo nunca coincide con el
@@ -92,8 +116,11 @@ export function hrefSeguro(crudo: string): boolean {
   );
 }
 
-/** Lanza FueraDeLista si el HTML se sale de la lista; si no, devuelve cuántas etiquetas vio. */
-export function comprobarHtml(html: string): number {
+/**
+ * Lanza FueraDeLista si el HTML se sale de la lista; si no, devuelve cuántas etiquetas vio. `kb`: la
+ * KB de los adjuntos de la composición (la única de la que puede ser una imagen).
+ */
+export function comprobarHtml(html: string, kb?: string): number {
   let etiquetas = 0;
   let i = html.indexOf("<");
   while (i !== -1) {
@@ -110,6 +137,12 @@ export function comprobarHtml(html: string): number {
         throw new FueraDeLista(`un atributo que no está en la lista, en ${nombre}`);
       if (a === "href" && !hrefSeguro(valor))
         throw new FueraDeLista(`un href no seguro en ${nombre}`);
+      if (a === "src" && !srcDeAdjunto(valor, kb))
+        throw new FueraDeLista(`un src que no es un adjunto de la KB en ${nombre}`);
+      if ((a === "width" || a === "height") && !MEDIDA.test(valor))
+        throw new FueraDeLista(`una medida que no es un número en ${nombre}`);
+      if (a === "data-state" && !ESTADOS.has(valor))
+        throw new FueraDeLista(`un data-state que no es de mae-org en ${nombre}`);
       if (a === "id" && !ID.test(valor))
         throw new FueraDeLista(`un id que no es de mae-org en ${nombre}`);
       if (a === "class") {

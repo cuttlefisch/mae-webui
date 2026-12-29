@@ -20,19 +20,25 @@ docker build --build-arg MAE_WEB_VERSION="$(git rev-parse HEAD)" -t mae-web-serv
   =package.json=, =LICENSE= y el editor construido en =/app/dist-editor=: ningún paquete de npm, porque
   el servidor solo usa módulos de Node (=pruebas/test_imagen.py= también lo comprueba). Node ejecuta el
   TypeScript tal cual.
-- =MAE_WEB_LECTOR_URL= (argumento de construcción, opcional): el origen del lector para el enlace «Ver»
-  del editor. Sin él, no hay enlace.
+- =MAE_WEB_LECTOR_URL= (argumento de construcción, opcional): el origen de un servicio de lectura
+  aparte para el enlace «Ver» del editor (el del desarrollo se retiró el 2026-12-28). Sin él (lo
+  desplegado), «Ver» lleva al lector del propio servidor, en el mismo origen: =/kb/<kb>/<id>=.
 - =MAE_WEB_VERSION= (argumento de construcción): el commit que se construye. La imagen lo deja en su
   entorno y va en cada línea del [[*El registro de actividad][registro de actividad]]. Sin él,
-  =desarrollo=. La integración continua del proyecto lo pasa; quien la construya a mano, también.
+  =desarrollo=. La integración continua lo pasa (el trabajo =imagen=); quien la construya a mano, también.
+- Sin herramientas de desarrollo: la etapa final quita npm, npx, corepack y yarn de la imagen de Node.
+  Los paquetes del sistema son exactamente los de =pruebas/datos/imagen/paquetes.txt=: se actualiza en
+  el mismo pull request que cambia =NODE_IMAGE=, mirando qué entra.
 - Corre como =node= (uid 1000); los ficheros son de root. No escribe nada: vale con el sistema de
   ficheros raíz de solo lectura (=--read-only=), sin capacidades (=--cap-drop ALL=) y con
   =no-new-privileges=.
 - Escucha en HTTP, sin TLS, en =0.0.0.0:8080= (=EXPOSE 8080=). TLS lo pone el proxy de delante.
-- =HEALTHCHECK=: =GET /_/= sin sesión tiene que dar 200, la página de entrar, con su enlace a
-  =/_/entrar=. Lo contesta el propio servidor, sin preguntar al proveedor ni al demonio. Pide a
-  =127.0.0.1=: si =MAE_WEB_ESCUCHA= es otra dirección que no sea la de todas (=0.0.0.0= o =::=), no
-  llega. Un orquestador con sus propias sondas puede usar la misma petición.
+- Y en =0.0.0.0:9464= (=MAE_WEB_INTERNO_PUERTO=, =EXPOSE 9464=), el [[*La salud y las métricas][puerto
+  interno]]: la salud y las métricas. El proxy no lo publica.
+- =HEALTHCHECK=: =GET /salud/vivo= del puerto interno tiene que dar 200. Lo contesta el propio
+  servidor, sin preguntar al proveedor ni al demonio: un demonio caído no hace reiniciar a mae-web.
+  Pide a =127.0.0.1=: si =MAE_WEB_INTERNO_ESCUCHA= (o, sin ella, =MAE_WEB_ESCUCHA=) es otra dirección
+  que no sea la de todas (=0.0.0.0= o =::=), no llega.
 
 ** La imagen publicada
 La integración continua del proyecto la construye y la prueba en cada canalización de =main=, y la
@@ -43,7 +49,8 @@ artefacto =digest.env= del trabajo (=MAE_WEB_IMAGEN=, el nombre en el registro, 
 Antes de publicarla, =scripts/probar-imagen.sh= la corre como aquí: de solo lectura, sin capacidades,
 con =no-new-privileges=, sin red y con el secreto en un volumen de solo lectura. Comprueba que una
 variable =MAE_WEB_= desconocida no la deja arrancar (2), que corre como =node=, que su comprobación de
-salud la da por sana, que lo que escribe no lleva el secreto y que con =SIGTERM= sale con 0. Se puede
+salud la da por sana, que las métricas están en el puerto interno y no en el público, que
+=/salud/listo= dice 503 sin demonio, que lo que escribe no lleva el secreto y que con =SIGTERM= sale con 0. Se puede
 correr en local con cualquier imagen construida (=sh scripts/probar-imagen.sh mae-web-servidor=).
 
 * La configuración
@@ -72,7 +79,15 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 | =MAE_WEB_PROXY_DE_CONFIANZA=   | Opcional: cuántos proxies de confianza hay delante (1 a 10).        | =1= (sin ella, ninguno)                      |
 | =MAE_WEB_VERSION=              | Opcional: la construcción, para el registro. La imagen la pone.     | el commit (sin ella, =desarrollo=)           |
 | =MAE_WEB_INICIO=               | Opcional: adónde va al entrar quien no venía de ninguna página.     | =/kb/<kb-id>/= (sin ella, =/_/=)               |
-| =MAE_WEB_FIRMAR_KBS=           | Opcional, con =MAE_WEB_EDITOR=: las KB en las que el editor firma.  | =kb-a,kb-b= (sin ella, en ninguna)             |
+| =MAE_WEB_KB_POR_OMISION=       | Opcional: la KB de las direcciones de antes =/<id>= y =/tags/…=: una 301 a =/kb/<kb-id>/<id>=. | =<kb-id>= (sin ella, esas no se redirigen) |
+| =MAE_WEB_KBS_ANTIGUAS=         | Opcional: las KB de las direcciones de antes =/<kb-id>/<id>= y =/<kb-id>/= (la de omisión vale siempre). | =kb-a,kb-b= (sin ella, solo la de omisión) |
+| =MAE_WEB_RUTAS_ANTIGUAS=       | Opcional: la ruta absoluta del mapa de las rutas por nombre del sitio de antes (schema 1, abajo). Si no vale, no arranca. | =/run/config/rutas-antiguas.json= (sin ella, ninguna) |
+| =MAE_WEB_FIRMAR_KBS=           | Opcional, con =MAE_WEB_EDITOR=: las KB en las que el editor firma; =*=, en todas (con =require_signed_content_ops= en el demonio, que vale para todas). | =*=, o =kb-a,kb-b= (sin ella, en ninguna) |
+| =MAE_WEB_CONTACTO_ACCESO=      | Opcional, con =MAE_WEB_EDITOR=: el buzón al que escribir si, con la clave vinculada, no se abre una página o no llega el acceso (la 404 del lector y la página de la clave). Un buzón compartido, nunca una persona. | =acceso@ejemplo.example= (sin ella, «quien te envió el enlace») |
+| =MAE_WEB_ESPERA_ALTA_MIN=      | Opcional, con =MAE_WEB_EDITOR=: los minutos que la página de la clave espera el acceso tras vincular (lo que tarda la sincronización de los grupos, con su margen), de 1 a 240. | =20= (sin ella, 5 minutos, sin decir cuántos) |
+| =MAE_WEB_INTERNO_PUERTO=       | Opcional: el [[*La salud y las métricas][puerto interno]] (1 a 65535, otro que =MAE_WEB_PUERTO=). La imagen pone =9464=. Sin él, no hay. | =9464= |
+| =MAE_WEB_INTERNO_ESCUCHA=      | Opcional, con =MAE_WEB_INTERNO_PUERTO=: la dirección IP del puerto interno. | =127.0.0.1= (sin ella, la de =MAE_WEB_ESCUCHA=) |
+| =MAE_WEB_METRICAS_TOKEN_FICHERO= | Opcional, con =MAE_WEB_INTERNO_PUERTO=: la ruta absoluta del fichero con el token que pide =/metricas= (=Authorization: Bearer=). De 32 a 512 caracteres ASCII visibles, como el secreto del cliente. | =/run/secretos/metricas= (sin ella, =/metricas= no pide nada) |
 | =NODE_EXTRA_CA_CERTS=          | Opcional: la autoridad del certificado del demonio, en PEM.         | =/run/ca/demonio.pem=                        |
 
 - *Entrar*: una página del lector o del editor sin sesión lleva al proveedor (por
@@ -83,6 +98,25 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
   producción) y qué pedirá el proveedor, con el botón «Entrar con tu cuenta de producción»
   (=/_/entrar=). Con sesión, =/_/= dice quién es, enlaza a =MAE_WEB_INICIO= si se puso, y deja salir.
   Las sesiones están en la memoria del servidor: una sola instancia.
+
+- *Las direcciones de antes*: con =MAE_WEB_KB_POR_OMISION= o =MAE_WEB_KBS_ANTIGUAS=, las
+  formas del sitio de antes (=/<id>=, =/<kb-id>/<id>=, =/tags/<etiqueta>=) son una
+  301 a la misma página del lector, que lleva al apartado si el id es de uno. No se pregunta si
+  existe: la 404, si la hay, es la del lector. La caché la guarda un día. El nombre de antes lo
+  redirige el proxy de delante, con la ruta, a este origen: aquí solo se traduce la ruta.
+
+  Las rutas por nombre de fichero de Quartz (=/<carpeta>/<página>=, y las de antes de mover o renombrar
+  una) van con =MAE_WEB_RUTAS_ANTIGUAS=, antes que las demás formas: un JSON
+  ={"schema": 1, "rutas": {"/carpeta/página": {"kb": "<kb-id>", "id": "<id>"}}}=, cada ruta
+  descodificada, como la escribía Quartz. Se genera una vez, del sitio anterior, y se comprueba antes
+  de ponerlo contra el repositorio de la KB:
+
+  #+begin_src sh
+  node src/servicio/bff/comprobar-rutas-antiguas.ts --kb <kb-id> rutas-antiguas.json <repositorio>
+  #+end_src
+
+  Sale con 0 si cada ruta va a esa KB y cada id es el =:ID:= de una página o de un apartado del
+  repositorio; con 1, dice las primeras que no; con 2, si no se puede comprobar. Va en la imagen.
 
 - *Exactos*: los orígenes, el emisor y la audiencia se comparan como cadenas, así que se escriben como
   los escribe el analizador de URL: sin espacios ni saltos de línea, el nombre en minúsculas, sin =\=
@@ -95,13 +129,18 @@ valor (=MAE_WEB_SERVICE_HOST=10.0.0.1=, =MAE_WEB_PORT_8080_TCP=tcp://10.0.0.1:80
 - *Con =MAE_WEB_EDITOR=*, el servidor sirve el editor y abre sus rutas (=/ws=, =/_/ws/ticket=,
   =/_/kb/query=, =/_/kb/review=, =/_/kb/<kb>/blobs=, =/_/identity/…=), solo para páginas de
   =MAE_WEB_ORIGEN=. Sin ella, esas rutas dan 404.
-  Con el editor, la 404 del lector a una persona con sesión pero sin ninguna KB (=kb/query.my_kbs=
-  vacía: sin vincular, o sin alta) dice dónde vincular su clave (=/_/editor/<kb>/clave=, ADR-0020). Para
-  todo lo demás, la 404 es la misma: la pista solo dice lo que la persona ya sabe, que no tiene KB.
+  Con el editor, la 404 del lector a una persona con sesión que no es de esa KB (=kb/query.my_kbs= no
+  la dice: sin vincular, sin alta, o con otras KB) es «No puedes abrir esta página», con dos pasos:
+  vincular su clave (=/_/editor/<kb>/clave=, ADR-0020) y, si ya la tiene, escribir a
+  =MAE_WEB_CONTACTO_ACCESO= (sin ella, a quien le envió el enlace). Es la misma si la página no existe
+  y si no la puede leer, y no la nombra. A quien es de la KB, la 404 de siempre: la pista solo dice lo
+  que la persona ya sabe, que no es de esa KB.
   En la imagen, el editor está en =/app/dist-editor=, pero no se sirve si no se pide.
 - *=NODE_EXTRA_CA_CERTS=*: Node la lee al arrancar y la añade a las autoridades de siempre, también para
   hablar con el proveedor. Si no se puede leer, Node solo avisa; el servidor, en cambio, no arranca si
   no es un fichero con un certificado en PEM. El certificado del demonio se comprueba siempre.
+- *=NODE_TLS_REJECT_UNAUTHORIZED=*: con =0=, Node no comprueba ningún certificado, y el servidor no
+  arranca (sale con 2). No hace falta ponerla: para una autoridad interna está =NODE_EXTRA_CA_CERTS=.
 
 * Arrancar y parar
 #+begin_src sh
@@ -111,8 +150,8 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
     -p 8080:8080 mae-web-servidor
 #+end_src
 
-- Al arrancar escribe una línea: dónde escucha, el origen, el demonio, el emisor, si sirve el editor
-  y si lleva el registro de actividad.
+- Al arrancar escribe una línea: dónde escucha, el origen, el demonio, el emisor, si sirve el editor,
+  si lleva el registro de actividad y dónde está el puerto interno (y si las métricas piden token).
 - Con =SIGTERM= (o =SIGINT=; una segunda señal no hace nada): deja de aceptar conexiones, cierra los
   WebSocket del editor (1001) y las conexiones sin petición, rechaza (503) las subidas a =/ws= que
   esperaban al demonio, y deja acabar las peticiones a medias, que cierran su conexión al contestar.
@@ -120,7 +159,11 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
   espera al demonio). Cuando no queda ninguna, sale con 0; si a los 15 s aún no ha acabado, con 1. El
   orquestador tiene que esperar más que eso antes de matar: =docker stop -t 20=, o un
   =terminationGracePeriodSeconds= de 20 o más.
-- Sale con 2 si la configuración no vale, y con 1 si no puede escuchar (el puerto, ocupado).
+- Sale con 2 si la configuración no vale, y con 1 si no puede escuchar (el puerto, ocupado; también
+  el interno: =no se puede escuchar (interno)=).
+- Desde la señal, =/salud/listo= dice 503 mientras acaban las peticiones a medias. Sin ninguna, el
+  proceso sale enseguida y el puerto interno deja de contestar: para quien vigila, una conexión
+  rechazada es «caído», igual que el 503.
 - Al registro, solo líneas de estado: el estado de una respuesta del demonio, la clase de un error. Ni
   rutas, ni cookies, ni tokens, ni nada de una petición. Aparte, y también en la salida estándar, el
   [[*El registro de actividad][registro de actividad]]: sus líneas son objetos JSON (empiezan por «{»);
@@ -143,6 +186,14 @@ TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al
   minutos sin tráfico.
 - Sin búfer de respuestas en =/ws= y sin caché propia en ninguna: las respuestas dicen la suya
   (=private, no-store=; lo de =/assets/=, inmutable).
+- Las cabeceras de seguridad de cada respuesta las pone el servidor (la prueba
+  =pruebas/unidad/bff-cabeceras.test.ts= recorre cada clase de ruta, con y sin sesión, y sus
+  negativas): =X-Content-Type-Options: nosniff= y =Cache-Control= en todas; en las de HTML, una
+  =Content-Security-Policy= con =frame-ancestors 'none'= y =Referrer-Policy=; las cookies, =__Host-=,
+  =Secure=, =HttpOnly= y =SameSite=. El proxy no las cambia ni las quita.
+- =Strict-Transport-Security= es del proxy, que es quien sirve TLS (por ejemplo,
+  =max-age=31536000=): el servidor no la manda, porque detrás del proxy habla HTTP y en desarrollo
+  fijaría HSTS en =localhost= para todos los puertos.
 - Las cabeceras =Origin=, =Sec-Fetch-Site=, =Cookie= y =X-Mae-Web= llegan sin tocar: el servidor decide
   con ellas. No mira =Host=: el origen es el de la configuración. =X-Forwarded-For=, solo con
   =MAE_WEB_PROXY_DE_CONFIANZA=, y solo para la dirección del registro de actividad (nunca para decidir
@@ -159,6 +210,75 @@ TLS, y todo el origen al servidor. Si el proxy enruta por prefijos, estos van al
   =/_/kb/<kb>/blobs= (los PDF; en nginx, =client_max_body_size 10m= en esa ruta). El servidor pasa
   los bytes al demonio a medida que llegan: sin búfer de peticiones en esa ruta
   (=proxy_request_buffering off=), el proxy no los guarda enteros antes.
+
+* La salud y las métricas
+Para quien vigila el servicio: =src/servicio/bff/interno.ts=. Un segundo puerto, =MAE_WEB_INTERNO_PUERTO= (la imagen,
+=9464=), con tres rutas, solo =GET= y =HEAD=:
+
+| Ruta           | Qué dice                                                                                     |
+|----------------+----------------------------------------------------------------------------------------------|
+| =/salud/vivo=  | 200 mientras el proceso atiende. Ni el proveedor ni el demonio: es la comprobación de la imagen. |
+| =/salud/listo= | 200 si el demonio contesta su salud (=GET /api/health=, 200) en 3 s; si no, o desde la señal de parar, 503. |
+| =/metricas=    | Las métricas, en el formato de texto de Prometheus (0.0.4).                                  |
+
+- *Solo la monitorización llega al puerto interno.* El proxy no lo publica (no está en
+  [[*El proxy][sus rutas]]), y en el puerto público estas rutas son del lector como cualquier otra.
+  La imagen lo abre en =0.0.0.0=: lo alcanza cualquier contenedor de la misma red. *En una red
+  compartida, o si el puerto cruza una red, con =MAE_WEB_METRICAS_TOKEN_FICHERO=*: =/metricas= pide
+  entonces =Authorization: Bearer <token>= (en Prometheus, =authorization.credentials_file=). Sin
+  token, solo en una red entre mae-web y la monitorización. La salud nunca lo pide: solo dice un bit.
+- La comprobación de salud de la imagen pide al puerto interno: quien lo quite
+  (=MAE_WEB_INTERNO_PUERTO= no se puede vaciar, pero sí cambiar la imagen) tiene que cambiar también
+  el =HEALTHCHECK=.
+- Al demonio se le pregunta como mucho cada 5 s (=SONDA_CADA_MS=), y una sola vez aunque lleguen
+  varias a la vez: más vigilantes no le preguntan más. =/metricas= también pregunta, con el mismo
+  tope, para que =mae_web_demonio_listo= esté al día aunque nadie mire =/salud/listo=.
+- Lo que sale son cuentas. Ninguna etiqueta lleva nada de una persona, de una KB ni de una ruta: la
+  clase de ruta y la familia del código son listas cerradas, así que ni el contenido ni el número de
+  series dependen de lo que pida nadie.
+
+| Métrica                            | Tipo       | Qué es                                                                     |
+|------------------------------------+------------+----------------------------------------------------------------------------|
+| =mae_web_info{version}=            | gauge      | 1, con la construcción (=MAE_WEB_VERSION=).                                |
+| =mae_web_peticiones_total{clase,codigo}= | counter | Peticiones del puerto público acabadas. =clase=: quién contestó (=ticket=, =pasarela=, =revisiones=, =estaticos=, =sesion=, =raiz=, =lector=, o =fallo=: una excepción sin atender, el 500). =codigo=: =1xx= a =5xx=, o =cortada= (la conexión se cerró antes de acabar). |
+| =mae_web_peticion_segundos{clase}= | histogram  | Lo que tardó cada petición, de 5 ms a 10 s (el plazo del lector al demonio). |
+| =mae_web_sesiones=                 | gauge      | Sesiones en la memoria del servidor.                                       |
+| =mae_web_websockets=               | gauge      | Conexiones del editor abiertas con el demonio.                             |
+| =mae_web_registro_perdidas_total=  | counter    | Líneas del [[*El registro de actividad][registro de actividad]] perdidas (sin registro, no sale). |
+| =mae_web_demonio_listo=            | gauge      | 1 si el demonio contestó su salud en la última sonda; 0 si no.             |
+| =process_resident_memory_bytes=, =process_start_time_seconds=, =nodejs_heap_used_bytes= | gauge | El proceso. |
+
+Las alertas que piden (las pone la monitorización, no mae-web):
+- =up= a 0 para el puerto interno: mae-web caído;
+- =mae_web_demonio_listo= a 0 unos minutos: mae-web no llega al demonio;
+- cualquier aumento de =mae_web_registro_perdidas_total=: el registro de actividad está incompleto;
+- =mae_web_peticiones_total{clase="fallo"}= que crece: un error del servidor.
+
+* Los datos
+El servidor no guarda nada: no escribe en el disco, y su sistema de ficheros puede ser de
+solo lectura (=scripts/probar-imagen.sh= lo arranca con =--read-only=).
+- *Las KB* (las páginas, su historia, las revisiones, los adjuntos y quién es miembro) son del
+  demonio de MAE: sus datos y su copia son los suyos (el =docs/= de MAE y su copia de seguridad).
+  Para volver a una, ver «Volver a una copia».
+- *Las sesiones* viven en la memoria del servidor: al reiniciarlo, cada persona vuelve a entrar por
+  authentik (sin perder nada más). Con varias réplicas, cada una tiene las suyas: hace falta afinidad
+  de sesión en el proxy, o una sola réplica.
+- *El registro de actividad* sale por la salida estándar: lo guarda el almacén de registros del despliegue.
+- *La configuración y los secretos*, de las variables y de los ficheros montados (ver «La
+  configuración»).
+Así que la copia de mae-web es la del demonio; restaurar mae-web es desplegar la misma imagen.
+
+** Volver a una copia
+De una KB (=mae-daemon checkpoint= y =restore=) o de todo el demonio (=backup restore= e =install=), con
+el demonio parado:
+1. Avisar, y que cada persona guarde y cierre sus páginas de la KB.
+2. Guardar una copia de lo que hay ahora.
+3. Parar el demonio, volver a la copia y arrancarlo.
+4. Abrir las páginas otra vez.
+
+Una página que siguiera abierta y tuviera algo que la copia no tiene se para al volver a conectar, con
+su texto en pantalla para copiarlo. No sustituye al paso 1: lo que
+no se copie de ella se pierde.
 
 * El registro de actividad
 Quién hizo qué, cuándo y desde dónde: =src/servicio/bff/registro.ts=. Un
@@ -201,25 +321,26 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 | =sesion=    | Las 16 primeras cifras hexadecimales de SHA-256 del id de la sesión: relaciona los eventos de una sesión sin ser la cookie. | =3f9a0c…= |
 | =kb=        | La KB.                                                                                     | =documentos=               |
 | =objeto=    | El id del nodo (=lectura= de un nodo); en =acto=, lo que nombra el acto (ver abajo).       |                            |
-| =resultado= | =ok=, =denegado=, =no_existe= o =error=.                                                   | =ok=                       |
+| =resultado= | =ok=, =denegado=, =no_existe=, =rechazado= o =error=: la misma regla en cada evento ([[*El resultado][abajo]]). | =ok=                       |
 | =estado=    | El estado HTTP que se mandó.                                                               | =200=                      |
 | =ip=        | La dirección del cliente: la del socket; con N en =MAE_WEB_PROXY_DE_CONFIANZA=, la N-ésima de =X-Forwarded-For= por la derecha (la que escribió el proxy). =null= si no hay tantas o no es una IP. | =203.0.113.7= |
-| =demonio=   | Si se le pasó algo al demonio: =contesto= o =sin_respuesta= (el plazo, la conexión). =null= si no se le pasó nada (lo que el servidor niega antes). | =contesto= |
+| =demonio=   | Si se le pasó algo al demonio, una de tres: =contesto= (contestó; sin =estado=, su respuesta no llegó al navegador), =sin_respuesta= (se le pasó y no contestó: el plazo, la conexión, la parada) o =null= (no se le pasó nada: lo que el servidor niega antes). | =contesto= |
 | =sesion_demonio= | El id de sesión que dijo el demonio (=Mae-Activity-Session=, ADR-120 de MAE), tal cual: 26 caracteres de base32 en minúsculas. Lo dice en cada respuesta a un token que validó, también en sus negativas; nunca en un 401. Cambia con cada renovación del token: el demonio ata los de una entrada por (=iss=, =sub=, =auth_time=). En =edicion_conexion=, el de la conexión (el de sus eventos de edición), no el del ticket. =null= si no lo dijo o no tiene esa forma. | =abcd…= |
 
 ** Los eventos
 | Evento               | Cuándo                                                                                  | Campos de más                                |
 |----------------------+-----------------------------------------------------------------------------------------+----------------------------------------------|
 | =entrada=            | La vuelta del proveedor da una sesión (=/_/vuelta=, 200).                               |                                              |
-| =entrada_fallida=    | La vuelta no la da (400). Sin persona, salvo =sin_segundo_factor= (ver abajo).          | =motivo=                                     |
-| =salida=             | =POST /_/salir= con todo en orden (=ok=, 200); o negada (=denegado=, sin persona): sin el token anti-CSRF, de otro origen o sin sesión (403), o sin POST (405). |  |
+| =entrada_fallida=    | La vuelta no la da (400, =denegado=; o 502, =error=, si el proveedor no contestó). Sin persona, salvo =sin_segundo_factor= (ver abajo). | =motivo=                                     |
+| =salida=             | =POST /_/salir= con todo en orden (=ok=, 200); o negada, sin persona: =denegado= sin el token anti-CSRF, de otro origen o sin sesión (403), =rechazado= sin POST (405). |  |
 | =sesion_caducada=    | La sesión se acaba sin salir; lo ve una petición o el barrido (sin =ip=).               | =motivo=                                     |
 | =renovacion_fallida= | No se pudo renovar el token (sin =ip=): =rechazada= (=denegado=: el proveedor ya no renueva, la sesión se acaba), =sin_segundo_factor= (=denegado=: renovó, pero el token nuevo ya no trae el segundo factor, p. ej. tras salir del proveedor y volver a entrar sin él; la sesión se acaba) o =error= (=error=: no contesta o contesta mal; la sesión sigue y la petición es un 502). | =motivo= |
-| =lectura=            | Una página del lector pedida al demonio con el token de la persona, con su resultado.   | =pagina=                                     |
-| =edicion_ticket=     | Cada =POST /_/ws/ticket=, con el estado que se mandó: =ok= (200), =denegado= (401 sin sesión o si el demonio no acepta el token, 403 de otro origen o si el demonio niega a la persona, 405, 429 el tope de tickets) o =error= (502). Nunca el ticket. |  |
-| =edicion_conexion=   | Se abre la tubería de =/ws= al demonio (=101=) y se cierra: por conexión, no por cambio; cada escritura la apunta el demonio. O una subida que no se abre (=rechazada=): =denegado= (400, 401, 403, 404, 429 el tope de sockets) o =error= (502, 503; sin =estado= si el navegador se fue antes). | =fase= (=abierta=, =cerrada=, =rechazada=), =duracion_ms= al cerrar |
+| =lectura=            | Una página del lector pedida con el token de la persona (al navegar a una KB suya, solo =kb/query.my_kbs=: va a la app), con su resultado. | =pagina=                                     |
+| =edicion_ticket=     | Cada =POST /_/ws/ticket=, con el estado que se mandó: =ok= (200), =denegado= (401 sin sesión o si el demonio no acepta el token, 403 de otro origen o si el demonio niega a la persona), =rechazado= (405, 429 el tope de tickets) o =error= (502). Nunca el ticket. |  |
+| =edicion_conexion=   | Se abre la tubería de =/ws= al demonio (=101=) y se cierra: por conexión, no por cambio; cada escritura la apunta el demonio. O una subida que no se abre (=rechazada=): =denegado= (401, 403), =no_existe= (404, otra ruta), =rechazado= (400, 429 el tope de sockets) o =error= (502, 503; sin =estado= si el navegador se fue antes). | =fase= (=abierta=, =cerrada=, =rechazada=), =duracion_ms= al cerrar |
 | =vinculacion=        | =POST /_/identity/bind= de una sesión viva: lo que contestó (o =error= sin =estado= si el navegador se fue antes). |                   |
-| =acto=               | Cada acto de la revisión de documentos que pasa el servidor (=/_/kb/review=) y cada subida de un PDF (=/_/kb/<kb>/blobs=), con lo que contestó (ver [[*Los actos][los actos]]). Las lecturas, no. | =acto=, =id_acto=                            |
+| =desvinculacion=     | =POST /_/identity/unbind= (sustituir mi clave; MAE revoca la de antes): lo mismo que =vinculacion=. Leer la vinculación (=/_/identity/binding=) no se apunta. |  |
+| =acto=               | Cada acto de la revisión de documentos que pasa el servidor (=/_/kb/review=) y cada subida de un PDF (=/_/kb/<kb>/blobs=), con lo que contestó (ver [[*Los actos][los actos]]). Las lecturas, no. | =acto=, =id_acto=, =tipo=                    |
 | =lineas_omitidas=    | Las líneas sin persona de una dirección que pasaron del tope en un minuto (ver arriba).  | =omitidas=                                   |
 
 - =edicion_ticket= y =edicion_conexion=: con persona y =sesion= solo cuando la sesión ya se vio; lo que
@@ -227,8 +348,10 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 
 - =motivo= de =entrada_fallida=, una palabra fija (nunca el texto del proveedor): =sin_entrada= (sin
   la cookie de entrada, o una que no se conoce), =otra_vuelta= (otro =state=), =caducada= (más de
-  10 min), =proveedor= (el proveedor dijo que no), =token= (el canje o la comprobación de los tokens:
-  firma, =nonce=, audiencia…) y =sin_segundo_factor=. Con =sin_segundo_factor=, =iss=, =sub= y =nombre=:
+  10 min), =proveedor= (el proveedor dijo que no), =token= (el canje se negó, un 4xx, o la comprobación de los
+  tokens: firma, =nonce=, audiencia…), =proveedor_sin_respuesta= (el proveedor no contestó, o con un fallo
+  suyo, al descubrimiento o al canje: la red, TLS o DNS, una redirección, un corte a mitad del cuerpo, un 5xx,
+  408 o 429; una página que no es la respuesta del punto de token, con 200, sigue siendo =token=) y =sin_segundo_factor=. Con =sin_segundo_factor=, =iss=, =sub= y =nombre=:
   el token de identidad se comprobó como el de una entrada buena (del punto de token del emisor, con su
   =nonce=, su audiencia y sus plazos), solo le falta =mfa=; sin =sesion=, que no la hay. Con
   =proveedor=, sin persona: no hubo canje, y lo que trae la vuelta lo escribe cualquiera.
@@ -237,18 +360,47 @@ Todos, en este orden, en cada línea; =null= si no vienen al caso.
 - =lectura=: =pagina= es =nodo= (con =objeto=, el id), =portada=, =etiquetas=, =etiqueta=,
   =explorador=, =sitio= (con =objeto=, el nombre de la página) o =adjunto= (con =objeto=, la huella
   del PDF). Una descarga de un adjunto va siempre, también negada antes de ver la sesión (sin persona),
-  y es =error= si se cortó a medias. El =resultado=: =ok=; =no_existe= (la 404 del demonio, que también es la de lo que no se
-  puede leer); =denegado= (la puerta de grupo, que se manda como 404, o un 401 del demonio, que lleva a
+  y es =error= si se cortó a medias. El =resultado=: =ok= (con =estado= 302 si una navegación llevó a la app,
+  sin pedir la página: la portada o una página de una KB de la persona, ADR-0023 paso 2; =demonio= es
+  entonces lo que contestó a =kb/query.my_kbs=); =no_existe= (la 404 del demonio, que también es la de lo que no se
+  puede leer; con =estado= 302 si llevó a la app: una página o la portada de una KB con la revisión encendida, ADR-0023); =denegado= (la puerta de grupo, que se manda como 404, o un 401 del demonio, que lleva a
   entrar: 302); =error= (502). Sin sesión, una ruta que no es de una página o una hoja de estilo: ninguna
   línea.
 - La =lectura= de una etiqueta no dice cuál: el nombre es texto de quien escribe, y los nodos que se
   abren desde ella se apuntan cada uno con su id.
+- La app lee también por =/_/kb/query= (la vista publicada, una revisión, la copia de trabajo de una KB
+  de solo lectura): cada =kb/query.get= es una =lectura= con =pagina= =nodo= (con =objeto=, el id del
+  nodo si tiene forma de identificador; si no, o si se pidió una revisión por su id, sin él) y cada
+  =kb/query.list= o =kb/query.search= (nunca lo buscado), =explorador=. Su =resultado=, el de la negativa del demonio si la hubo (=not_member=:
+  =denegado=), =error= si la pasarela no la deja volver (502) o si el demonio no contesta bien a la pregunta de si la KB es de solo lectura (502), y =denegado= si la copia de trabajo de
+  una KB no se le deja leer a la persona (403). Mis KB, las capacidades, el mapa y las revisiones de un
+  nodo no son lecturas de contenido: ninguna línea. Ni la consulta ni un texto van a la línea.
 
 ** Los actos
 La revisión de documentos ([[*La revisión de documentos][abajo]]): una línea =acto= por cada método
 de la lista que no es una lectura, una vez el servidor sabe cuál es (lo que se niega antes de leer el
 cuerpo, no: aún no es un acto), y por cada subida a =/_/kb/<kb>/blobs=, también las negadas antes de
 ver la sesión (sin persona).
+
+Cuándo se escribe: la de un acto que se pasó al demonio (y la de una vinculación o desvinculación),
+porque se pasó, cuando acaba esa petición al demonio, por donde acabe (contestó, falló, venció su
+plazo): no la deja sin escribir que el navegador se vaya antes, ni que su respuesta no se cierre (dos
+peticiones en tubería y la conexión cortada). Con el navegador ido, un acto ya mandado no se corta: el
+demonio lo hace igual, y la línea dice lo que contestó. La subida, solo mientras su cuerpo aún va. La
+de lo que no llegó al demonio, al acabar su respuesta o cortarse su conexión
+(=pruebas/unidad/bff-revisiones.test.ts= y =bff-pasarela.test.ts=, «aunque el navegador se vaya»).
+
+Al parar el servidor, lo que se pasó al demonio y aún no acabó cuando la parada corta las conexiones
+se escribe antes de salir, por las dos salidas (la del cierre y la del plazo): =demonio=
+=sin_respuesta=, =resultado= =error=, sin =estado=: se pasó, y no se sabe qué hizo
+(=bff-cierre.test.ts=). El límite: un proceso que muere sin parar (=SIGKILL=, una caída) pierde lo
+que aún no había escrito; de eso queda lo que el demonio registre.
+
+El demonio lleva su propio registro de actividad (ADR-120 de MAE, =[activity]= en su configuración),
+apagado por omisión: conviene encenderlo junto a este. Este dice lo que pasa por el servidor (quién,
+desde dónde, con qué sesión web); el del demonio, cada petición que le llega, también las negativas y
+las subidas, que no van al registro firmado de la revisión. Sin él, de una negativa o de una subida
+solo queda esta línea.
 
 - =acto=: el método sin =kb/review.= (=request=, =act=, =approve=, =reject=, =withdraw=,
   =enter_into_force=, =derogate=, =attach_rendered_pdf=, =attach_signed_pdf=, =annul_attachment=,
@@ -259,26 +411,63 @@ ver la sesión (sin persona).
   =subir_pdf=, la huella sha-256 que declara =Content-Digest=, en hexadecimal. Solo con forma de
   identificador (=IDENTIFICADOR=: de 1 a 128 caracteres, letras, cifras y =._:-=): un acto cuyo
   objeto no la tiene no pasa (400).
-- =id_acto=: el =event_id= que devuelve el demonio, si salió bien.
+- =id_acto=: el =event_id= que devuelve el demonio, si lo hizo: también si el navegador ya se había
+  ido (entonces =resultado= =error= y sin =estado=). Ata la línea al registro firmado de la revisión.
 - =resultado=: el de =error.data.kind= si el demonio dijo que no (de JSON-RPC, o el =kind= de la
-  ruta de blobs); si no, el del estado.
+  ruta de blobs); si no, el del estado ([[*El resultado][la regla de todos]]).
+- =tipo=: ese =kind=, como palabra fija: uno de las listas de [[*El resultado][el resultado]]
+  (también =second_factor_unconfigured=), =otro= si el demonio dijo uno que no está en ellas (nunca su
+  texto), o =null= si no dijo ninguno o el acto salió bien. Separa un reto que la persona cumple luego
+  (=mfa_required= o =reauthentication_required=, y después el mismo acto con =ok=; o
+  =author_cannot_approve= y =authors_unknown=, y después el acto con su motivo) de una negativa que
+  quedó: las dos son =denegado=. Las dos líneas se juntan por =sesion=, =acto=, =kb= y =objeto=, en
+  ese orden en el tiempo; en =request=, por =sesion=, =acto= y =kb= (la negada no tiene =objeto=: lo da
+  el demonio al abrirla). Las líneas =acto= de antes de la versión que lo trae no tienen =tipo=.
 
-  | =resultado= | Cuándo                                                                                     |
-  |-------------+--------------------------------------------------------------------------------------------|
-  | =ok=        | Un resultado de JSON-RPC (o un 2xx de la subida).                                          |
-  | =denegado=  | No le toca a quien lo pide, o no así: =not_member=, =role_forbidden=, =not_reviewer=, =not_approver=, =author_cannot_approve=, =authors_unknown=, =agent_forbidden=, =agents_not_assessed=, =performer_not_satisfied=, =mfa_required=, =reauthentication_required=; y un 401 o 403 sin =kind=. |
-  | =no_existe= | Lo nombrado no existe: =unknown_request=, =unknown_revision=, =node_not_in_kb=, =blob_missing=; y un 404 sin =kind=. |
-  | =error=     | Lo demás: los otros =kind= (=invalid_transition=, =stale_version=, =signed_pdf_required=, =blob_hash_mismatch=, =second_factor_unconfigured=…, también uno nuevo), un 502 del servidor, o el navegador se fue antes (sin =estado=). |
+** El resultado
+La misma regla en cada evento, desde la versión de mae-web que la trae. Lo dice =version=, en cada línea; en cada instalación, desde que
+corre esa versión, no desde una fecha. Un =kind= del demonio decide antes que el estado; =estado= va siempre en la línea.
 
-  =second_factor_unconfigured= es =error= y no =denegado=: lo que falla es la configuración del
-  demonio, no la persona.
+| =resultado= | Cuándo                                                                                     |
+|-------------+--------------------------------------------------------------------------------------------|
+| =ok=        | Hecho: un resultado de JSON-RPC, o un estado hasta 399 (101 al abrir =/ws=, 302 al llevar a la app). Salvo el 302 del lector que lleva a entrar porque el demonio dijo 401: =denegado= (la persona no pasó; la línea dice el 302 que recibió). |
+| =denegado=  | No le toca a quien lo pide, o no así (quién es: su sesión, su grupo, su papel, su segundo factor, su origen): 401, 403, la puerta de grupo; =not_member=, =role_forbidden=, =not_reviewer=, =not_approver=, =author_cannot_approve=, =authors_unknown=, =agent_forbidden=, =agents_not_assessed=, =performer_not_satisfied=, =mfa_required=, =reauthentication_required=, =published_view_only=. |
+| =no_existe= | Lo nombrado no existe: 404; =unknown_request=, =unknown_revision=, =unknown_code=, =node_not_in_kb=, =blob_missing=. |
+| =rechazado= | La petición se entendió y no se hace por sí misma, no por quien la pide (su forma, su método, su tamaño, su tipo, un tope, el estado de lo que nombra): 400, 405, 408, 413, 415, 429; =act_out_of_order=, =attachment_exists=, =attachment_type=, =blob_hash_mismatch=, =classification_missing=, =controlled_copy_mismatch=, =doc_code_taken=, =e2e_unsupported=, =invalid_params=, =invalid_transition=, =performer_not_person=, =quota_exceeded=, =rendered_pdf_mismatch=, =rendered_pdf_required=, =retention_below_floor=, =retention_not_elapsed=, =review_not_enabled=, =set_incomplete=, =signed_pdf_required=, =source_mismatch=, =stale_version=, =tenant_quota_exceeded=, =vocabulary_violation=. |
+| =error=     | Algo falló de nuestro lado: 5xx, el navegador se fue antes sin que se sepa qué pasó (sin =estado= y sin =demonio= =contesto=), =second_factor_unconfigured= (la configuración del demonio, no la persona), y un =kind= que aún no se conoce (para que se mire). |
+
+=entrada_fallida= es =denegado= (con =estado= 400) sea cual sea su =motivo=, salvo
+=proveedor_sin_respuesta=: =error=, con 502 (no es de quien entra). Las entradas fallidas se cuentan por el evento =entrada_fallida=,
+sea cual sea su =resultado=: una que el proveedor contestara con un 5xx sigue siendo su línea, con su
+dirección; solo su motivo diría otra cosa. =renovacion_fallida= dice el suyo por su =motivo= (arriba). Mientras una renovación da =error=, cada
+petición de esa sesión es un 502: no se sirve nada con una concesión que el proveedor no ha confirmado
+(cada token de acceso se da una vez; la siguiente petición renueva), y una concesión retirada de verdad
+acaba la sesión cuando el proveedor la niega como siempre (=invalid_grant= con un 4xx). Que «la sesión
+sigue» quiere decir eso, no que se siga sirviendo (bff-registro.test.ts, «tras una renovación con error,
+ninguna petición de esa sesión se sirve hasta que una renueve»). Las líneas de una versión de antes se
+leen con la regla de antes: 400, 405, 408, 413, 415 y 429 eran =error= en la pasarela y en los
+actos, y =denegado= en =edicion_ticket=, =edicion_conexion= y =salida=; 404 era =denegado= en
+=edicion_conexion=; =published_view_only=, =unknown_code= y los =kind= de =rechazado= eran =error=. Y un proveedor que no contestaba al canje
+era =token= y =denegado= (=proveedor_sin_respuesta= aún no existía).
+Una prueba (bff-revisiones.test.ts) mira que cada =kind= de los ejemplos de MAE esté en una de estas
+listas: uno nuevo se decide, no se cuela.
+
+*Sin =estado=* (a la persona no le llegó nada), desde la versión de main que lo trae (su commit, al
+fusionarse; lo dice =version=): con =demonio= =contesto=, el demonio contestó y la respuesta no se
+entregó, y =resultado= es el de lo que hizo, por la misma regla (su =kind= primero, luego su estado):
+=ok= si lo hizo, =denegado= si lo negó por quién lo pide… Sin =contesto=, =error=: no se sabe. Los
+actos que el demonio hizo y cuya respuesta la persona nunca vio se cuentan con un filtro:
+=evento= =acto=, =resultado= =ok=, =estado= =null=, =demonio= =contesto=. Las líneas de antes de esa
+versión: sin =estado=, siempre =error= (la respuesta del demonio se perdía).
 
 ** Lo que nunca va a una línea
 Tokens (de acceso, de renovación, de identidad), cookies, el id de una sesión (solo su huella), el
 token anti-CSRF, tickets de =/ws=, el código y el =state= de una entrada, el secreto del cliente, el
 texto de un documento, el destino de un enlace, el nombre de una etiqueta, una consulta (=?…=), el
 cuerpo de una petición (tampoco la huella de la clave al vincular, ni el motivo, el comentario o el
-nombre del conjunto de un acto, ni nada de lo que conteste el demonio salvo su =event_id=) y ninguna
+nombre del conjunto de un acto, ni nada de lo que conteste el demonio salvo su =event_id=, su =kind=
+como palabra fija, el =request_id= de la solicitud que abre (el =objeto= de =request=) y su id de
+sesión del registro (=sesion_demonio=, de su cabecera, con su forma)) y ninguna
 otra cabecera que
 =X-Forwarded-For= (y esa, solo con la opción). Cada línea se arma campo a campo, con nombre: lo que
 traiga el evento además no pasa. =pruebas/unidad/bff-registro.test.ts= (y, para los actos,
@@ -299,7 +488,11 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
   que se hizo de su fuente (lo que se aprueba: =kb/review.approve= lleva su huella).
   =.annul_attachment= es la única forma de corregir un PDF adjuntado por error: se anula, no se
   sustituye. Los demás de MAE (=.attach_controlled_copy=, =.delete_attachment=) no pasan. Otro
-  método, 403; sin =params= con un =kb_id= que valga, 400. Cuerpo de 64 KiB como mucho; la
+  método, 403; sin =params= con un =kb_id= que valga, 400. Cada método, solo con los parámetros que
+  manda el editor (=src/comun/parametros-revision.ts=), también dentro de sus listas de objetos
+  (=nodes=: =node_id= y =version=; =reviewers= y =approvers=: =group= o =member=): otro, 400 sin
+  preguntar al demonio (MAE pasa por alto los que no conoce). Al demonio llega el cuerpo vuelto a
+  escribir (=jsonrpc=, =id=, =method= y =params=). Cuerpo de 64 KiB como mucho; la
   respuesta, de 1 MiB (una página de =kb/review.events= lleva cada evento firmado, en base64).
 - =POST /_/kb/<kb>/blobs=: los bytes de un PDF, al demonio en =POST /kb/<kb>/blobs= (ADR-115), que los
   guarda tal cual. Solo =Content-Type: application/pdf= (si no, 415) y con =Content-Digest= de una sola
@@ -321,10 +514,18 @@ hasta que esté, el servidor pasa las peticiones igual y el demonio contesta lo 
   demás, 502. La pide la página con =fetch= y =X-Mae-Web=: una petición =GET= del mismo origen no
   lleva =Origin=, así que aquí basta con que no traiga otro. Va al registro como =lectura=, =pagina=
   =adjunto=, con la huella por =objeto=.
-- =POST /_/kb/query=: de =kb/query.*=, solo =my_kbs= (las KB de la persona), =revisions= (las
-  revisiones de un nodo) y =get= de una revisión (con =params.revision=: sus actos y sus adjuntos). El
+
+  Sin =X-Mae-Web=, lo que enlaza una página, solo si el navegador dice que la pide esta misma página
+  (=Sec-Fetch-Site: same-origin=): un =<img>= (=Sec-Fetch-Dest: image=), solo una imagen; un enlace que
+  se abre en otra pestaña (=document=), una imagen o un PDF (=[[attachment:x.pdf]]= en una
+  página), el PDF con las mismas cabeceras de descarga y los mismos bytes. Por esta vía, cualquier
+  negativa del demonio (403, 404, 405) u otro tipo es un 404 vacío, el mismo para todo: quien no
+  puede leer la KB no sabe si el adjunto existe. Las imágenes tienen su propio tope por persona; los
+  PDF cuentan con las descargas.
+- =POST /_/kb/query=: de =kb/query.*=, solo =my_kbs= (las KB de la persona) y =get= de una revisión (con =params.revision=: sus actos y sus adjuntos). El
   texto vivo de un nodo no va por aquí: el editor lo tiene por =/ws=. Otro método, o =get= sin una
-  revisión, 403 sin preguntar al demonio.
+  revisión, 403 sin preguntar al demonio. También =search= de la vista publicada (=view=
+  "published", con =query=, =limit= y =offset=; sin =view=, solo en una KB de solo lectura).
 - Las tres, con las guardas de =/_/kb/query=: el =Origin= exacto, =Sec-Fetch-Site= y =X-Mae-Web=, una
   sesión viva y el tope de peticiones por persona (120 por minuto, aparte del de =/_/kb/query=). La
   respuesta del demonio vuelve con su estado solo si es un objeto JSON; si no (su HTML, una
@@ -365,6 +566,37 @@ servidor no lo pide por su cuenta: pasa la negativa tal cual, y el editor la rec
 proveedor con =max_age= (o =prompt=login=) que renueve el token de la sesión sin perderla, y repetir
 el acto. Es lo siguiente que se construye.
 
+* El rastreo de lo servido
+En una KB de solo lectura sembrada desde un repositorio, unas comprobaciones de su texto pueden
+correr dos veces: sobre las fuentes, antes de la siembra, y sobre lo que mae-web sirve de verdad,
+después. La segunda es el rastreo: una sesión de lector recorre el índice
+y cada página de la lista en la vista de lectura, y vuelca el texto pintado (con lo que añade la app:
+la línea bajo el título, los títulos de los enlaces…) y las respuestas JSON de la pasarela. Una
+vuelta cubre varias KB (las que lee la cuenta de lector): cada una va a su subdirectorio del volcado,
+=<volcado>/<kb>/=, y la orden de las comprobaciones, que no está en este repositorio, corre una vez
+por KB sobre su subdirectorio, y lee cada volcado como ficheros =.txt= y =.json=.
+
+#+begin_src sh
+CRAWL_BASE_URL=https://servidor.example CRAWL_KBS='["<kb>","<otra kb>"]' \
+CRAWL_USER=<cuenta de lector> CRAWL_PASSWORD_FILE=… CRAWL_TOTP_FILE=… \
+CRAWL_STATE_DIR=<0700> CRAWL_DUMP=<0700, vacío> \
+CRAWL_CHECKER='["…/comprobar","…/sus reglas"]' \
+npx playwright test -c playwright.crawl.config.ts
+#+end_src
+
+- Corre tras cada siembra, contra una instancia de pruebas, antes de anunciar el cambio; si falla, se vuelve a la
+  versión de antes. =CRAWL_KBS= es un array JSON de ids de KB, sin repetir y sin vacío: otra cosa, o un
+  id que el demonio no aceptaría, se rechaza antes de empezar. Falla si, en alguna KB, la orden
+  encuentra algo (sale con 1) o no pudo comprobar (cualquier otra salida que no sea 0); el mensaje
+  nombra cada KB con su resultado (=clean=, =problems= o =unchecked=). También falla si una página de
+  la lista no se vio o no se pintó, si la lista no vino entera, o si la contraseña o la semilla de la
+  cuenta quedaron en el volcado (se busca en todo lo volcado, de todas las KB, y si aparece se borra
+  el volcado entero). No se repite hasta que salga limpio: un fallo se mira.
+- Lo que imprime son cuentas y lo de la orden (la ruta y el nombre del problema, nunca el texto). Los
+  adjuntos de la KB (los PDF) no se miran por dentro: se cuentan aparte.
+- Las variables, en =pruebas/crawl/crawl-env.ts=; el recorrido, en =pruebas/crawl/walk.ts=;
+  su prueba con una orden de mentira, al final de =kb-espejo.spec.ts=.
+
 * El demonio
 Lo que el servidor necesita en la configuración de =mae-daemon= (la de desarrollo, con el porqué de
 cada clave: =desarrollo/demonio-lector.ts= y =configuracionDemonio= en =desarrollo/authentik.ts=):
@@ -374,6 +606,7 @@ cada clave: =desarrollo/demonio-lector.ts= y =configuracionDemonio= en =desarrol
 enabled = true
 [collab.auth]
 mode = "key"
+require_signed_content_ops = true    # toda edición firmada por la clave de quien escribe
 
 [oauth]
 enabled = true
@@ -396,10 +629,28 @@ ws_renew_lead_secs = 60
 
 - =ws_max_idp_session_secs= no puede pasar de 900: la sesión del servidor acaba tras 15 min sin
   actividad (=INACTIVA_MS= en =src/servicio/sesion/sesiones.ts=). El editor renueva la sesión de =/ws=
-  a través del servidor antes del tope, y eso cuenta como actividad; con un tope mayor, la sesión del
-  servidor caducaría mientras se edita, y el servidor cortaría el WebSocket (4401).
+  a través del servidor antes del tope; eso *no* cuenta como actividad (lo hace la aplicación sola,
+  como la lista de KB cada 5 minutos). Cuenta lo que hace la persona: lo que pide, y su teclado y
+  puntero en la página (un aviso a =/_/yo=, a lo más uno por minuto). Sin eso, a los 15 minutos el
+  servidor cierra la sesión y corta el WebSocket (4401), aunque la pestaña siga abierta.
 - =allowed_groups=: el grupo de quien puede usar el demonio, en la reclamación =groups= del token.
 - El certificado del demonio, de una autoridad pública o de la que diga =NODE_EXTRA_CA_CERTS=.
+- =require_signed_content_ops = true= con =MAE_WEB_FIRMAR_KBS=*= en el servidor: el demonio niega
+  toda edición sin la firma de la clave de quien escribe (=signature_required=), y el editor firma
+  cada una con la clave de este navegador, la vinculada a la cuenta de quien entró. Así, cada versión
+  del historial lleva la huella de esa clave, y la tabla de vinculaciones del demonio
+  (=mae-daemon binding list=) la une a su cuenta (iss, sub). Las editoras se dan de alta en cada KB a
+  mano, con el demonio en marcha: =mae-daemon kb member add --kb-id <kb> --member <huella> --role
+  editor= (la huella, la que enseña su página de la clave); los grupos no dan el papel de editora.
+  Sin el alta no escribe: su página de la clave espera el alta, y el editor, en solo lectura, no deja
+  escribir (oidc-clave-sola.spec.ts, editor.spec.ts). La opción es del
+  demonio desde 0.14.167 (la nota de =desarrollo/fijado.env=); el fijado ahora es posterior.
+  Prueba: =pruebas/navegador/entorno/oidc-atribucion.spec.ts=.
+- =mode = "key"= con =authorized_keys= vacío apaga collab sin decirlo: el demonio no sirve ninguna KB,
+  y aun así =ping= y =/api/health= dicen que está bien. Al desplegar, una clave de cliente de usar y
+  tirar, autorizada con =mae-daemon authorize "mae-ed25519 <clave pública> <nombre>"= (lo que hace
+  =desarrollo/demonio-lector.ts= en desarrollo), y como comprobación de salud del demonio
+  =mae-daemon doctor=, que sale con 1 en ese estado (MAE, 2026-12-15).
 
 ** Los componentes de los documentos
 Para una copia que aún no es la oficial (de prueba, o de lectura y edición), =componentes/documentos/= lleva dos

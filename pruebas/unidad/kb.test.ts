@@ -9,6 +9,8 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
+  type PedirKb,
 } from "../../src/demonio/kb.ts";
 
 const { vectores } = JSON.parse(
@@ -29,6 +31,25 @@ describe("identificador de cliente de MAE", () => {
     expect(idClienteKb("SHA256:x", 0n)).not.toBe(idClienteKb("SHA256:x", 1n));
     expect(() => idClienteKb("SHA256:x", -1n)).toThrow(RangeError);
     expect(() => idClienteKb("SHA256:x", 1n << 64n)).toThrow(RangeError);
+  });
+
+  // Los de derive_kb_client_id_at de MAE (mae_sync; un ejemplo de usar y
+  // tirar): la encarnación entra solo si no es 0.
+  const FP = "SHA256:" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  it("con la encarnación, coincide con derive_kb_client_id_at de MAE", () => {
+    expect(idClienteKb(FP, 0n, 0n)).toBe(2945948540816589);
+    expect(idClienteKb(FP, 7n, 1n)).toBe(1297252870832001);
+    expect(idClienteKb(FP, (1n << 64n) - 1n, 12345678901234567890n)).toBe(5600278688974789);
+  });
+
+  it("la encarnación 0 es el identificador de siempre; otra lo cambia; es un u64", () => {
+    for (const [h, e] of vectores)
+      expect(idClienteKb(h, BigInt(e), 0n)).toBe(idClienteKb(h, BigInt(e)));
+    expect(idClienteKb(FP, 7n)).toBe(7355973165344850);
+    expect(idClienteKb(FP, 7n, 1n)).not.toBe(idClienteKb(FP, 7n));
+    expect(idClienteKb(FP, 7n, 1n)).not.toBe(idClienteKb(FP, 7n, 2n));
+    expect(() => idClienteKb(FP, 0n, -1n)).toThrow(RangeError);
+    expect(() => idClienteKb(FP, 0n, 1n << 64n)).toThrow(RangeError);
   });
 });
 
@@ -93,5 +114,43 @@ describe("documentos de una KB nativa", () => {
     aplicarBase64(copia, b64);
     expect(cuerpoDe(copia)).toBe("ñ\r\n€");
     expect(() => cuerpoDe(new Y.Doc())).toThrow(/body/);
+  });
+});
+
+describe("comprobarSembrados: tras kb/share, cada nodo está", () => {
+  /** Un demonio de mentira: kb/node_fetch de los nodos de `hay`; los demás, una negativa. */
+  const demonio = (hay: readonly string[]) => {
+    const pedidos: string[] = [];
+    const pedir: PedirKb = (m, p) => {
+      const id = (p as { node_id: string }).node_id;
+      pedidos.push(`${m} ${id}`);
+      return hay.includes(id)
+        ? Promise.resolve({ state: "" })
+        : Promise.reject(new Error("node not found"));
+    };
+    return { pedir, pedidos };
+  };
+
+  it("todos, y sin refused_nodes (MAE 0.14.346): se mira cada uno, y pasa", async () => {
+    const d = demonio(["n1", "n2"]);
+    await comprobarSembrados(d.pedir, "kb", ["n1", "n2"], { kb_id: "kb" });
+    expect(d.pedidos).toEqual(["kb/node_fetch n1", "kb/node_fetch n2"]);
+  });
+
+  it("uno que el demonio saltó sin decirlo: un error que lo nombra", async () => {
+    const d = demonio(["n1"]);
+    await expect(comprobarSembrados(d.pedir, "kb", ["n1", "n2"], { kb_id: "kb" })).rejects.toThrow(
+      /no dejó 1 de 2 nodos: n2/,
+    );
+  });
+
+  it("refused_nodes con alguno: un error, sin mirar más; vacío, se mira igual", async () => {
+    const d = demonio(["n1", "n2"]);
+    await expect(
+      comprobarSembrados(d.pedir, "kb", ["n1", "n2"], { refused_nodes: [{ id: "n2" }] }),
+    ).rejects.toThrow(/rechazó 1 nodos/);
+    expect(d.pedidos).toEqual([]);
+    await comprobarSembrados(d.pedir, "kb", ["n1", "n2"], { refused_nodes: [] });
+    expect(d.pedidos).toHaveLength(2);
   });
 });

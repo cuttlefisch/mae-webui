@@ -6,6 +6,8 @@
 // El título que vale es el del documento del nodo, el que da esta lista; el de la colección (kbc:) es
 // solo una pista de cuando se creó el nodo, y se queda viejo al renombrarlo (MAE).
 
+import { walkPages } from "../comun/paginas.ts";
+
 /** Un nodo de la lista. Uno que el demonio no puede leer ahora viene sin versión (y su título, si
  * trae alguno, no vale). */
 export interface NodoListado {
@@ -99,19 +101,11 @@ export function listarKb(pedir: Pedir, kb: string): Promise<NodoListado[]> {
 export async function listarPaginas(
   traerPagina: (after: string | undefined) => Promise<PaginaLista>,
 ): Promise<NodoListado[]> {
-  const todos: NodoListado[] = [];
-  const vistos = new Set<string>();
-  let after: string | undefined;
-  for (;;) {
-    const pagina = await traerPagina(after);
-    todos.push(...pagina.nodes);
-    if (pagina.next_after === null) return todos;
-    if (vistos.has(pagina.next_after) || pagina.next_after === after) {
-      throw new Error(`la lista del demonio no avanza (next_after: ${pagina.next_after})`);
-    }
-    vistos.add(pagina.next_after);
-    after = pagina.next_after;
-  }
+  const r = await walkPages(
+    traerPagina,
+    (cursor) => new Error(`la lista del demonio no avanza (next_after: ${cursor})`),
+  );
+  return r.nodes;
 }
 
 /** El título de un nodo de la lista, con el criterio de siempre: sin espacios; vacío, el id. */

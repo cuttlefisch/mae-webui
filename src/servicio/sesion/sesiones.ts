@@ -6,7 +6,7 @@
 //
 // - Una entrada empezada (de /_/entrar a /_/vuelta) es aparte, con su propio identificador; al
 //   completarse, la sesión recibe uno nuevo (nunca el de antes de entrar: contra la fijación).
-// - Plazos: 15 minutos sin actividad y 12 horas como mucho (los de la clave para firmar, ADR-0017).
+// - Plazos: 15 minutos sin actividad de la persona (de()) y 12 horas como mucho (los de la clave para firmar, ADR-0017).
 //   Una sesión caducada se borra y su token de renovación se revoca.
 // - Topes de memoria: de entradas a medias y de sesiones; la más vieja sale primero.
 // - Cada sesión tiene su token anti-CSRF, para lo que no es GET.
@@ -15,6 +15,7 @@ import {
   CacheOidc,
   comprobarConfiguracion,
   SesionOidc,
+  ProveedorSinRespuesta,
   SinSesion,
   type ConfiguracionOidc,
   type DependenciasOidc,
@@ -92,6 +93,8 @@ export class Sesiones {
   private readonly o: OpcionesSesiones;
   private readonly sesiones = new Map<string, Registro>();
   private readonly entradas = new Map<string, Entrada>();
+  /** Las que están empezando (aún sin guardar): ocupan su sitio en el tope. */
+  private empezando = 0;
   private readonly ahora: () => number;
   /** El descubrimiento, uno para todas: cada entrada no lo vuelve a pedir al proveedor. */
   private readonly cache = new CacheOidc();
@@ -121,10 +124,18 @@ export class Sesiones {
    * vieja dejaría a otro sin poder terminar la suya).
    */
   async empezar(volver?: string): Promise<{ id: string; url: string }> {
-    if (this.entradas.size >= (this.o.maxEntradas ?? 1000)) this.barrer();
-    if (this.entradas.size >= (this.o.maxEntradas ?? 1000)) throw new Lleno();
+    const max = this.o.maxEntradas ?? 1000;
+    if (this.entradas.size + this.empezando >= max) this.barrer();
+    if (this.entradas.size + this.empezando >= max) throw new Lleno();
     const oidc = this.nuevaOidc();
-    const url = await oidc.iniciar();
+    let url;
+    // El sitio se toma antes de esperar al proveedor: las que llegan a la vez lo ven.
+    this.empezando++;
+    try {
+      url = await oidc.iniciar();
+    } finally {
+      this.empezando--;
+    }
     const id = nuevoId();
     this.entradas.set(id, {
       oidc,
@@ -159,8 +170,13 @@ export class Sesiones {
     let estado;
     try {
       estado = await e.oidc.completar(vuelta);
-    } catch {
-      // Sin el detalle: puede llevar cualquier cosa del proveedor.
+    } catch (error) {
+      // Sin el detalle: puede llevar cualquier cosa del proveedor. Si no contestó, no es de quien entra.
+      if (error instanceof ProveedorSinRespuesta)
+        return {
+          mensaje: "El proveedor de identidad no contesta. Vuelve a probar en un momento.",
+          motivo: "proveedor_sin_respuesta",
+        };
       return { mensaje: "No se pudo entrar. Vuelve a empezar.", motivo: "token" };
     }
     // Sin segundo factor, quién es: su token de identidad se comprobó como el de una entrada buena
@@ -188,8 +204,12 @@ export class Sesiones {
     return { id, quien: estado.quien, ...(e.volver === undefined ? {} : { volver: e.volver }) };
   }
 
-  /** La sesión viva de `id`, o null (no existe, o caducó: entonces se borra). Cuenta como actividad. */
-  de(id: string | null): SesionViva | null {
+  /**
+   * La sesión viva de `id`, o null (no existe, o caducó: entonces se borra). Cuenta como actividad,
+   * salvo con `actividad: false`: lo que la aplicación pide sola (un temporizador, el ticket del
+   * WebSocket) no alarga la sesión (ADR-0005: 15 minutos sin actividad de la persona).
+   */
+  de(id: string | null, { actividad = true } = {}): SesionViva | null {
     if (id === null || !ID.test(id)) return null;
     const r = this.sesiones.get(id);
     if (r === undefined) return null;
@@ -199,7 +219,7 @@ export class Sesiones {
       this.terminar(id, motivo);
       return null;
     }
-    r.ultima = ahora;
+    if (actividad) r.ultima = ahora;
     return {
       quien: r.quien,
       csrf: r.csrf,
@@ -274,9 +294,8 @@ export class Sesiones {
   csrfValido(id: string | null, token: string): boolean {
     if (id === null) return false;
     const r = this.sesiones.get(id);
-    const ahora = this.ahora();
-    if (r === undefined || ahora - r.ultima > INACTIVA_MS || ahora - r.creada > MAXIMA_MS)
-      return false;
+    // La misma regla que de(), sin borrarla: eso lo hace de() o barrer(), que lo anotan.
+    if (r === undefined || this.caducada(r, this.ahora()) !== null) return false;
     const a = Buffer.from(r.csrf);
     const b = Buffer.from(token);
     return a.length === b.length && timingSafeEqual(a, b);

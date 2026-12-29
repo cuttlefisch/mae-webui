@@ -1,0 +1,30 @@
+Procedencia: el inventario ficticio de MAE (una empresa inventada, con las direcciones en los rangos de
+documentación de la RFC 5737), copiado de MAE (y partido: abajo). Son las páginas de una KB de mapa (su tipo,
+«:MAP: in», y sus páginas) y el floor_model/1 que MAE deriva de ellas (kb/query.floor_model, ADR-121
+T11b). El flujo 15 siembra semilla/ en una KB sin la página «floor-model», y la vista enseña lo que deriva
+el demonio; las pruebas unitarias leen esperado.json con parseFloorModel.
+
+semilla/ son las páginas de map/ en la forma que siembra kb seed en 0.14.260 (org-literal-v1: un fichero,
+un nodo, con su cajón en la primera línea): partidas con un guion de MAE (split_map.py,
+sha256 305037415134a57932958b40fe35fe097fb42d20617dfc26795762caae97320e), que no toca el texto: el cajón de
+cada encabezado arriba, su texto como #+title y lo de debajo tal cual; kb.org y el tipo, enteros. Las de
+map/ tal cual, kb seed las rechaza (no_file_drawer). Las huellas
+de abajo son las de map/ (lo copiado); la de semilla/, la del listado ordenado de sus sha256. Si MAE los cambia, se vuelven a
+copiar de su commit y se cambian juntos esta nota y sus huellas. Nada real.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: v0.14.260 (cf71d804, la versión del demonio que fija desarrollo/fijado.env)
+Ruta: shared/kb/tests/fixtures/floor-inventory/ (map/, partido → semilla/; expected/floor_model.json → esperado.json)
+Copiado: 2026-12-06
+sha256 map/cabling.org: 4bfed349aadc545907c38a60b7236df82c99e3b0078a15b189837a938580a792
+sha256 map/datalink.org: 8646af0e9a180777e8441a3ba2f927727fdd05618c025ae9bd4f2906149b0c72
+sha256 map/hosts.org: 93d187ae8c181c34b134d68f8c9ba6d78eebdd1aa829a8730d543f13b7fb6fa4
+sha256 map/inventory.org: d74483ed7b85baf13ef3a9b743c78656d9e01621abd359f9adb5988fcad853be
+sha256 map/kb.org: e4c83d752c86e53f38432fa4c694c7912326d02d4d55af59ed80ba424cb343d1
+sha256 map/network.org: d831744a359db2bc2d7de9746a558175e0e73f44847c9a6433c32ca76dbd1659
+sha256 map/organisation.org: b4be8278df401c7ea7d46507c8779477ec226029d64fda59f9142bdf6e011ae8
+sha256 map/physical.org: 1cf69939fd00e48f388636c4159d230ff46e5d9b9b511192eedc942bfdcb59df
+sha256 map/services.org: f54999b76188253dad41e426b52516825a6c6b52ccf36da4ac50a306307283b5
+sha256 map/type-inventory-map.org: be9f7a23d3ed0bb5ff3eb80fc2c15f8cdc7b808a022a902d2175e558ca2d2727
+sha256 esperado.json: 3f676eccf757d684c453b927b4acc26029c306a7064125bfb06d955e2c2d4126
+sha256 semilla/ (sha256sum de cada .org, por ruta, en orden C): 5a3f343c3e7d7092869aa64babf53d1339ba0de30141bbe4710333fdfa270960

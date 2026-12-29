@@ -16,6 +16,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
 } from "../../src/demonio/kb.ts";
 import { componer } from "../../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../../src/mae-org/enlaces.ts";
@@ -47,13 +48,19 @@ beforeAll(async () => {
   // La colección con otros títulos que los nodos: el que vale es el del documento del nodo (MAE,
   // 2026-11-09); el de la colección es solo una pista de cuando se creó. El almacén usa el del nodo.
   const enLaColeccion = NODOS.map((n) => ({ ...n, titulo: `Colección ${n.id}` }));
-  await a.pedir("kb/share", {
+  const compartida = await a.pedir("kb/share", {
     kb_id: kb,
     name: kb,
     creator: "editor-a",
     collection_state: estadoBase64(docColeccion(kb, "editor-a", enLaColeccion, id)),
     nodes: NODOS.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
   });
+  await comprobarSembrados(
+    (m, p) => a.pedir(m, p),
+    kb,
+    NODOS.map((n) => n.id),
+    compartida,
+  );
   await a.pedir("kb/add_member", {
     kb_id: kb,
     member: huellaEditor("lector"),

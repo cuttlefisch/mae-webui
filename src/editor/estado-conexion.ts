@@ -4,9 +4,14 @@
 // si espera a la conexión o a la clave. Nunca el nombre interno del estado. Y lo que dice la página de
 // un nodo parado o de solo lectura.
 import { uiLanguage, type Language } from "./idioma.ts";
-import { MENSAJE_SIN_CLAVE, type ModoNodo } from "./mensajes.ts";
+import type { ModoNodo, Motivo } from "./mensajes.ts";
+import { isNoAccess, noAccessSentence } from "./no-access.ts";
 import type { EstadoProveedor } from "./proveedor.ts";
+import { PUBLISHED_VIEW_TEXT } from "./published-view.ts";
+import { WITHDRAWN_TEXT } from "./retirada.ts";
 import { HEADER_TEXT } from "./textos-cabecera.ts";
+import { sessionMessageIn } from "./textos-controles.ts";
+import { PAGE_TEXT } from "./textos-pagina.ts";
 
 // Los textos, del catálogo de la cabecera (textos-cabecera.ts), en el idioma de la interfaz. Las
 // constantes son las del idioma de esta página: las pruebas de navegador las comparan con lo que se
@@ -22,20 +27,41 @@ export const ABRE_TU_CLAVE = HEADER_TEXT[uiLanguage()].openKey;
  * El texto del estado. `pendiente` (del SharedWorker): hay algo sin mandar. Con el detalle de un estado
  * parado (el porqué, que ya está en palabras) detrás.
  */
+/**
+ * El estado de una KB de solo lectura (solo-lectura.ts): no hay nada que guardar, y la sesión del
+ * editor (si la hay, o si se le negó) no dice nada de lo que se lee.
+ */
+export const ESTADO_SOLO_LECTURA = "solo-lectura";
+
+/**
+ * El detalle del estado en el idioma de la interfaz: el de un `motivo` con frase propia, en esa frase;
+ * los fijos del servidor (sessionMessageIn), traducidos; cualquier otro, tal cual.
+ */
+export function detalleEnIdioma(detalle: string, idioma: Language, motivo?: Motivo): string {
+  if (motivo === "solo-publicada") return PUBLISHED_VIEW_TEXT[idioma].text;
+  if (motivo === "retirada") return WITHDRAWN_TEXT[idioma].status;
+  if (isNoAccess(motivo)) return noAccessSentence(motivo, idioma);
+  return sessionMessageIn(detalle, idioma);
+}
+
 export function textoDeConexion(
   estado: string,
   detalle?: string,
   pendiente?: boolean,
   idioma: Language = uiLanguage(),
+  motivo?: Motivo,
 ): string {
   const t = HEADER_TEXT[idioma];
-  if (detalle === MENSAJE_SIN_CLAVE) return t.openKey;
+  if (estado === ESTADO_SOLO_LECTURA) return t.readOnly;
+  if (motivo === "sin-clave") return t.openKey;
+  if (motivo === "reintentando") return t.retrying;
+  if (motivo === "sin-guardar") return t.notSaved;
   if (estado === "en-linea" && !detalle)
     return pendiente === true ? t.connection.sincronizando : t.allSaved;
   if (estado === "sin-conexion" && pendiente === true) return t.willSave;
   if (estado === "sincronizando" && !detalle) return t.connection.sincronizando;
   const base = (t.connection as Record<string, string | undefined>)[estado] ?? estado;
-  return detalle ? `${base}: ${detalle}` : base;
+  return detalle ? `${base}: ${detalleEnIdioma(detalle, idioma, motivo)}` : base;
 }
 
 /** El tono de la ficha del estado: neutro (de paso), de marca (guardando), aviso o fallo. */
@@ -65,6 +91,7 @@ export function statusChip(
   detalle?: string,
   pendiente?: boolean,
   idioma: Language = uiLanguage(),
+  motivo?: Motivo,
 ): StatusChip {
   const t = HEADER_TEXT[idioma];
   const ficha = (tone: ChipTone, label: string, delayed = false): StatusChip => ({
@@ -73,7 +100,10 @@ export function statusChip(
     label,
     delayed,
   });
-  if (detalle === MENSAJE_SIN_CLAVE) return ficha("warning", t.keyNeeded);
+  if (estado === ESTADO_SOLO_LECTURA) return ficha("neutral", t.readOnly);
+  if (motivo === "sin-clave") return ficha("warning", t.keyNeeded);
+  if (motivo === "reintentando") return ficha("warning", t.retryingChip);
+  if (motivo === "sin-guardar") return ficha("danger", t.notSavedChip);
   const base = (t.connection as Record<string, string | undefined>)[estado] ?? estado;
   switch (estado) {
     case "en-linea":
@@ -92,22 +122,31 @@ export function statusChip(
   }
 }
 
-/** Lo que dice la página de un nodo que no se puede editar, o null si se puede. */
-export function textoDeModo(m: ModoNodo): string | null {
+/**
+ * Lo que dice la página de un nodo que no se puede editar, o null si se puede: del catálogo de la
+ * página (textos-pagina.ts), en el idioma de la interfaz.
+ */
+export function textoDeModo(m: ModoNodo, idioma: Language = uiLanguage()): string | null {
+  const t = PAGE_TEXT[idioma];
   if (m.parado) {
-    return m.parado.motivo === "retirado"
-      ? "Esta página ya no está en la KB."
-      : `Esta página está parada: ${m.parado.mensaje}`;
+    if (m.parado.motivo === "retirado") return t.pageRemoved;
+    if (m.parado.motivo === "kb-solo-lectura") return t.kbNowReadOnly;
+    if (m.parado.motivo === "restaurado") return t.pageRestored;
+    return t.pageStopped(detalleEnIdioma(m.parado.mensaje, idioma, m.parado.motivoSesion));
   }
-  return m.soloLectura ? "Solo lectura: puedes leerla, no cambiarla." : null;
+  return m.soloLectura ? t.readOnly : null;
 }
 
 /** Quién más está en la página, por su nombre (sin repetir, en orden), o nada si no hay nadie. */
-export function textoDePresentes(nombres: readonly string[]): string {
+export function textoDePresentes(
+  nombres: readonly string[],
+  idioma: Language = uiLanguage(),
+): string {
+  const t = PAGE_TEXT[idioma];
   const unicos = [...new Set(nombres.filter((n) => n.trim() !== ""))].sort((a, b) =>
-    a.localeCompare(b, "es"),
+    a.localeCompare(b, t.locale),
   );
-  return unicos.length === 0 ? "" : `En esta página: ${unicos.join(", ")}`;
+  return unicos.length === 0 ? "" : t.present(unicos.join(", "));
 }
 
 /**

@@ -518,7 +518,7 @@ describe("decorar: las tablas", () => {
   const doc = Text.of(texto.split("\n"));
   const lineas = (d: DecorationSet) => {
     const r: string[] = [];
-    d.between(0, texto.length, (desde, hasta, deco) => {
+    d.between(0, texto.length, (desde, _hasta, deco) => {
       const c = (deco.spec as { class?: string }).class ?? "";
       if (c.startsWith("cm-fmt-tabla") || c === "cm-fmt-barra") r.push(`${String(desde)}:${c}`);
     });

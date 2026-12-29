@@ -54,13 +54,16 @@ def entradas(M, M_PRUEBAS):
 
 
 def copia(wt):
-    """Una copia de pruebas/ y del comprobador, en TMPDIR."""
+    """Una copia de pruebas/ y de los scripts en Python (el comprobador y los que prueban las de
+    M_PRUEBAS, como scripts/registro-revision.py), en TMPDIR."""
     d = tempfile.mkdtemp(prefix="enlaces-", dir=os.environ.get("TMPDIR"))
     try:
         shutil.copytree(os.path.join(wt, "pruebas"), os.path.join(d, "pruebas"),
                         ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(d, "scripts"))
-        shutil.copy2(os.path.join(wt, COMPROBADOR), os.path.join(d, COMPROBADOR))
+        for nombre in sorted(os.listdir(os.path.join(wt, "scripts"))):
+            if nombre.endswith(".py"):
+                shutil.copy2(os.path.join(wt, "scripts", nombre), os.path.join(d, "scripts", nombre))
     except BaseException:
         shutil.rmtree(d, ignore_errors=True)
         raise

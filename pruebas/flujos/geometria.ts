@@ -76,6 +76,49 @@ export function sePisan(a: Caja, b: Caja, tolerancia = TOLERANCIA_PX): boolean {
   return x > tolerancia && y > tolerancia;
 }
 
+/** Un punto en la ventana, en píxeles CSS. */
+export interface Punto {
+  x: number;
+  y: number;
+}
+
+/**
+ * Cuánto se meten uno en otro dos polígonos convexos (las cuatro esquinas de una caja girada, en orden):
+ * el menor solape de sus proyecciones sobre las normales de sus lados, 0 si alguna los separa (el
+ * teorema del eje separador). Para dos cajas sin girar es el menor de sus solapes en x y en y, lo mismo
+ * que mira sePisan.
+ */
+export function penetracion(a: readonly Punto[], b: readonly Punto[]): number {
+  let menor = Number.POSITIVE_INFINITY;
+  for (const poligono of [a, b])
+    for (const [i, p] of poligono.entries()) {
+      const q = poligono[(i + 1) % poligono.length] ?? p;
+      const [nx, ny] = [q.y - p.y, p.x - q.x];
+      const largo = Math.hypot(nx, ny);
+      if (largo === 0) continue;
+      const sobre = (s: readonly Punto[]) => s.map((v) => (v.x * nx + v.y * ny) / largo);
+      const [pa, pb] = [sobre(a), sobre(b)];
+      const solape =
+        Math.min(Math.max(...pa), Math.max(...pb)) - Math.max(Math.min(...pa), Math.min(...pb));
+      if (solape <= 0) return 0;
+      menor = Math.min(menor, solape);
+    }
+  return Number.isFinite(menor) ? menor : 0;
+}
+
+/**
+ * Si dos cajas, quizá giradas (sus esquinas), se pisan por más de la tolerancia. Lo girado (un nombre de
+ * la vista en 3D a lo largo del borde de su losa) no se mide por su caja alineada a los ejes
+ * (getBoundingClientRect): es más grande que él, y dos así se pisan sin que se pisen ellos.
+ */
+export function esquinasSePisan(
+  a: readonly Punto[],
+  b: readonly Punto[],
+  tolerancia = TOLERANCIA_PX,
+): boolean {
+  return penetracion(a, b) > tolerancia;
+}
+
 export interface Problemas {
   pisan: string[];
   desborde: number;

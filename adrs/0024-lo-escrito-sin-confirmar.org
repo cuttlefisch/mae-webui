@@ -1,0 +1,114 @@
+#+title: ADR-0024 — Lo escrito sin confirmar se guarda en el dispositivo
+#+ESTADO_ADR: Aceptada
+
+* Estado
+
+Aceptada (2026-12-28), sin construir. Sigue una recomendación común con MAE sacada de la práctica de
+otros productos (abajo, «Práctica que sigue»). Usa el mecanismo de cifrado en el dispositivo de
+ADR-0017 sin enmendar nada de él.
+
+* Contexto
+
+Lo escrito que MAE aún no ha confirmado vive solo en la memoria del SharedWorker (=src/editor/nodo.ts=,
+=pendientes=). Si el navegador se cae, o se cierra la última pestaña sin conexión, se pierde. Lo que
+se quiere es lo contrario: perder la conexión editando no pierde nada; los cambios se encolan y se
+fusionan al volver.
+
+* Decisión
+
+** Qué se guarda
+
+Una *bandeja de salida* duradera y de vida corta, con *solo los cambios sin confirmar*: nunca una copia
+de la KB para leer sin conexión.
+
+- En IndexedDB del origen, escrita por el SharedWorker según se produce cada cambio, antes de mandarlo.
+- Cada entrada va ligada a la cuenta, la KB y el nodo, y lleva el autor, la hora de autoría y la época
+  en que se escribió. Lo de una cuenta nunca se manda con la sesión de otra.
+- Cifrada con el mecanismo de la clave de este dispositivo de ADR-0017 (AES-GCM con una clave de
+  WebCrypto no extraíble), con una clave propia de la bandeja, distinta de la que envuelve la semilla:
+  destruirla no toca la clave de la persona.
+- Una entrada se borra *solo cuando MAE la confirma*, o cuando su autor la descarta.
+- *Encendido por omisión*, con un interruptor por KB para volver a «solo en memoria», que pone el
+  propietario o el administrador según lo delicado de su contenido.
+- Se pide =navigator.storage.persist()=: sin él, el navegador puede desalojar lo guardado.
+- La CSP y los Trusted Types siguen como están. No se guarda ningún token.
+
+El cifrado no es lo que da la confidencialidad: la clave está junto a lo cifrado, y código en nuestro
+origen puede usarla (ADR-0017). La confidencialidad la dan el cifrado del disco y la cuenta del sistema
+operativo; lo que gana el envoltorio es que, destruida la clave, los restos no se leen.
+
+** Cuándo se firma
+
+Al mandar, y solo si la época no ha cambiado. Lo firmado declara el autor y la hora de autoría. Esa
+hora es la del reloj del cliente: un dato declarado, que no decide ningún permiso. La hora de la traza
+de auditoría es la de recepción del demonio, y se guardan las dos.
+
+** Lo que se retiene
+
+Una entrada *se retiene* (no se manda, no caduca en silencio y nunca se vuelve a firmar sola) cuando:
+
+1. se pidió, aprobó o puso en vigor una revisión nueva de ese nodo después de escribirla;
+2. MAE la niega con =stale_lineage=;
+3. cambia la época, se retira la pertenencia o rota la clave;
+4. pasa de la edad fijada, avisando antes.
+
+Su autor elige entonces: volver a aplicarla sobre el texto de ahora (se le enseña la diferencia),
+exportarla o descartarla. Lo retenido nunca se fusiona solo en una revisión aprobada más nueva.
+
+La edición concurrente corriente de un borrador de trabajo *no* retiene nada: se sigue fusionando
+(CRDT, ADR-0003 y ADR-0004).
+
+** Al salir y lo que se enseña
+
+- Salir con cambios pendientes: mandarlos o descartarlos; después se destruye la clave de la bandeja.
+- Mientras un cambio no está confirmado, la interfaz dice «aún no está en el servidor». Lo pendiente
+  nunca se exporta como documento ni se enseña como en vigor (la exportación de lo retenido, a petición
+  de su autor, es la salida de arriba).
+
+** Condiciones fuera del código
+
+- Los dispositivos con los que se edita necesitan cifrado de disco completo y bloqueo de pantalla, y
+  no deben ser equipos compartidos.
+
+* Práctica que sigue
+
+- El editor de MAE: guarda lo pendiente en su almacén local y lo firma al mandarlo.
+- Office (caché de documentos): lo que falta por subir se queda en el dispositivo, y quien lo escribió
+  decide qué hacer si la subida falla.
+- Google Docs sin conexión: guarda en el dispositivo, y el administrador puede limitarlo.
+- Figma: guarda en el navegador y, al salir, ofrece guardar o descartar.
+- y-indexeddb y Automerge: persisten cada cambio en el dispositivo.
+- OWASP (HTML5): IndexedDB no da confidencialidad; una inyección de código puede leerlo.
+
+* Consecuencias
+
+- Lo escrito tampoco se pierde tras una caída del navegador o el cierre de la última pestaña sin conexión, salvo
+  que la KB esté en «solo en memoria», que el navegador desaloje o no permita guardar (entonces la
+  interfaz lo dice) o que se descarte.
+- Es un dato guardado nuevo, con contenido de la KB en el dispositivo mientras no se confirma: su
+  formato lleva versión y sus pruebas de migración y de reinicio.
+- Queda un valor por fijar: la edad a partir de la cual se retiene (se proponen 30 días).
+
+* Pruebas (cuando se construya)
+
+Fallan sin el cambio, y con su mutante declarado (ADR-0013):
+
+- Duplicados: una respuesta perdida y un reenvío no aplican el cambio dos veces.
+- Derechos revocados: tras retirar la pertenencia, nada se manda y lo pendiente queda retenido.
+- Cambio de época (y rotación de la clave): no se vuelve a firmar.
+- Dos pestañas: una sola bandeja, sin envíos repetidos ni entradas perdidas.
+- Reinicio a media cola: tras cerrar el navegador, lo no confirmado sigue y sale en orden.
+- =stale_lineage=, y una revisión nueva del nodo posterior a la autoría: se retiene, no se fusiona.
+- Una entrada no se borra antes de la confirmación; la de otra cuenta no se manda.
+- Con la KB en «solo en memoria», IndexedDB no recibe nada.
+- Al salir, la clave de la bandeja se destruye y la de la persona sigue.
+
+* Alternativas descartadas
+
+- *Solo en memoria para todas las KB*: es lo de hoy, y pierde trabajo. Queda como
+  interruptor por KB.
+- *Una copia de la KB sin conexión*: pone en el dispositivo mucho más de lo que hace falta para no
+  perder lo escrito.
+- *Caducar en silencio*: destruye trabajo sin que su autor lo decida.
+- *Volver a firmar solo tras un cambio de época o de derechos*: la traza de aprobación admitiría
+  cambios hechos con derechos que ya no valen.

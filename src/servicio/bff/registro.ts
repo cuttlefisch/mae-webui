@@ -40,7 +40,28 @@ export const VENTANA_ANONIMAS_MS = 60_000;
 /** Cuántas direcciones se siguen a la vez; con más, las nuevas cuentan juntas (con ip null). */
 export const MAX_DIRECCIONES = 4096;
 
-export type Resultado = "ok" | "denegado" | "no_existe" | "error";
+/**
+ * El resultado de una línea, la misma regla en cada evento (docs/despliegue.org, «El resultado»; las
+ * líneas de una versión de antes, con la de antes):
+ * ok, hecho; denegado, no le toca a quien lo pide (quién es: su sesión, su grupo, su papel, su segundo
+ * factor, su origen); no_existe, lo nombrado no está; rechazado, la petición se entendió y no se hace
+ * por sí misma (su forma, su método, su tamaño, el tope de peticiones, el estado de lo que nombra); error,
+ * algo falló de nuestro lado, el navegador se fue, o una negativa de MAE que aún no se conoce.
+ */
+export type Resultado = "ok" | "denegado" | "no_existe" | "rechazado" | "error";
+
+/**
+ * El resultado de un estado HTTP que se mandó (sin una negativa de MAE que lo diga antes): hasta 399, ok
+ * (101 al abrir /ws, 302 al llevar a la app); 401 y 403, denegado; 404, no_existe; el resto de 4xx
+ * (400, 405, 408, 413, 429…), rechazado; 5xx, error.
+ */
+export function resultadoDeEstado(estado: number): Resultado {
+  if (estado < 400) return "ok";
+  if (estado === 401 || estado === 403) return "denegado";
+  if (estado === 404) return "no_existe";
+  if (estado < 500) return "rechazado";
+  return "error";
+}
 
 /** Por qué no se completó una entrada: una palabra fija, nunca el texto del proveedor. */
 export type MotivoEntradaFallida =
@@ -55,8 +76,13 @@ export type MotivoEntradaFallida =
    * que diga quién era (lo que traiga la vuelta lo escribe cualquiera).
    */
   | "proveedor"
-  /** El canje del código o la comprobación de los tokens (firma, nonce, audiencia…) falló. */
+  /** El canje del código se negó (un 4xx del punto de token) o los tokens no valen (firma, nonce, audiencia…). */
   | "token"
+  /**
+   * El proveedor no contestó, o contestó con un fallo suyo (la red, el plazo, un 5xx), al descubrimiento
+   * o al canje: no es de quien entra («error», con 502).
+   */
+  | "proveedor_sin_respuesta"
   /**
    * El token de identidad no trae mfa en amr. Con quién: el token ya se comprobó como el de una
    * entrada buena (del punto de token del emisor, con su nonce, su audiencia y su sub; oidc.ts).
@@ -148,6 +174,12 @@ export function dichoDemonio(cabeceras: IncomingHttpHeaders | Headers): DichoDem
   };
 }
 
+/**
+ * El kind de la negativa de un acto, para su línea: solo lo da tipoParaRegistro (pasarela-revisiones.ts),
+ * que lo deja en una palabra fija de las listas cerradas o «otro»; nunca un texto que traiga el demonio.
+ */
+export type TipoDeActo = string & { readonly __tipoDeActo: true };
+
 /** Lo común a todo evento: de dónde salen quién, la sesión y la dirección. */
 interface Base {
   /** La petición: de ella solo se lee la dirección del cliente (ipDe). */
@@ -163,7 +195,9 @@ interface Base {
 }
 
 export type Evento =
-  | (Base & { evento: "entrada" | "salida" | "vinculacion" | "edicion_ticket" })
+  | (Base & {
+      evento: "entrada" | "salida" | "vinculacion" | "desvinculacion" | "edicion_ticket";
+    })
   | (Base & { evento: "renovacion_fallida"; motivo: MotivoRenovacion })
   | (Base & { evento: "entrada_fallida"; motivo: MotivoEntradaFallida })
   | (Base & { evento: "sesion_caducada"; motivo: MotivoCaducidad })
@@ -177,12 +211,15 @@ export type Evento =
       objeto: string | null;
       /** El id del acto que devuelve el demonio. */
       idActo: string | null;
+      /**
+       * El kind de su negativa, como palabra fija (tipoParaRegistro en pasarela-revisiones.ts): uno de
+       * las listas, «otro», o null si el demonio no dijo ninguno.
+       */
+      tipo?: TipoDeActo | null;
     });
 
 /** La línea que resume las líneas sin persona de una dirección que pasaron del tope (no es un Evento). */
 export const EVENTO_OMITIDAS = "lineas_omitidas";
-
-export type NombreEvento = Evento["evento"] | typeof EVENTO_OMITIDAS;
 
 /** El registro: anotar(evento) escribe una línea. Nunca lanza. */
 export interface Registro {
@@ -271,8 +308,20 @@ export function huellaSesion(id: string): string {
  * no valen (un proxy que añade, como proxy_add_x_forwarded_for de nginx, deja delante lo que trajera).
  * Si no hay tantas, o esa no es una dirección IP, null: mejor ninguna que una inventada.
  */
+/**
+ * La dirección de cada petición, leída al llegar (recordarDireccion): una línea que se escribe con el
+ * socket ya destruido (el navegador se fue, la conexión se cortó) la tendría vacía.
+ */
+const direcciones = new WeakMap<IncomingMessage, string | undefined>();
+
+/** Lee y guarda la dirección de `req` (servidor.ts, al llegar cada petición). */
+export function recordarDireccion(req: IncomingMessage): void {
+  direcciones.set(req, req.socket.remoteAddress);
+}
+
 export function ipDe(req: IncomingMessage, proxies: number): string | null {
-  if (proxies <= 0) return req.socket.remoteAddress ?? null;
+  if (proxies <= 0)
+    return (direcciones.has(req) ? direcciones.get(req) : req.socket.remoteAddress) ?? null;
   // Node junta las cabeceras repetidas con «, »: el orden se mantiene.
   const xff = req.headers["x-forwarded-for"];
   if (typeof xff !== "string") return null;
@@ -439,6 +488,7 @@ export function crearRegistro(o: OpcionesRegistro & { emisor: string }): Registr
         if (e.evento === "acto") {
           linea["acto"] = e.acto;
           linea["id_acto"] = e.idActo;
+          linea["tipo"] = e.tipo ?? null;
         }
         escribirLinea(linea);
       } catch (err) {

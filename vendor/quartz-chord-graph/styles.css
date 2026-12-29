@@ -158,9 +158,6 @@
 .chord-graph .chord-graph-view.dense .chord-graph-edge:not(.current):not(.hover):not(.found) {
   stroke-opacity: 0.06;
 }
-.chord-graph .chord-graph-view.has-current .chord-graph-edge:not(.current):not(.hover):not(.found):not(.peek) {
-  stroke-opacity: 0;
-}
 .chord-graph .chord-graph-group-arc {
   fill: var(--gray);
   fill-opacity: 0.6;

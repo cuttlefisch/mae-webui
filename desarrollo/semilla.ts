@@ -5,7 +5,13 @@
 // cliente de editor-a (época 0): son de editor-a, como si los hubiera escrito ella.
 import { documentoSintetico } from "../pruebas/comun/sinteticos.ts";
 import { ErrorDemonio } from "../src/demonio/conexion.ts";
-import { docColeccion, docNodo, estadoBase64, idClienteKb } from "../src/demonio/kb.ts";
+import {
+  comprobarSembrados,
+  docColeccion,
+  docNodo,
+  estadoBase64,
+  idClienteKb,
+} from "../src/demonio/kb.ts";
 import { abrirComo, huellaEditor, KB_DEMO } from "./entorno.ts";
 
 const NODOS = 12;
@@ -16,7 +22,11 @@ try {
     await a.pedir("kb/join", { kb_id: KB_DEMO });
     console.log(`la KB ${KB_DEMO} ya existe: no se siembra`);
   } catch (e) {
-    if (!(e instanceof ErrorDemonio && /not found/.test(e.message))) throw e;
+    // Una KB que no existe: «not found», o la misma negativa que a quien no es miembro (not_member), que no dice si
+    // existe. Si existiera y editor-a no fuera miembro, kb/share lo dice abajo.
+    const noExiste =
+      e instanceof ErrorDemonio && (/not found/.test(e.message) || e.tipo === "not_member");
+    if (!noExiste) throw e;
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
     const nodos = Array.from({ length: NODOS }, (_, i) => ({
       id: `n${String(i + 1).padStart(2, "0")}`,
@@ -35,13 +45,19 @@ try {
       const doc = docNodo(n, id);
       return { id: n.id, state: estadoBase64(doc) };
     });
-    await a.pedir("kb/share", {
+    const compartida = await a.pedir("kb/share", {
       kb_id: KB_DEMO,
       name: "Demo",
       creator: "editor-a",
       collection_state: estadoBase64(coleccion),
       nodes: estados,
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      KB_DEMO,
+      nodos.map((n) => n.id),
+      compartida,
+    );
     console.log(`KB ${KB_DEMO} sembrada: ${String(NODOS)} nodos`);
   }
   // Mismo rol otra vez: la época no cambia (MAE solo la cambia al cambiar el rol).

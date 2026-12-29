@@ -1,0 +1,18 @@
+Procedencia de los ficheros de esta carpeta: lo que da MAE a kb/query.get con el id de un apartado
+(el :ID: de un encabezado dentro de una página), copiado byte a byte, sin tocar. No se edita
+aquí: si MAE lo cambia, se vuelve a copiar de su commit y se cambian juntos esta nota y su huella.
+
+get_headline.json: la respuesta (su result) en la vista de trabajo y con view «published» (con su
+revision en vigor): la página que tiene el apartado, con anchor igual al id pedido. Con el id de la
+propia página, sin la clave anchor. Lo que cambia en cada ejecución va con marcadores (<time>,
+<fingerprint>, <revision-id>, <version>).
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: v0.14.309 (commit f259bbfeb0e52e92f0a39af96c477d37beb5387a). La primera copia, de dd844608 (PR #1250, sin etiqueta); el
+comportamiento es el de kb/query.get desde #1148, ya en v0.14.299.
+Ruta: docs/verification/fixtures/kb-resolve/get_headline.json
+Copiado: 2026-12-14; de nuevo el 2026-12-15 de v0.14.309, con targets y targets_truncated en las
+dos respuestas (#1255; solo añade campos).
+
+SHA-256:
+b829edc775596944889b650667c4bf45ae088646175b59c1a6f3e5dbb37570cf  get_headline.json

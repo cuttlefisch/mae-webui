@@ -13,6 +13,7 @@
 // estado-conexion.ts); lo de aquí abajo solo lo pone en el DOM.
 import { crearIcono } from "../componentes/iconos.ts";
 import { diferencia } from "./campos.ts";
+import type { Motivo } from "./mensajes.ts";
 import { CHIP_DELAY_MS, statusChip, textoDeConexion, type StatusChip } from "./estado-conexion.ts";
 import { uiLanguage, type Language } from "./idioma.ts";
 import type { NodoEnPestana } from "./pestana.ts";
@@ -118,6 +119,18 @@ export function viewName(
   }
 }
 
+/**
+ * Lo que se sabe de los títulos (id → título), con un índice nuevo: los suyos, y el último conocido de
+ * los que ya no están en él. La ruta y la pestaña de una página que se quitó mientras estaba abierta
+ * siguen con su título, no con su id.
+ */
+export function rememberTitles(
+  known: Map<string, string>,
+  nodes: readonly { id: string; titulo: string }[],
+): void {
+  for (const n of nodes) known.set(n.id, n.titulo);
+}
+
 /** El título de la pestaña: la vista, la KB (por su título, o «la KB») y el sitio. */
 export function tabTitle(
   view: string,
@@ -157,8 +170,18 @@ export interface ShellHeader {
   paintRoute(r: Ruta, name: string): void;
   /** «Ver»: lo mismo en el lector (la única acción principal), o nada si no hay lector. */
   setView(href: string | null): void;
+  /**
+   * «Novedades» (novedades.ts): un enlace a esa página, con su título, tras «Ver» y antes de las demás
+   * acciones; o ninguno.
+   */
+  setNews(link: { href: string; title: string } | null): void;
   /** El estado de la conexión y de lo escrito: #estado (la frase entera) y la ficha. */
-  paintStatus(estado: string, detalle: string | undefined, pendiente: boolean): void;
+  paintStatus(
+    estado: string,
+    detalle: string | undefined,
+    pendiente: boolean,
+    motivo?: Motivo,
+  ): void;
 }
 
 /**
@@ -253,14 +276,28 @@ export function mountShellHeader(doc: Document = document): ShellHeader {
       a.title = t.viewTitle;
       acciones.prepend(a);
     },
-    paintStatus(e, detalle, pendiente) {
+    setNews(link) {
+      const viejo = doc.getElementById("a-novedades");
+      if (link === null) {
+        viejo?.remove();
+        return;
+      }
+      const a = viejo instanceof HTMLAnchorElement ? viejo : doc.createElement("a");
+      a.id = "a-novedades";
+      a.href = link.href;
+      a.textContent = link.title;
+      a.title = t.newsTitle;
+      // Tras «Ver» (que se pone delante cuando lo hay), delante de las demás.
+      if (!viejo) acciones.insertBefore(a, doc.getElementById("a-revision"));
+    },
+    paintStatus(e, detalle, pendiente, motivo) {
       estado.dataset["estado"] = e;
       estado.dataset["pendiente"] = String(pendiente);
-      const frase = textoDeConexion(e, detalle, pendiente);
+      const frase = textoDeConexion(e, detalle, pendiente, undefined, motivo);
       estado.textContent = frase;
       // Entero en su title (y en el de la ficha): en la cabecera, la ficha dice unas palabras.
       estado.title = frase;
-      const f = statusChip(e, detalle, pendiente);
+      const f = statusChip(e, detalle, pendiente, undefined, motivo);
       pendienteDePoner = { f, frase };
       if (!f.show) {
         clearTimeout(espera);

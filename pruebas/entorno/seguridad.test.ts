@@ -6,9 +6,11 @@
 // Que no escuche fuera del bucle local se mira de dos maneras: lo que Docker dice que publica
 // (docker inspect: solo 127.0.0.1) y, desde fuera, una sonda en claro a cada dirección de la máquina
 // (pruebas/comun/sonda-en-claro.ts), que tiene que ver la conexión rechazada o cortada sin un byte.
-// Docker sin privilegios escucha en 0.0.0.0 aunque publique solo 127.0.0.1, y corta lo que le llega
-// por otra dirección: por eso «aceptó la conexión» no basta para fallar, y «no se sabe» tampoco para
-// pasar. Cada fallo dice qué vio cada intento y quién escucha en el puerto (ss -ltnp).
+// Docker sin privilegios escucha en 0.0.0.0 aunque publique solo 127.0.0.1: lo que le llega por otra
+// dirección lo corta (rootlesskit 2) o lo deja callado sin reenviarlo (rootlesskit 3). Por eso
+// «aceptó la conexión» no basta para fallar, y el silencio solo cuenta como «nadie contesta» con su
+// testigo: el demonio contestando por el bucle local al primer intento, justo después
+// (conTestigo). Cada fallo dice qué vio cada intento, el testigo, y quién escucha en el puerto.
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { networkInterfaces } from "node:os";
@@ -25,6 +27,7 @@ import {
   puertoWs,
 } from "../../desarrollo/entorno.ts";
 import {
+  conTestigo,
   explicar,
   quienEscucha,
   sondearEnClaro,
@@ -46,8 +49,30 @@ async function exigir(host: string, puerto: number, esperado: Alcance): Promise<
   return r;
 }
 
-/** Lo que tarda como mucho una prueba con una sonda al bucle local y una a cada dirección externa. */
-const plazo = () => tiempoMaximo(externas().length + 1);
+/**
+ * Que por `ip` no conteste nadie en `puerto`: su sonda y su testigo por el bucle local, justo después
+ * (la sonda al bucle local de antes dice que el demonio estaba; el testigo, que sigue estando y
+ * contesta en seguida mientras por fuera calla). Si no, lo explica con los dos.
+ */
+async function nadieFuera(ip: string, puerto: number): Promise<void> {
+  const fuera = await sondearEnClaro(ip, puerto);
+  const testigo = await sondearEnClaro("127.0.0.1", puerto);
+  const a = conTestigo(fuera, testigo);
+  expect(
+    a,
+    a === "no"
+      ? ""
+      : [explicar(ip, puerto, fuera), "testigo:", explicar("127.0.0.1", puerto, testigo)].join(
+          "\n",
+        ),
+  ).toBe("no");
+}
+
+/**
+ * Lo que tarda como mucho una prueba: la sonda al bucle local, y las de fuera a la vez (cada una con
+ * su testigo después).
+ */
+const plazo = () => tiempoMaximo(3);
 
 describe("seguridad del entorno de desarrollo", () => {
   it(
@@ -58,7 +83,7 @@ describe("seguridad del entorno de desarrollo", () => {
       );
       // La sonda ve al demonio cuando se le llega: en el bucle local, contesta.
       await exigir("127.0.0.1", puertoDemonio(), "sí");
-      for (const ip of externas()) await exigir(ip, puertoDemonio(), "no");
+      await Promise.all(externas().map((ip) => nadieFuera(ip, puertoDemonio())));
     },
     plazo(),
   );
@@ -70,7 +95,7 @@ describe("seguridad del entorno de desarrollo", () => {
         0,
       );
       await exigir("127.0.0.1", puertoWs(), "sí");
-      for (const ip of externas()) await exigir(ip, puertoWs(), "no");
+      await Promise.all(externas().map((ip) => nadieFuera(ip, puertoWs())));
     },
     plazo(),
   );

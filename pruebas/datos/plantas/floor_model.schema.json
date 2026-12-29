@@ -107,11 +107,22 @@
               "retiring",
               "retired"
             ],
-            "description": "Lifecycle position, where known."
+            "description": "Lifecycle position, where known. ADR-121 Amendment 3 (E11): from the property the map type names :INVENTORY_STATUS:, decommissioned given as retired."
+          },
+          "use": {
+            "enum": [
+              "spare",
+              "template"
+            ],
+            "description": "ADR-121 Amendment 3 (E11), optional: what a node in service is for when it is not ordinary use."
+          },
+          "source": {
+            "type": "string",
+            "description": "ADR-121 Amendment 3 (E11), optional: the source node the node's own :SOURCE: names, whether or not it has ports; listed in sources."
           },
           "state": {
             "type": "object",
-            "description": "Where each source of truth places the component: true when that source says it exists.",
+            "description": "Where each source of truth places the component: true when that source says it exists. ADR-121 Amendment 3 (E11): offline is declared, not observed.",
             "properties": {
               "intended": {
                 "type": "boolean"
@@ -134,6 +145,10 @@
           "proposed": {
             "type": "boolean",
             "description": "Proposed, not accepted (ADR-121 D15); never present in a reader's model."
+          },
+          "external": {
+            "const": true,
+            "description": "Outside the organisation's estate: its kind declares :EXTERNAL: true (ADR-122 Amendment 5). Absent when not."
           },
           "page": {
             "$ref": "#/$defs/page"
@@ -370,6 +385,167 @@
       "type": "boolean",
       "description": "True when a link resolves to something the reader cannot read. No count, no floor."
     },
+    "ports": {
+      "description": "ADR-121 Amendment 1 (E3), optional and additive: each model node's port table (the record table its kind marks :PORTS:), every row in table order, used or not. Absent when no node has one.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "port"
+          ],
+          "properties": {
+            "port": {
+              "type": "string",
+              "description": "The row's port name, unique within the table."
+            },
+            "peer": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The model nodes the row names as its peers, as written; several for a shared port. Absent when unspecified."
+            },
+            "peer_port": {
+              "type": "string",
+              "description": "The port's name on the peer's side, as written. Absent when unspecified."
+            },
+            "attrs": {
+              "type": "object",
+              "description": "Every further non-empty cell, by column: node ids for a column the schema types as a link (vlan, vlans, native, subnet), else text. lag and parent name a row of the same table.",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            },
+            "type": {
+              "enum": [
+                "physical",
+                "lag",
+                "vlan",
+                "svi",
+                "bridge",
+                "tunnel",
+                "wireless",
+                "virtual",
+                "console",
+                "mgmt"
+              ],
+              "description": "ADR-121 Amendment 3 (E7), optional: the interface type, stated or inferred where the table leaves no doubt; absent when unspecified (a row with a parent, or named as one, until typed)."
+            },
+            "iftype": {
+              "type": "string",
+              "description": "The type's IANA ifType name (RFC 7224)."
+            },
+            "status": {
+              "enum": [
+                "active",
+                "planned",
+                "disabled",
+                "in-use"
+              ],
+              "description": "ADR-121 Amendment 3 (E11), optional: the row's status; in-use is connected to something not recorded."
+            },
+            "source": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E11), optional: the source node backing the row (its own, else its node's, else its hardware model's); a key of sources."
+            },
+            "member": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E8), optional: on a stack, the member node the row is on."
+            },
+            "module": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E9), optional: the slot of the node's modules the row is on."
+            },
+            "combo": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E9), optional: the other row of a combo pair; only one of the two can be in use."
+            },
+            "from": {
+              "const": "model",
+              "description": "ADR-121 Amendment 3 (E9), optional: present on a row only the node's hardware model gives."
+            },
+            "filled": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "uniqueItems": true,
+              "description": "ADR-121 Amendment 3 (E9), optional: on a row the node states, the columns it took from its hardware model's row of that name, in name order."
+            },
+            "model_source": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E9, E11), optional: the hardware model's source, when the row took cells from the model; listed in sources. The row's own source is unchanged."
+            },
+            "panel": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E10), optional: the patch panel node the row's patch cell links to. A patch written as text stays in attrs."
+            },
+            "patch_port": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E10), optional: the row's position on its panel."
+            },
+            "cable": {
+              "type": "string",
+              "description": "ADR-121 Amendment 3 (E10), optional: the label on the row's cable; the rows naming one label are one connection's ends."
+            }
+          }
+        }
+      }
+    },
+    "port_links": {
+      "description": "ADR-121 Amendment 1 (E3), optional and additive: one per connection the port tables state, whichever side or sides state it, never one in a conflict. A link with both ports has its ends in order; a one-sided one has the stated end as a.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/portLink"
+      }
+    },
+    "port_conflicts": {
+      "description": "ADR-121 Amendment 1 (E3), optional and additive: a port two tables disagree about (one names it, and its own row names another peer, or the first at another port). Every claim touching it is listed; none is drawn and none is picked (D10).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "node",
+          "port",
+          "claims"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "claims": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "$ref": "#/$defs/portLink"
+            }
+          },
+          "reason": {
+            "enum": [
+              "combo-both-used",
+              "patch-port-shared"
+            ],
+            "description": "ADR-121 Amendment 3, optional: absent when two tables disagree about the port. combo-both-used (E9): both rows of a combo pair carry a peer, and each half lists the claims on both. patch-port-shared (E10): node and port are a patch panel and its position, which two or more connections pass through."
+          }
+        }
+      }
+    },
     "unanchored": {
       "description": "Parts whose placement target has no node in the model (a host outside the map): drawn on their floor and listed as unanchored, with the host named.",
       "type": "array",
@@ -389,9 +565,232 @@
           }
         }
       }
+    },
+    "members": {
+      "type": "object",
+      "description": "ADR-121 Amendment 3 (E8), optional: each stack's member nodes, in id order. A stack is anchored over its members.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "description": "ADR-121 Amendment 3 (E9), optional: each node's slots, stated then its hardware model's.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "slot"
+          ],
+          "properties": {
+            "slot": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "fitted",
+                "empty",
+                "unknown"
+              ]
+            },
+            "serial": {
+              "type": "string"
+            },
+            "parent": {
+              "type": "string",
+              "description": "Another slot of the same node."
+            },
+            "from": {
+              "const": "model"
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "description": "ADR-121 Amendment 3 (E11), optional: every source a row cites, by node id.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "label",
+          "page"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "evidence": {
+            "enum": [
+              "live",
+              "datasheet",
+              "record",
+              "provisional"
+            ],
+            "description": "How sure the facts it backs are; absent when unstated or unknown."
+          },
+          "page": {
+            "$ref": "#/$defs/page"
+          }
+        }
+      }
+    },
+    "inventory_errors": {
+      "type": "array",
+      "description": "ADR-121 Amendment 3 (E7 to E11), optional: what the inventory's tables say that cannot stand, named rather than guessed around.",
+      "items": {
+        "type": "object",
+        "required": [
+          "node",
+          "reason"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "The value as written, where one is at fault."
+          }
+        }
+      }
+    },
+    "panels": {
+      "type": "object",
+      "description": "ADR-121 Amendment 3 (E10), optional: each patch panel's uses, by panel node, in position order (a position not stated first).",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "a",
+            "b"
+          ],
+          "properties": {
+            "patch_port": {
+              "type": "string"
+            },
+            "a": {
+              "$ref": "#/$defs/portEnd"
+            },
+            "b": {
+              "$ref": "#/$defs/portEnd"
+            }
+          }
+        }
+      }
+    },
+    "address_conflicts": {
+      "type": "array",
+      "description": "ADR-121 Amendment 3 (E12), optional: one address that rows of two or more interfaces hold within one subnet; rows of one node joined by lag or parent are one interface.",
+      "items": {
+        "type": "object",
+        "required": [
+          "subnet",
+          "ip",
+          "rows"
+        ],
+        "properties": {
+          "subnet": {
+            "type": "string",
+            "description": "A node id."
+          },
+          "ip": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "$ref": "#/$defs/portEnd"
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
+    "portEnd": {
+      "type": "object",
+      "description": "One end of a port connection: a model node and, when known, its port.",
+      "required": [
+        "node"
+      ],
+      "properties": {
+        "node": {
+          "type": "string",
+          "description": "A node id."
+        },
+        "port": {
+          "type": "string",
+          "description": "A row of that node's port table; absent when no side says which port it is."
+        }
+      }
+    },
+    "portLink": {
+      "type": "object",
+      "description": "One connection between two ports, however many sides state it.",
+      "required": [
+        "a",
+        "b",
+        "stated_by"
+      ],
+      "properties": {
+        "a": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/portEnd"
+            },
+            {
+              "required": [
+                "port"
+              ]
+            }
+          ],
+          "description": "A stated end, always with its port."
+        },
+        "b": {
+          "$ref": "#/$defs/portEnd",
+          "description": "The other end; without a port when the statement leaves it unspecified and no single row of the peer completes it."
+        },
+        "stated_by": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "The nodes whose tables state it: one is normal, both is confirmation."
+        },
+        "kind": {
+          "enum": [
+            "physical",
+            "logical",
+            "unspecified"
+          ],
+          "description": "ADR-121 Amendment 3 (E7), optional: physical when both ends carry a cable, logical when either end is a logical interface (never drawn as a cable), else unspecified."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "ADR-121 Amendment 3 (E11), optional: the sources the stating rows cite; absent is unsourced."
+        }
+      }
+    },
     "page": {
       "type": "object",
       "description": "Where the component's page is, for the inspector's link.",

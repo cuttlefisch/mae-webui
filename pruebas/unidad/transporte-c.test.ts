@@ -24,6 +24,7 @@ import {
   urlTicket,
   avisandoAlAcabar,
 } from "../../src/editor/transporte-c.ts";
+import { CerradaAntesDelSaludo } from "../../src/editor/conexion.ts";
 import { Proveedor } from "../comun/proveedor-oidc.ts";
 import { tokenDePrueba } from "../comun/token-de-prueba.ts";
 
@@ -172,6 +173,34 @@ describe("el transporte C", () => {
     expect(c.principal).toBe("SHA256:principal");
     expect(c.limites).toEqual({ maxBytesTrama: 1000, maxDocs: 64 });
     expect(c.plazo).toBe(Date.parse("2026-11-14T12:00:00Z"));
+    // Un demonio que no dice content_ops: no exige firmar (se firma según el servidor).
+    expect(c.firmaRequerida).toBe(false);
+  });
+
+  it("la conexión lleva lo que dijo el saludo de la firma (content_ops.signed: required)", async () => {
+    const { m, op } = montar();
+    const abriendo = conexionC(op);
+    await abrirConSaludo(m, {
+      ...SALUDO,
+      params: { ...SALUDO.params, content_ops: { signed: "required" } },
+    });
+    expect((await abriendo).firmaRequerida).toBe(true);
+  });
+
+  it.each([
+    ["required", { signed: "required" }, true],
+    ["optional", { signed: "optional" }, false],
+    ["sin el campo", undefined, false],
+    ["otro valor", { signed: "REQUIRED" }, false],
+    ["un booleano", { signed: true }, false],
+    ["un texto en vez del objeto", "required", false],
+    ["null", null, false],
+  ] as const)("leerSaludo, content_ops %s: firmaRequerida %s", (_n, ops, quiere) => {
+    const params = { ...SALUDO.params, ...(ops === undefined ? {} : { content_ops: ops }) };
+    const s = leerSaludo({ ...SALUDO, params });
+    // Un content_ops raro no tumba el saludo: solo no exige firmar.
+    expect(s?.principal).toBe("SHA256:principal");
+    expect(s?.firmaRequerida).toBe(quiere);
   });
 
   it("lo que llega tras el saludo pasa al proveedor en orden, también lo de antes de que ponga su oyente", async () => {
@@ -336,6 +365,23 @@ describe("el transporte C", () => {
     expect(ws.enviados).toHaveLength(2);
   });
 
+  it("un cierre antes de session/hello lleva su código (4410: la clave se revocó al abrir; Firefox)", async () => {
+    const m0 = montar();
+    const abriendo = conexionC(m0.op);
+    await vi.waitFor(() => {
+      expect(m0.m.sockets).toHaveLength(1);
+    });
+    m0.m.sockets[0]?.abrir();
+    m0.m.sockets[0]?.cerrar(4410, "key_revoked");
+    const e = await abriendo.then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(CerradaAntesDelSaludo);
+    expect((e as CerradaAntesDelSaludo).codigo).toBe(4410);
+    expect((e as Error).message).toMatch(/antes de session\/hello/);
+  });
+
   it("el cierre llega al proveedor con su código", async () => {
     const { m, op } = montar();
     const abriendo = conexionC(op);
@@ -361,6 +407,7 @@ describe("piezas del transporte C", () => {
       principal: "SHA256:principal",
       plazo: Date.parse("2026-11-14T12:00:00Z"),
       limites: { maxBytesTrama: 1000, maxDocs: 64 },
+      firmaRequerida: false,
     });
     // max_open_docs 0: sin tope (MAE).
     expect(
@@ -654,7 +701,8 @@ describe("C con la sesión del servidor (ticketsDelServidor)", () => {
         url: `${ORIGEN}/_/ws/ticket`,
         init: {
           method: "POST",
-          headers: { "X-Mae-Web": "1" },
+          // De fondo: los pide el SharedWorker solo, y no alargan la sesión.
+          headers: { "X-Mae-Web": "1", "X-Mae-Web-Fondo": "1" },
           cache: "no-store",
           credentials: "same-origin",
           redirect: "error",

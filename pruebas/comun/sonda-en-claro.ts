@@ -14,6 +14,13 @@
 // - datos: llegó algo: alguien escucha y contesta;
 // - pendiente: al acabar el plazo, ni corte ni datos. No se sabe: se repite con un plazo más largo,
 //   y si sigue sin saberse, la prueba falla y lo dice (nunca pasa callando).
+//
+// rootlesskit 3 ya no corta: acepta por la otra dirección y deja la conexión callada, sin reenviarla
+// (medido el 2026-12-05 con Docker 29.7.2 y rootlesskit 3.1.0: un servidor en el contenedor, publicado
+// en 127.0.0.1, contestó por el bucle local en 2 ms y no vio ni una conexión de las que llegaron por
+// la red local u otra interfaz). Para eso, `conTestigo`: la misma sonda por el bucle local, justo
+// después, como testigo de que el demonio está y contesta en seguida (el silencio de fuera es «el
+// demonio no contesta ahí», no «no se abre nada»: eso lo guarda docker inspect).
 import { execFileSync } from "node:child_process";
 import { connect as tcp } from "node:net";
 import { enmarcar } from "../../src/demonio/marcos.ts";
@@ -92,6 +99,22 @@ export function alcance(s: Sonda): Alcance {
     case "pendiente":
       return "sin saber";
   }
+}
+
+/**
+ * El veredicto de una dirección externa, con su testigo: la misma sonda al mismo puerto por el bucle
+ * local, justo después. El demonio contesta siempre a un `$/ping` en claro (la alerta TLS, medida en
+ * unos milisegundos), así que si el testigo contesta al primer intento (antes de 2 s) y por fuera no
+ * llegó ni un byte en todos los plazos (17 s), el demonio no contesta por fuera: «no». No prueba que
+ * por fuera no se abra nada (algo que aceptara, reenviara y retrasara la respuesta más de 17 s pasaría
+ * por silencio): la guardia primera es lo que Docker publica (docker inspect, solo 127.0.0.1, en
+ * seguridad.test.ts); esta es la segunda, por comportamiento. Lo que no es «sin saber» se queda como
+ * está (datos por fuera son «sí» con testigo o sin él). Sin un testigo que conteste al primer intento,
+ * el silencio no dice nada: sigue «sin saber», y la prueba falla.
+ */
+export function conTestigo(fuera: Resultado, testigo: Resultado): Alcance {
+  if (fuera.alcance !== "sin saber") return fuera.alcance;
+  return testigo.alcance === "sí" && testigo.intentos.length === 1 ? "no" : "sin saber";
 }
 
 export interface Resultado {

@@ -1,0 +1,20 @@
+Procedencia de los ficheros de esta carpeta: lo que da MAE a quien lee una KB por un grupo del
+directorio (no es miembro ni tiene clave), copiado byte a byte, sin tocar. No se edita aquí: si
+MAE lo cambia, se vuelve a copiar de su commit y se cambian juntos esta nota y sus huellas.
+
+my_kbs.json: kb/query.my_kbs de quien tiene una KB suya (sin via) y otra por el directorio (via
+directory, papel viewer).
+ws_ticket_refused.json: POST /ws/ticket de quien no tiene clave vinculada: 403, kind
+identity_not_bound (lee por HTTPS, nunca por /ws).
+lapsed.json: la misma lectura antes y después de que el permiso caduque: kb/query.get da not_member y
+my_kbs ya no la lista.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: v0.14.303 (commit db64a2cfa85293d42550e9b5119f95071539f8f1)
+Ruta: docs/verification/fixtures/directory-readers/
+Copiados: 2026-12-14.
+
+SHA-256 de cada fichero:
+f0b4759d997285c86facc1f4c5d70fa41a001da29f4830f5295ff96ab8789ad6  lapsed.json
+3737e12fae59de8fc129de10ea30952f2b5ea64e299892d2ad2ab26858a4216c  my_kbs.json
+38d99667af7660c102a821fd32361bab66531fb02d61edbff6cdcbb75f0baa25  ws_ticket_refused.json

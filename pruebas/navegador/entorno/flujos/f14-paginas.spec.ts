@@ -4,6 +4,7 @@
 // sigue al título); y se borra, con su confirmación, de vuelta al índice. En la matriz, con las
 // invariantes y la captura de cada paso. Una KB que no firma (la que firma, el flujo 3).
 import { expect, test } from "@playwright/test";
+import { abrirColumnaIzq } from "../../columnas.ts";
 import { origenLector } from "../../../../desarrollo/bff.ts";
 import {
   cuentaLector,
@@ -67,8 +68,7 @@ probarFlujo<Estado>({
     {
       nombre: "«Nueva página»: sin título, se dice",
       hacer: async ({ page }) => {
-        if (!(await page.locator("#nueva-pagina").isVisible()))
-          await page.locator("#plegar-izq").click();
+        await abrirColumnaIzq(page, page.locator("#nueva-pagina"));
         await page.locator("#nueva-pagina").click();
         await page.getByRole("button", { name: T.newPage.create, exact: true }).click();
       },
@@ -91,6 +91,12 @@ probarFlujo<Estado>({
         await expect(lista(page).filter({ hasText: estado.titulo })).toHaveCount(1, {
           timeout: 30_000,
         });
+        // La KB del lector está sembrada de ficheros org (kb seed: org-literal-v1), y la página nace
+        // completa (props.ID, org_header, schema_v), aceptada por el demonio de verdad: el editor la
+        // trata como de org-literal-v1 y no le pone TODO ni prioridad (fichas.ts). Sin org_header,
+        // como las de antes, el selector del TODO se ve. La propiedad, no la visibilidad: en pantalla
+        // estrecha el panel está plegado.
+        await expect(page.locator("#todo")).toHaveJSProperty("hidden", true, { timeout: 30_000 });
       },
     },
     {
@@ -127,13 +133,48 @@ probarFlujo<Estado>({
         const der = page.locator("#plegar-der");
         if ((await der.isVisible()) && (await der.getAttribute("aria-expanded")) === "false")
           await der.click();
-        // Los campos de la página, en su grupo plegado (vista-derecha.ts): se abre si está cerrado.
+        // Los campos de la página, en su grupo plegado (vista-derecha.ts): se abre si está cerrado, y se
+        // espera a que acabe de abrirse (wa-after-show) antes de pulsar dentro: mientras se abre, la
+        // columna se mueve con él, y un clic dentro puede caer en su cabecera y plegarlo (dos fallos en
+        // ~352 vueltas de este paso, 8/12: el botón «no estable» y luego «no visible»).
         const grupo = page.locator("#propiedades-pagina");
-        if ((await grupo.getAttribute("open")) === null)
+        // Una marca en el elemento (una propiedad, no un atributo): si al fallar ya no la tiene, la
+        // columna se volvió a montar debajo del paso.
+        await grupo.evaluate((g: HTMLElement & { flujo14?: { abierto: boolean } }) => {
+          const marca = { abierto: false };
+          g.flujo14 = marca;
+          g.addEventListener("wa-after-show", () => (marca.abierto = true), { once: true });
+        });
+        if ((await grupo.getAttribute("open")) === null) {
           await grupo.locator("[slot=summary]").click();
+          await expect
+            .poll(() =>
+              grupo.evaluate(
+                (g: HTMLElement & { flujo14?: { abierto: boolean } }) => g.flujo14?.abierto,
+              ),
+            )
+            .toBe(true);
+        }
         const seccion = page.locator("details.seccion", { has: page.locator("#borrar-pagina") });
         if ((await seccion.getAttribute("open")) === null) await seccion.locator("summary").click();
-        await page.locator("#borrar-pagina").click();
+        await expect(seccion).toHaveAttribute("open", "");
+        try {
+          await page.locator("#borrar-pagina").click();
+        } catch (e) {
+          // Qué se plegó, y si es el mismo grupo: para la causa, si vuelve a pasar.
+          const visto = await page.evaluate(() => {
+            const g = document.getElementById("propiedades-pagina");
+            return {
+              mismoGrupo: g !== null && "flujo14" in g,
+              grupoAbierto: g?.hasAttribute("open"),
+              seccionAbierta: document.getElementById("borrar-pagina")?.closest("details")?.open,
+            };
+          });
+          throw new Error(
+            `${e instanceof Error ? e.message : String(e)}\n${JSON.stringify(visto)}`,
+            { cause: e },
+          );
+        }
         const dialogo = page.locator("#dialogo-borrar-pagina");
         // wa-dialog: lo que se ve es su ventana (role=dialog, con su título), no el elemento, que no
         // ocupa sitio en la página.

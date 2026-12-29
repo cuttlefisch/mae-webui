@@ -1,14 +1,52 @@
 #+title: Procedencia de vendor/mae-floors-v2
 
-La vista de las plantas de MAE en 3D (ADR-122, enmienda 1): =floors.js= (el módulo entero, con three.js
-dentro), sus tipos (=floors.d.ts= y lo que reexporta, =types/=), su hoja (=floors.css=) y lo de terceros
-que lleva (=THIRD_PARTY.md=: three.js, MIT), copiados byte a byte de =dist/= en el commit de fijado.env,
-junto con el =LICENSE= de MAE de ese commit (el texto de la GPL v3). Las cuatro primeras huellas son las
-del =dist/SHA256SUMS= de MAE en ese commit. No se editan aquí: un cambio se pide a MAE y se vuelve a
-copiar entero.
+La vista de las plantas de MAE en 3D (ADR-122, enmienda 2: una sola disposición, la agrupada; losas a
+la medida de lo que llevan; el nombre de cada planta en la escena; la navegación de OrbitControls):
+=floors.js= (el módulo entero, con three.js dentro), sus tipos (=floors.d.ts= y lo que reexporta,
+=types/=), su hoja (=floors.css=) y lo de terceros que lleva (=THIRD_PARTY.md=: three.js, MIT),
+copiados byte a byte de =dist/= en el commit de fijado.env, junto con el =LICENSE= de MAE de ese commit
+(el texto de la GPL v3). Las huellas de =floors.js=, =floors.css=, =floors.d.ts= y =THIRD_PARTY.md= son
+las del =dist/SHA256SUMS= de MAE en ese commit; las demás se sacan aquí de la copia. No se editan aquí:
+un cambio se pide a MAE y se vuelve a copiar entero.
 
-Es la vista de pantalla ancha del editor (src/editor/vista-plantas.ts). Sin WebGL, su =mount= lanza
-=FloorsWebGLUnavailable= y el editor monta la de antes (vendor/mae-floors), que se queda de respaldo.
+Es el commit de la versión v0.14.285 de MAE (709c6d84), con la fusión de su PR #1218 en main (141bfd04;
+la enmienda 7 de ADR-122): centrar en un rack lo encuadra sobre lo que se dibuja en la planta de su
+elemento más fino; los nombres de las plantas se quedan siempre (dos que se quedan pueden tocarse); el
+ancho de la caja de un nombre cuenta su borde (=LABEL_WIDTH=, por clase); y =reveal(id)= (la #1217:
+encuadrar un nodo desde fuera, el tipo en =types/stack/reveal.d.ts=). Su dist/ es byte a byte la de la
+cabeza de la #1218 (0aa1175a) sobre la que pasó el flujo 15 en los tres anchos. Antes, la fusión de su
+PR #1213 en main (df9f4d32; la enmienda 5 de ADR-122): la planta de
+enlace de datos, plegada en la de red, cada VLAN una región que encierra la subred que lleva (=merge=; por
+omisión, cuando el modelo tiene las dos plantas); un clic elige lo que se ve dibujado (=pick= del
+renderizador: los botones de los nodos quedan solo para el teclado); nada se pliega por omisión
+(=foldAlike= 0, =collapseSmall= falso); las regiones, bloques teñidos por lo que son
+(=--floors-region-*=), con el nombre a lo largo de su borde; el nombre de cada planta, sobre su losa; lo
+que queda fuera del recinto, al lado de la pila; los enlaces lógicos, punteados; los enlaces en reposo,
+al 0,1 en claro y al 0,15 en oscuro; y, para un panel lateral, =whereIs=, =homeFloor= e =inspectNode=.
+Dejan sin efecto el plegado
+de las salas llenas y el hueco de los nombres de la #1193. Antes, la fusión de su PR #1193 en main
+(4e7819f8), tras la de la #1191 (8e119444): en la
+vista inicial, una sala con 4 hojas o más de un mismo tipo de los que se agolpan (puestos, dispositivos,
+personas) y sin equipo de rack se pliega en su recuento (=foldAlike=, 4 por omisión; se abre al acercarse
+o con «+»); el hueco para los nombres de las plantas, como mucho el 15 % del ancho (los que no caben, dentro
+del borde de su losa); y los nombres que chocan, por su forma (rack, máquina, servicio, sitio,
+componente, persona). Antes, la
+fusión de su PR #1179 en main (0c7cad90): las marcas del panel frontal, del color
+del texto (=--faceplate-mark=), y el color de cada estado solo en el borde; la de deshabilitado, sobre
+un fondo liso y no sobre la trama (WCAG 1.4.3 y 1.4.11). Antes, la fusión de la PR #1178 (2c0e0b5f),
+la última de la serie de la enmienda 4 de ADR-122: el panel frontal de un panel de parcheo (una casilla por posición; dos conexiones en una, en
+conflicto), el nivel de los títulos del panel frontal (=headingLevel=: el rail pasa 4, bajo su h3) y,
+experimental, =collapseClearance= y =setCollapseClearance= para la prueba de uso. De su dist/ se
+copian floors.js, floors.css, floors.d.ts y THIRD_PARTY.md con sus tipos; b13.js (la prueba de uso)
+no está aquí. Antes, la fusión de la PR #1177 (880c05e6: el panel frontal de un equipo, Mayús+Intro,
+=collapsed= por lo que se ve, =openRegion=), y antes la de la PR #1172 (b232377b: las regiones
+plegadas en un recuento; el inventario de la enmienda 3 de ADR-121, =inspectPorts=), la de la #1163
+(afdf2b12), la de la #1160 (a0a733b8) y la de la #1159 (621800e3). Las cuatro huellas de =dist/SHA256SUMS= se
+comprobaron sobre la copia (sha256sum -c).
+
+Es la vista de pantalla ancha del editor (src/editor/vista-plantas.ts). Sin WebGL, y en el teléfono, el
+editor enseña los mismos grupos que la escena (=groupTree= del módulo) como listas anidadas; ya no hay
+otra vista de respaldo.
 
 =floors.js= no lleva nada que haga HTML de un texto, ni código de un texto, ni trabajadores, ni
 peticiones (pruebas/unidad/vendor-mae-floors-v2.test.ts lo comprueba). Lo único con «data:» que no es
@@ -17,23 +55,42 @@ imagen ya es una URL data:, no carga nada.
 
 * Las huellas (sha256)
 
-- =floors.css= =94656cd5836b9e25ce6dd907c19a4a39b1203ac030fdad93ca88081b1037e29d=
-- =floors.d.ts= =e89f9bad8a1dfc2f4897a042e1eaeca3831ffdb26bb2795949342550f732d145=
-- =floors.js= =5f3fab25d5a4935c0b14017bd8e348ee397081773a81148c9d0411b46783c210=
 - =LICENSE= =900af30f18c43395ca480f9f2d5b784ef515abc0cd6d17071608056c46a2705f=
 - =THIRD_PARTY.md= =1cf69ece13eb1e5572e5d1a18185a3aaa89c81bf8a79fd13f8463df26264c0da=
+- =floors.css= =84cdf94500fa10b73df34bd3f8b4a4589c4d7180d9cd69c01a3f60cb823e99be=
+- =floors.d.ts= =e89f9bad8a1dfc2f4897a042e1eaeca3831ffdb26bb2795949342550f732d145=
+- =floors.js= =b59652b6774f2950a9c46e0d756d58011b5e123cf40e2f8f10877899c1abd84a=
+- =types/faceplate-dom.d.ts= =118b8f6c457042ec7b4bbbb8b0faa7182b8f2a64b7d39f4f1bc712d5728ecf97=
+- =types/faceplate.d.ts= =22c17dde2f81a39ac75c39600e2c80ed9544fe3306e659fde2b889a0ba185f6f=
+- =types/inspect-node.d.ts= =861de2200537385556c011a0a106bffbe99a2348f1cb51e62bee7cdd1c56fc89=
+- =types/inspect.d.ts= =fa5e2a33501b9f9e622cf1a8e3fcf42c3616e092487abcab85cb0f8f2f1725b6=
+- =types/inventory.d.ts= =2eac43328a675463788a666cbbdd8ec0dfadfbe1c92b8ed01768c02c73261843=
 - =types/labels.d.ts= =22c134c133694a27a7502b2a386860ddad9dd73070e295d9e80a504da8e9b5d5=
-- =types/model.d.ts= =0b4f8a0186e8b94151ce7c49eb41f3cea419570da998953483af4215ec7f92d4=
+- =types/model.d.ts= =6c261a279a50e6b397a06e551476f1f434d35b764f74a53ee396c79bfa04df1c=
+- =types/parse-util.d.ts= =ca696016593c5bc94f574338fe6f5c430b5b87a78d54a900a693b6c78a1830df=
 - =types/selection.d.ts= =ad000287b8724c83fd00f76252efd65547be237eafada1fee8c2b3c2efd18d31=
-- =types/stack/batches.d.ts= =b6f77070bd8167df514543040ebc2a517846bf1d3c5186acc0ca5d27f63a4618=
-- =types/stack/contract.d.ts= =cb7f2b42e9ad5621b1c7cc0d0b71f9f96fbd9b562c213ae8ad2cc821f9d888e8=
-- =types/stack/focus-graph.d.ts= =6b1208c095247703e8e30a63c8de6727c3d59982e94c335c6032d2d30a20339c=
+- =types/stack/away.d.ts= =1b234e4f7f74e44c1022fbabf004a143f7297eacff09fba09f61b053093f2b3c=
+- =types/stack/batches.d.ts= =356542f1ccde967b42f194560c1d9fc1c544c6c35352612c2f70d2d18c66d0dd=
+- =types/stack/camera-step.d.ts= =a673392eeb6f48e0ee59062395ec8a74c4541cf4b86a556d22a48cd1ca30a830=
+- =types/stack/collapse.d.ts= =5f36880ef4d49206fd3561a238b608f30b175ec54fc62e8c4e14d52b9f5f9660=
+- =types/stack/contract.d.ts= =e994e52764dfc76bed0a056241976eea959e895c1c5b17259326421141474542=
+- =types/stack/counts.d.ts= =394c527de097776fa617c66d72214051b362a997b2e7384e28b68387d23d1f5f=
+- =types/stack/edge-label.d.ts= =a61b341637e812ce17cd394c306c0c847888d562aea2ed910bbf3b072c6c40eb=
+- =types/stack/elevation.d.ts= =9edd2f338909e7c5c78829e1bda9770569cff0f6ab516f0edf1753879e6cf4e8=
+- =types/stack/focus-graph.d.ts= =f5ab8a8285e597c32521cfe6cefae5e7e7135733619d7cd372816511fcf7588a=
+- =types/stack/group-tree.d.ts= =d246c5bac7f3339d1af9fa813a02c0bafab87d1f885ce8189c0baebb6452738d=
 - =types/stack/here-dom.d.ts= =d7c5c7702f4c29806c56b02e2404f71c2dcb5728253c4fde795f860944b1708e=
 - =types/stack/here.d.ts= =0f1afa06caa01ddd909888e02e1961ae5adc04dcb741fecbf4482e77b093544b=
-- =types/stack/index.d.ts= =96e0892d374993a4fca9ffa07651591cda8926794c72eb5e69514681dc2dc1a6=
-- =types/stack/labels-grid.d.ts= =23b7bcaf49fbc8df759f057d36153d9439a9b5928b0070e39ded959490333509=
-- =types/stack/layouts.d.ts= =9cddf0552f22c8741a1f4d99aa4f6d4d60003e48243c6fc61e7a7d78922f7555=
-- =types/stack/lit.d.ts= =404c0d6a03d01f028fa48c1b049c92f5c09db7d29d6623b772be3c07cd799f49=
-- =types/stack/mount.d.ts= =e832c2a018388d0ac1763d5837952580a5b2ac77aa0d6e79ad7ac4728824dc43=
-- =types/stack/switches.d.ts= =b73faa65e89e0c011cfe958aa53502e75c35f4a474a06a27b97831d80b98912d=
-- =types/stack/three-renderer.d.ts= =ca035d975a425ae65f2549b4f1382525b2f92643c06716c1ffadb2d88e2f19ef=
+- =types/stack/hit-box.d.ts= =be7e90069daded32b50f93f4f3e2c302013e4ea15be9c7bc72042bc63cf0ed06=
+- =types/stack/home-floor.d.ts= =5b6dd6db2fe4430f0e76d36ea1dd804dd7bdfe1bfa4a3e01487ab0132ae27d7a=
+- =types/stack/index.d.ts= =15075bd14d1b08f2ab5e4f0b5865bf74a8361ddc2070eb8098a6525b587a99a6=
+- =types/stack/l2merge.d.ts= =4fcc28399a7d40cc7c08a39d01fb21e898688a1b084fe49c9846dd07d1f858e2=
+- =types/stack/label-cut.d.ts= =2d53e33fc877d72d9db285252de692ddc2a2635212ffa284bce42bb12812cceb=
+- =types/stack/labels-grid.d.ts= =c1cd68d41278cd37a7034738aca5a66d1b46f5777caef98a4a11a7a45f8be93f=
+- =types/stack/link-paint.d.ts= =906558fa45db7274587d495cf9eb1a83ef8e36a4ef44aaa2e68541126a0d7d0a=
+- =types/stack/lit.d.ts= =9bc9dd5135971fe8689cac914b7a9f4874bd3e6b3080db61e75dd690938b5985=
+- =types/stack/mount.d.ts= =6c9a621a6718781bd1c2b502148a1f685dea1e97d30fe2c31de8921d35c44eda=
+- =types/stack/pack.d.ts= =a2c682cec4aaf6024f4f91879dd6db8ebb44c31de6e337ea51803d59bae72e56=
+- =types/stack/reveal.d.ts= =4a4d0635fcef1204a062daabc4060643124c8a27e5de45295d8ef48b2a887572=
+- =types/stack/switches.d.ts= =3917f5a7ede33c4afd1306247095458374cc06173ed19a4dcff3c5d1da5068b5=
+- =types/stack/three-renderer.d.ts= =c4fcc6612929fff65d2cc9616f1da732b179c04c7bded7d8dc0a47ea0c53eaf8=

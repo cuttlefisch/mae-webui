@@ -12,6 +12,8 @@ import {
   modelFromNodeAnswer,
   InvalidFloorModel,
   parseFloorModel,
+  readFloorModel,
+  requestDerivedModel,
   aspectsOf,
   documentGroups,
   railFor,
@@ -119,6 +121,13 @@ describe("floorsRefusal", () => {
     expect(floorsRefusal(new ErrorDeLectura("x", "not_found"), en)).toBe(
       "This KB has no floors map yet.",
     );
+    // Una KB sin mapa (MAE 0.14.266, ADR-121 D16): dicho, sin el texto del demonio ni «vuelve a cargar».
+    expect(
+      floorsRefusal(new ErrorDeLectura("no type in this KB declares :MAP: in", "no_map_type"), es),
+    ).toBe("Esta KB no tiene mapa de plantas.");
+    expect(
+      floorsRefusal(new ErrorDeLectura("no type in this KB declares :MAP: in", "no_map_type"), en),
+    ).toBe("This KB has no floors map.");
     expect(floorsRefusal(new InvalidFloorModel("no floors and no nodes"), es)).toBe(
       "El mapa de las plantas no se puede leer (no floors and no nodes).",
     );
@@ -269,5 +278,332 @@ describe("los nombres de los grupos (textos-plantas.ts)", () => {
       expect(FLOORS_TEXT.es.documentTypes[g.type], g.type).toBeDefined();
     }
     expect(FLOORS_TEXT.en.documentTypes["procedure"]).toBe("Procedures");
+  });
+});
+
+describe("el catálogo de las plantas (textos-plantas.ts), entero en los dos idiomas", () => {
+  /** Cada texto del catálogo por su ruta; una función, con lo que dice con unos valores de muestra. */
+  const hojas = (o: unknown, ruta = ""): [string, string][] => {
+    if (typeof o === "string") return [[ruta, o]];
+    if (typeof o === "function") {
+      const f = o as (...a: unknown[]) => unknown;
+      return [[`${ruta}()`, String(f(...Array.from({ length: f.length }, () => "x")))]];
+    }
+    return Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
+      hojas(v, ruta === "" ? k : `${ruta}.${k}`),
+    );
+  };
+  const en = new Map(hojas(FLOORS_TEXT.en));
+  const es = new Map(hojas(FLOORS_TEXT.es));
+  it("las mismas claves en los dos, y ningún texto vacío", () => {
+    expect([...es.keys()].sort()).toEqual([...en.keys()].sort());
+    for (const [k, v] of [...en, ...es]) expect(v.trim(), k).not.toBe("");
+  });
+  it("lo nuevo de la vista (mandos, palabras del módulo, puertos, lista anidada), traducido", () => {
+    for (const k of [
+      "reset",
+      "hereHide",
+      "hereShow",
+      "controlsLabel",
+      "canvas",
+      "hint",
+      "elements",
+      "ports",
+      "portColumns.port",
+      "portColumns.peer",
+      "portColumns.peerPort",
+      "portColumns.other",
+      "portConflict",
+      "floorOutline()",
+      "unplaced()",
+      "groupWhere()",
+    ]) {
+      expect(en.has(k), k).toBe(true);
+      expect(es.get(k), k).not.toBe(en.get(k));
+    }
+  });
+  it("sin lo que se fue: la disposición, el selector de plantas", () => {
+    for (const k of en.keys()) expect(k).not.toMatch(/^(layouts?|floor|allFloors|here)\b/);
+  });
+});
+
+describe("el inventario ficticio (pruebas/datos/plantas/inventario.json)", () => {
+  const texto = readFileSync(new URL("../datos/plantas/inventario.json", import.meta.url), "utf8");
+  const inv = JSON.parse(texto) as {
+    kb: string;
+    nodes: { id: string; kind: string }[];
+    anchors: Record<string, string[]>;
+    ports: Record<string, { port: string; peer?: string[] }[]>;
+    port_links: { a: { node: string; port: string }; b: { node: string; port?: string } }[];
+  };
+  const en = (padre: string, tipo: string) =>
+    inv.nodes.filter((n) => n.kind === tipo && inv.anchors[n.id]?.includes(padre)).map((n) => n.id);
+  it("es un floor_model/1 que esta vista lee entero", () => {
+    const m = parseFloorModel(inv);
+    expect(m.floors.map((f) => f.label)).toEqual([
+      "Physical",
+      "Data link",
+      "Network",
+      "Hosts",
+      "Services and applications",
+      "Organisation",
+    ]);
+    // 69, más las ocho piezas que MAE puso en los armarios con sus posiciones (PR #1160), más las 36
+    // de su inventario de la enmienda 3 de ADR-121 (pilas, módulos, un panel, un clúster: b232377b).
+    expect(m.nodes.length).toBe(113);
+    expect(m.someHidden).toBe(true);
+  });
+  it("lo que pide la prueba: el CPD con 2 armarios, el laboratorio con 5, la oficina con mesas y salas", () => {
+    expect(en("room:server", "rack")).toEqual(["rack:s1", "rack:s2"]);
+    expect(en("room:lab", "rack")).toHaveLength(5);
+    expect(en("room:open-plan", "desk").length).toBeGreaterThanOrEqual(4);
+    expect(en("area:office", "room")).toEqual(["room:lyra", "room:open-plan", "room:orion"]);
+    expect(en("hv:s1-1", "vm").length).toBeGreaterThanOrEqual(8);
+    expect(inv.nodes.filter((n) => n.kind === "app").length).toBeGreaterThanOrEqual(5);
+  });
+  it("nuestros tres switches, con su tabla entera (24 puertos), y cada enlace de puerto, en la fila de quien lo dice", () => {
+    // Los de MAE de la enmienda 3 (pilas, módulos) traen sus tablas tal cual; los nuestros, enteras.
+    for (const sw of inv.nodes.filter((n) => ["sw:s1", "sw:s2", "sw:l1"].includes(n.id))) {
+      const puertos = (inv.ports[sw.id] ?? []).map((r) => r.port);
+      for (let i = 1; i <= 24; i++) expect(puertos, sw.id).toContain(`ge-${String(i)}`);
+    }
+    // Un enlace lo dice la tabla de un lado o las de los dos (stated_by); el otro lado puede no tener
+    // tabla, o no esa fila (el router de MAE, del que solo habla la pila). Quien lo dice, la tiene.
+    const fila = (n: string, p: string | undefined) =>
+      p === undefined || (inv.ports[n] ?? []).some((r) => r.port === p);
+    for (const l of inv.port_links as ((typeof inv.port_links)[number] & {
+      stated_by: string[];
+    })[]) {
+      expect(l.stated_by.length, JSON.stringify(l)).toBeGreaterThan(0);
+      for (const e of [l.a, l.b])
+        if (l.stated_by.includes(e.node))
+          expect(fila(e.node, e.port), JSON.stringify(l)).toBe(true);
+    }
+  });
+  it("ficticio: sus direcciones, solo de los rangos de documentación (RFC 5737); su KB, sintética", () => {
+    const ips = [...texto.matchAll(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g)].map((m) => m[0]);
+    expect(ips.length).toBeGreaterThan(0);
+    for (const ip of ips) expect(ip).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\./);
+    expect(inv.kb).toMatch(/^[0-9a-f]{4}0000-0000-4000-8000-0000000000\d\d$/);
+  });
+});
+
+describe("readFloorModel: la página del mapa si la hay; si no, el mapa que deriva MAE", () => {
+  const MODELO = { schema: "floor_model/1", floors: [], nodes: [] };
+  const pagina = { body: `#+begin_src json\n${JSON.stringify(MODELO)}\n#+end_src\n` };
+  /** Un cliente que contesta por método, y apunta lo que se le pide. */
+  const cliente = (respuestas: Record<string, () => unknown>) => {
+    const pedidas: { metodo: string; params: Record<string, unknown> }[] = [];
+    return {
+      pedidas,
+      leer: (metodo: string, params: Record<string, unknown>) => {
+        pedidas.push({ metodo, params });
+        const r = respuestas[metodo];
+        if (!r) return Promise.reject(new Error(`sin respuesta para ${metodo}`));
+        return new Promise((bien) => {
+          bien(r());
+        });
+      },
+    };
+  };
+  const derivado = { schema: "floor_model/1", kb: "k", floors: [{ id: "f" }], nodes: [] };
+
+  it("con la página del mapa: su modelo, y no se pide a MAE que lo derive", async () => {
+    const c = cliente({ "kb/query.get": () => pagina, "kb/query.floor_model": () => derivado });
+    await expect(
+      readFloorModel(c, FLOOR_MODEL_NODE, () => c.leer("kb/query.floor_model", {})),
+    ).resolves.toEqual(MODELO);
+    expect(c.pedidas).toEqual([{ metodo: "kb/query.get", params: { node_id: FLOOR_MODEL_NODE } }]);
+  });
+
+  it("sin la página (node_not_in_kb, lo que dice MAE 0.14.260): el mapa derivado (kb/query.floor_model, sin más parámetros: la KB la pone la sesión)", async () => {
+    const c = cliente({
+      "kb/query.get": () => {
+        throw new ErrorDeLectura("node is not in this KB", "node_not_in_kb");
+      },
+      "kb/query.floor_model": () => derivado,
+    });
+    await expect(
+      readFloorModel(c, FLOOR_MODEL_NODE, () => c.leer("kb/query.floor_model", {})),
+    ).resolves.toBe(derivado);
+    expect(c.pedidas.map((p) => p.metodo)).toEqual(["kb/query.get", "kb/query.floor_model"]);
+    expect(c.pedidas[1]?.params).toEqual({});
+  });
+
+  it("sin página que buscar (null): el derivado, directamente", async () => {
+    const c = cliente({ "kb/query.floor_model": () => derivado });
+    await expect(readFloorModel(c, null, () => c.leer("kb/query.floor_model", {}))).resolves.toBe(
+      derivado,
+    );
+    expect(c.pedidas.map((p) => p.metodo)).toEqual(["kb/query.floor_model"]);
+  });
+
+  it("otra negativa al leer la página (no es de la KB, solo la publicada): esa, y nunca el derivado", async () => {
+    for (const kind of ["not_member", "published_view_only"]) {
+      const c = cliente({
+        "kb/query.get": () => {
+          throw new ErrorDeLectura("no", kind);
+        },
+        "kb/query.floor_model": () => derivado,
+      });
+      await expect(
+        readFloorModel(c, FLOOR_MODEL_NODE, () => c.leer("kb/query.floor_model", {})),
+      ).rejects.toMatchObject({ kind });
+      expect(c.pedidas.map((p) => p.metodo)).toEqual(["kb/query.get"]);
+    }
+  });
+
+  it("sin sesión en /ws (cliente null): el derivado, por HTTP, sin pedir nada por /ws", async () => {
+    const derive = () => Promise.resolve(derivado);
+    await expect(readFloorModel(null, FLOOR_MODEL_NODE, derive)).resolves.toBe(derivado);
+  });
+
+  it("la página falla por la conexión (sin kind): el derivado", async () => {
+    for (const said of ["sin conexión con MAE", "kb/query.get no contestó a tiempo"]) {
+      const c = cliente({
+        "kb/query.get": () => {
+          throw new ErrorDeLectura(said);
+        },
+      });
+      await expect(
+        readFloorModel(c, FLOOR_MODEL_NODE, () => Promise.resolve(derivado)),
+      ).resolves.toBe(derivado);
+      expect(c.pedidas.map((p) => p.metodo)).toEqual(["kb/query.get"]);
+    }
+  });
+
+  it("sin sesión y sin permiso: la negativa de MAE, en el idioma de la interfaz", async () => {
+    const e = await readFloorModel(null, FLOOR_MODEL_NODE, () =>
+      Promise.reject(new ErrorDeLectura("no", "not_member")),
+    ).catch((x: unknown) => x);
+    expect(floorsRefusal(e, FLOORS_TEXT.en)).toBe(FLOORS_TEXT.en.refusals["not_member"]);
+  });
+
+  it("si MAE no puede derivarlo (invalid_params): un mapa que no se lee, con la razón de MAE", async () => {
+    const porque =
+      "no type in this KB declares :MAP: in: a declaration error, never inferred from content (D16)";
+    const c = cliente({
+      "kb/query.get": () => {
+        throw new ErrorDeLectura("node is not in this KB", "node_not_in_kb");
+      },
+      "kb/query.floor_model": () => {
+        throw new ErrorDeLectura(porque, "invalid_params");
+      },
+    });
+    const e = await readFloorModel(c, FLOOR_MODEL_NODE, () =>
+      c.leer("kb/query.floor_model", {}),
+    ).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(InvalidFloorModel);
+    expect(floorsRefusal(e, FLOORS_TEXT.es)).toBe(FLOORS_TEXT.es.unreadable(porque));
+  });
+
+  it("las demás negativas del derivado, por su kind (quien solo lee una KB con revisión)", async () => {
+    const c = cliente({
+      "kb/query.get": () => {
+        throw new ErrorDeLectura("node is not in this KB", "node_not_in_kb");
+      },
+      "kb/query.floor_model": () => {
+        throw new ErrorDeLectura("published view only", "published_view_only");
+      },
+    });
+    const e = await readFloorModel(c, FLOOR_MODEL_NODE, () =>
+      c.leer("kb/query.floor_model", {}),
+    ).catch((x: unknown) => x);
+    expect(floorsRefusal(e, FLOORS_TEXT.es)).toBe(FLOORS_TEXT.es.refusals["published_view_only"]);
+  });
+});
+
+describe("parseFloorModel lee lo que deriva MAE (pruebas/datos/plantas/derivado/esperado.json, v0.14.260)", () => {
+  it("sus plantas y sus elementos, tal cual los da kb/query.floor_model", () => {
+    const derivado = JSON.parse(
+      readFileSync(new URL("../datos/plantas/derivado/esperado.json", import.meta.url), "utf8"),
+    ) as { floors: unknown[]; nodes: unknown[] };
+    const m = parseFloorModel(derivado);
+    expect(m.floors.length).toBe(derivado.floors.length);
+    expect(m.floors.length).toBeGreaterThan(0);
+    expect(m.nodes.length).toBe(derivado.nodes.length);
+  });
+});
+
+describe("requestDerivedModel: el mapa derivado, por el servidor (/_/kb/query)", () => {
+  /** Un fetch que contesta `cuerpo` con `estado`, y apunta lo que se le pidió. */
+  const servidor = (estado: number, cuerpo: unknown) => {
+    const pedidas: { url: string; cuerpo: unknown }[] = [];
+    return {
+      pedidas,
+      pedir: (url: string, init: RequestInit) => {
+        pedidas.push({
+          url,
+          cuerpo: JSON.parse(typeof init.body === "string" ? init.body : "null") as unknown,
+        });
+        return Promise.resolve(new Response(JSON.stringify(cuerpo), { status: estado }));
+      },
+    };
+  };
+
+  it("pide kb/query.floor_model con solo la KB, y da su result", async () => {
+    const s = servidor(200, { jsonrpc: "2.0", id: 1, result: { schema: "floor_model/1" } });
+    await expect(requestDerivedModel("kb-1", s.pedir)).resolves.toEqual({
+      schema: "floor_model/1",
+    });
+    expect(s.pedidas).toEqual([
+      {
+        url: "/_/kb/query",
+        cuerpo: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "kb/query.floor_model",
+          params: { kb_id: "kb-1" },
+        },
+      },
+    ]);
+  });
+
+  it("la negativa de MAE: su kind (solo si es un identificador) y su mensaje", async () => {
+    const porque = "no type in this KB declares :MAP: in";
+    const s = servidor(200, {
+      jsonrpc: "2.0",
+      id: 1,
+      error: { code: -32602, message: porque, data: { kind: "invalid_params", param: "kb_id" } },
+    });
+    await expect(requestDerivedModel("kb-1", s.pedir)).rejects.toMatchObject({
+      name: "ErrorDeLectura",
+      kind: "invalid_params",
+      message: porque,
+    });
+    const raro = servidor(200, {
+      jsonrpc: "2.0",
+      id: 1,
+      error: { message: "x", data: { kind: "<b>no</b>" } },
+    });
+    const e = await requestDerivedModel("kb-1", raro.pedir).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ErrorDeLectura);
+    expect((e as ErrorDeLectura).kind).toBeUndefined();
+  });
+
+  it("la negativa del servidor (sin JSON-RPC): por su estado, como ErrorDeLectura", async () => {
+    const s = servidor(403, {});
+    await expect(requestDerivedModel("kb-1", s.pedir)).rejects.toMatchObject({
+      name: "ErrorDeLectura",
+      kind: "http_403",
+    });
+  });
+
+  it("una respuesta sin result ni error: un mapa que no se lee", async () => {
+    const s = servidor(200, { jsonrpc: "2.0", id: 1 });
+    await expect(requestDerivedModel("kb-1", s.pedir)).rejects.toBeInstanceOf(InvalidFloorModel);
+  });
+});
+
+describe("floorsRefusal: solo los kinds que tienen texto", () => {
+  it("un kind que es una propiedad de Object («constructor», «toString») se dice como kind, nunca como texto", () => {
+    for (const kind of ["constructor", "tostring", "valueof", "hasownproperty"]) {
+      expect(floorsRefusal(new ErrorDeLectura("x", kind), FLOORS_TEXT.es)).toBe(
+        FLOORS_TEXT.es.readFailed(kind),
+      );
+    }
+    expect(floorsRefusal(new ErrorDeLectura("x", "constructor"), FLOORS_TEXT.en)).toBe(
+      FLOORS_TEXT.en.readFailed("constructor"),
+    );
   });
 });

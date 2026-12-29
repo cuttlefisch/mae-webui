@@ -5,7 +5,7 @@
 // presencia de y-protocols y el eco de lo propio. Contra el demonio de verdad:
 // pruebas/entorno/cliente-c.test.ts y pruebas/entorno/editor.test.ts.
 import { ChangeSet } from "@codemirror/state";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { aBase64 } from "../../src/comun/base64.ts";
 import { idClienteKb } from "../../src/demonio/kb.ts";
@@ -15,14 +15,19 @@ import type { PresenciaMae } from "../../src/editor/presencia.ts";
 import {
   bytesDeUpdateParaTrama,
   type Conexion,
+  CLAVE_SUSTITUIDA,
   KB_DEMASIADO_GRANDE,
+  type OpcionesProveedor,
   type EstadoProveedor,
   type LimitesSesion,
   ProveedorMae,
   unidadesParaTrama,
 } from "../../src/editor/proveedor.ts";
 import { DemonioFalso, type OpcionesConexionFalsa } from "../comun/demonio-falso.ts";
+import { SesionRechazada } from "../../src/editor/conexion.ts";
 import { PUBLISHED_VIEW_ONLY_TEXT } from "../../src/editor/published-view.ts";
+import { NO_ACCESS_TEXT } from "../../src/editor/no-access.ts";
+import { KB_WITHDRAWN_TEXT } from "../../src/editor/retirada.ts";
 
 const HA = "SHA256:huella-de-a";
 const HB = "SHA256:huella-de-b";
@@ -69,6 +74,7 @@ describe("el proveedor con lo de C", () => {
     huella: string,
     c: OpcionesConexionFalsa | (() => OpcionesConexionFalsa) = {},
     puerta?: () => Promise<void>,
+    extra: Partial<OpcionesProveedor> = {},
   ) {
     const p = new ProveedorMae({
       kb: d.kb,
@@ -78,6 +84,7 @@ describe("el proveedor con lo de C", () => {
       },
       espera: () => 5,
       plazoMs: 1000,
+      ...extra,
     });
     proveedores.push(p);
     const estados: { e: EstadoProveedor; detalle?: string }[] = [];
@@ -94,6 +101,57 @@ describe("el proveedor con lo de C", () => {
     const n1 = await p.abrirNodo("n1");
     expect(n1.idCliente).toBe(idClienteKb(HB, 0n));
     expect(metodos(d, HB)[0]).toBe("kb/join");
+  });
+
+  it("con la encarnación de kb/join, escribe con el identificador de esa encarnación, y la valla lo acepta", async () => {
+    const d = demonio();
+    d.encarnacion = 7n;
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    expect(n1.idCliente).toBe(idClienteKb(HB, 0n, 7n));
+    expect(n1.idCliente).not.toBe(idClienteKb(HB, 0n));
+    escribir(n1, 0, "[encarnación 7] ");
+    await hasta(() => !n1.hayPendiente);
+    expect(n1.bloqueado).toBeUndefined();
+    expect(d.texto("n1")).toBe("[encarnación 7] uno");
+  });
+
+  it("tras una restauración (otra encarnación al volver a unirse), escribe con el identificador nuevo", async () => {
+    const d = demonio();
+    d.encarnacion = 7n;
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    // La colección restaurada es la misma: solo cambia la encarnación.
+    d.encarnacion = 8n;
+    d.cortar(HB);
+    await hasta(() => p.estado === "en-linea" && d.conexiones === 2);
+    await hasta(() => n1.idCliente === idClienteKb(HB, 0n, 8n));
+    escribir(n1, 0, "[encarnación 8] ");
+    await hasta(() => !n1.hayPendiente);
+    expect(n1.bloqueado).toBeUndefined();
+    expect(d.texto("n1")).toBe("[encarnación 8] uno");
+  });
+
+  it("si la encarnación cambia entre páginas de la unión, vuelve a conectar (no termina) y sigue con la nueva", async () => {
+    const d = demonio();
+    d.encarnacion = 7n;
+    // La segunda página de la primera unión llega con otra encarnación; después, todas con 8.
+    let primera = true;
+    d.cambiarPaginaJoin = (r) => {
+      if (!primera) return r;
+      primera = false;
+      d.encarnacion = 8n;
+      return { ...r, incarnation: "8" };
+    };
+    d.nodosPorPagina = 1;
+    const { p } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    await hasta(() => p.estado === "en-linea" && d.conexiones >= 2);
+    expect(n1.idCliente).toBe(idClienteKb(HB, 0n, 8n));
+    escribir(n1, 0, "[tras la unión] ");
+    await hasta(() => !n1.hayPendiente);
+    expect(n1.bloqueado).toBeUndefined();
+    expect(d.texto("n1")).toBe("[tras la unión] uno");
   });
 
   it("una conexión sin principal (no es de C) no sigue: bloqueado, sin mandar nada ni reconectar", async () => {
@@ -182,6 +240,28 @@ describe("el proveedor con lo de C", () => {
     d.cerrarCon(HB, 4403, "principal_changed");
     await hasta(() => p.estado === "bloqueado");
     expect(estados.at(-1)?.detalle).toMatch(/otra identidad/);
+    await esperar(50);
+    expect(d.conexiones).toBe(1);
+  });
+
+  it("4410 (la clave se sustituyó: key_revoked): termina, lo dice y no reconecta; la clave se olvida", async () => {
+    const d = demonio();
+    const cerrados: [number, string | undefined][] = [];
+    const { p, estados } = montar(d, HB, {}, undefined, {
+      firma: {
+        debe: () => false,
+        firmar: () => null,
+        alCerrar: (c, h) => {
+          cerrados.push([c, h]);
+        },
+      },
+    });
+    await p.abrirNodo("n1");
+    d.cerrarCon(HB, 4410, "key_revoked");
+    await hasta(() => p.estado === "bloqueado");
+    expect(estados.at(-1)?.detalle).toBe(CLAVE_SUSTITUIDA);
+    // Con la huella de la clave de ESTA sesión: es la que se revocó.
+    expect(cerrados).toEqual([[4410, HB]]);
     await esperar(50);
     expect(d.conexiones).toBe(1);
   });
@@ -357,12 +437,101 @@ describe("el proveedor con lo de C", () => {
     await hasta(() => p.estado === "bloqueado");
   });
 
+  it("aún sin ser miembro (kb/join pending): termina, reanudable (el alta en la KB lo arregla, Despachador.reconectar); cerrado o por otro motivo, no", async () => {
+    const d = demonio();
+    const { p } = montar(d, HC);
+    await expect(p.abrirNodo("n1")).rejects.toThrow(/solicitud pendiente/);
+    expect(p.estado).toBe("bloqueado");
+    expect(p.reanudable).toBe(true);
+    p.cerrar();
+    expect(p.reanudable).toBe(false);
+    const d2 = demonio();
+    d2.publishedViewOnly.add(HB);
+    const { p: q } = montar(d2, HB);
+    await expect(q.abrirNodo("n1")).rejects.toThrow(PUBLISHED_VIEW_ONLY_TEXT);
+    expect(q.reanudable).toBe(false);
+  });
+
+  it("not_member at kb/join: no further attempts, however long it waits; stopped, saying so, resumable", async () => {
+    vi.useFakeTimers();
+    try {
+      const d = demonio();
+      d.restrictive = true;
+      // The default backoff (at most 10 s apart).
+      const p = new ProveedorMae({
+        kb: d.kb,
+        conectar: () => Promise.resolve(d.conectar(HC, { principal: HC })),
+      });
+      proveedores.push(p);
+      const opened = expect(p.abrirNodo("n1")).rejects.toThrow(NO_ACCESS_TEXT);
+      const details: (string | undefined)[] = [];
+      p.alCambiarEstado((_, detail) => details.push(detail));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(metodos(d, HC)).toEqual(["kb/join"]);
+      expect(d.conexiones).toBe(1);
+      expect(p.estado).toBe("bloqueado");
+      expect(details.at(-1)).toBe(NO_ACCESS_TEXT);
+      expect(p.reanudable).toBe(true);
+      await opened;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("not_member at kb/join with text still to send: keeps reconnecting, and the text is sent when MAE lets it in", async () => {
+    // MAE can answer not_member for a while to a member (a directory reader whose renewed token lacks
+    // the group; access.rs member_role, 0.14.340): stopping then would leave the text unsent.
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    d.fallarJoin = 2;
+    d.fallarJoinKind = "not_member";
+    d.cortar(HB);
+    escribir(n1, 0, "[sin enviar] ");
+    expect(n1.hayPendiente).toBe(true);
+    await hasta(() => p.estado === "en-linea" && !n1.hayPendiente, 10_000);
+    expect(d.texto("n1")).toBe("[sin enviar] uno");
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(4);
+    expect(estados.map((x) => x.e)).not.toContain("bloqueado");
+  });
+
+  it("collection_unavailable at kb/join keeps retrying until it joins", async () => {
+    const d = demonio();
+    d.fallarJoin = 3;
+    d.fallarJoinKind = "collection_unavailable";
+    const { p, estados } = montar(d, HB);
+    await p.abrirNodo("n1");
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(4);
+    expect(estados.map((x) => x.e)).not.toContain("bloqueado");
+  });
+
+  it("una negativa de /ws/ticket: sin clave vinculada (identity_not_bound), reanudable; fuera del grupo, no", async () => {
+    for (const [tipo, reanudable] of [
+      ["identity_not_bound", true],
+      ["group_required", false],
+    ] as const) {
+      const p = new ProveedorMae({
+        kb: "kb1",
+        conectar: () => Promise.reject(new SesionRechazada(tipo, `negativa ${tipo}`)),
+        espera: () => 5,
+        plazoMs: 1000,
+      });
+      proveedores.push(p);
+      void p.abrirNodo("n1").catch(() => undefined);
+      await hasta(() => p.estado === "bloqueado");
+      expect(p.reanudable).toBe(reanudable);
+    }
+  });
+
   it("quien solo lee la versión publicada (kb/join con published_view_only): termina con el texto, sin traer nada ni reconectar", async () => {
     const d = demonio();
     d.publishedViewOnly.add(HB);
     const { p, estados } = montar(d, HB);
     await expect(p.abrirNodo("n1")).rejects.toThrow(PUBLISHED_VIEW_ONLY_TEXT);
     expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: PUBLISHED_VIEW_ONLY_TEXT });
+    let motivo: string | undefined;
+    p.alCambiarEstado((_, __, m) => (motivo = m));
+    expect(motivo).toBe("solo-publicada");
     await esperar(50);
     expect(metodos(d, HB).filter((m) => m === "kb/node_fetch")).toEqual([]);
     expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(1);
@@ -382,6 +551,81 @@ describe("el proveedor con lo de C", () => {
     expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(joins);
     expect(d.conexiones).toBe(1);
   });
+
+  it("una KB retirada (kb/join con kb_withdrawn): termina con su texto, sin traer nada ni reconectar", async () => {
+    const d = demonio();
+    d.retirada = true;
+    const { p, estados } = montar(d, HB);
+    await expect(p.abrirNodo("n1")).rejects.toThrow(KB_WITHDRAWN_TEXT);
+    expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: KB_WITHDRAWN_TEXT });
+    expect(p.reanudable).toBe(false);
+    await esperar(50);
+    expect(metodos(d, HB).filter((m) => m === "kb/node_fetch")).toEqual([]);
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(1);
+    expect(d.conexiones).toBe(1);
+  });
+
+  it("retirada con la sesión abierta: al volver a unirse (session/doc_closed), kb_withdrawn la termina, sin bucle", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    await p.abrirNodo("n1");
+    const joins = metodos(d, HB).filter((m) => m === "kb/join").length;
+    d.retirada = true;
+    d.cerrarDocumento(HB, undefined, "slow_consumer");
+    await hasta(() => p.estado === "bloqueado");
+    expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: KB_WITHDRAWN_TEXT });
+    await esperar(50);
+    expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(joins + 1);
+    expect(d.conexiones).toBe(1);
+  });
+
+  it.each([
+    ["kb_withdrawn", KB_WITHDRAWN_TEXT],
+    ["published_view_only", PUBLISHED_VIEW_ONLY_TEXT],
+  ])(
+    "abrir una página y que kb/node_fetch diga %s: la sesión termina a la primera, sin reintentos",
+    async (kind, text) => {
+      const d = demonio();
+      const { p, estados } = montar(d, HB);
+      await hasta(() => p.estado === "en-linea");
+      let motivo: string | undefined;
+      p.alCambiarEstado((_, __, m) => (motivo = m));
+      if (kind === "kb_withdrawn") d.retirada = true;
+      else d.publishedViewOnly.add(HB);
+      await expect(p.abrirNodo("n1")).rejects.toThrow(text);
+      expect(estados.at(-1)).toMatchObject({ e: "bloqueado", detalle: text });
+      expect(motivo).toBe(kind === "kb_withdrawn" ? "retirada" : "solo-publicada");
+      await esperar(50);
+      expect(metodos(d, HB).filter((m) => m === "kb/node_fetch")).toHaveLength(1);
+      expect(d.conexiones).toBe(1);
+    },
+  );
+
+  it.each([
+    ["kb_withdrawn", KB_WITHDRAWN_TEXT, "retirada"],
+    ["published_view_only", PUBLISHED_VIEW_ONLY_TEXT, "solo-publicada"],
+  ])(
+    "un cambio rechazado y, al mirar la colección, kb/join dice %s: la sesión termina sin reconectar",
+    async (kind, text, expected) => {
+      const d = demonio();
+      const { p, estados } = montar(d, HB);
+      const n1 = await p.abrirNodo("n1");
+      await hasta(() => p.estado === "en-linea");
+      const joins = metodos(d, HB).filter((m) => m === "kb/join").length;
+      let motivo: string | undefined;
+      p.alCambiarEstado((_, __, m) => (motivo = m));
+      d.rechazarUpdates = "no";
+      d.fallarJoin = 1;
+      d.fallarJoinKind = kind;
+      escribir(n1, 0, "x");
+      await hasta(() => p.estado === "bloqueado" || d.conexiones > 1);
+      expect(estados.at(-1)).toEqual({ e: "bloqueado", detalle: text });
+      expect(motivo).toBe(expected);
+      await esperar(50);
+      expect(metodos(d, HB).filter((m) => m === "kb/join")).toHaveLength(joins + 1);
+      expect(d.conexiones).toBe(1);
+    },
+  );
 
   it("too_many_open_docs al unirse: termina, sin reconectar en bucle", async () => {
     const d = demonio();

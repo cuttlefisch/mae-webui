@@ -76,6 +76,15 @@
   outline: 2px solid var(--acento);
   outline-offset: -2px;
 }
+/* El código y la revisión de un resultado de la vista publicada, encima del título. */
+.buscar-codigo {
+  display: block;
+  margin-bottom: 0.15rem;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--buscar-quieto);
+  overflow-wrap: anywhere;
+}
 .buscar-titulo {
   display: block;
   font-family: var(--headerFont);
@@ -103,6 +112,34 @@
   background: color-mix(in srgb, var(--tertiary) 30%, var(--panel));
   color: var(--texto);
 }
+/* «Más resultados»: al final de la lista, a lo ancho, como un resultado más pero quieto. */
+.buscar-mas {
+  flex: none;
+  margin: 0.25rem 1rem 0.5rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--acento);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.buscar-mas:hover:not(:disabled),
+.buscar-mas:focus-visible {
+  background: var(--panel);
+}
+.buscar-mas:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+.buscar-mas:disabled {
+  color: var(--buscar-quieto);
+  cursor: progress;
+}
+.buscar-mas[hidden] {
+  display: none;
+}
 .buscar-teclas {
   flex: none;
   margin: 0;
@@ -112,7 +149,7 @@
   color: var(--buscar-quieto);
 }
 .buscar-panel[data-estado="failed"] .buscar-teclas,
-.buscar-panel[data-estado="searching"] .buscar-lista:empty + .buscar-teclas {
+.buscar-panel[data-estado="searching"] .buscar-lista:empty ~ .buscar-teclas {
   display: none;
 }
 @media (max-width: 760px) {

@@ -251,6 +251,10 @@ describe("esId: la regla del demonio (mae_site::address::refused_in_id)", () => 
       "Index.JSON",
       "explorer.json",
       "Explorer.Json.",
+      "blobs",
+      "Blobs.",
+      "-",
+      "-..",
     ])
       expect(esId(id), id).toBe(false);
     for (const id of ["sites", "site-x", ".site", "s.ite", "sité", "ſite", "\u212Aags", "tags~"])

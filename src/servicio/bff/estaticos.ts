@@ -28,6 +28,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, relative, sep } from "node:path";
 import { entrarDesde, volverA } from "./volver.ts";
+import { PATRON_KB_ID } from "../../comun/ids.ts";
 
 /** La CSP de lo que sirve el editor. */
 export const CSP_EDITOR =
@@ -52,8 +53,9 @@ export const PAGINA_CARCASA = "/src/editor/app.html";
 export const PAGINA_CLAVE = "/src/editor/clave.html";
 
 /** Una ruta del editor (ADR-0020): /_/editor/<kb-id>/ y lo que sigue. */
-const RUTA_EDITOR =
-  /^\/_\/editor\/[a-z0-9][a-z0-9-]{0,62}\/(?:revisiones|plantas|clave|nodo\/([^/]+))?$/;
+const RUTA_EDITOR = new RegExp(
+  `^/_/editor/${PATRON_KB_ID}/(?:revisiones|plantas|clave|nodo/([^/]+))?$`,
+);
 
 /**
  * La página que se sirve en la ruta `ruta` (el pathname, sin consulta): la de la clave en
@@ -170,7 +172,13 @@ export function crearEstaticos(dir: string, op: OpcionesEstaticos = {}): Estatic
         "Cross-Origin-Resource-Policy": "same-origin",
       };
       if (req.method !== "GET" && req.method !== "HEAD") {
-        res.writeHead(405, { ...comunes, Allow: "GET, HEAD", "Content-Length": "0" });
+        // Sin Cache-Control, un 405 se puede guardar por heurística (RFC 9111, 4.2.2).
+        res.writeHead(405, {
+          ...comunes,
+          Allow: "GET, HEAD",
+          "Cache-Control": "no-store",
+          "Content-Length": "0",
+        });
         res.end();
         return true;
       }

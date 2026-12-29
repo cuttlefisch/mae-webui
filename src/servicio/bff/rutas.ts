@@ -16,6 +16,7 @@
 // - la petición al demonio se arma de nuevo, cada tramo codificado entero como uno solo, sobre el
 //   origen de la configuración, y se comprueba antes de mandarla.
 // Todo es puro: sin red, sin estado.
+import { esIdNodo, esKbId } from "../../comun/ids.ts";
 
 export type Ruta =
   | { readonly tipo: "portada"; readonly kb: string }
@@ -27,16 +28,19 @@ export type Ruta =
   | { readonly tipo: "hoja"; readonly nombre: string }
   | { readonly tipo: "componente"; readonly nombre: string };
 
-/** El kb-id que acepta el demonio. */
-const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
-/** Lo que no puede llevar un id: controles, espacios de Unicode, los de dirección y U+FEFF. */
-const FUERA_DE_ID = /[\p{Cc}\p{White_Space}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
 /**
  * Los id que son rutas del demonio, no páginas (MAE shared/site/src/address.rs, RESERVED_IDS; «site»,
- * desde #1013, el tramo de las páginas de los componentes).
+ * desde #1013, el tramo de las páginas de los componentes; «blobs», los adjuntos; «-», el tramo reservado
+ * a la app). Los mismos que el demonio fijado (676fbfd9, address.rs:113).
  */
-const RESERVADOS: ReadonlySet<string> = new Set(["tags", "index.json", "explorer.json", "site"]);
-const ID_MAX_BYTES = 512;
+const RESERVADOS: ReadonlySet<string> = new Set([
+  "tags",
+  "index.json",
+  "explorer.json",
+  "site",
+  "blobs",
+  "-",
+]);
 /** La clase de las etiquetas de org, con las marcas que combinan; sin normalizar. */
 const ETIQUETA = /^[\p{L}\p{M}\p{N}_@#%]{1,64}$/u;
 /**
@@ -64,7 +68,7 @@ const NOMBRE_SITIO = /^[A-Za-z0-9._~-]{1,512}$/;
 const CRUDO = /^[\x21-\x2e\x30-\x7e]+$/;
 
 /** Un tramo descodificado una vez, o null si no es UTF-8 válido (sustitutos sueltos incluidos). */
-function descodificar(crudo: string): string | null {
+export function descodificar(crudo: string): string | null {
   if (!CRUDO.test(crudo)) return null;
   try {
     return decodeURIComponent(crudo);
@@ -73,9 +77,7 @@ function descodificar(crudo: string): string | null {
   }
 }
 
-export function esKbId(kb: string): boolean {
-  return KB_ID.test(kb);
-}
+export { esKbId };
 
 /**
  * Si `id` es uno de los reservados como lo compara MAE (address.rs, is_reserved con
@@ -89,14 +91,9 @@ function esReservado(id: string): boolean {
   return RESERVADOS.has(id.slice(0, fin).replace(/[A-Z]/g, (c) => c.toLowerCase()));
 }
 
+/** El id de una página que se le pide al demonio: un id de nodo que no sea uno de los suyos. */
 export function esId(id: string): boolean {
-  return (
-    id !== "" &&
-    !/^\.+$/.test(id) &&
-    Buffer.byteLength(id, "utf8") <= ID_MAX_BYTES &&
-    !esReservado(id) &&
-    !FUERA_DE_ID.test(id)
-  );
+  return esIdNodo(id) && !esReservado(id);
 }
 
 /** El nombre de una página de un componente (NOMBRE_SITIO), que no sea todo puntos. */

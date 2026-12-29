@@ -76,3 +76,37 @@ describe("la edición pública del guion (v3)", () => {
     expect(texto).toMatch(/^[\x20-\x7e\n]*$/);
   });
 });
+
+describe("c-script-v4: v3 y, en session/hello, content_ops.signed", () => {
+  const leer = (v: string) =>
+    readFileSync(new URL(`../datos/c-script-${v}.json`, import.meta.url), "utf-8");
+  it("en inglés y neutra, como v3", () => {
+    const texto = leer("v4");
+    expect(texto).not.toMatch(/mae-web|gitlab|\.local\b/i);
+    expect(texto).not.toMatch(/[áéíóúñÁÉÍÓÚÑ¿¡]/);
+    expect(texto).toMatch(/^[\x20-\x7e\n]*$/);
+  });
+  it("lo único distinto de v3: el formato, la descripción y content_ops en session/hello (el ejemplo, optional)", () => {
+    const v3 = JSON.parse(leer("v3")) as Record<string, unknown>;
+    const v4 = JSON.parse(leer("v4")) as Record<string, unknown>;
+    expect(v4["format"]).toBe("c-script-v4");
+    expect(String(v4["description"]).startsWith(String(v3["description"]))).toBe(true);
+    let saludos = 0;
+    const sinContentOps = (v: unknown): unknown =>
+      JSON.parse(JSON.stringify(v), (k, x: unknown) => {
+        if (k === "params" && typeof x === "object" && x !== null && "content_ops" in x) {
+          const { content_ops: c, ...resto } = x as Record<string, unknown>;
+          expect(c).toStrictEqual({ signed: "optional" });
+          saludos++;
+          return resto;
+        }
+        return x;
+      }) as unknown;
+    expect(sinContentOps(v4["scenarios"])).toStrictEqual(v3["scenarios"]);
+    expect(saludos).toBe(
+      (JSON.stringify(v3["scenarios"]).match(/"method":"session\/hello"/g) ?? []).length,
+    );
+    expect(v4["identity"]).toBe(v3["identity"]);
+    expect(Object.keys(v4)).toStrictEqual(Object.keys(v3));
+  });
+});

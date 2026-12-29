@@ -22,13 +22,18 @@ export interface Pruebas {
       titulos: Record<string, string>,
     ): { vista: EditorView; pegar(t: string): void; soltar(url: string, pos: number): void };
   };
-  filaRevision: { montar(respuesta: unknown): void };
+  filaRevision: { montar(respuesta: unknown, alPedir?: unknown): void };
   historial: {
     montar(
       paginas: Record<string, unknown>,
       negativa?: string,
       restoreKind?: string,
-    ): { pedidas: unknown[]; restauradas: { node: string; seq: number; baseSeq: number }[] };
+    ): {
+      pedidas: unknown[];
+      restauradas: { node: string; seq: number; baseSeq: number }[];
+      cambiarYo(h: string): void;
+      cambiarPrimera(pagina: unknown): void;
+    };
   };
   formato: {
     montar(

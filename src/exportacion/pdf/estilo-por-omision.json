@@ -1,0 +1,21 @@
+{
+  "template": "plantilla.latex",
+  "houseStyle": "casa-por-omision.sty",
+  "profiles": {
+    "handout": {
+      "size": "11pt",
+      "geometry": "a4paper,margin=2cm"
+    },
+    "sheet": {
+      "size": "10pt",
+      "geometry": "a4paper,margin=1.5cm"
+    }
+  },
+  "defaultProfile": "handout",
+  "furniture": {
+    "draftMark": {
+      "es": "BORRADOR",
+      "en": "DRAFT"
+    }
+  }
+}

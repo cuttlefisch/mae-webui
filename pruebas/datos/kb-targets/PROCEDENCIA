@@ -1,0 +1,9 @@
+Procedencia de los ficheros de esta carpeta: lo que da MAE a kb/query.get de una página con enlaces a
+otras KB (#1254; la versión 0.14.306), copiado byte a byte, sin tocar. No se edita aquí: si MAE lo
+cambia, se vuelve a copiar de su commit y se cambian juntos esta nota y su huella.
+
+query_get_targets.json: la respuesta (su result) para la página a1 de docs-a, que enlaza
+a2 y ha (de docs-a), b1 y hb (de docs-b), dup (en docs-b y docs-c: ambiguo), r1 (en una KB que quien
+pide no lee) y nowhere (en ninguna). De docs/verification/fixtures/kb-targets/query_get_targets.json,
+commit dc06c604 de MAE; igual, byte a byte, en la etiqueta v0.14.306.
+sha256 7f177a88c07095bcdf1a7565b7cac7cd575a688f5f9e5cb64c5a154b94a07316

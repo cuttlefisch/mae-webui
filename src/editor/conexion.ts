@@ -118,3 +118,17 @@ export function conexionWebSocket(crear: () => WebSocketMinimo): Promise<Conexio
     ws.addEventListener("error", () => undefined);
   });
 }
+
+/**
+ * La sesión se cerró antes de session/hello, con su código si lo hubo: el demonio cierra con 4410
+ * (key_revoked) en lugar de saludar si la clave se revocó al abrir (ADR-098, enmienda 5), y quien
+ * conecta lo tiene que saber como un 4410 de después, no como un corte.
+ */
+export class CerradaAntesDelSaludo extends Error {
+  override name = "CerradaAntesDelSaludo";
+  readonly codigo: number | undefined;
+  constructor(motivo: string, codigo?: number) {
+    super(`se cerró antes de session/hello (${motivo})`);
+    this.codigo = codigo;
+  }
+}

@@ -17,7 +17,9 @@ import {
   GRUPO_DEMONIO,
   guionArranque,
   guionClienteLector,
+  guionGrupo,
   guionUsuarios,
+  leerGrupo,
   CLIENTE_LECTOR,
   IMAGEN_AUTHENTIK,
   pasoTotp,
@@ -463,5 +465,38 @@ describe("el arranque de authentik en el compose", () => {
     expect(Number(arranque?.[1]) * 60_000).toBeGreaterThanOrEqual(PLAZO_ARRANQUE_MS);
     expect(bloque).toMatch(/\n {4}start_interval: 5s\n/);
     expect(bloque).toMatch(/\n {4}test: \["CMD", "ak", "healthcheck"\]\n/);
+  });
+});
+
+describe("cambiar quién está en un grupo de prueba (oidc-revocacion.spec.ts)", () => {
+  it("saca o mete al usuario en el grupo, y dice lo que quedó en la base, no lo que se pidió", () => {
+    const fuera = guionGrupo("usuario1", GRUPO_DEMONIO, false);
+    expect(fuera).toContain("g.users.remove(u)");
+    expect(fuera).not.toContain("g.users.add(u)");
+    expect(fuera).toContain(`Group.objects.get(name='${GRUPO_DEMONIO}')`);
+    expect(fuera).toContain("User.objects.get(username='usuario1', path='mae-web-pruebas')");
+    expect(fuera).toContain("g.users.filter(pk=u.pk).exists()");
+    const dentro = guionGrupo("usuario1", GRUPO_DEMONIO, true);
+    expect(dentro).toContain("g.users.add(u)");
+    expect(dentro).not.toContain("g.users.remove(u)");
+  });
+
+  it("solo los usuarios y los grupos de prueba: nada más llega al literal de Python", () => {
+    expect(() => guionGrupo("akadmin" as never, GRUPO_DEMONIO, false)).toThrow(/usuario de prueba/);
+    expect(() => guionGrupo("usuario1", "authentik Admins", true)).toThrow(/grupo de prueba/);
+    expect(() => guionGrupo("usuario1", "grupo-prueba-demonio'); import os; ('", true)).toThrow(
+      /grupo de prueba/,
+    );
+    for (const u of USUARIOS) {
+      for (const g of [GRUPO_APLICACION, GRUPO_DEMONIO])
+        expect(() => guionGrupo(u, g, true)).not.toThrow();
+    }
+  });
+
+  it("lee lo que quedó solo de su línea; sin ella, null (y ponerEnGrupo falla)", () => {
+    expect(leerGrupo("aviso\ngrupo: fuera\n")).toBe("fuera");
+    expect(leerGrupo("grupo: dentro")).toBe("dentro");
+    expect(leerGrupo("Traceback ...\nDoesNotExist")).toBeNull();
+    expect(leerGrupo("el grupo: fuera de servicio")).toBeNull();
   });
 });

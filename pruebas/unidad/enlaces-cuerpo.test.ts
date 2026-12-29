@@ -69,9 +69,17 @@ describe("needsBodyLinks", () => {
 
 /** Una sesión de mentira: el grafo y los cuerpos, contando lecturas y cuántas van a la vez. */
 function sesion(graph: unknown, cuerpos: Record<string, unknown>) {
-  const s = { gets: [] as string[], enVuelo: 0, maximo: 0 };
+  const s = {
+    gets: [] as string[],
+    graphParams: [] as Record<string, unknown>[],
+    enVuelo: 0,
+    maximo: 0,
+  };
   const read: Read = async (method, params) => {
-    if (method === "kb/query.graph") return graph;
+    if (method === "kb/query.graph") {
+      s.graphParams.push(params);
+      return graph;
+    }
     const id = String(params["node_id"]);
     s.gets.push(id);
     s.enVuelo++;
@@ -98,6 +106,8 @@ describe("withLinks", () => {
     };
     const { s, read } = sesion(g, {});
     expect(await withLinks(read)).toBe(g);
+    // El grafo se pide con las aristas de los cajones (:PART_OF:), fijado a mano (no el de omisión).
+    expect(s.graphParams).toEqual([{ reading: "all" }]);
     expect(s.gets).toEqual([]);
   });
   it("sin aristas, las de los cuerpos; unas pocas lecturas a la vez, con el avance", async () => {

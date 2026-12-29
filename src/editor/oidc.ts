@@ -26,6 +26,7 @@
 // sepa por qué no entra), no una frontera: la frontera es el flujo de entrada del proveedor, y el
 // demonio cuando mire amr.
 import type { FuenteDeToken } from "./transporte-c.ts";
+import { esIdentificadorMae } from "../comun/ids.ts";
 
 export interface ConfiguracionOidc {
   /** El emisor, exacto (el «iss» de los tokens y el «issuer» del descubrimiento). */
@@ -73,6 +74,27 @@ export interface Estado {
   /** Para quien edita, en español. */
   mensaje?: string;
   quien?: Quien;
+  /** Lo que la página de la clave dice mientras espera el alta (de /_/yo; clave-vista.ts). */
+  alta?: Alta;
+}
+
+/**
+ * Del servidor, para la página de la clave: cuántos minutos esperar el alta tras vincular
+ * (MAE_WEB_ESPERA_ALTA_MIN) y a quién escribir si no llega (MAE_WEB_CONTACTO_ACCESO). Lo que no se
+ * da, no se sabe.
+ */
+export interface Alta {
+  esperaMin?: number;
+  contacto?: string;
+}
+
+/**
+ * Lo que una página toma de un estado de la sesión para la espera del alta y el buzón: solo de uno de
+ * dentro (el de /_/yo). Uno de fuera o de error (un corte, una sesión que acaba) no dice nada: no
+ * borra lo que se sabía.
+ */
+export function altaDeEstado(e: Estado): Alta | undefined {
+  return e.estado === "dentro" ? (e.alta ?? {}) : undefined;
 }
 
 export const MENSAJE_SIN_SEGUNDO_FACTOR =
@@ -242,7 +264,7 @@ export function basica(cliente: string, secreto: string): string {
 /** Un fallo del proveedor: solo su código (error) y el estado HTTP; nunca el cuerpo entero. */
 function fallo(que: string, estado: number, cuerpo: Record<string, unknown>): Error {
   const e = cuerpo["error"];
-  const codigo = typeof e === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(e) ? ` ${e}` : "";
+  const codigo = typeof e === "string" && esIdentificadorMae(e) ? ` ${e}` : "";
   return new Error(`${que}: ${String(estado)}${codigo}`);
 }
 
@@ -323,7 +345,9 @@ export class SesionOidc implements FuenteDeToken {
   /** El documento de descubrimiento del emisor, una vez (si falla, se vuelve a pedir la siguiente). */
   private descubrir(): Promise<Descubrimiento> {
     this.cache.descubrimiento ??= (async () => {
-      const r = await this.pedir(
+      const r = await pedirAlProveedor(
+        this.pedir,
+        "el descubrimiento OIDC",
         `${this.c.emisor.replace(/\/?$/, "/")}.well-known/openid-configuration`,
         {
           method: "GET",
@@ -333,7 +357,7 @@ export class SesionOidc implements FuenteDeToken {
         },
       );
       if (r.status !== 200) throw new Error(`el descubrimiento OIDC dio ${String(r.status)}`);
-      const d = objeto(await r.text());
+      const d = objeto(r.texto);
       // OIDC Discovery 4.3: el emisor del documento es exactamente el configurado.
       if (d["issuer"] !== this.c.emisor) throw new Error("el descubrimiento es de otro emisor");
       const metodos = d["code_challenge_methods_supported"];
@@ -416,12 +440,18 @@ export class SesionOidc implements FuenteDeToken {
       throw new Error("la entrada tardó demasiado: vuelve a empezar");
     }
     if (vuelta.error !== undefined) {
-      const codigo = /^[a-z][a-z0-9_]{0,63}$/.test(vuelta.error) ? vuelta.error : "desconocido";
+      const codigo = esIdentificadorMae(vuelta.error) ? vuelta.error : "desconocido";
       this.poner({ estado: "fuera", mensaje: `El proveedor no dio acceso (${codigo}).` });
       return this.actual;
     }
     if (typeof vuelta.code !== "string" || vuelta.code === "") {
       throw new Error("la vuelta no trae código");
+    }
+    // Un código de autorización es ASCII imprimible (RFC 6749 A.11: VSCHAR) y corto. Otro no se canjea:
+    // con un NUL, authentik contesta 500, y la entrada fallida se apuntaría como si el
+    // proveedor no contestase. Así es una negativa («token»), sin preguntar al proveedor.
+    if (!CODIGO_VALIDO.test(vuelta.code)) {
+      throw new Error("la vuelta trae un código que no lo es");
     }
     const epoca = ++this.epoca;
     // Una sesión anterior se sustituye: su renovación se revoca.
@@ -611,7 +641,7 @@ export class SesionOidc implements FuenteDeToken {
     url: string,
     campos: Record<string, string>,
   ): Promise<Record<string, unknown>> {
-    const r = await this.pedir(url, {
+    const r = await pedirAlProveedor(this.pedir, "el punto de token", url, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -623,7 +653,7 @@ export class SesionOidc implements FuenteDeToken {
       credentials: "omit",
       redirect: "error",
     });
-    const cuerpo = objeto(await r.text());
+    const cuerpo = objeto(r.texto);
     if (r.status !== 200) {
       const e = cuerpo["error"];
       throw new ErrorDeToken(
@@ -711,6 +741,51 @@ interface Respuesta {
   renovacion?: string;
   quien: Quien;
   sinSegundoFactor: boolean;
+}
+
+/**
+ * El proveedor no contestó, o contestó con un fallo suyo: la red (también TLS y DNS), una redirección donde
+ * no debía, un corte a mitad del cuerpo, un 5xx, o que no da abasto (408, 429). No dice nada de quien entra
+ * (en el registro, «error», no «denegado»). En `cause`, lo de debajo.
+ */
+export class ProveedorSinRespuesta extends Error {
+  constructor(mensaje: string, causa?: unknown) {
+    super(mensaje, causa === undefined ? undefined : { cause: causa });
+    this.name = "ProveedorSinRespuesta";
+  }
+}
+
+/** Un código de autorización: VSCHAR de RFC 6749 (A.11), de 1 a 2048. */
+const CODIGO_VALIDO = /^[\x20-\x7e]{1,2048}$/;
+
+/** Los estados con los que el proveedor dice que no puede atender ahora (no que niega nada). */
+const NO_ATIENDE = (estado: number) => estado >= 500 || estado === 408 || estado === 429;
+
+/**
+ * `pedir`, y su cuerpo leído: lo que no llega a una respuesta entera (la red, un corte) o es un fallo del
+ * proveedor (NO_ATIENDE), como ProveedorSinRespuesta.
+ */
+async function pedirAlProveedor(
+  pedir: PedirOidc,
+  que: string,
+  url: string,
+  init: Parameters<PedirOidc>[1],
+): Promise<{ status: number; texto: string }> {
+  let r: Awaited<ReturnType<PedirOidc>>;
+  try {
+    r = await pedir(url, init);
+  } catch (e) {
+    throw new ProveedorSinRespuesta(
+      `${que} no contestó (${e instanceof Error ? e.name : "error"})`,
+      e,
+    );
+  }
+  if (NO_ATIENDE(r.status)) throw new ProveedorSinRespuesta(`${que} dio ${String(r.status)}`);
+  try {
+    return { status: r.status, texto: await r.text() };
+  } catch (e) {
+    throw new ProveedorSinRespuesta(`${que} se cortó al contestar`, e);
+  }
 }
 
 /** Un rechazo del punto de token, con su código (error de RFC 6749 5.2). */

@@ -18,6 +18,7 @@ import {
   idClienteKb,
   aplicarBase64,
   type NodoSemilla,
+  comprobarSembrados,
 } from "../../src/demonio/kb.ts";
 import { abrirWs, origenVite, pedirHttps, type SesionWs, token } from "../../desarrollo/ws.ts";
 import { CampoInvalido, leerCampos } from "../../src/editor/campos.ts";
@@ -187,13 +188,19 @@ async function compartir(id: string, nodos: NodoSemilla[]): Promise<void> {
   const a = await abrirComo("editor-a");
   try {
     const cliente = idClienteKb(huellaEditor("editor-a"), 0n);
-    await a.pedir("kb/share", {
+    const compartida = await a.pedir("kb/share", {
       kb_id: id,
       name: id,
       creator: "editor-a",
       collection_state: estadoBase64(docColeccion(id, "editor-a", nodos, cliente)),
       nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, cliente)) })),
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      id,
+      nodos.map((n) => n.id),
+      compartida,
+    );
     await a.pedir("kb/add_member", {
       kb_id: id,
       member: huellaEditor("editor-b"),

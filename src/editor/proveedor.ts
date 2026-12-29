@@ -35,7 +35,8 @@
 //   al menos un nodo en cada página, así que pasa si un nodo, o la colección con un nodo, no cabe en
 //   él) para esta KB sin reintentar: volver a unirse daría otra vez lo mismo. Cada KB tiene su
 //   proveedor (su SharedWorker): las demás siguen.
-import { documentoDePaginaNueva, idDePaginaNueva } from "./pagina-nueva.ts";
+import { rpcRequest } from "./rpc.ts";
+import { documentoDePaginaNueva, esKbOrgLiteral, idDePaginaNueva } from "./pagina-nueva.ts";
 import type { ManifiestoPorFirmar, RollbackToSign } from "./llavero.ts";
 import type { ContentOpHeader, SignedManifestOp, SignedRollbackOp } from "mae-crypto";
 import type { OperacionPorFirmar } from "./llavero.ts";
@@ -44,12 +45,26 @@ import { aBase64, deBase64 } from "../comun/base64.ts";
 import { datosDeError, tipoDeError } from "../demonio/errores.ts";
 import { listarKb, titulosDeLista } from "../demonio/lista-kb.ts";
 import { idClienteKb } from "../demonio/kb.ts";
-import { PUBLISHED_VIEW_ONLY, PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
+import { type HeldState, holdsConfirmed } from "./confirmed-state.ts";
+import { clasificar, type Decision } from "./clasificar-error.ts";
 import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
-import { SesionRechazada, TramaDemasiadoGrande } from "./conexion.ts";
-import { MENSAJE_SIN_CLAVE, LECTURAS_POR_SESION } from "./mensajes.ts";
+import { CerradaAntesDelSaludo, TramaDemasiadoGrande } from "./conexion.ts";
+import {
+  type Motivo,
+  MENSAJE_REINTENTANDO,
+  MENSAJE_SIN_CLAVE,
+  MENSAJE_SIN_REINTENTAR,
+  LECTURAS_POR_SESION,
+} from "./mensajes.ts";
+import { ESPERA_MAXIMA_MS, esperaDeReintento, MAX_REINTENTOS_GUARDADO } from "./reintento.ts";
 import { NodoBloqueado, NodoCompartido, TOPE_CUERPO_NODO } from "./nodo.ts";
-import { UnionImposible, unirsePorPaginas } from "./union-paginada.ts";
+import { WRITING_ROLES } from "./papel-kb.ts";
+import {
+  EncarnacionCambiada,
+  NoEsMiembro,
+  UnionImposible,
+  unirsePorPaginas,
+} from "./union-paginada.ts";
 import {
   estadoAwareness,
   type FilaColumna,
@@ -83,6 +98,8 @@ export interface Conexion {
   readonly principal?: string;
   /** Los límites de la sesión, si los dice el transporte (C: session/hello). */
   readonly limites?: LimitesSesion;
+  /** Si el demonio exige firmar en esta conexión (C: session/hello, content_ops.signed). */
+  readonly firmaRequerida?: boolean;
 }
 
 /**
@@ -134,6 +151,8 @@ export interface OpcionesProveedor {
    * los nodos de la colección, salvo si la última petición falló: entonces, en el siguiente intento.
    */
   refrescoTitulosMs?: number;
+  /** Cuánto se conserva un nodo que ya nadie tiene (soltarNodo), en milisegundos. */
+  graciaLiberarMs?: number;
   /**
    * La firma de las operaciones de contenido (ADR-0017, enmienda del 2026-11-21): si `debe()`, cada
    * kb/node_update sale con la cabecera de `firmar`, y sin ella (la clave no está abierta: null) no
@@ -149,12 +168,18 @@ export interface OpcionesProveedor {
     /**
      * La sesión acabó o cambió de identidad (para olvidar la clave): un cierre 4401 (el servidor de
      * sesión al acabarla, o el demonio cuando no se pudo renovar) o 4403 (otra identidad), o el
-     * principal de session/hello al conectar. Un corte sin trama de cierre no cuenta.
+     * principal de session/hello al conectar. O 4410: la clave se sustituyó (revocada, en otro
+     * navegador). Un corte sin trama de cierre no cuenta.
      */
-    alCerrar?: (codigo: 4401 | 4403) => void;
+    alCerrar?: (codigo: 4401 | 4403 | 4410, huella: string | undefined) => void;
     /** El proveedor terminó (otra identidad, ya no es miembro, una negativa del demonio): se olvida. */
     alTerminar?: () => void;
     alPrincipal?: (huella: string) => void;
+    /**
+     * Al conectar, si el demonio exige firmar (session/hello, content_ops.signed: "required"): quien
+     * da `debe` lo suma a lo suyo (firmaEfectiva). Solo puede añadir firma, nunca quitarla.
+     */
+    alFirmaRequerida?: (requerida: boolean) => void;
   };
 }
 
@@ -185,8 +210,26 @@ export class SinClaveAbierta extends Error {
   }
 }
 
-class SinConexion extends Error {
+/** Por qué terminó la sesión: su texto y, si la interfaz hace algo según el caso, su motivo. */
+export class SesionTerminada extends Error {
+  readonly motivo: Motivo | undefined;
+  constructor(mensaje: string, motivo?: Motivo) {
+    super(mensaje);
+    this.motivo = motivo;
+  }
+}
+
+/** Una petición que no pudo salir o volver: sin conexión con el demonio (el SharedWorker lo dice con «no_connection»). */
+export class SinConexion extends Error {
   override name = "SinConexion";
+}
+
+/**
+ * Una petición que ya salió y cuya respuesta no llegó (venció su plazo, o se cayó la conexión): sin
+ * conexión, pero el demonio puede haberla hecho. Quien no tiene que distinguirlo la ve como SinConexion.
+ */
+export class SinRespuesta extends SinConexion {
+  override name = "SinRespuesta";
 }
 
 const esperaPorOmision = (n: number) => Math.min(500 * 2 ** (n - 1), 10_000);
@@ -202,6 +245,13 @@ export const KB_DEMASIADO_GRANDE =
   "Esta KB no se puede abrir: una página de MAE no cabe en su tope de salida (un nodo, o la colección con un nodo, pasa de él)";
 
 /**
+ * MAE cerró con 4410 (key_revoked): la clave de esta sesión se sustituyó (en otro navegador, o la
+ * quitó un administrador) y ya no vale en ninguna parte. No se reconecta con ella.
+ */
+export const CLAVE_SUSTITUIDA =
+  "La clave de esta sesión se sustituyó (aquí, en otro navegador, o la quitó un administrador) y ya no vale. Abre «Tu clave de MAE» en este navegador para seguir.";
+
+/**
  * Si el motivo de un cierre (el de Conexion.alCerrar: «<código> <motivo del WebSocket>») es
  * «response_too_large»: el tipo que da mae-daemon (0.14.153) en el motivo del cierre 1011.
  */
@@ -209,11 +259,16 @@ function esDemasiadoGrande(motivo: string): boolean {
   return motivo.replace(/^\d+ /, "") === "response_too_large";
 }
 
+/**
+ * Cuánto se conserva un nodo que ya no tiene ninguna pestaña: volver atrás, reabrir la página o
+ * recargar la pestaña dentro de ese plazo (cosa de segundos) la encuentra sin traerla; pasado,
+ * soltarlo de más solo cuesta un kb/node_fetch al reabrir, y conservarlo cuesta memoria (su Y.Doc y
+ * el registro de cambios) y un kb/node_fetch en cada reconexión.
+ */
+export const GRACIA_LIBERAR_MS = 30_000;
+
 /** Cuántas veces se intenta traer un nodo que está en la colección pero MAE no da. */
 const MAX_INTENTOS_ABRIR = 6;
-
-/** Los roles que pueden escribir (los demás, como "viewer", solo leen). */
-const ROLES_QUE_ESCRIBEN = new Set(["owner", "editor"]);
 
 const mismos = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
@@ -268,6 +323,8 @@ export function epocaDe(estadoColeccion: string, huella: string): bigint {
   return m.epoca;
 }
 
+type OyenteEstado = (e: EstadoProveedor, detalle?: string, motivo?: Motivo) => void;
+
 export class ProveedorMae {
   private readonly op: Required<Omit<OpcionesProveedor, "firma">> &
     Pick<OpcionesProveedor, "firma">;
@@ -278,7 +335,9 @@ export class ProveedorMae {
    */
   private listo = false;
   /** Un error de la sesión del que no se sale reconectando (dejar de ser miembro). */
-  private terminado: Error | undefined;
+  private terminado: SesionTerminada | undefined;
+  /** Terminó por algo que se arregla fuera de aquí (vincular la clave, el alta en la KB): reanudable. */
+  private arreglable = false;
   private cerrado = false;
   private temporizador: ReturnType<typeof setTimeout> | undefined;
   private siguiente = 1;
@@ -286,22 +345,41 @@ export class ProveedorMae {
     number,
     { ok: (r: unknown) => void; mal: (e: Error) => void; plazo: ReturnType<typeof setTimeout> }
   >();
-  private readonly coleccion = new Y.Doc();
+  private coleccion = new Y.Doc();
+  /** Por cada unión en curso, lo que llega de la colección desde que se pidió la página. */
+  private readonly coleccionDesde = new Set<string[]>();
   private huella: string | undefined;
   private idCliente: number | undefined;
   private lector = false;
   private readonly nodos = new Map<string, NodoCompartido>();
   /** La época de este principal en la KB (la de la colección): la que se firma. */
   private epoca: bigint | undefined;
+  /**
+   * La encarnación de la KB que dio el último kb/join (0n: nunca restaurada, o un demonio de antes).
+   * Entra en el identificador de cliente: tras una restauración, cada autor escribe con uno nuevo.
+   */
+  private encarnacion = 0n;
   /** Algo no salió porque faltaba la clave para firmarlo (MENSAJE_SIN_CLAVE). */
   private esperandoClave = false;
   /** Nodos con su estado traído en esta conexión: solo esos mandan. */
   private readonly alDia = new Set<string>();
   private readonly reintentos = new Map<string, { n: number; t: ReturnType<typeof setTimeout> }>();
+  /**
+   * Nodos cuyo último kb/node_update falló por algo pasajero: cuántas veces seguidas, el reintento
+   * que espera (t) y, agotados, desde cuándo vale probar otra vez al escribir (hasta).
+   */
+  private readonly guardados = new Map<
+    string,
+    { n: number; t: ReturnType<typeof setTimeout> | undefined; hasta: number }
+  >();
   private readonly abriendo = new Map<string, Promise<NodoCompartido>>();
   /** Cambios de MAE que llegan para un nodo mientras se trae su estado: se aplican después. */
   private readonly retenidos = new Map<string, string[]>();
   private readonly enVuelo = new Set<string>();
+  /** Cuántas veces se está trayendo otra vez cada nodo (traerOtraVez). */
+  private readonly trayendo = new Map<string, number>();
+  /** Nodos que ya nadie tiene, con el plazo para soltarlos (soltarNodo). */
+  private readonly liberaciones = new Map<string, ReturnType<typeof setTimeout>>();
   /** Nodos con un kb/node_update en vuelo (un 1009 los para: ver perdida). */
   private readonly actualizando = new Set<string>();
   /** Los límites de la conexión de ahora (C); sin ellos, los de siempre. */
@@ -314,12 +392,14 @@ export class ProveedorMae {
   private reuniendo = false;
   private estadoActual: EstadoProveedor = "conectando";
   private ultimoDetalle: string | undefined;
-  private readonly oyentesEstado = new Set<(e: EstadoProveedor, detalle?: string) => void>();
+  private ultimoMotivo: Motivo | undefined;
+  private readonly oyentesEstado = new Set<OyenteEstado>();
   private intentos = 0;
   private esperando: { ok: () => void; mal: (e: Error) => void }[] = [];
   private readonly oyentesPresencia = new Set<(nodo: string, p: PresenciaMae) => void>();
   private readonly oyentesNodoListo = new Set<(nodo: string) => void>();
   private readonly oyentesNodos = new Set<(nodos: readonly NodoDeLaKb[]) => void>();
+  private readonly oyentesFalloLista = new Set<(motivo: string | undefined) => void>();
   private ultimaLista: readonly NodoDeLaKb[] | undefined;
   /**
    * El título de cada nodo de la última lista, el de su propio documento (kb/query.list): el que vale
@@ -345,6 +425,7 @@ export class ProveedorMae {
       maxBytesUpdate: 1024 * 1024,
       topeCuerpoNodo: TOPE_CUERPO_NODO,
       refrescoTitulosMs: 30_000,
+      graciaLiberarMs: GRACIA_LIBERAR_MS,
       ...op,
     };
     void this.conectar();
@@ -363,7 +444,7 @@ export class ProveedorMae {
     return false;
   }
 
-  alCambiarEstado(oyente: (e: EstadoProveedor, detalle?: string) => void): () => void {
+  alCambiarEstado(oyente: OyenteEstado): () => void {
     this.oyentesEstado.add(oyente);
     this.llamar(oyente);
     return () => this.oyentesEstado.delete(oyente);
@@ -375,6 +456,7 @@ export class ProveedorMae {
    * vez, da el mismo nodo. Rechaza si el nodo no está en la KB, o si el proveedor termina o se cierra.
    */
   abrirNodo(id: string): Promise<NodoCompartido> {
+    this.olvidarLiberacion(id);
     const abierto = this.nodos.get(id);
     if (abierto) return Promise.resolve(abierto);
     const ya = this.abriendo.get(id);
@@ -382,6 +464,46 @@ export class ProveedorMae {
     const p = this.traerNodo(id).finally(() => this.abriendo.delete(id));
     this.abriendo.set(id, p);
     return p;
+  }
+
+  /**
+   * Ya nadie tiene el nodo (lo dice el despacho): pasado el plazo se suelta, salvo que se abra antes.
+   * Con algo sin mandar, en vuelo o trayéndose, se queda y se vuelve a mirar pasado otro plazo.
+   */
+  soltarNodo(id: string): void {
+    this.olvidarLiberacion(id);
+    if (this.detenido() || !this.nodos.has(id)) return;
+    this.liberaciones.set(
+      id,
+      setTimeout(() => {
+        this.liberar(id);
+      }, this.op.graciaLiberarMs),
+    );
+  }
+
+  private olvidarLiberacion(id: string): void {
+    clearTimeout(this.liberaciones.get(id));
+    this.liberaciones.delete(id);
+  }
+
+  private liberar(id: string): void {
+    const nodo = this.nodos.get(id);
+    if (!nodo) return;
+    if (
+      nodo.hayPendiente ||
+      this.enVuelo.has(id) ||
+      this.trayendo.has(id) ||
+      this.reintentos.has(id)
+    ) {
+      this.soltarNodo(id);
+      return;
+    }
+    this.liberaciones.delete(id);
+    this.nodos.delete(id);
+    this.alDia.delete(id);
+    this.porReunir.delete(id);
+    this.olvidarGuardado(id);
+    nodo.doc.destroy();
   }
 
   /**
@@ -453,6 +575,25 @@ export class ProveedorMae {
     return () => this.oyentesNodos.delete(oyente);
   }
 
+  /**
+   * Por qué no llega la lista de nodos (kb/query.list): el motivo cuando falla, y undefined cuando
+   * vuelve a llegar; y, si ahora falla, enseguida. Para que la página lo diga donde iría el índice, y
+   * no solo en el estado de la cabecera.
+   */
+  alFallarLista(oyente: (motivo: string | undefined) => void): () => void {
+    this.oyentesFalloLista.add(oyente);
+    if (this.errorTitulos !== undefined) this.avisarFalloLista(oyente);
+    return () => this.oyentesFalloLista.delete(oyente);
+  }
+
+  private avisarFalloLista(oyente: (motivo: string | undefined) => void): void {
+    try {
+      oyente(this.errorTitulos);
+    } catch (e) {
+      console.error("un oyente del fallo de la lista falló:", e);
+    }
+  }
+
   /** Cuando llega el cursor de otro en un nodo de la KB. */
   alPresencia(oyente: (nodo: string, p: PresenciaMae) => void): () => void {
     this.oyentesPresencia.add(oyente);
@@ -501,8 +642,10 @@ export class ProveedorMae {
       } catch (e) {
         if (e instanceof SinConexion) continue;
         if (!(e instanceof ErrorMae)) throw e;
-        // La sesión no puede abrir más documentos (B4): reintentar no lo arregla.
-        if (e.tipo === "too_many_open_docs") {
+        const d = clasificar(e, "open");
+        // La KB, retirada o solo publicada: termina la sesión, como en los demás caminos.
+        if (this.terminarSi(d)) throw this.terminado ?? e;
+        if (d.action === "stop-node") {
           throw new Error(`MAE no deja abrir más documentos en esta sesión: ${e.message}`, {
             cause: e,
           });
@@ -552,19 +695,21 @@ export class ProveedorMae {
   }
 
   /** A cada oyente, aparte: uno que falla no corta lo que estaba haciendo quien cambió el estado. */
-  private llamar(oyente: (e: EstadoProveedor, detalle?: string) => void): void {
+  private llamar(oyente: OyenteEstado): void {
     try {
-      oyente(this.estadoActual, this.ultimoDetalle);
+      oyente(this.estadoActual, this.ultimoDetalle, this.ultimoMotivo);
     } catch (e) {
       console.error("un oyente del estado del proveedor falló:", e);
     }
   }
 
-  private ponerEstado(e: EstadoProveedor, detalle?: string): void {
+  private ponerEstado(e: EstadoProveedor, detalle?: string, motivo?: Motivo): void {
     if (this.estadoActual === "bloqueado" || this.estadoActual === "cerrado") return;
-    if (e === this.estadoActual && detalle === this.ultimoDetalle) return;
+    const igual = this.ultimoDetalle === detalle && this.ultimoMotivo === motivo;
+    if (e === this.estadoActual && igual) return;
     this.estadoActual = e;
     this.ultimoDetalle = detalle;
+    this.ultimoMotivo = motivo;
     for (const o of this.oyentesEstado) this.llamar(o);
   }
 
@@ -579,6 +724,7 @@ export class ProveedorMae {
    */
   mandarPendientes(): void {
     this.esperandoClave = false;
+    this.olvidarGuardados();
     for (const [id, n] of this.nodos) if (n.hayPendiente) this.mandar(id);
     this.estadoTrasCambio();
   }
@@ -588,7 +734,16 @@ export class ProveedorMae {
     const falta = [...this.nodos.values()].filter((n) => n.hayPendiente && !n.bloqueado);
     if (falta.length === 0) this.esperandoClave = false;
     if (falta.length > 0 && this.esperandoClave && !falta.every((n) => n.soloLectura)) {
-      this.ponerEstado("sincronizando", MENSAJE_SIN_CLAVE);
+      this.ponerEstado("sincronizando", MENSAJE_SIN_CLAVE, "sin-clave");
+      return;
+    }
+    const fallidos = [...this.nodos]
+      .filter(([, n]) => n.hayPendiente && !n.bloqueado && !n.soloLectura)
+      .flatMap(([id]) => this.guardados.get(id) ?? []);
+    if (fallidos.length > 0) {
+      const agotado = fallidos.some((g) => g.n > MAX_REINTENTOS_GUARDADO);
+      if (agotado) this.ponerEstado("sincronizando", MENSAJE_SIN_REINTENTAR, "sin-guardar");
+      else this.ponerEstado("sincronizando", MENSAJE_REINTENTANDO, "reintentando");
       return;
     }
     if (falta.length === 0) {
@@ -617,6 +772,9 @@ export class ProveedorMae {
     this.otraVezTitulos = false;
     for (const r of this.reintentos.values()) clearTimeout(r.t);
     this.reintentos.clear();
+    for (const t of this.liberaciones.values()) clearTimeout(t);
+    this.liberaciones.clear();
+    this.olvidarGuardados();
     const c = this.conexion;
     this.conexion = undefined;
     this.listo = false;
@@ -633,13 +791,31 @@ export class ProveedorMae {
     c?.cerrar();
   }
 
+  /**
+   * Si la sesión terminó porque el demonio aún no la admitía, y eso se arregla fuera de aquí: la cuenta
+   * sin clave vinculada (identity_not_bound, al pedir el ticket) o la identidad aún sin ser miembro de
+   * la KB (kb/join «pending», al unirse). Tras vincular, o al llegar el alta, otro proveedor puede
+   * conectar (Despachador.reconectar); este no vuelve.
+   */
+  get reanudable(): boolean {
+    return this.terminado !== undefined && this.arreglable && !this.cerrado;
+  }
+
+  /** Termina si la decisión lo dice (clasificar-error.ts): da si era eso. */
+  private terminarSi(d: Decision): boolean {
+    if (d.action !== "terminate" && d.action !== "resumable") return false;
+    this.terminar(d.text, d.action === "resumable", d.motivo);
+    return true;
+  }
+
   /** Un error de la sesión: se deja de escribir en todos los nodos y se avisa. */
-  private terminar(motivo: string): void {
+  private terminar(texto: string, arreglable = false, motivo?: Motivo): void {
     if (this.terminado) return;
+    this.arreglable = arreglable;
     this.op.firma?.alTerminar?.();
-    this.terminado = new Error(motivo);
-    this.ponerEstado("bloqueado", motivo);
-    for (const n of this.nodos.values()) n.detener("detenido", motivo);
+    this.terminado = new SesionTerminada(texto, motivo);
+    this.ponerEstado("bloqueado", texto, motivo);
+    for (const n of this.nodos.values()) n.detener("detenido", texto, motivo);
     this.soltar(this.terminado);
   }
 
@@ -648,6 +824,7 @@ export class ProveedorMae {
    * proveedor (las pestañas siguen teniendo su texto) y abrirlo otra vez lo trae de nuevo.
    */
   private nodoBloqueado(id: string, nodo: NodoCompartido, e: NodoBloqueado): void {
+    this.olvidarGuardado(id);
     if (e.motivo === "identidad") {
       this.terminar(e.message);
       return;
@@ -655,8 +832,8 @@ export class ProveedorMae {
     if (e.motivo !== "detenido" && this.nodos.get(id) === nodo) {
       this.nodos.delete(id);
       this.alDia.delete(id);
-      clearTimeout(this.reintentos.get(id)?.t);
-      this.reintentos.delete(id);
+      this.olvidarReintento(id);
+      this.olvidarLiberacion(id);
     }
     this.estadoTrasCambio();
   }
@@ -684,7 +861,7 @@ export class ProveedorMae {
       this.terminar("esta identidad ya no es miembro de la KB");
       return;
     }
-    this.idCliente = idClienteKb(this.huella, miembro.epoca);
+    this.idCliente = idClienteKb(this.huella, miembro.epoca, this.encarnacion);
     const sinEpoca = this.epoca === undefined;
     this.epoca = miembro.epoca;
     // Lo que no salió por no saber aún la época (la firma la lleva), sale ahora.
@@ -692,7 +869,7 @@ export class ProveedorMae {
       queueMicrotask(() => {
         if (!this.terminado) for (const [id, n] of this.nodos) if (n.hayPendiente) this.mandar(id);
       });
-    this.lector = !ROLES_QUE_ESCRIBEN.has(miembro.rol);
+    this.lector = !WRITING_ROLES.has(miembro.rol);
     for (const [id, nodo] of this.nodos) {
       if (nodo.bloqueado) continue;
       if (!nodos.has(id)) {
@@ -763,6 +940,7 @@ export class ProveedorMae {
       if (this.errorTitulos !== undefined) {
         this.errorTitulos = undefined;
         this.estadoTrasCambio();
+        for (const o of this.oyentesFalloLista) this.avisarFalloLista(o);
       }
       this.fallosTitulos = 0;
       this.avisarNodos([...nuevos].map(([id, titulo]) => ({ id, titulo, ...conjuntos(id) })));
@@ -771,8 +949,11 @@ export class ProveedorMae {
       // dice por qué no llega (sin conexión ya lo dice el estado de la conexión).
       if (!(e instanceof SinConexion) && this.conexion === c) {
         this.fallosTitulos++;
+        const antes = this.errorTitulos;
         this.errorTitulos = e instanceof Error ? e.message : String(e);
         this.estadoTrasCambio();
+        if (this.errorTitulos !== antes)
+          for (const o of this.oyentesFalloLista) this.avisarFalloLista(o);
       }
     } finally {
       this.pidiendoTitulos = false;
@@ -843,11 +1024,15 @@ export class ProveedorMae {
     try {
       c = await conPlazo(this.op.conectar(), this.op.plazoMs);
     } catch (e) {
-      // El demonio no admite esta sesión (sin vincular, fuera del grupo…): reconectar no lo arregla.
-      if (e instanceof SesionRechazada) {
-        this.terminar(e.message);
+      // La clave se revocó al abrir: el demonio cierra con 4410 en lugar de saludar. Como un 4410 de
+      // después (perdida), no como un corte: si no, se reconectaba solo y nadie decía que la clave ya
+      // no valía (#73, en Firefox).
+      if (e instanceof CerradaAntesDelSaludo && e.codigo === 4410) {
+        this.terminar(CLAVE_SUSTITUIDA, true, "clave-sustituida");
         return;
       }
+      // El demonio no admite esta sesión (sin vincular, fuera del grupo…): reconectar no lo arregla.
+      if (this.terminarSi(clasificar(e, "connect"))) return;
       this.perdida(undefined, e instanceof Error ? e.message : String(e));
       return;
     }
@@ -874,6 +1059,7 @@ export class ProveedorMae {
         throw new Error("la conexión no dice el principal de la sesión (session/hello)");
       }
       this.op.firma?.alPrincipal?.(huella);
+      this.op.firma?.alFirmaRequerida?.(c.firmaRequerida === true);
       if (this.huella !== undefined && huella !== this.huella) {
         throw new Error("la sesión volvió con otra identidad");
       }
@@ -904,25 +1090,22 @@ export class ProveedorMae {
     } catch (e) {
       // Sin conexión: perdida() ya programó el siguiente intento.
       if (e instanceof SinConexion) return;
-      // Una sesión nueva no puede ni unirse a la KB (B4): reconectar no lo arregla.
-      if (e instanceof ErrorMae && e.tipo === "too_many_open_docs") {
-        this.terminar(`MAE no deja abrir la KB en esta sesión: ${e.message}`);
-        return;
-      }
-      // Solo la versión publicada: reconectar daría lo mismo.
-      if (e instanceof ErrorMae && e.tipo === PUBLISHED_VIEW_ONLY) {
-        this.terminar(PUBLISHED_VIEW_ONLY_TEXT);
-        return;
-      }
-      // Un error de MAE en el saludo puede ser pasajero (MAE da el mismo texto si no encuentra la KB
-      // y si no pudo leer la colección): se reconecta. Solo "pending" (o no estar en
-      // member_roles) dice que la sesión no puede seguir.
-      if (e instanceof ErrorMae) {
+      // Un error de MAE en el saludo: termina la sesión (sin acceso, retirada…) o puede ser pasajero
+      // (MAE da el mismo texto si no encuentra la KB y si no pudo leer la colección) y se
+      // reconecta. Una encarnación que cambió a mitad de la unión, también: la unión nueva trae la de
+      // ahora.
+      if (e instanceof ErrorMae || e instanceof EncarnacionCambiada) {
+        if (this.terminarSi(clasificar(e, "join", { unsent: this.hayPendiente }))) return;
         this.perdida(c, e.message);
         c.cerrar();
         return;
       }
-      this.terminar(e instanceof Error ? e.message : String(e));
+      // Aún sin ser miembro (la solicitud pendiente): se arregla con el alta en la KB, reanudable.
+      this.terminar(
+        e instanceof Error ? e.message : String(e),
+        e instanceof NoEsMiembro,
+        e instanceof UnionImposible ? e.motivo : undefined,
+      );
     }
   }
 
@@ -937,29 +1120,37 @@ export class ProveedorMae {
     // NodoCompartido.reautorizar); si no, el nodo lo aplica como cualquier cambio, y quien llamó
     // (mandar) lo trae otra vez.
     const epoca = nodo.epocaPorReautorizar;
+    const held = nodo.held;
+    this.trayendo.set(id, (this.trayendo.get(id) ?? 0) + 1);
     try {
       const r = (await this.pedir("kb/node_fetch", { kb_id: this.op.kb, node_id: id })) as
         { state?: unknown } | null | undefined;
       // Una respuesta sin estado, como un error de MAE: se reintenta con espera.
       if (typeof r?.state !== "string") throw new ErrorMae(0, "kb/node_fetch sin estado");
+      // Antes de aplicarlo: si MAE volvió a una copia anterior, el nodo se para aquí (y deja el
+      // proveedor: nodoBloqueado).
+      if (!nodo.checkConfirmed(r.state, held)) return;
       nodo.reautorizar(r.state, epoca);
       this.alDia.add(id);
       if (this.listo) this.nodoListo(id);
       // El reintento se olvida después de reautorizar: mientras, lo que avise el nodo (mandar) ve que
       // se está reintentando y no lo trae otra vez.
-      this.reintentos.delete(id);
+      this.olvidarReintento(id);
     } catch (e) {
       if (!(e instanceof ErrorMae)) throw e;
-      // Solo la versión publicada: reintentar daría lo mismo (y en el saludo, lo termina arriba).
-      if (e.tipo === PUBLISHED_VIEW_ONLY) {
-        if (this.listo) this.terminar(PUBLISHED_VIEW_ONLY_TEXT);
-        else throw e;
+      // Retirada o solo publicada: reintentar daría lo mismo. A medio saludo, lo termina conectar.
+      const d = clasificar(e, "refetch");
+      if (d.action === "terminate") {
+        if (!this.listo) throw e;
+        this.terminarSi(d);
         return;
       }
       // Si es que ya no está, lo dirá la colección (revisarColeccion lo para). Mientras, pasajero:
       // se reintenta él solo. Si al cumplirse el plazo la conexión aún no está lista, espera a que lo
       // esté (no se pierde el reintento).
       const n = (this.reintentos.get(id)?.n ?? 0) + 1;
+      // Una sola cadena por nodo: otro motivo para traerlo pudo fallar con un reintento esperando.
+      this.olvidarReintento(id);
       const t = setTimeout(() => {
         void this.esperarListo()
           .then(() => this.traerOtraVez(id))
@@ -969,7 +1160,16 @@ export class ProveedorMae {
           .catch(() => undefined);
       }, this.op.espera(n));
       this.reintentos.set(id, { n, t });
+    } finally {
+      const quedan = (this.trayendo.get(id) ?? 1) - 1;
+      if (quedan > 0) this.trayendo.set(id, quedan);
+      else this.trayendo.delete(id);
     }
+  }
+
+  private olvidarReintento(id: string): void {
+    clearTimeout(this.reintentos.get(id)?.t);
+    this.reintentos.delete(id);
   }
 
   /**
@@ -981,20 +1181,64 @@ export class ProveedorMae {
     if (huella === undefined) {
       return Promise.reject(new SinConexion("sin el principal de la sesión"));
     }
+    const desde: string[] = [];
+    this.coleccionDesde.add(desde);
+    let held: HeldState = { state: new Uint8Array(), unsent: [] };
     return unirsePorPaginas({
       kb: this.op.kb,
       huella,
-      pedir: (parametros) => this.pedir("kb/join", parametros),
-      aplicar: (estado) => {
+      pedir: (parametros) => {
+        held = { state: Y.encodeStateAsUpdate(this.coleccion), unsent: [] };
+        desde.length = 0;
+        return this.pedir("kb/join", parametros);
+      },
+      aplicar: (estado, encarnacion) => {
+        // Antes de aplicar: aplicarColeccion vuelve a mirar al miembro (revisarColeccion) y pone el
+        // identificador de cliente con ella, también si la colección restaurada es igual.
+        this.encarnacion = encarnacion;
+        this.replaceRestoredCollection(estado, held, desde);
         this.aplicarColeccion(estado);
       },
       sigue: () => this.conexion === c && !this.detenido(),
-    });
+    }).finally(() => this.coleccionDesde.delete(desde));
+  }
+
+  /**
+   * Si MAE volvió a una copia anterior de la colección, vale la suya: la de aquí, que nunca tiene nada
+   * sin mandar, se tira. `desde`: lo que llegó después de pedirla (puede no estar en `estado`). Uno que no se puede
+   * leer lo dice aplicarColeccion.
+   */
+  private replaceRestoredCollection(
+    estado: string,
+    held: HeldState,
+    desde: readonly string[],
+  ): void {
+    const nueva = new Y.Doc();
+    try {
+      if (holdsConfirmed(deBase64(estado), held)) return;
+      for (const u of [estado, ...desde]) Y.applyUpdate(nueva, deBase64(u));
+    } catch {
+      return;
+    }
+    this.coleccion.destroy();
+    this.coleccion = nueva;
   }
 
   private perdida(c: Conexion | undefined, motivo: string, codigo?: number): void {
     if (c !== undefined && this.conexion !== c) return;
-    if (codigo === 4401 || codigo === 4403) this.op.firma?.alCerrar?.(codigo);
+    // Con la huella de la clave de esta sesión: un 4410 dice que ESA se revocó, no la que esté abierta
+    // ahora (tras sustituirla, la nueva ya puede estarlo cuando llega el cierre de la vieja).
+    if (codigo === 4401 || codigo === 4403 || codigo === 4410)
+      this.op.firma?.alCerrar?.(codigo, this.huella);
+    // La clave se sustituyó (MAE la revocó: key_revoked): no vale en ninguna parte, y este proveedor
+    // no vuelve a conectar. Se arregla fuera de aquí (otra clave vinculada a la cuenta): reanudable,
+    // como sin vincular. Otro proveedor (Despachador.reconectar, desde la página de la clave) es otra
+    // sesión que MAE autentica de nuevo, y nunca con algo sin mandar. Sin esto, la página de la clave
+    // se quedaba en «Comprobando…» sin pedir nada más (#73).
+    if (codigo === 4410) {
+      this.terminar(CLAVE_SUSTITUIDA, true, "clave-sustituida");
+      return;
+    }
     // C (B3): la renovación traía otra identidad. Nunca se sigue como otro, ni se reconecta.
     if (codigo === 4403) {
       this.terminar(
@@ -1029,17 +1273,26 @@ export class ProveedorMae {
     this.porReunir.clear();
     for (const r of this.reintentos.values()) clearTimeout(r.t);
     this.reintentos.clear();
+    // Una conexión nueva empieza de cero: la reconexión ya lleva su espera.
+    this.olvidarGuardados();
     this.enVuelo.clear();
     for (const p of this.peticiones.values()) {
       clearTimeout(p.plazo);
-      p.mal(new SinConexion(motivo));
+      // Ya salieron: el demonio puede haberlas hecho.
+      p.mal(new SinRespuesta(motivo));
     }
     this.peticiones.clear();
     // Tras cerrar() o terminar() la conexión ya se soltó (no llega aquí); si llega, conectar() no hace
     // nada.
     this.ponerEstado("sin-conexion", motivo);
     this.intentos++;
-    this.temporizador = setTimeout(() => void this.conectar(), this.op.espera(this.intentos));
+    // Con azar («full jitter»: entre 0 y la espera del intento), solo aquí: tras reiniciarse el demonio,
+    // los navegadores no vuelven todos en el mismo instante. abrirNodo y traerOtraVez se rinden a los seis
+    // intentos: con azar, los seis podrían caer en menos de un segundo y un reinicio corto pararía la página.
+    this.temporizador = setTimeout(
+      () => void this.conectar(),
+      Math.random() * this.op.espera(this.intentos),
+    );
   }
 
   /**
@@ -1059,6 +1312,7 @@ export class ProveedorMae {
       titulo,
       creada: Math.floor(Date.now() / 1000),
       idCliente,
+      orgLiteral: esKbOrgLiteral(this.coleccion),
     });
     const update = aBase64(Y.encodeStateAsUpdate(doc));
     doc.destroy();
@@ -1141,12 +1395,14 @@ export class ProveedorMae {
   }
 
   /**
-   * Una lectura de una pestaña (despacho.ts, «leer»): solo las de LECTURAS_POR_SESION; si pasa del
-   * plazo falla ella sola, sin cerrar la conexión.
+   * Una lectura de una pestaña (despacho.ts, «leer»): solo las de LECTURAS_POR_SESION y solo con el
+   * saludo terminado (si no, SinConexion); si pasa del plazo falla ella sola, sin cerrar la conexión.
    */
   leer(metodo: string, params: Record<string, unknown>): Promise<unknown> {
     if (!LECTURAS_POR_SESION.has(metodo))
       return Promise.reject(new Error(`${metodo}: no es una lectura permitida`));
+    // Reconectado pero aún en el saludo sigue siendo sin conexión (el estado lo dice): no sale nada.
+    if (!this.listo) return Promise.reject(new SinConexion("sin conexión"));
     return this.pedir(metodo, { ...params, kb_id: this.op.kb }, false);
   }
 
@@ -1162,13 +1418,13 @@ export class ProveedorMae {
       const plazo = setTimeout(() => {
         this.peticiones.delete(id);
         if (cerrarAlVencer) {
-          mal(new SinConexion(`${method} no contestó a tiempo`));
+          mal(new SinRespuesta(`${method} no contestó a tiempo`));
           c.cerrar();
         } else mal(new Error(`${method} no contestó a tiempo`));
       }, this.op.plazoMs);
       this.peticiones.set(id, { ok, mal, plazo });
       try {
-        c.enviar({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
+        c.enviar({ ...rpcRequest(method, params, id) });
       } catch (e) {
         // No salió (no cabe en una trama): falla esta petición, no la conexión.
         clearTimeout(plazo);
@@ -1220,6 +1476,7 @@ export class ProveedorMae {
       return;
     }
     if (nombre === `kbc:${this.op.kb}`) {
+      for (const desde of this.coleccionDesde) desde.push(update);
       this.aplicarColeccion(update);
       return;
     }
@@ -1301,10 +1558,7 @@ export class ProveedorMae {
     if (p?.["kb_id"] !== this.op.kb || !this.conexion) return;
     // Solo la versión publicada (ADR-113 enmienda 5 de MAE: le bajaron el rol, o se encendió la
     // revisión): volver a unirse daría lo mismo; la sesión de esta KB termina y se dice.
-    if (p["reason"] === PUBLISHED_VIEW_ONLY) {
-      this.terminar(PUBLISHED_VIEW_ONLY_TEXT);
-      return;
-    }
+    if (this.terminarSi(clasificar({ tipo: p["reason"] }, "doc_closed"))) return;
     const nodo = p["node_id"];
     const ids = typeof nodo === "string" ? [nodo] : [...this.nodos.keys()];
     for (const id of ids) {
@@ -1337,11 +1591,13 @@ export class ProveedorMae {
           if (e instanceof SinConexion) return;
           // Ya no es miembro (o la respuesta no deja seguir): la sesión termina, como al saludar.
           if (e instanceof UnionImposible) {
-            this.terminar(e.message);
+            this.terminar(e.message, false, e.motivo);
             return;
           }
-          // No se pudo: una conexión nueva lo trae todo (el saludo).
-          if (e instanceof ErrorMae && this.conexion === c) {
+          // Retirada o solo publicada: una conexión nueva daría lo mismo.
+          if (e instanceof ErrorMae && this.terminarSi(clasificar(e, "rejoin"))) return;
+          // No se pudo (o la encarnación cambió a mitad): una conexión nueva lo trae todo (el saludo).
+          if ((e instanceof ErrorMae || e instanceof EncarnacionCambiada) && this.conexion === c) {
             this.perdida(c, e.message);
             c.cerrar();
           }
@@ -1395,6 +1651,10 @@ export class ProveedorMae {
     // Un lector no puede escribir: lo que tenga sin mandar (de cuando era editor) espera, y se
     // reautoriza con la época que traiga volver a editor (un cambio de rol siempre la cambia).
     if (nodo.soloLectura) return;
+    // Tras un fallo pasajero, cada tecla no manda: se espera al reintento. Agotados, lo que se escriba
+    // pasada la espera más larga prueba una vez más (si no, con la conexión en pie no habría salida).
+    const g = this.guardados.get(nodoId);
+    if (g !== undefined && (g.t !== undefined || Date.now() < g.hasta)) return;
     const p = nodo.pendiente(this.bytesPorUpdate());
     if (!p) return;
     const update = aBase64(p.update);
@@ -1438,6 +1698,7 @@ export class ProveedorMae {
       () => {
         this.enVuelo.delete(nodoId);
         this.actualizando.delete(nodoId);
+        this.olvidarGuardado(nodoId);
         nodo.confirmar(p.cuantos);
         this.mandar(nodoId);
       },
@@ -1458,13 +1719,28 @@ export class ProveedorMae {
           );
           return;
         }
+        const d: Decision = e instanceof ErrorMae ? clasificar(e, "save") : { action: "check" };
         // El demonio no acepta más en este documento (su tope, ADR-109 D6): lo dice su tipo, no hace
         // falta mirar la colección. Se para solo este nodo, con su texto; nada se reenvía.
-        if (e instanceof ErrorMae && e.tipo === "quota_exceeded") {
+        if (e instanceof ErrorMae && d.action === "stop-node" && d.cause === "tope") {
           this.enVuelo.delete(nodoId);
           const tope =
             typeof e.datos?.["limit"] === "number" ? ` de ${String(e.datos["limit"])} bytes` : "";
           nodo.detener("rechazado", `MAE no acepta más en este nodo: pasaría de su tope${tope}`);
+          return;
+        }
+        // MAE falló, sin decir nada de lo escrito: lo pendiente se queda y sale otra vez, con espera.
+        if (d.action === "retry") {
+          this.enVuelo.delete(nodoId);
+          this.aplazarGuardado(nodoId);
+          return;
+        }
+        this.olvidarGuardado(nodoId);
+        // La KB pasó a solo lectura (su operador): MAE no toma nada de nadie en ella. Lo dice su
+        // tipo; se para este nodo, con su texto (lo no enviado sigue en la autoridad), y nada se reenvía.
+        if (e instanceof ErrorMae && d.action === "stop-node" && d.cause === "kb-solo-lectura") {
+          this.enVuelo.delete(nodoId);
+          nodo.detener("kb-solo-lectura", e.message);
           return;
         }
         // Mientras se mira la colección, el nodo sigue ocupado: nada sale otra vez.
@@ -1474,6 +1750,34 @@ export class ProveedorMae {
         });
       },
     );
+  }
+
+  /** Un fallo pasajero más al guardar `nodoId`: programa el reintento, o deja de reintentar. */
+  private aplazarGuardado(nodoId: string): void {
+    const n = (this.guardados.get(nodoId)?.n ?? 0) + 1;
+    const g = {
+      n,
+      t: undefined as ReturnType<typeof setTimeout> | undefined,
+      hasta: Date.now() + ESPERA_MAXIMA_MS,
+    };
+    if (n <= MAX_REINTENTOS_GUARDADO) {
+      g.hasta = 0;
+      g.t = setTimeout(() => {
+        g.t = undefined;
+        this.mandar(nodoId);
+      }, esperaDeReintento(n));
+    }
+    this.guardados.set(nodoId, g);
+    this.estadoTrasCambio();
+  }
+
+  private olvidarGuardado(nodoId: string): void {
+    clearTimeout(this.guardados.get(nodoId)?.t);
+    this.guardados.delete(nodoId);
+  }
+
+  private olvidarGuardados(): void {
+    for (const id of [...this.guardados.keys()]) this.olvidarGuardado(id);
   }
 
   /**
@@ -1506,12 +1810,15 @@ export class ProveedorMae {
       if (e instanceof SinConexion) return;
       // Ya no es miembro (o la respuesta no deja seguir): la sesión termina.
       if (e instanceof UnionImposible) {
-        this.terminar(e.message);
+        this.terminar(e.message, false, e.motivo);
         return;
       }
+      // Retirada o solo publicada: como al volver a unirse (reunir).
+      if (e instanceof ErrorMae && this.terminarSi(clasificar(e, "rejoin"))) return;
       // No se pudo mirar la colección (un error de MAE, quizá pasajero): se reconecta, y el saludo la
-      // trae; no se para el nodo por algo que no se ha podido comprobar.
-      if (e instanceof ErrorMae && c !== undefined) {
+      // trae; no se para el nodo por algo que no se ha podido comprobar. Lo mismo si la encarnación
+      // cambió a mitad de la unión.
+      if ((e instanceof ErrorMae || e instanceof EncarnacionCambiada) && c !== undefined) {
         this.perdida(c, e.message);
         c.cerrar();
       }

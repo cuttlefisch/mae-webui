@@ -92,7 +92,10 @@ export function needsBodyLinks(answer: unknown): boolean {
  * having no links (and as truncated).
  */
 export async function withLinks(read: Read, progress?: Progress): Promise<unknown> {
-  const answer = await read("kb/query.graph", {});
+  // "all": también las aristas de los cajones (:PART_OF:, las carpetas: carpetas.ts), desde MAE
+  // 0.14.248 (#1119). Fijado a mano: "declared", el de omisión, cambiará de sentido cuando se puedan
+  // fijar tipos (ADR-121 T2 de MAE).
+  const answer = await read("kb/query.graph", { reading: "all" });
   if (!needsBodyLinks(answer) || !isRecord(answer)) return answer;
   const ids = (answer["nodes"] as unknown[]).filter((x): x is string => typeof x === "string");
   const missing = ids.filter((id) => !cache.has(id));

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // El centro de la vista de un nodo (la plantilla t-nodo), lectura primero: sus textos, la página
 // compuesta a lo ancho con su título, el tiempo de lectura y «Contraer todo»; «Editar» enseña el editor y
-// su barra, «Hecho» vuelve. El modo, por pestaña; la vista previa al lado (editando), por navegador. La
+// su barra, «Hecho» vuelve. El modo, en la dirección; la vista previa al lado (editando), por navegador. La
 // lógica, en modo-pagina.ts; aquí, solo el DOM. vista-nodo.ts lo monta y le da el editor al abrirse.
 import type { EditorView } from "@codemirror/view";
 import { crearIcono } from "../componentes/iconos.ts";
+import { readStorage, storageOrNone, writeStorage } from "./almacen-navegador.ts";
 import { uiLanguage } from "./idioma.ts";
 import {
   escapeLeavesEditing,
@@ -12,7 +13,6 @@ import {
   pageLayout,
   type PageMode,
   readingMinutes,
-  savePageMode,
   urlForMode,
 } from "./modo-pagina.ts";
 import { PAGE_TEXT } from "./textos-pagina.ts";
@@ -21,35 +21,6 @@ import { mountLinkPreview } from "./vista-enlace.ts";
 
 /** La clave con que se recuerda si se ve la vista previa al editar (en este navegador). */
 export const CLAVE_VISTA_PREVIA = "mae-web-vista-previa";
-
-function deLaPestana(): Storage | undefined {
-  try {
-    return sessionStorage;
-  } catch {
-    return undefined;
-  }
-}
-function delNavegador(): Storage | undefined {
-  try {
-    return localStorage;
-  } catch {
-    return undefined;
-  }
-}
-function leer(almacen: Storage | undefined, clave: string): string | null {
-  try {
-    return almacen?.getItem(clave) ?? null;
-  } catch {
-    return null;
-  }
-}
-function guardar(almacen: Storage | undefined, clave: string, valor: string): void {
-  try {
-    almacen?.setItem(clave, valor);
-  } catch {
-    // Sin almacenamiento: solo esta vez.
-  }
-}
 
 /** Los textos fijos del centro (t-nodo), del catálogo en el idioma de la interfaz. */
 function ponerTextos(centro: HTMLElement): void {
@@ -92,7 +63,7 @@ export interface CentroLectura {
   titulo(texto: string): void;
   /** Si se está leyendo (no editando). */
   leyendo(): boolean;
-  /** Suelta lo que escucha fuera del centro (atrás y adelante, Escape): al desmontar la vista. */
+  /** Suelta lo que escucha fuera del centro (atrás y adelante, Escape, el tema): al desmontar la vista. */
   soltar(): void;
 }
 
@@ -103,8 +74,11 @@ export const DONE_WAIT_MS = 15_000;
 const DIALOGO_O_MENU =
   "dialog, wa-dialog, [role=dialog], [role=menu], [role=listbox], wa-dropdown, .cm-panel, .cm-tooltip";
 
-/** Monta el centro en `centro` (la plantilla t-nodo ya puesta) para el nodo `idNodo`. */
-export function montarLectura(centro: HTMLElement, idNodo: string): CentroLectura {
+/**
+ * Monta el centro en `centro` (la plantilla t-nodo ya puesta) para el nodo `idNodo` de la KB `kb` (las
+ * imágenes de la página son sus adjuntos: el marco solo las deja de ahí).
+ */
+export function montarLectura(centro: HTMLElement, idNodo: string, kb?: string): CentroLectura {
   const t = PAGE_TEXT[uiLanguage()];
   const buscar = (sel: string): HTMLElement => {
     const e = centro.querySelector<HTMLElement>(sel);
@@ -116,22 +90,28 @@ export function montarLectura(centro: HTMLElement, idNodo: string): CentroLectur
   elTituloLectura.textContent = idNodo;
   let vista: EditorView | undefined;
 
-  // Lo pintado da el tiempo de lectura (bajo el título) y el botón de plegar todo.
+  // Lo pintado da el tiempo de lectura (bajo el título) y el botón de plegar todo. La línea del tiempo
+  // no se oculta nunca leyendo (vacía, guarda su sitio: estilos-pagina.css): llega después de que
+  // «Editar» se active, y si apareciera entonces, lo bajaría bajo el puntero.
   const elTiempo = buscar("#tiempo-lectura");
   const plegarTodo = buscar("#plegar-todo");
   // Su flecha, la nuestra (Web Awesome no pinta iconos aquí: web-awesome.ts).
   const flecha = crearIcono("abajo");
   flecha.setAttribute("slot", "start");
-  const pintor = pintorDeMarco(buscar("#vista-previa"), buscar("#vista-previa-estado"), (p) => {
-    const minutos = readingMinutes(p.words);
-    elTiempo.hidden = minutos === 0;
-    elTiempo.textContent = minutos === 0 ? "" : t.readingTime(minutos);
-    plegarTodo.hidden = p.sections === 0;
-    const desplegar = p.collapseAll === "expand";
-    plegarTodo.replaceChildren(flecha, desplegar ? t.expandAll : t.collapseAll);
-    plegarTodo.title = desplegar ? t.expandAllHint : t.collapseAllHint;
-    plegarTodo.setAttribute("aria-expanded", String(!desplegar));
-  });
+  const pintor = pintorDeMarco(
+    buscar("#vista-previa"),
+    buscar("#vista-previa-estado"),
+    (p) => {
+      const minutos = readingMinutes(p.words);
+      elTiempo.textContent = minutos === 0 ? "" : t.readingTime(minutos);
+      plegarTodo.hidden = p.sections === 0;
+      const desplegar = p.collapseAll === "expand";
+      plegarTodo.replaceChildren(flecha, desplegar ? t.expandAll : t.collapseAll);
+      plegarTodo.title = desplegar ? t.expandAllHint : t.collapseAllHint;
+      plegarTodo.setAttribute("aria-expanded", String(!desplegar));
+    },
+    kb,
+  );
   plegarTodo.addEventListener("click", () => {
     pintor.plegarTodo();
   });
@@ -144,7 +124,11 @@ export function montarLectura(centro: HTMLElement, idNodo: string): CentroLectur
   const ahora = {
     // El modo, el de la dirección (?modo=editar): «Atrás» desde editar vuelve a leer.
     modo: modeFromUrl(location.href),
-    alLado: leer(delNavegador(), CLAVE_VISTA_PREVIA) === "1",
+    alLado:
+      readStorage(
+        storageOrNone(() => localStorage),
+        CLAVE_VISTA_PREVIA,
+      ) === "1",
   };
   const pintarVista = () => {
     const l = pageLayout(ahora.modo, ahora.alLado);
@@ -172,7 +156,6 @@ export function montarLectura(centro: HTMLElement, idNodo: string): CentroLectur
   const cambiarModo = (modo: PageMode) => {
     if (ahora.modo === modo) return;
     ahora.modo = modo;
-    savePageMode(deLaPestana(), modo);
     pintarVista();
     if (modo === "editing") vista?.focus();
     else botonEditar.focus();
@@ -249,7 +232,11 @@ export function montarLectura(centro: HTMLElement, idNodo: string): CentroLectur
   document.addEventListener("keydown", alTeclear);
   botonVistaPrevia.addEventListener("click", () => {
     ahora.alLado = !ahora.alLado;
-    guardar(delNavegador(), CLAVE_VISTA_PREVIA, ahora.alLado ? "1" : "0");
+    writeStorage(
+      storageOrNone(() => localStorage),
+      CLAVE_VISTA_PREVIA,
+      ahora.alLado ? "1" : "0",
+    );
     pintarVista();
   });
 
@@ -271,6 +258,7 @@ export function montarLectura(centro: HTMLElement, idNodo: string): CentroLectur
     soltar() {
       removeEventListener("popstate", alVolver);
       document.removeEventListener("keydown", alTeclear);
+      pintor.destroy();
     },
   };
 }

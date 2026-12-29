@@ -496,45 +496,6 @@ html.panel-derecho-oculto .sup-centro {
   align-items: center;
   gap: 0.5rem;
 }
-/* El filtro, con el aspecto de la búsqueda del sitio. */
-.filtro-caja {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  height: 2rem;
-  border: 1px solid var(--darkgray);
-  border-radius: 4px;
-  background: var(--light);
-}
-.filtro-caja > svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 0 0.5rem;
-  color: var(--darkgray);
-  stroke-width: 1.5;
-}
-.filtro {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 0.5rem 0 0;
-  border: 0;
-  background: transparent;
-  color: var(--darkgray);
-}
-.filtro::placeholder {
-  color: var(--gray);
-  opacity: 1;
-}
-.filtro:focus-visible {
-  outline: none;
-}
-.filtro-caja:focus-within {
-  outline: 2px solid var(--secondary);
-  outline-offset: 1px;
-}
 .titulo-explorador {
   margin: 0;
   font-size: 1rem;
@@ -574,11 +535,6 @@ html.panel-derecho-oculto .sup-centro {
 .explorador .id {
   display: block;
   font-size: 0.78em;
-  color: var(--apagado);
-}
-.nota-columna {
-  margin: 0;
-  font-size: 0.85rem;
   color: var(--apagado);
 }
 
@@ -695,6 +651,20 @@ html.panel-derecho-oculto .sup-centro {
 .zona-edicion[data-vista="dividida"] .hoja {
   padding: 1.25rem 1.25rem 4rem;
 }
+/* La página de quien solo lee y la publicada (vista-solo-lectura.ts, vista-publicada.ts): la misma columna
+   de lectura que .hoja, y se desplaza ella, no la ventana: la cabecera, las páginas y los avisos de encima
+   (la sesión terminada) siguen a la vista. */
+.publicada {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--hueco-paneles) max(2rem, calc((100% - var(--ancho-lectura)) / 2)) 4rem;
+}
+@media (max-width: 760px) {
+  .publicada {
+    padding-inline: 1rem;
+  }
+}
 #cabecera-nodo {
   margin-bottom: 0.5rem;
 }
@@ -721,14 +691,6 @@ html.panel-derecho-oculto .sup-centro {
 }
 #titulo[readonly] {
   border-color: transparent;
-}
-.subtitulo-nodo {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0.35rem 0 0;
-  font-size: 0.85em;
-  color: var(--apagado);
 }
 
 /* CodeMirror */
@@ -998,8 +960,7 @@ html.panel-derecho-oculto .sup-centro {
 /* El esquema, como el índice del sitio (un nivel, 1rem más adentro); los entrantes, como sus
    retroenlaces: en el peso del texto, sin subrayado (una lista que solo tiene enlaces). */
 .esquema,
-.entrantes,
-.salientes {
+.entrantes {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1519,9 +1480,6 @@ html.panel-derecho-oculto .sup-centro {
   .col-centro {
     grid-column: 1 / -1;
   }
-  .fila-estado,
-  .aviso-entrada,
-  .enviado-frente-ahora,
   .barra {
     padding-left: 1rem;
     padding-right: 1rem;
@@ -1634,6 +1592,34 @@ html.panel-derecho-oculto .sup-centro {
 .solicitud-error {
   color: var(--error);
 }
+/* La revisión previa al PDF (revision-vista.ts, pintarPrevia): lo que impide, en el color del fallo;
+   lo que avisa, en el del aviso. Cada hallazgo con una barra a la izquierda, sin depender solo del
+   color: la palabra («Impide», «Aviso») va delante. */
+.revision-previa:empty {
+  display: none;
+}
+.revision-previa ul {
+  margin: 0.3em 0;
+  padding: 0;
+  list-style: none;
+}
+.revision-previa li {
+  margin: 0.2em 0;
+  padding: 0.2em 0.6em;
+  border-left: 3px solid;
+  max-width: 48em;
+}
+.revision-previa li.previa-impide {
+  border-color: var(--aviso-failure-borde);
+  background: var(--aviso-failure-fondo);
+}
+.revision-previa li.previa-aviso {
+  border-color: var(--aviso-warning-borde);
+  background: var(--aviso-warning-fondo);
+}
+.revision-previa code {
+  overflow-wrap: anywhere;
+}
 /* La lista maestra y la historia de una solicitud (revision.html). */
 .tabla-lista {
   border-collapse: collapse;
@@ -1658,24 +1644,32 @@ html.panel-derecho-oculto .sup-centro {
   color: var(--error);
 }
 @media print {
-  /* La revisión impresa: sin la fila de arriba ni las columnas de la carcasa, a todo lo largo. */
-  body:has(#revision) .marco {
+  /* La revisión impresa, y la página de quien solo lee o la publicada: sin la fila de arriba ni las columnas
+     de la carcasa, a todo lo largo (no solo lo que cabe en la pantalla). */
+  body:has(:is(#revision, .publicada)) .marco {
     display: block;
     height: auto;
   }
-  body:has(#revision) :is(.sup-izq, .sup-centro, .sup-der, .col-izq, .col-der),
-  body:has(#revision) .pestana-panel,
+  body:has(:is(#revision, .publicada)) :is(.sup-izq, .sup-centro, .sup-der, .col-izq, .col-der),
+  body:has(:is(#revision, .publicada)) .pestana-panel,
   .saltar,
+  #session-ended,
   #revision button,
   #revision form {
     display: none;
   }
-  body:has(#revision) :is(#vista, .hoja-desplazable) {
+  body:has(:is(#revision, .publicada)) :is(#vista, .hoja-desplazable, .publicada) {
+    display: block;
     overflow: visible;
     padding: 0;
   }
   body.imprimir-lista-maestra #revision > :not(#seccion-en-vigor),
+  body.imprimir-lista-maestra #en-vigor .acciones-lista,
   body.imprimir-lista-maestra #seccion-en-vigor > :not(h2, table) {
+    display: none;
+  }
+  body.imprimir-politica #revision > :not(#seccion-politica),
+  body.imprimir-politica #seccion-politica > :not(h2, table) {
     display: none;
   }
 }
@@ -1895,9 +1889,6 @@ html.panel-izquierdo-oculto .marco[data-sin-derecha] {
 .fila-herramientas {
   flex-wrap: wrap;
 }
-.fila-herramientas .filtro-caja {
-  flex: 1 1 100%;
-}
 .fila-herramientas .mae-theme {
   margin-inline-start: 0;
 }
@@ -1909,7 +1900,7 @@ html.panel-izquierdo-oculto .marco[data-sin-derecha] {
   }
 }
 
-/* ---------- La cabecera y la identidad (27/11) ----------
+/* ---------- La cabecera y la identidad ----------
    La KB por su título, sin cortar la cabecera: la ruta y el nombre del sitio, con puntos suspensivos;
    el selector de las KB abre su lista encima de la página (la cabecera no crece ni pisa la barra). */
 .ruta > a,
@@ -2164,7 +2155,7 @@ html.panel-izquierdo-oculto .marco[data-sin-derecha] {
   color: var(--apagado);
   white-space: nowrap;
 }
-#clave-editar[data-estado="cerrada"] > #clave-resumen,
+#clave-editar[data-estado="falta"] > #clave-resumen,
 #clave-editar[data-estado="error"] > #clave-resumen {
   color: var(--aviso-failure);
 }
@@ -2192,7 +2183,7 @@ html.panel-izquierdo-oculto .marco[data-sin-derecha] {
   width: 100%;
 }
 /* Las vistas sin columna derecha (el índice, la revisión) no tienen su pestaña: sin columna que
-   plegar, quedaba encima de la sesión (la captura del 27/11). */
+   plegar, quedaba encima de la sesión. */
 body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   display: none;
 }
@@ -2295,10 +2286,6 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 /* El centro del índice: sus páginas, con su filtro (en todos los anchos; en el teléfono, la única
    lista a la vista). En pantalla ancha, a dos columnas. */
-.indice-filtro {
-  max-width: 28rem;
-  margin: 1rem 0 0.5rem;
-}
 .indice-paginas {
   margin: 0.5rem 0 0;
   padding: 0;
@@ -2360,10 +2347,7 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
     margin: 0.75rem 0.75rem 0;
   }
 }
-/* La copia recordada en el desplegable de la clave: la casilla con su ayuda, y los botones de texto. */
-.clave-recordar {
-  width: 100%;
-}
+/* Los botones de texto (restaurar una versión). */
 .boton-texto {
   border: 0;
   background: none;
@@ -2375,10 +2359,8 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   font-size: 0.85rem;
 }
 /* Lo que se oculta con «hidden» y tiene su propio display (los campos del desplegable de la clave):
-   el display de arriba le ganaba al atributo (el flujo 3 lo vio: el fichero, a la vista con la copia
-   recordada). */
+   el display de arriba le ganaba al atributo (el flujo 3 lo vio). */
 .clave-campo[hidden],
-.clave-recordar[hidden],
 .clave-botones [hidden] {
   display: none;
 }
@@ -2441,6 +2423,40 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   margin: 0.5rem 0 0;
   font-size: 0.85rem;
   color: var(--apagado);
+}
+/* «Pedir la revisión», bajo la fila: un botón pequeño, como los de la página. */
+.fila-revision .pedir-revision-boton {
+  display: block;
+  margin-top: 0.4rem;
+}
+/* Su diálogo: las etiquetas encima de su campo, a lo ancho; la ayuda, apagada. */
+.pedir-revision {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.pedir-revision label,
+.pedir-revision-etiqueta {
+  font-weight: 600;
+  margin: 0.5rem 0 0;
+}
+.pedir-revision textarea,
+.pedir-revision input {
+  width: 100%;
+  font: inherit;
+}
+.pedir-revision-ayuda {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--apagado);
+}
+.pedir-revision-docs {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+#error-pedir-revision {
+  color: var(--aviso-failure);
+  margin: 0.25rem 0 0;
 }
 /* La página de la clave, en una columna que se lee: a lo ancho de la pantalla, las líneas no se
    seguían (a 1920 px, de un borde al otro y pegadas al izquierdo). */
@@ -2569,6 +2585,20 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 .version-resumen {
   margin: 0.15rem 0 0;
 }
+.version-vista p {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
+.version-titulo {
+  font-weight: 600;
+}
+.version-texto {
+  max-height: 20rem;
+  margin: 0.25rem 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* Las páginas: «Nueva página» junto a su título, el diálogo para crearla y «Borrar esta página». */
 .fila-paginas {
   display: flex;
@@ -2604,14 +2634,39 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   color: var(--error);
   font-size: 0.85rem;
 }
-/* Las plantas (vista-plantas.ts): una planta a la vez, y bajo cada elemento sus documentos; lo que solo
-   enlaza, más tenue que lo que cubre (ADR-122 de MAE). */
-.plantas-elementos {
-  margin: 0.75rem 0 0;
-  padding-left: 1.25rem;
+/* Las plantas en el teléfono y sin WebGL (vista-plantas.ts, paintOutline): los grupos de la escena, planta
+   a planta, como listas anidadas; bajo cada elemento, sus documentos (lo que solo enlaza, más tenue que
+   lo que cubre: ADR-122 de MAE). Lo contenido va dentro de lo que lo contiene, nunca como un enlace. */
+.plantas-planta + .plantas-planta {
+  margin-top: 1.25rem;
 }
-.plantas-elementos > li {
-  padding: 0.2rem 0;
+.plantas-planta > h2 {
+  margin: 1rem 0 0.25rem;
+  font-size: 1.1rem;
+}
+.plantas-arbol,
+.plantas-arbol ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.plantas-arbol {
+  padding-left: 0;
+  list-style: none;
+}
+.plantas-arbol li {
+  padding: 0.15rem 0;
+}
+/* Una región (una sala, un armario) o un grupo: su nombre, en negrita; lo de dentro, con su raya. */
+.plantas-arbol li:not([data-role="element"]) > .plantas-arbol-nombre {
+  font-weight: 600;
+}
+.plantas-arbol li:not([data-role="element"]) > ul {
+  margin-top: 0.15rem;
+  border-left: 1px solid var(--borde-panel);
+}
+.plantas-arbol-donde {
+  color: var(--apagado);
+  font-size: 0.85rem;
 }
 .plantas-documentos {
   margin: 0.15rem 0 0;
@@ -2622,61 +2677,40 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   color: var(--apagado);
 }
 
-/* La vista en 3D de las plantas (vendor/mae-floors-v2; sin WebGL, la de antes, vendor/mae-floors): la
-   escena y, al lado, los documentos del elemento elegido. La página no va en la columna de lectura:
-   la escena se lleva el ancho, y con él más nombres a la vista en una planta densa (medido: 25 de 61
-   en 650 px, 34–42 en 1100 px). */
+/* La vista en 3D de las plantas (vendor/mae-floors-v2): nuestros mandos encima, la escena y, al lado, lo
+   elegido y los documentos. El nombre de cada planta lo dibuja el módulo en la escena, al lado de su
+   losa: no hay lista de plantas. La página no va en la columna de lectura: la escena se lleva el
+   ancho, y con él más nombres a la vista en una planta densa. */
 #plantas.hoja {
   max-width: none;
 }
-/* Tres columnas: el selector de plantas (estrecho, como la pila), la escena, y a un lado lo elegido y
-   los documentos. Más estrecho que 64rem, lo de al lado baja bajo la escena: nunca le quita el ancho. */
+/* Dos columnas: la escena (con los mandos encima), y a un lado lo elegido y los documentos. Más
+   estrecho que 1180 px, lo de al lado baja bajo la escena: nunca le quita el ancho. */
 .plantas-ancho {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 18rem;
+  grid-template-columns: minmax(0, 1fr) 18rem;
   grid-template-areas:
-    "pisos mandos lado"
-    "pisos escena lado";
+    "mandos lado"
+    "escena lado";
   grid-template-rows: auto 1fr;
   gap: 0.75rem 1.5rem;
   align-items: start;
   margin-top: 1rem;
 }
-.plantas-pisos {
-  grid-area: pisos;
-}
 .plantas-escena {
   grid-area: escena;
 }
-/* Sobre la escena en 3D, nuestros mandos: la disposición (Cuerdas, Anillos, Globos) y «Estás aquí».
-   Sin una fila propia cuando están ocultos (con la vista de antes). */
+/* Sobre la escena, nuestros mandos (Web Awesome): «Restablecer la vista» y el de «Estás aquí» (este,
+   solo con algo elegido que lo lleve). */
 .plantas-mandos {
   grid-area: mandos;
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem 1rem;
+  align-items: center;
+  gap: 0.5rem;
 }
-.plantas-mandos[hidden] {
+.plantas-mandos > [hidden] {
   display: none;
-}
-.plantas-aqui {
-  padding: 0.25rem 0.75rem;
-  border: 1px solid var(--borde-control);
-  border-radius: 6px;
-  background: var(--fondo);
-  color: var(--texto);
-  font: inherit;
-  font-size: 0.875rem;
-  cursor: pointer;
-}
-.plantas-aqui[aria-pressed="true"] {
-  background: var(--fondo-elegido);
-  font-weight: 600;
-}
-.plantas-aqui:focus-visible {
-  outline: 2px solid var(--secondary);
-  outline-offset: 2px;
 }
 /* La escena en 3D mide lo que le den (el módulo, el 100 % de su caja): su alto, el de la ventana bajo
    la cabecera y el título, nunca menos de 28rem (448 px: lo que mide el flujo 15). */
@@ -2693,14 +2727,15 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+  min-width: 0;
 }
 @media (max-width: 1180px) {
   .plantas-ancho {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "pisos mandos"
-      "pisos escena"
-      "lado lado";
+      "mandos"
+      "escena"
+      "lado";
     grid-template-rows: auto 1fr auto;
   }
 }
@@ -2709,19 +2744,19 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 /* En pantalla ancha, con la escena a la vista, la hoja entera es una rejilla: lo de al lado empieza a
    la altura del título, no debajo de él y de la línea del estado (sin un hueco vacío encima de
-   la columna de al lado). .plantas-ancho deja de ser una caja y sus tres partes van a
-   la rejilla de la hoja. Más estrecho, como antes: lo de al lado, bajo la escena. */
+   la columna de al lado). .plantas-ancho deja de ser una caja y sus partes van a la rejilla de la
+   hoja. Más estrecho, como antes: lo de al lado, bajo la escena. */
 @media (min-width: 1181px) {
   #plantas.hoja:has(> .plantas-ancho:not([hidden])) {
     /* El margen de arriba del título (el del navegador para un h1: 0,67em de 2em), para los dos. */
     --plantas-arriba: 1.34rem;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) 18rem;
+    grid-template-columns: minmax(0, 1fr) 18rem;
     grid-template-areas:
-      "titulo titulo lado"
-      "estado estado lado"
-      "pisos mandos lado"
-      "pisos escena lado";
+      "titulo lado"
+      "estado lado"
+      "mandos lado"
+      "escena lado";
     grid-template-rows: auto auto auto 1fr;
     column-gap: 1.5rem;
     align-items: start;
@@ -2736,14 +2771,10 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   #plantas.hoja:has(> .plantas-ancho:not([hidden])) > .plantas-ancho {
     display: contents;
   }
-  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-pisos,
-  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-mandos:not([hidden]),
-  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-mandos[hidden] + .plantas-escena {
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-mandos {
     margin-top: 1rem;
   }
-  #plantas.hoja:has(> .plantas-ancho:not([hidden]))
-    .plantas-mandos:not([hidden])
-    + .plantas-escena {
+  #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-escena {
     margin-top: 0.75rem;
   }
   /* Lo de al lado, desde arriba: su primera línea, a la altura del título (el mismo margen). */
@@ -2753,55 +2784,70 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
   #plantas.hoja:has(> .plantas-ancho:not([hidden])) .plantas-rail > :first-child {
     margin-top: 0;
   }
-  /* Lo de some_hidden es de la escena: debajo de ella, en su columna. Suelto en la rejilla caía en la
-     primera (la de las plantas, a su contenido) y la ensanchaba con su frase: la escena se quedaba en
-     unos 300 px a 1366 (el flujo 15 lo vio). */
+  /* Lo de some_hidden es de la escena: debajo de ella, en su columna (suelto en la rejilla, caería
+     donde le tocara y podría ensanchar una columna con su frase). */
   #plantas.hoja:has(> .plantas-ancho:not([hidden])) > .plantas-oculto {
-    grid-column: 2;
+    grid-column: 1;
   }
 }
-/* La vista de antes (de respaldo, sin WebGL: data-vista="respaldo"). Lo que sigue es solo suyo: la de
-   ahora toma sus colores de FLOORS_THEME (vista-plantas.ts) y no tiene listas ni escaleras propias.
-   Los colores del módulo, de los papeles de nuestra paleta (claro y oscuro). En .plantas-escena
-   .mae-floors y no en .plantas-escena: el módulo declara los suyos en .mae-floors, y lo declarado en el
-   propio elemento gana a lo heredado (así no se aplicaban: el plano enfocado, claro en oscuro). */
-.plantas-escena[data-vista="respaldo"] .mae-floors {
-  --floors-node: var(--secondary);
-  --floors-accent: var(--tertiary);
-  --floors-floor: color-mix(in srgb, var(--gray) 12%, transparent);
-  --floors-ink: var(--texto);
-  /* El halo de los nombres y el plano de la planta enfocada, del fondo de la página: las de debajo se
-     adivinan a través. */
-  --floors-halo: var(--fondo);
-  --floors-focus-plane: color-mix(in srgb, var(--fondo) 94%, transparent);
-}
-/* Sus listas (las plantas, los documentos, los aspectos y lo que no tiene sitio): las pintamos nosotros,
-   con Web Awesome (vista-plantas.ts), y las del módulo no se ven; la escena se queda con su rejilla. */
-.plantas-escena[data-vista="respaldo"] .mae-floors-list,
-.plantas-escena[data-vista="respaldo"] .mae-floors-rail,
-.plantas-escena[data-vista="respaldo"] .mae-floors-aside {
-  display: none;
-}
-.plantas-escena[data-vista="respaldo"] .mae-floors-body {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "stage";
-  grid-template-rows: auto;
-}
-/* Sus escaleras de un documento a lo que cubre salen de la entrada del documento en su lista, que no
-   se ve: irían a una esquina de la escena. Lo ligado se ve en lo nuestro (la lista, marcada, y lo
-   elegido al lado) y en la escena (lo ligado, opaco; lo demás, atenuado). */
-.plantas-escena[data-vista="respaldo"] .mae-floors-stair-covers,
-.plantas-escena[data-vista="respaldo"] .mae-floors-stair-links-to {
-  display: none;
-}
-/* Los nombres de las plantas, de arriba abajo, como en la pila: la de lo elegido, marcada (--tertiary). */
-.plantas-pisos::part(form-control-input) {
-  gap: 0.35rem;
-}
-.plantas-pisos wa-radio[data-reached]::part(label) {
+/* Los puertos del equipo elegido (model.ports): una tabla, con lo que conecta cada uno; la fila de un
+   puerto en el que las dos tablas no coinciden (port_conflicts), con su aviso y la raya del error. */
+.plantas-puertos h3 {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--apagado);
+  font-size: 0.85rem;
   font-weight: 600;
-  text-decoration: underline 2px var(--tertiary);
-  text-underline-offset: 3px;
+}
+.plantas-puertos table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.plantas-puertos th,
+.plantas-puertos td {
+  padding: 0.15rem 0.3rem 0.15rem 0;
+  border-bottom: 1px solid var(--linea);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.plantas-puertos thead th {
+  color: var(--apagado);
+  font-weight: 600;
+  /* Los títulos, por palabras («Conectado a»), nunca por la mitad de una: el rail puede ser estrecho. */
+  overflow-wrap: normal;
+}
+/* Su puerto al otro lado (eno1, port1): corto, entero. Lo que sí puede ser largo (el nombre del equipo,
+   «Más») sigue partiéndose donde haga falta. */
+.plantas-puertos tbody td:nth-child(3) {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.plantas-puertos tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.plantas-puertos tr[data-conflict] > th {
+  padding-left: 0.3rem;
+  border-left: 3px solid var(--error);
+}
+/* Los puertos que nada toca, plegados bajo la tabla («16 sin usar»): se abren con su resumen. */
+.plantas-sin-usar {
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+}
+.plantas-sin-usar > summary {
+  color: var(--apagado);
+  cursor: pointer;
+}
+.plantas-sin-usar[open] > summary {
+  margin-bottom: 0.25rem;
+}
+.plantas-puerto-conflicto {
+  display: block;
+  color: var(--error);
+  font-weight: 400;
+  white-space: normal;
 }
 /* Lo elegido: qué es, su nombre (con el enlace a su página) y con qué está ligado. */
 .plantas-tipo {
@@ -2896,4 +2942,13 @@ body:has(.marco[data-sin-derecha]) .pestana-panel.derecho {
 }
 #plantas-2d[hidden] {
   display: none;
+}
+
+/* La página del mapa de las plantas (floor-model): qué es y el camino a su vista, sobre la línea de la
+   página (vista-nodo.ts). */
+.aviso-mapa {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--borde-panel);
+  border-radius: 6px;
 }

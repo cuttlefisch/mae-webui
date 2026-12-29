@@ -4,10 +4,12 @@ byte, sin tocar. No se edita aquí: si MAE lo cambia, se vuelve a copiar de su c
 juntos esta nota y su huella.
 
 Repositorio: https://github.com/cuttlefisch/mae.git
-Etiqueta: mae-crypto-v0.4.0 (commit f056b6bed379890d2f0c6ef96d0ab6314f63869d)
+Etiqueta: v0.14.291 (commit afc20b42c758d1652ac6906ebdd576ae85eae17e)
 Ruta: docs/verification/fixtures/kb-pages/page_lifecycle.json
-Copiado: 2026-11-28.
-sha256: 22cb577b0dbfa451d063d7062064b1535d43f37563b88f953056083f9b5c9ff1
+Copiado: 2026-11-28 de mae-crypto-v0.4.0 (f056b6be); otra vez el 2026-12-08 de v0.14.288 (99a4dad2): borrar
+contesta además binned, incoming_links y undo_until (la papelera, ADR-125), y añadir, restored. En
+v0.14.289, en v0.14.291 y en v0.14.296, los mismos bytes.
+sha256: 9a650048829a06fa8b9607715788f03b941b86c7abd6b278bb5f2913db28ff45
 
 new_node_document.json: el documento de una página nueva, como lo construye el constructor de MAE.
 Rama: main (PR #1061, fusionado; los mismos bytes que en su rama, c042af50)
@@ -15,3 +17,17 @@ Commit: b931488c
 Ruta: docs/verification/fixtures/kb-pages/new_node_document.json
 Copiado: 2026-11-28.
 sha256: ad940d90efee1a9ce582eaaaed1615d013d0c400b811e4f2d6fd2345e28c7a70
+
+titles_deleted.json: kb/query.titles con las páginas de la papelera (deleted, ADR-125 D6), el
+contrato del demonio de mentira y de borradasDeTitulos (src/demonio/titulos-kb.ts).
+Etiqueta: v0.14.291 (commit afc20b42c758d1652ac6906ebdd576ae85eae17e)
+Ruta: docs/verification/fixtures/bin-api/titles_deleted.json
+Copiado: 2026-12-08.
+sha256: 9236d004e92f629a20a60452b5b6ca40cc33cf90b4029dac6a6e0466f5812d9e
+
+new_node_exportable.json: la misma página nueva, nacida completa para una KB org-literal-v1 (props.ID, org_header,
+schema_v), y el fichero que escribe `kb export --new-pages` para ella (#1311 de MAE). Lo genera una prueba de MAE.
+Etiqueta: v0.14.333 (commit ed42e1b8a690ffefeece4586fdb48969a46e81bf)
+Ruta: docs/verification/fixtures/kb-pages/new_node_exportable.json
+Copiado: 2026-12-21. Los mismos bytes que en la rama de #1311 (a87f04bc).
+sha256: 2336643ad29c902ad0a9369ac69ebadbf72e663d73dba9fd67735276a8f4266e

@@ -6,7 +6,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   FormaInvalida,
+  LecturaDeHistorial,
+  leerDiferencias,
   leerListaHistorial,
+  leerVersion,
+  releerTras,
   textoDeQuien,
   textoDeTipo,
   type Version,
@@ -67,13 +71,20 @@ describe("textoDeTipo y textoDeQuien", () => {
     ...extra,
   });
   it("cada tipo en palabras; uno desconocido, tal cual (nunca «Edición»)", () => {
-    expect(textoDeTipo(v("edit"))).toBe("Edición");
-    expect(textoDeTipo(v("named", { nombre: "v1" }))).toBe("«v1»");
-    expect(textoDeTipo(v("rollback", { restauradaDe: 4 }))).toBe("Restaurada desde la versión 4");
+    expect(textoDeTipo(v("edit"), "es")).toBe("Edición");
+    expect(textoDeTipo(v("named", { nombre: "v1" }), "es")).toBe("«v1»");
+    expect(textoDeTipo(v("rollback", { restauradaDe: 4 }), "es")).toBe(
+      "Restaurada desde la versión 4",
+    );
+    expect(textoDeTipo(v("merge-from-the-future"), "es")).toBe("merge-from-the-future");
+    // En inglés (el idioma por omisión de la interfaz)
+    expect(textoDeTipo(v("edit"))).toBe("Edit");
+    expect(textoDeTipo(v("rollback", { restauradaDe: 4 }))).toBe("Restored from version 4");
     expect(textoDeTipo(v("merge-from-the-future"))).toBe("merge-from-the-future");
   });
   it("quién: «tú», la huella corta de otra persona, un relevo por lo que es", () => {
-    expect(textoDeQuien(v("edit"), YO)).toBe("tú");
+    expect(textoDeQuien(v("edit"), YO, "es")).toBe("tú");
+    expect(textoDeQuien(v("edit"), YO)).toBe("you");
     expect(
       textoDeQuien(
         v("edit", {
@@ -83,6 +94,7 @@ describe("textoDeTipo y textoDeQuien", () => {
           ],
         }),
         YO,
+        "es",
       ),
     ).toBe("SHA256:BBBBBBBB…, un relevo firmado");
     expect(textoDeQuien(v("edit", { editores: [] }), YO)).toBe("—");
@@ -118,7 +130,42 @@ describe("con las respuestas de verdad de MAE (pruebas/datos/historial/history_r
     expect(seqs).toEqual([...seqs].sort((a, b) => b - a));
     expect(new Set(seqs).size).toBe(seqs.length);
     expect(todo.versiones.every((v) => ["edit", "named"].includes(v.kind))).toBe(true);
-    expect(textoDeQuien(todo.versiones[0] as Version, "SHA256:carol")).toBe("tú");
+    expect(textoDeQuien(todo.versiones[0] as Version, "SHA256:carol", "es")).toBe("tú");
+  });
+  it("get: el texto de la versión y su comprobación", () => {
+    const r = caso("get, with content and verification").answer.result;
+    expect(leerVersion(r)).toEqual({
+      seq: 1,
+      titulo: "A",
+      cuerpo: "",
+      etiquetas: [],
+      propiedades: [],
+      verificada: true,
+    });
+    const otra = structuredClone(r) as {
+      content: Record<string, unknown>;
+      verification: unknown;
+    };
+    Object.assign(otra.content, { todo_state: "TODO", properties: { KIND: "x" }, tags: ["a"] });
+    otra.verification = { ok: false };
+    expect(leerVersion(otra)).toMatchObject({
+      estado: "TODO",
+      propiedades: [["KIND", "x"]],
+      etiquetas: ["a"],
+      verificada: false,
+    });
+    expect(() => leerVersion({ ...otra, content: null })).toThrow(FormaInvalida);
+    expect(() => leerVersion({ ...otra, verification: {} })).toThrow(FormaInvalida);
+  });
+  it("diff: cada campo con su texto unificado; otra forma de cambio, en JSON", () => {
+    const [c] = leerDiferencias(caso("diff, version 1 to 2").answer.result);
+    expect(c?.campo).toBe("title");
+    expect(c?.texto).toContain("-A\n");
+    expect(c?.texto).toContain("+B\n");
+    expect(leerDiferencias({ changes: [{ field: "tags", change: { added: ["x"] } }] })).toEqual([
+      { campo: "tags", texto: '{"added":["x"]}' },
+    ]);
+    expect(() => leerDiferencias({ changes: "x" })).toThrow(FormaInvalida);
   });
   it("las negativas traen su kind (not_member, invalid_params, e2e_unsupported)", () => {
     const kinds = datos.cases
@@ -126,5 +173,32 @@ describe("con las respuestas de verdad de MAE (pruebas/datos/historial/history_r
       .map((c) => c.answer.error?.kind)
       .sort();
     expect(kinds).toEqual(["e2e_unsupported", "invalid_params", "invalid_params", "not_member"]);
+  });
+});
+
+describe("leer otra vez tras una restauración negada", () => {
+  const pagina = (seq: number) => ({
+    versiones: [{ seq, kind: "edit", creada: "", editores: [], podada: false }],
+    siguiente: null,
+  });
+  it("solo tras stale_version", () => {
+    expect(releerTras("stale_version")).toBe(true);
+    expect(releerTras("signature_required")).toBe(false);
+    expect(releerTras(undefined)).toBe(false);
+  });
+  it("desde el principio: sin última hasta que llega la nueva, y una respuesta de antes no cuenta", () => {
+    const l = new LecturaDeHistorial();
+    l.desdeElPrincipio();
+    const antigua = l.generacion;
+    expect(l.llega(antigua, null, pagina(3))).toBe(true);
+    // Una página más vieja no cambia la última.
+    expect(l.llega(antigua, 3, pagina(2))).toBe(true);
+    expect(l.latest).toBe(3);
+    l.desdeElPrincipio();
+    expect(l.latest).toBeNull();
+    expect(l.llega(antigua, null, pagina(3))).toBe(false);
+    expect(l.latest).toBeNull();
+    expect(l.llega(l.generacion, null, pagina(4))).toBe(true);
+    expect(l.latest).toBe(4);
   });
 });

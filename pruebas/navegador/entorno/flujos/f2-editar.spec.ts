@@ -2,6 +2,7 @@
 // Flujo 2 — Abrir una página y editarla (docs/flujos.org; ADR-0021): en la matriz, con las invariantes y la
 // captura de cada paso (pruebas/flujos/flujo.ts).
 import { expect, test } from "@playwright/test";
+import { abrirColumnaIzq } from "../../columnas.ts";
 import { origenLector } from "../../../../desarrollo/bff.ts";
 import {
   cuentaLector,
@@ -72,7 +73,7 @@ probarFlujo<null>({
       nombre: "filtrar por una palabra del título",
       hacer: async ({ page }) => {
         // En el teléfono, el buscador está en el cajón de la columna.
-        if (!(await page.locator("#filtro").isVisible())) await page.locator("#plegar-izq").click();
+        await abrirColumnaIzq(page, page.locator("#filtro"));
         await page.locator("#filtro input").fill(PALABRA);
       },
       esperar: async ({ page }) => {

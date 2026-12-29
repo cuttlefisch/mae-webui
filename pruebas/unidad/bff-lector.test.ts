@@ -3,17 +3,22 @@
 // contra un demonio de prueba que apunta cada petición que le llega: qué le llega (y qué no), qué
 // cabeceras pasan, y que ninguna negativa dice si una página existe.
 import { rutaDe } from "../../src/editor/rutas.ts";
+import { tagHref } from "../../src/editor/meta-pagina.ts";
 import { request, createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CSP_DEMONIO, DE_HOJA, DE_PAGINA } from "../../src/servicio/bff/cabeceras.ts";
 import {
   crearLector,
   NO_EXISTE,
   noExisteConPista,
+  MAX_MIS_KBS,
+  paginaAppDe,
+  PLAZO_A_LA_APP_MS,
   paginaClaveDe,
   type SesionLector,
 } from "../../src/servicio/bff/lector.ts";
+import { topeRespuesta } from "../../src/servicio/bff/pasarela.ts";
 
 const TOKEN = "token-de-prueba-de-la-persona";
 const ENTRAR = "/_/entrar";
@@ -27,7 +32,13 @@ let llegadas: Llegada[] = [];
 /** Lo que contesta el demonio de prueba a cada ruta (por omisión, su 404). */
 let respuestas = new Map<
   string,
-  { estado: number; cabeceras: Record<string, string>; cuerpo: string | Buffer }
+  {
+    estado: number;
+    cabeceras: Record<string, string>;
+    cuerpo: string | Buffer;
+    /** Contesta tras esto (ms): un demonio lento. */
+    retrasoMs?: number;
+  }
 >();
 const NEGATIVA_DEL_DEMONIO = "<!doctype html><p>not found (daemon)</p>";
 
@@ -51,8 +62,13 @@ beforeAll(async () => {
       delete cabeceras["content-security-policy"];
       res.setHeader("Content-Security-Policy", [CSP_DEMONIO, CSP_DEMONIO]);
     }
-    res.writeHead(r.estado, cabeceras);
-    res.end(r.cuerpo);
+    const contestar = () => {
+      if (res.destroyed) return;
+      res.writeHead(r.estado, cabeceras);
+      res.end(r.cuerpo);
+    };
+    if (r.retrasoMs === undefined) contestar();
+    else setTimeout(contestar, r.retrasoMs);
   });
   await new Promise<void>((ok) => demonio.listen(0, "127.0.0.1", ok));
   const pd = (demonio.address() as AddressInfo).port;
@@ -660,6 +676,52 @@ describe("lo que cuida el servidor", () => {
     expect((await pedir("/site-assets/palette-4444444444444444.css")).estado).toBe(200);
     expect(llegadas).toHaveLength(2);
   });
+  it("ocho nombres al azar, sin sesión, no echan a un recurso guardado", async () => {
+    sesion = null;
+    const buena = "/site-assets/palette-aaaaaaaaaaaaaaaa.css";
+    hojaBuena("palette-aaaaaaaaaaaaaaaa.css");
+    expect((await pedir(buena)).estado).toBe(200);
+    // A la vez y sin contestar todavía: las ocho en vuelo.
+    const azar = Array.from({ length: 8 }, (_, i) => {
+      const ruta = `/site-assets/palette-bbbbbbbbbbbbbbb${String(i)}.css`;
+      respuestas.set(ruta, { estado: 404, cabeceras: {}, cuerpo: "", retrasoMs: 100 });
+      return pedir(ruta);
+    });
+    expect((await Promise.all(azar)).map((r) => r.estado)).toEqual(Array(8).fill(404));
+    llegadas = [];
+    expect((await pedir(buena)).estado).toBe(200);
+    expect(llegadas).toEqual([]);
+  });
+  it("como mucho 32 recursos distintos apuntados en curso: uno más se pide igual, sin 502; lo guardado y lo ya pedido siguen", async () => {
+    const guardada = "/site-assets/palette-cccccccccccccccc.css";
+    hojaBuena("palette-cccccccccccccccc.css");
+    await pedir(guardada);
+    llegadas = [];
+    const lenta = (i: number) =>
+      `/site-assets/palette-dddddddddddddd${String(i).padStart(2, "0")}.css`;
+    for (let i = 0; i <= 32; i++)
+      respuestas.set(lenta(i), {
+        estado: 200,
+        cabeceras: { ...DE_HOJA, "Content-Type": "text/css" },
+        cuerpo: ":root{}",
+        retrasoMs: 300,
+      });
+    const enVuelo = Array.from({ length: 32 }, (_, i) => pedir(lenta(i)));
+    await vi.waitFor(() => {
+      expect(llegadas).toHaveLength(32);
+    });
+    // Con el tope de «en curso» lleno, una hoja más se pide igual: nunca un 502 por las de otros.
+    expect((await pedir(lenta(32))).estado).toBe(200);
+    expect((await pedir(guardada)).estado).toBe(200);
+    const repetida = pedir(lenta(0));
+    expect((await Promise.all([...enVuelo, repetida])).map((r) => r.estado)).toEqual(
+      Array.from({ length: 33 }, () => 200),
+    );
+    // La 33.ª fue al demonio, una vez, sin apuntarse como «en curso».
+    expect(
+      llegadas.filter((l) => l.url.endsWith(lenta(32).slice("/site-assets/".length))),
+    ).toHaveLength(1);
+  });
   it("la hoja, solo con GET: HEAD no llega al demonio", async () => {
     hojaBuena("palette-5555555555555555.css");
     const r = await pedir("/site-assets/palette-5555555555555555.css", "HEAD");
@@ -739,25 +801,66 @@ describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () =>
   };
 
   it("la página de la clave es la ruta de la clave del editor (src/editor/rutas.ts)", () => {
-    for (const kb of ["k", "kb-1", "0eecc885-b0f2-49e0-982d-e3918374cded", "a".repeat(63)])
+    for (const kb of ["k", "kb-1", "7c1d4e2a-93b5-4f60-8a1e-5b2c9d0f6e34", "a".repeat(63)])
       expect(paginaClaveDe(kb), kb).toBe(rutaDe({ vista: "clave", kb }));
   });
 
   it("sin ninguna KB (kb/query.my_kbs vacía): la 404 con el enlace a la clave de esa KB", async () => {
     misKbs([]);
-    const r = await pedirPista("/kb/0eecc885-b0f2-49e0-982d-e3918374cded/n1");
+    const r = await pedirPista("/kb/7c1d4e2a-93b5-4f60-8a1e-5b2c9d0f6e34/n1");
     expect(r.estado).toBe(404);
-    expect(r.cuerpo).toBe(noExisteConPista(CLAVE, "0eecc885-b0f2-49e0-982d-e3918374cded"));
-    expect(r.cuerpo).toContain('href="/_/editor/0eecc885-b0f2-49e0-982d-e3918374cded/clave"');
+    expect(r.cuerpo).toBe(noExisteConPista(CLAVE, "7c1d4e2a-93b5-4f60-8a1e-5b2c9d0f6e34"));
+    expect(r.cuerpo).toContain('href="/_/editor/7c1d4e2a-93b5-4f60-8a1e-5b2c9d0f6e34/clave"');
     const mis = llegadas.find((l) => l.url === "/");
     expect(mis?.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
     expect(mis?.headers["origin"]).toBe("https://servidor.example");
   });
 
-  it("con alguna KB, o si my_kbs falla o no tiene su forma: la 404 de siempre", async () => {
+  it("la pista: los dos pasos, en ese orden, sin nombrar la página", () => {
+    const sin = noExisteConPista(CLAVE, "k");
+    expect(sin).toContain("<h1>No puedes abrir esta página</h1>");
+    expect(sin).toContain("<p>Puede que no exista o que aún no tengas acceso.</p>");
+    const uno = sin.indexOf("Si es la primera vez que entras");
+    const dos = sin.indexOf("Si ya tienes tu clave y sigues viendo esto");
+    expect(uno).toBeGreaterThan(0);
+    expect(dos).toBeGreaterThan(uno);
+    expect(sin).toContain(
+      '<a href="/_/editor/k/clave">vincula tu clave</a> y vuelve a abrir el enlace',
+    );
+    expect(sin).toContain("pide acceso a quien te envió el enlace.");
+    expect(sin).not.toContain("mailto:");
+    const con = noExisteConPista(CLAVE, "k", "acceso@empresa.example");
+    expect(con).toContain(
+      'escribe a <a href="mailto:acceso@empresa.example">acceso@empresa.example</a> con el enlace que te han enviado.',
+    );
+    expect(con).not.toContain("quien te envió el enlace");
+    // Lo que se pide no va a la página: ni la KB fuera del enlace a la clave, ni el nodo.
+    expect(con.replace('href="/_/editor/k/clave"', "")).not.toMatch(/\bk\b|n1/);
+  });
+
+  it("con otras KB pero no esa: la misma pista (no dice si la página existe)", async () => {
+    for (const kbs of [
+      [{ kb_id: "otra", role: "editor" }],
+      [{ kb_id: "k-", role: "viewer" }, { kb_id: "K" }],
+      [{ kb_id: ["k"] }, { id: "k" }, "k", null, ["k"]],
+    ]) {
+      respuestas = new Map();
+      misKbs(kbs);
+      const r = await pedirPista("/kb/k/n1");
+      expect([r.estado, r.cuerpo], JSON.stringify(kbs)).toEqual([
+        404,
+        noExisteConPista(CLAVE, "k"),
+      ]);
+    }
+  });
+
+  it("de esa KB (con el papel que sea), o si my_kbs falla o no tiene su forma: la 404 de siempre", async () => {
     for (const poner of [
       () => {
-        misKbs([{ kb_id: "otra", role: "editor" }]);
+        misKbs([{ kb_id: "k", role: "editor" }]);
+      },
+      () => {
+        misKbs([{ kb_id: "otra" }, { kb_id: "k", role: null }]);
       },
       () => {
         respuestas.set("/", { estado: 403, cabeceras: {}, cuerpo: "{}" });
@@ -781,6 +884,32 @@ describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () =>
     }
   });
 
+  it("una respuesta de my_kbs que pasa de MAX_MIS_KBS no se lee: la 404 de siempre; hasta el tope, sí", async () => {
+    const conRelleno = (bytes: number) => {
+      const sin = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { kbs: [{ kb_id: "otra" }] } });
+      // Un campo de más, para llegar a `bytes` justos.
+      const relleno = "x".repeat(bytes - sin.length - ',"r":""'.length);
+      const cuerpo = sin.slice(0, -1) + `,"r":"${relleno}"}`;
+      expect(Buffer.byteLength(cuerpo)).toBe(bytes);
+      respuestas = new Map();
+      respuestas.set("/", {
+        estado: 200,
+        cabeceras: { "content-type": "application/json" },
+        cuerpo,
+      });
+    };
+    conRelleno(MAX_MIS_KBS);
+    expect((await pedirPista("/kb/k/n1")).cuerpo).toBe(noExisteConPista(CLAVE, "k"));
+    conRelleno(MAX_MIS_KBS + 1);
+    expect((await pedirPista("/kb/k/n1")).cuerpo).toBe(NO_EXISTE);
+  });
+
+  it("MAX_MIS_KBS es el tope de la pasarela para la misma consulta", () => {
+    expect(MAX_MIS_KBS).toBe(
+      topeRespuesta({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs", params: {} }),
+    );
+  });
+
   it("la puerta de grupo, también: con la pista solo si no tiene ninguna KB", async () => {
     respuestas.set("/kb/k/n", {
       estado: 403,
@@ -794,6 +923,430 @@ describe("la 404 de una persona sin ninguna KB: dónde vincular su clave", () =>
   it("sin la página de la clave (sin editor): la 404 de siempre, y my_kbs no se pide", async () => {
     misKbs([]);
     const r = await pedir("/kb/k/n1");
+    expect(r.cuerpo).toBe(NO_EXISTE);
+    expect(llegadas.some((l) => l.url === "/")).toBe(false);
+  });
+});
+
+describe("una KB con la revisión encendida: de la 404 del sitio a la app (ADR-0023)", () => {
+  let conApp: Server;
+  let puertoApp = 0;
+  beforeAll(async () => {
+    const pd = (demonio.address() as AddressInfo).port;
+    conApp = crearLector({
+      demonio: new URL(`http://127.0.0.1:${String(pd)}`),
+      sesionDe: () => sesion,
+      entrar: ENTRAR,
+      sesion: SESION,
+      plazoMs: 2000,
+      paginaClave: paginaClaveDe,
+      paginaApp: paginaAppDe,
+      origen: "https://servidor.example",
+    });
+    await new Promise<void>((ok) => conApp.listen(0, "127.0.0.1", ok));
+    puertoApp = (conApp.address() as AddressInfo).port;
+  });
+  afterAll(async () => {
+    await new Promise((ok) => conApp.close(ok));
+  });
+  const pedirApp = (ruta: string, method = "GET", headers: Record<string, string> = {}) =>
+    new Promise<{ estado: number; headers: IncomingHttpHeaders; cuerpo: string }>((ok, mal) => {
+      const q = request(
+        { host: "127.0.0.1", port: puertoApp, path: ruta, method, headers },
+        (r) => {
+          const t: Buffer[] = [];
+          r.on("data", (b: Buffer) => t.push(b));
+          r.on("end", () => {
+            ok({
+              estado: r.statusCode ?? 0,
+              headers: r.headers,
+              cuerpo: Buffer.concat(t).toString("utf8"),
+            });
+          });
+        },
+      );
+      q.on("error", mal);
+      q.end();
+    });
+  const misKbs = (kbs: unknown) => {
+    respuestas.set("/", {
+      estado: 200,
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { kbs } }),
+    });
+  };
+  const CON_REVISION = {
+    kb_id: "k",
+    title: "K",
+    role: "viewer",
+    encryption: "none",
+    review_enabled: true,
+  };
+
+  it("la página de la app es la del editor (src/editor/rutas.ts): la portada, el índice; un nodo, su página", () => {
+    for (const kb of ["k", "7c1d4e2a-93b5-4f60-8a1e-5b2c9d0f6e34", "a".repeat(63)]) {
+      expect(paginaAppDe({ tipo: "portada", kb })).toBe(rutaDe({ vista: "indice", kb }));
+      for (const id of ["n1", "a/b", "50%", "¿qué?#x", "ñ €", "..x", "revisiones", "clave"])
+        expect(paginaAppDe({ tipo: "pagina", kb, id }), id).toBe(
+          rutaDe({ vista: "nodo", kb, nodo: id }),
+        );
+      expect(paginaAppDe({ tipo: "etiquetas", kb })).toBe(rutaDe({ vista: "indice", kb }));
+      for (const etiqueta of ["x", "ámbito", "a@b#c%d_e"])
+        expect(paginaAppDe({ tipo: "etiqueta", kb, etiqueta }), etiqueta).toBe(
+          tagHref(kb, etiqueta, ""),
+        );
+      for (const r of [
+        { tipo: "explorador", kb },
+        { tipo: "sitio", kb, nombre: "changes" },
+      ] as const)
+        expect(paginaAppDe(r), r.tipo).toBeNull();
+    }
+  });
+
+  it("la 404 del sitio y my_kbs dice la KB con la revisión encendida: 302 a la app, sin cuerpo y sin guardarse", async () => {
+    misKbs([CON_REVISION]);
+    for (const [ruta, destino] of [
+      ["/kb/k/n1", "/_/editor/k/nodo/n1"],
+      ["/kb/k/", "/_/editor/k/"],
+      ["/kb/k/a%2Fb", "/_/editor/k/nodo/a%2Fb"],
+    ] as const) {
+      for (const method of ["GET", "HEAD"]) {
+        const r = await pedirApp(ruta, method);
+        expect([r.estado, r.headers["location"]], `${method} ${ruta}`).toEqual([302, destino]);
+        expect(r.cuerpo).toBe("");
+        expect(r.headers["cache-control"]).toBe("private, no-store");
+        expect(r.headers["vary"]).toBe("Cookie");
+      }
+    }
+    // my_kbs, con el token de la persona (lo que ella ya sabe).
+    const mis = llegadas.filter((l) => l.url === "/");
+    expect(mis.length).toBeGreaterThan(0);
+    for (const l of mis) expect(l.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("sin la revisión encendida en esa KB (o sin saberlo): no lleva a la app; la 404, la de siempre o la de la pista", async () => {
+    const PISTA = noExisteConPista(paginaClaveDe, "k");
+    for (const [kbs, esperada] of [
+      // De la KB: la de siempre.
+      [[{ ...CON_REVISION, review_enabled: false }], NO_EXISTE],
+      [[{ ...CON_REVISION, review_enabled: "true" }], NO_EXISTE],
+      [[{ ...CON_REVISION, review_enabled: 1 }], NO_EXISTE],
+      [[{ kb_id: "k", role: "viewer" }], NO_EXISTE],
+      [
+        [
+          { ...CON_REVISION, kb_id: "k-" },
+          { kb_id: "k", review_enabled: false },
+        ],
+        NO_EXISTE,
+      ],
+      // No es de la KB (con otras, o lo que no es una KB): la de la pista.
+      [[{ ...CON_REVISION, kb_id: "otra" }], PISTA],
+      [[null, "k", ["k", true]], PISTA],
+      // my_kbs sin su forma: no se sabe, la de siempre.
+      [{ k: CON_REVISION }, NO_EXISTE],
+    ] as const) {
+      respuestas = new Map();
+      misKbs(kbs);
+      const r = await pedirApp("/kb/k/n1");
+      expect([r.estado, r.cuerpo], JSON.stringify(kbs)).toEqual([404, esperada]);
+      expect(r.headers.location, JSON.stringify(kbs)).toBeUndefined();
+    }
+    for (const poner of [
+      () => respuestas.set("/", { estado: 403, cabeceras: {}, cuerpo: "{}" }),
+      () => respuestas.set("/", { estado: 200, cabeceras: {}, cuerpo: "no es JSON" }),
+    ]) {
+      respuestas = new Map();
+      poner();
+      const r = await pedirApp("/kb/k/n1");
+      expect([r.estado, r.cuerpo]).toEqual([404, NO_EXISTE]);
+      expect(r.headers.location).toBeUndefined();
+    }
+  });
+
+  it("las etiquetas, en una KB con la revisión encendida: 302 al índice de la app, con ?etiqueta=", async () => {
+    misKbs([CON_REVISION]);
+    for (const [ruta, destino] of [
+      ["/kb/k/tags", "/_/editor/k/"],
+      ["/kb/k/tags/", "/_/editor/k/"],
+      ["/kb/k/tags/x", "/_/editor/k/?etiqueta=x"],
+      ["/kb/k/tags/x?etiqueta=otra&next=//evil.example", "/_/editor/k/?etiqueta=x"],
+      ["/kb/k/tags/%C3%A1mbito", "/_/editor/k/?etiqueta=%C3%A1mbito"],
+      ["/kb/k/tags/a%23b%25", "/_/editor/k/?etiqueta=a%23b%25"],
+    ] as const) {
+      for (const headers of [{}, NAVEGA]) {
+        const r = await pedirApp(ruta, "GET", headers);
+        expect([r.estado, r.headers["location"]], ruta).toEqual([302, destino]);
+      }
+    }
+  });
+
+  it("una etiqueta mal formada no lleva a ningún sitio: la 404, sin Location", async () => {
+    misKbs([CON_REVISION]);
+    for (const ruta of [
+      "/kb/k/tags/a%20b",
+      "/kb/k/tags/a.b",
+      "/kb/k/tags/a%2Fb",
+      "/kb/k/tags/%2F%2Fevil.example",
+      "/kb/k/tags/a%0d%0ab",
+      "/kb/k/tags/a%26x%3D1",
+      "/kb/k/tags/%ff",
+      "/kb/k/tags//",
+      `/kb/k/tags/${"a".repeat(65)}`,
+    ]) {
+      for (const headers of [{}, NAVEGA]) {
+        const r = await pedirApp(ruta, "GET", headers);
+        expect([r.estado, r.headers["location"]], ruta).toEqual([404, undefined]);
+      }
+    }
+  });
+
+  it("el explorador y las páginas de un componente: la 404 (la app no tiene la suya)", async () => {
+    misKbs([CON_REVISION]);
+    for (const ruta of ["/kb/k/explorer.json", "/kb/k/site/changes"]) {
+      const r = await pedirApp(ruta);
+      expect([r.estado, r.headers["location"]], ruta).toEqual([404, undefined]);
+    }
+  });
+
+  it("la puerta de grupo no lleva a la app: es otra negativa (la persona no pasa del demonio)", async () => {
+    respuestas.set("/kb/k/n", {
+      estado: 403,
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ error: "insufficient_scope", kind: "group_required" }),
+    });
+    misKbs([CON_REVISION]);
+    const r = await pedirApp("/kb/k/n");
+    expect([r.estado, r.headers["location"]]).toEqual([404, undefined]);
+  });
+
+  it("una página que el sitio sirve se sirve, sin preguntar a my_kbs", async () => {
+    respuestas.set("/kb/k/n1", {
+      estado: 200,
+      cabeceras: { ...DE_PAGINA, "Content-Type": "text/html" },
+      cuerpo: "<main>de verdad</main>",
+    });
+    misKbs([CON_REVISION]);
+    const r = await pedirApp("/kb/k/n1");
+    expect([r.estado, r.cuerpo]).toEqual([200, "<main>de verdad</main>"]);
+    expect(llegadas.some((l) => l.url === "/")).toBe(false);
+  });
+
+  // ADR-0023, paso 2: en una navegación del navegador, toda KB de la persona.
+  const NAVEGA = { "Sec-Fetch-Mode": "navigate" };
+  const DEL_SITIO = {
+    estado: 200,
+    cabeceras: { ...DE_PAGINA, "Content-Type": "text/html" },
+    cuerpo: "<main>del sitio</main>",
+  };
+
+  it("navegación a una KB de la persona (my_kbs la dice, con cualquier papel, con la revisión o sin ella): 302 a la app, sin pedir la página del sitio", async () => {
+    for (const kb of [
+      CON_REVISION,
+      { ...CON_REVISION, review_enabled: false },
+      { kb_id: "k", role: "editor" },
+      { kb_id: "k" },
+    ]) {
+      respuestas = new Map();
+      misKbs([{ kb_id: "otra" }, kb]);
+      // El sitio la serviría: aun así, a la app.
+      respuestas.set("/kb/k/n1", DEL_SITIO);
+      respuestas.set("/kb/k/", DEL_SITIO);
+      for (const [ruta, destino] of [
+        ["/kb/k/n1", "/_/editor/k/nodo/n1"],
+        ["/kb/k/", "/_/editor/k/"],
+        ["/kb/k/a%2Fb", "/_/editor/k/nodo/a%2Fb"],
+      ] as const) {
+        for (const method of ["GET", "HEAD"]) {
+          llegadas.length = 0;
+          const r = await pedirApp(ruta, method, NAVEGA);
+          const que = `${JSON.stringify(kb)} ${method} ${ruta}`;
+          expect([r.estado, r.headers["location"]], que).toEqual([302, destino]);
+          expect(r.cuerpo).toBe("");
+          expect(r.headers["cache-control"]).toBe("private, no-store");
+          // Depende también de si es una navegación: si un día se guardase, no para lo que no navega.
+          expect(r.headers["vary"]).toBe("Cookie, Sec-Fetch-Mode");
+          // Solo my_kbs, con el token de la persona (lo que ella ya sabe); la página del sitio, no.
+          expect(
+            llegadas.map((l) => l.url),
+            que,
+          ).toEqual(["/"]);
+          expect(llegadas[0]?.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+        }
+      }
+    }
+  });
+
+  it("lo que no es una navegación (un programa, una exportación): la página del sitio, sin preguntar a my_kbs", async () => {
+    misKbs([{ kb_id: "k", review_enabled: false }]);
+    respuestas.set("/kb/k/n1", DEL_SITIO);
+    for (const h of [
+      {},
+      { "Sec-Fetch-Mode": "cors" },
+      { "Sec-Fetch-Mode": "no-cors" },
+      { "Sec-Fetch-Mode": "same-origin" },
+      { "Sec-Fetch-Mode": "Navigate" },
+      { "Sec-Fetch-Mode": "navigate, navigate" },
+    ]) {
+      llegadas.length = 0;
+      const r = await pedirApp("/kb/k/n1", "GET", h);
+      expect([r.estado, r.cuerpo], JSON.stringify(h)).toEqual([200, "<main>del sitio</main>"]);
+      expect(llegadas.map((l) => l.url)).toEqual(["/kb/k/n1"]);
+    }
+  });
+
+  it("navegación de quien no es de la KB, o si my_kbs no contesta con su forma: lo de antes (la página del sitio, o la 404 de siempre o la de la pista), y my_kbs una vez", async () => {
+    const PISTA = noExisteConPista(paginaClaveDe, "k");
+    const casos: [() => void, string][] = [
+      // No es de la KB (con otras, o lo que no es una KB): la de la pista.
+      [
+        () => {
+          misKbs([{ ...CON_REVISION, kb_id: "otra" }]);
+        },
+        PISTA,
+      ],
+      [
+        () => {
+          misKbs([{ ...CON_REVISION, kb_id: "k-" }]);
+        },
+        PISTA,
+      ],
+      [
+        () => {
+          misKbs([null, "k", ["k", true], { kb_id: ["k"] }]);
+        },
+        PISTA,
+      ],
+      [
+        () => {
+          misKbs([]);
+        },
+        PISTA,
+      ],
+      // my_kbs sin su forma: no se sabe, la de siempre.
+      [
+        () => {
+          misKbs({ k: CON_REVISION });
+        },
+        NO_EXISTE,
+      ],
+      [() => respuestas.set("/", { estado: 403, cabeceras: {}, cuerpo: "{}" }), NO_EXISTE],
+      [() => respuestas.set("/", { estado: 200, cabeceras: {}, cuerpo: "no es JSON" }), NO_EXISTE],
+    ];
+    for (const [poner, esperada] of casos) {
+      respuestas = new Map();
+      poner();
+      llegadas.length = 0;
+      const r = await pedirApp("/kb/k/n1", "GET", NAVEGA);
+      expect([r.estado, r.cuerpo], esperada).toEqual([404, esperada]);
+      expect(r.headers.location).toBeUndefined();
+      expect(llegadas.map((l) => l.url)).toEqual(["/", "/kb/k/n1"]);
+      // Y si el sitio la sirve, se sirve como antes.
+      respuestas.set("/kb/k/n1", DEL_SITIO);
+      const s = await pedirApp("/kb/k/n1", "GET", NAVEGA);
+      expect([s.estado, s.cuerpo]).toEqual([200, "<main>del sitio</main>"]);
+    }
+  });
+
+  it("navegación de un miembro a una etiqueta en una KB sin revisión: 302 a la app, con la etiqueta codificada, sin pedir la del sitio", async () => {
+    misKbs([{ ...CON_REVISION, review_enabled: false }]);
+    respuestas.set("/kb/k/tags/%C3%A1mbito", DEL_SITIO);
+    llegadas.length = 0;
+    const r = await pedirApp("/kb/k/tags/%C3%A1mbito", "GET", NAVEGA);
+    expect([r.estado, r.headers["location"]]).toEqual([302, "/_/editor/k/?etiqueta=%C3%A1mbito"]);
+    expect(llegadas.map((l) => l.url)).toEqual(["/"]);
+  });
+
+  it("navegación de quien no es de la KB a una etiqueta: sin Location, y la misma respuesta que para una página", async () => {
+    misKbs([{ ...CON_REVISION, kb_id: "otra" }]);
+    const pagina = await pedirApp("/kb/k/n1", "GET", NAVEGA);
+    for (const ruta of ["/kb/k/tags/x", "/kb/k/tags", "/kb/k/tags/"]) {
+      const r = await pedirApp(ruta, "GET", NAVEGA);
+      expect(r.headers.location, ruta).toBeUndefined();
+      expect([r.estado, r.cuerpo], ruta).toEqual([pagina.estado, pagina.cuerpo]);
+    }
+    expect(pagina.estado).toBe(404);
+  });
+
+  it("/kb/<kb>/tags/ sin navegar, en una KB sin revisión: la página de etiquetas del sitio, pedida sin la barra", async () => {
+    misKbs([{ ...CON_REVISION, review_enabled: false }]);
+    respuestas.set("/kb/k/tags", DEL_SITIO);
+    llegadas.length = 0;
+    const r = await pedirApp("/kb/k/tags/");
+    expect([r.estado, r.headers["location"], r.cuerpo]).toEqual([
+      200,
+      undefined,
+      "<main>del sitio</main>",
+    ]);
+    expect(llegadas.map((l) => l.url)).toEqual(["/kb/k/tags"]);
+  });
+
+  it("navegación al explorador o a las páginas de un componente: lo del sitio, primero (la app no tiene la suya)", async () => {
+    misKbs([{ kb_id: "k" }]);
+    for (const ruta of ["/kb/k/explorer.json", "/kb/k/site/changes"]) {
+      llegadas.length = 0;
+      const r = await pedirApp(ruta, "GET", NAVEGA);
+      expect([r.estado, r.headers["location"]], ruta).toEqual([404, undefined]);
+      expect(llegadas[0]?.url, ruta).toBe(ruta);
+    }
+  });
+
+  it("navegación con my_kbs lento: a PLAZO_A_LA_APP_MS, la página del sitio (aunque el demonio tenga más plazo)", async () => {
+    const pd = (demonio.address() as AddressInfo).port;
+    const paciente = crearLector({
+      demonio: new URL(`http://127.0.0.1:${String(pd)}`),
+      sesionDe: () => sesion,
+      entrar: ENTRAR,
+      sesion: SESION,
+      plazoMs: 10_000,
+      paginaClave: paginaClaveDe,
+      paginaApp: paginaAppDe,
+    });
+    await new Promise<void>((ok) => paciente.listen(0, "127.0.0.1", ok));
+    try {
+      respuestas.set("/", {
+        estado: 200,
+        cabeceras: { "content-type": "application/json" },
+        cuerpo: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { kbs: [{ kb_id: "k" }] } }),
+        // Contestaría (y llevaría a la app) dentro del plazo del demonio, no en el de la ida a la app.
+        retrasoMs: PLAZO_A_LA_APP_MS + 1_000,
+      });
+      respuestas.set("/kb/k/n1", DEL_SITIO);
+      const pp = (paciente.address() as AddressInfo).port;
+      const r = await new Promise<{ estado: number; cuerpo: string }>((ok, mal) => {
+        const q = request(
+          { host: "127.0.0.1", port: pp, path: "/kb/k/n1", headers: NAVEGA },
+          (res) => {
+            const t: Buffer[] = [];
+            res.on("data", (b: Buffer) => t.push(b));
+            res.on("end", () => {
+              ok({ estado: res.statusCode ?? 0, cuerpo: Buffer.concat(t).toString("utf8") });
+            });
+          },
+        );
+        q.on("error", mal);
+        q.end();
+      });
+      expect([r.estado, r.cuerpo]).toEqual([200, "<main>del sitio</main>"]);
+    } finally {
+      await new Promise((ok) => paciente.close(ok));
+    }
+  });
+
+  it("navegación tras la puerta de grupo: el demonio rechaza también my_kbs, y es la 404", async () => {
+    const GRUPO = {
+      estado: 403,
+      cabeceras: { "content-type": "application/json" },
+      cuerpo: JSON.stringify({ error: "insufficient_scope", kind: "group_required" }),
+    };
+    respuestas.set("/kb/k/n", GRUPO);
+    respuestas.set("/", GRUPO);
+    const r = await pedirApp("/kb/k/n", "GET", NAVEGA);
+    expect([r.estado, r.headers["location"], r.cuerpo]).toEqual([404, undefined, NO_EXISTE]);
+  });
+
+  it("sin la app (un servidor sin editor): la 404 de siempre, y my_kbs no se pide (tampoco navegando)", async () => {
+    misKbs([CON_REVISION]);
+    const r = await pedir("/kb/k/n1", "GET", { "Sec-Fetch-Mode": "navigate" });
     expect(r.cuerpo).toBe(NO_EXISTE);
     expect(llegadas.some((l) => l.url === "/")).toBe(false);
   });

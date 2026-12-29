@@ -14,11 +14,21 @@
 import { ChangeSet } from "@codemirror/state";
 import type { Autoridad } from "./autoridad.ts";
 import { CampoInvalido } from "./campos.ts";
-import type { CambioSerial, DePestana, DeTrabajador, ModoNodo } from "./mensajes.ts";
+import type { CambioSerial, DePestana, DeTrabajador, ModoNodo, Motivo } from "./mensajes.ts";
+import { KIND_CLAVE_CERRADA } from "./mensajes.ts";
 import { TopeDelNodo } from "./autoridad.ts";
+import { isNoAccess } from "./no-access.ts";
 import { NodoBloqueado, type NodoCompartido, NodoSoloLectura } from "./nodo.ts";
 import { aFilaColumna, dePosicionMae, type FilaColumna, type PresenciaMae } from "./presencia.ts";
-import { ErrorMae, type NodoDeLaKb, type ProveedorMae } from "./proveedor.ts";
+import {
+  ErrorMae,
+  type NodoDeLaKb,
+  type ProveedorMae,
+  SesionTerminada,
+  SinConexion,
+  SinClaveAbierta,
+  SinRespuesta,
+} from "./proveedor.ts";
 
 /** Los tiempos de la presencia, en milisegundos (las pruebas los acortan). */
 export interface TiemposPresencia {
@@ -121,7 +131,15 @@ function modoDe(n: NodoCompartido): ModoNodo {
   const parado = n.bloqueado;
   return {
     soloLectura: n.soloLectura,
-    ...(parado ? { parado: { motivo: parado.motivo, mensaje: parado.message } } : {}),
+    ...(parado
+      ? {
+          parado: {
+            motivo: parado.motivo,
+            mensaje: parado.message,
+            ...(parado.motivoSesion === undefined ? {} : { motivoSesion: parado.motivoSesion }),
+          },
+        }
+      : {}),
   };
 }
 
@@ -134,10 +152,12 @@ export class Despachador {
   private proveedor: ProveedorMae | undefined;
   /** Las páginas cuyo título de la lista tiene que seguir al del contenido (con su temporizador). */
   private readonly titulosPorListar = new Map<string, ReturnType<typeof setTimeout>>();
-  private estado: { estado: string; detalle?: string } = { estado: "conectando" };
+  private estado: { estado: string; detalle?: string; motivo?: Motivo } = { estado: "conectando" };
   private readonly pestanas = new Set<Pestana>();
   /** Los nodos de la KB, lo último que dijo la colección (para el índice). */
   private listaNodos: readonly NodoDeLaKb[] | undefined;
+  /** Por qué no llega la lista de nodos ahora (proveedor.alFallarLista), si no llega. */
+  private falloLista: string | undefined;
   /** Cada objeto de nodo, suscrito una vez (un nodo quitado y vuelto a abrir es otro objeto). */
   private readonly suscritos = new WeakSet<NodoCompartido>();
   /** La pestaña cuyo cambio de un campo se está escribiendo (su respuesta lleva los campos). */
@@ -281,6 +301,104 @@ export class Despachador {
     return this.proveedor?.hayPendiente ?? false;
   }
 
+  /** Crea el proveedor de `config` y lo escucha; lo que diga uno que ya no es el de ahora, no cuenta. */
+  private montarProveedor(config: Configuracion): void {
+    const prov = this.crear(config);
+    this.proveedor = prov;
+    prov.alCambiarNodos((nodos) => {
+      if (this.proveedor !== prov) return;
+      this.listaNodos = nodos;
+      for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);
+    });
+    prov.alFallarLista((motivo) => {
+      if (this.proveedor !== prov) return;
+      this.falloLista = motivo;
+      for (const q of this.pestanas)
+        if (q.indice)
+          this.enviar(q, { t: "indice-fallo", ...(motivo === undefined ? {} : { motivo }) });
+    });
+    prov.alPresencia((nodo, p) => {
+      if (this.proveedor !== prov) return;
+      this.presenciaDeOtro(nodo, p);
+    });
+    // El nodo del cursor vuelve a poder anunciar (una conexión nueva, o traído tras fallar):
+    // lo de antes se mandó por otra sesión o no salió, así que otra vez, sin esperar a la
+    // repetición.
+    prov.alNodoListo((nodo) => {
+      if (this.proveedor !== prov) return;
+      if (this.miCursor?.id !== nodo) return;
+      this.ultimoEnviado = "";
+      this.programarAviso();
+    });
+    prov.alCambiarEstado((estado, detalle, motivo) => {
+      if (this.proveedor !== prov) return;
+      // Sin conexión no se sabe quién sigue: fuera los cursores de los demás (vuelven con la
+      // conexión, en su siguiente aviso).
+      if (estado === "sin-conexion" || estado === "bloqueado" || estado === "cerrado") {
+        this.quitarPresentes();
+      }
+      // La sesión terminó: la lista de nodos ya no es de fiar (no se le da a quien la pida).
+      if (estado === "bloqueado" || estado === "cerrado") this.listaNodos = undefined;
+
+      // Volver es llegar a en línea desde sin conexión (o conectando), no desde sincronizando
+      // (que va y viene al editar: no se adelanta la pausa del título).
+      const antes = this.estado.estado;
+      const volvio = estado === "en-linea" && (antes === "sin-conexion" || antes === "conectando");
+      this.estado = {
+        estado,
+        ...(detalle === undefined ? {} : { detalle }),
+        ...(motivo === undefined ? {} : { motivo }),
+      };
+      this.difundirEstado();
+      // Con la conexión de vuelta, los títulos de la lista que no pudieron salir (una petición
+      // que falló sin conexión) salen ya: si no, en una KB sin clave esperaban a otro cambio
+      // del título (y el índice no seguía al título).
+      if (volvio) for (const n of [...this.titulosPorListar.keys()]) this.listarTituloLuego(n, 0);
+    });
+  }
+
+  /**
+   * Tras vincular la clave a la cuenta, o al llegar el alta en la KB (la página de la clave): si la
+   * sesión terminó por eso (ProveedorMae.reanudable: sin clave vinculada, o aún sin ser miembro), otro
+   * proveedor vuelve a conectar, y las pestañas lo saben por su estado. Con algo sin mandar, nunca:
+   * se perdería. Da si reconectó.
+   */
+  reconectar(): boolean {
+    return this.intentarReconectar() === "si";
+  }
+
+  /**
+   * Como reconectar, diciendo por qué no: «no» (no hay sesión que reanudar, o aún no terminó) o
+   * «algo-abierto». Con algo sin mandar, o con una página abierta en alguna pestaña, nunca: lo que una
+   * pestaña guarda sin que este SharedWorker lo sepa (un cambio rechazado al pararse la sesión) se
+   * perdería al montar la vista otra vez. Tras 4410 (la clave revocada) la sesión puede pararse a
+   * mitad de escribir.
+   */
+  intentarReconectar(): ResultadoReconexion {
+    const viejo = this.proveedor;
+    if (this.config === undefined || viejo === undefined || !viejo.reanudable) return "no";
+    if (
+      viejo.hayPendiente ||
+      [...this.pestanas].some((q) => q.nodos.size > 0 || q.abriendo.size > 0)
+    )
+      return "algo-abierto";
+    // Lo del proveedor de antes ya no vale: sus nodos (parados), su lista y por qué no llegaba.
+    this.listaNodos = undefined;
+    this.falloLista = undefined;
+    for (const q of this.pestanas) {
+      q.nodos.clear();
+      q.abriendo.clear();
+      // El fallo de la lista de antes ya no vale: la pestaña del índice deja de decirlo.
+      if (q.indice) this.enviar(q, { t: "indice-fallo" });
+    }
+    this.quitarPresentes();
+    this.estado = { estado: "conectando" };
+    this.montarProveedor(this.config);
+    viejo.cerrar();
+    this.difundirEstado();
+    return "si";
+  }
+
   conectar(puerto: Puerto): void {
     const p: Pestana = { puerto, nodos: new Map(), abriendo: new Set() };
     this.pestanas.add(p);
@@ -302,8 +420,41 @@ export class Despachador {
     }
   }
 
+  /**
+   * Lo que no salió de una petición de la pestaña («leer», «pagina», «restore»), por «leido»: su texto
+   * y su kind, el de MAE o «no_connection» si no hubo conexión (la pestaña lo dice en su idioma; el
+   * texto de aquí no es para la persona). Las tres, igual.
+   */
+  private fallo(p: Pestana, id: number, e: unknown, sinRespuestaAparte = false): void {
+    // Un acto que salió y no tuvo respuesta (restaurar): «no_answer», no «no_connection»: el demonio
+    // puede haberlo hecho.
+    const kind =
+      e instanceof ErrorMae
+        ? e.tipo
+        : e instanceof SinClaveAbierta
+          ? KIND_CLAVE_CERRADA
+          : sinRespuestaAparte && e instanceof SinRespuesta
+            ? "no_answer"
+            : e instanceof SinConexion
+              ? "no_connection"
+              : undefined;
+    this.enviar(p, {
+      t: "leido",
+      id,
+      error: e instanceof Error ? e.message : String(e),
+      ...(kind === undefined ? {} : { kind }),
+    });
+  }
+
+  /** Sin proveedor (aún sin la configuración de la pestaña): sin conexión. */
+  private sinConexion(p: Pestana, id: number): void {
+    this.fallo(p, id, new SinConexion("sin conexión con MAE"));
+  }
+
   /** El índice a una pestaña, si ya se sabe (si no, llega cuando lo diga la colección). */
   private enviarIndice(p: Pestana): void {
+    if (this.falloLista !== undefined)
+      this.enviar(p, { t: "indice-fallo", motivo: this.falloLista });
     if (!this.listaNodos) return;
     this.enviar(p, { t: "indice", nodos: this.listaNodos.map((n) => ({ ...n })) });
   }
@@ -311,7 +462,8 @@ export class Despachador {
   private atender(p: Pestana, m: DePestana): void {
     if (p.rechazada !== undefined && m.t !== "adios") {
       if (m.t === "abrir") this.enviar(p, { t: "no-abierto", nodo: m.nodo, mensaje: p.rechazada });
-      if (m.t === "leer" || m.t === "pagina")
+      // Todo lo que espera respuesta la tiene: también restaurar.
+      if (m.t === "leer" || m.t === "pagina" || m.t === "restore")
         this.enviar(p, { t: "leido", id: m.id, error: p.rechazada });
       return;
     }
@@ -320,44 +472,7 @@ export class Despachador {
         const config = { editor: m.editor, kb: m.kb, url: m.url };
         if (!this.config) {
           this.config = config;
-          this.proveedor = this.crear(config);
-          this.proveedor.alCambiarNodos((nodos) => {
-            this.listaNodos = nodos;
-            for (const q of this.pestanas) if (q.indice) this.enviarIndice(q);
-          });
-          this.proveedor.alPresencia((nodo, p) => {
-            this.presenciaDeOtro(nodo, p);
-          });
-          // El nodo del cursor vuelve a poder anunciar (una conexión nueva, o traído tras fallar):
-          // lo de antes se mandó por otra sesión o no salió, así que otra vez, sin esperar a la
-          // repetición.
-          this.proveedor.alNodoListo((nodo) => {
-            if (this.miCursor?.id !== nodo) return;
-            this.ultimoEnviado = "";
-            this.programarAviso();
-          });
-          this.proveedor.alCambiarEstado((estado, detalle) => {
-            // Sin conexión no se sabe quién sigue: fuera los cursores de los demás (vuelven con la
-            // conexión, en su siguiente aviso).
-            if (estado === "sin-conexion" || estado === "bloqueado" || estado === "cerrado") {
-              this.quitarPresentes();
-            }
-            // La sesión terminó: la lista de nodos ya no es de fiar (no se le da a quien la pida).
-            if (estado === "bloqueado" || estado === "cerrado") this.listaNodos = undefined;
-
-            // Volver es llegar a en línea desde sin conexión (o conectando), no desde sincronizando
-            // (que va y viene al editar: no se adelanta la pausa del título).
-            const antes = this.estado.estado;
-            const volvio =
-              estado === "en-linea" && (antes === "sin-conexion" || antes === "conectando");
-            this.estado = { estado, ...(detalle === undefined ? {} : { detalle }) };
-            this.difundirEstado();
-            // Con la conexión de vuelta, los títulos de la lista que no pudieron salir (una petición
-            // que falló sin conexión) salen ya: si no, en una KB sin clave esperaban a otro cambio
-            // del título (el flujo 14, una vez, a 390: el índice no siguió al título).
-            if (volvio)
-              for (const n of [...this.titulosPorListar.keys()]) this.listarTituloLuego(n, 0);
-          });
+          this.montarProveedor(config);
         } else if (
           this.config.editor !== config.editor ||
           this.config.kb !== config.kb ||
@@ -372,6 +487,10 @@ export class Despachador {
         this.enviar(p, { t: "estado", ...this.estado, pendiente: this.hayPendiente });
         return;
       }
+      case "retry-access":
+        // Only from that state: while the new provider connects, a second request does nothing.
+        if (isNoAccess(this.estado.motivo)) this.reconectar();
+        return;
       case "abrir":
         p.abriendo.add(m.nodo);
         void this.abrir(p, m.nodo);
@@ -422,7 +541,7 @@ export class Despachador {
         const id = m.id;
         const prov = this.proveedor;
         if (!prov) {
-          this.enviar(p, { t: "leido", id, error: "sin conexión con MAE" });
+          this.sinConexion(p, id);
           return;
         }
         // Cada acción, por su nombre, con lo suyo de su tipo: lo que no lo es no sale (nunca se toma
@@ -449,13 +568,7 @@ export class Despachador {
             this.enviar(p, { t: "leido", id, resultado });
           },
           (e: unknown) => {
-            const kind = e instanceof ErrorMae ? e.tipo : undefined;
-            this.enviar(p, {
-              t: "leido",
-              id,
-              error: e instanceof Error ? e.message : String(e),
-              ...(kind === undefined ? {} : { kind }),
-            });
+            this.fallo(p, id, e);
           },
         );
         return;
@@ -464,7 +577,7 @@ export class Despachador {
         const id = m.id;
         const prov = this.proveedor;
         if (!prov) {
-          this.enviar(p, { t: "leido", id, error: "sin conexión con MAE" });
+          this.sinConexion(p, id);
           return;
         }
         // Lo de la pestaña, de su tipo: un id y dos versiones enteras, la que se restaura antes que la
@@ -486,13 +599,7 @@ export class Despachador {
             this.enviar(p, { t: "leido", id, resultado });
           },
           (e: unknown) => {
-            const kind = e instanceof ErrorMae ? e.tipo : undefined;
-            this.enviar(p, {
-              t: "leido",
-              id,
-              error: e instanceof Error ? e.message : String(e),
-              ...(kind === undefined ? {} : { kind }),
-            });
+            this.fallo(p, id, e, true);
           },
         );
         return;
@@ -501,7 +608,7 @@ export class Despachador {
         const id = m.id;
         const prov = this.proveedor;
         if (!prov) {
-          this.enviar(p, { t: "leido", id, error: "sin conexión con MAE" });
+          this.sinConexion(p, id);
           return;
         }
         prov.leer(m.metodo, m.params).then(
@@ -509,13 +616,7 @@ export class Despachador {
             this.enviar(p, { t: "leido", id, resultado });
           },
           (e: unknown) => {
-            const kind = e instanceof ErrorMae ? e.tipo : undefined;
-            this.enviar(p, {
-              t: "leido",
-              id,
-              error: e instanceof Error ? e.message : String(e),
-              ...(kind === undefined ? {} : { kind }),
-            });
+            this.fallo(p, id, e);
           },
         );
         return;
@@ -530,13 +631,17 @@ export class Despachador {
         p.abriendo.delete(m.nodo);
         p.nodos.delete(m.nodo);
         this.olvidarCursor(p, m.nodo);
-        if (abierto) this.recortar(abierto.nodo);
+        if (abierto) {
+          this.recortar(abierto.nodo);
+          this.soltarSiNadie(m.nodo);
+        }
         return;
       }
       case "adios":
         this.pestanas.delete(p);
         for (const id of p.nodos.keys()) this.olvidarCursor(p, id);
         for (const { nodo } of p.nodos.values()) this.recortar(nodo);
+        for (const id of p.nodos.keys()) this.soltarSiNadie(id);
         p.puerto.close();
         return;
     }
@@ -551,7 +656,10 @@ export class Despachador {
       const nodo = await this.proveedor.abrirNodo(id);
       // Lo cerró (o se fue) mientras se abría: no se le da (si no, fijaría para siempre lo que se
       // puede olvidar de ese nodo).
-      if (!p.abriendo.delete(id) || !this.pestanas.has(p)) return;
+      if (!p.abriendo.delete(id) || !this.pestanas.has(p)) {
+        this.soltarSiNadie(id);
+        return;
+      }
       this.suscribir(id, nodo);
       const version = nodo.autoridad.version;
       p.nodos.set(id, { nodo, version });
@@ -573,8 +681,20 @@ export class Despachador {
         t: "no-abierto",
         nodo: id,
         mensaje: e instanceof Error ? e.message : String(e),
+        ...(e instanceof NodoBloqueado && e.motivo === "retirado"
+          ? { motivo: "retirado" as const }
+          : {}),
+        ...(e instanceof SesionTerminada && e.motivo !== undefined
+          ? { motivoSesion: e.motivo }
+          : {}),
       });
     }
+  }
+
+  /** Si ninguna pestaña tiene el nodo ni lo está abriendo, el proveedor puede soltarlo. */
+  private soltarSiNadie(id: string): void {
+    for (const q of this.pestanas) if (q.nodos.has(id) || q.abriendo.has(id)) return;
+    this.proveedor?.soltarNodo(id);
   }
 
   private suscribir(id: string, nodo: NodoCompartido): void {
@@ -944,3 +1064,6 @@ export class Despachador {
     }
   }
 }
+
+/** Lo que dio Despachador.intentarReconectar: reconectó, no tocaba, o no, porque se perdería algo. */
+export type ResultadoReconexion = "si" | "no" | "algo-abierto";

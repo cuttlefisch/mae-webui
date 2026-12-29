@@ -11,8 +11,16 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
+import { TODAS } from "./pasarela.ts";
 import { VERSION_DESARROLLO } from "./registro.ts";
 import { RUTA_PROPIA, type OpcionesServidor } from "./servidor.ts";
+import {
+  MAPA_MAX_BYTES,
+  MapaInvalido,
+  leerMapaAntiguas,
+  type MapaAntiguas,
+} from "./rutas-antiguas.ts";
+import { esKbId } from "../../comun/ids.ts";
 
 /** Lo que lee de un fichero: como mucho `max` + 1 bytes (para ver si pasa del tope); lanza si no puede. */
 export type LeerFichero = (ruta: string, max: number) => Buffer;
@@ -46,6 +54,8 @@ export interface Escucha {
 export interface Configuracion {
   opciones: OpcionesServidor;
   escucha: Escucha;
+  /** El puerto interno (la salud y las métricas; interno.ts), si se pidió. */
+  interno?: Escucha;
 }
 
 /** Las variables que se leen. Cualquier otra MAE_WEB_… es un error: una errata no se ignora. */
@@ -66,11 +76,26 @@ export const VARIABLES = {
   proxies: "MAE_WEB_PROXY_DE_CONFIANZA",
   version: "MAE_WEB_VERSION",
   inicio: "MAE_WEB_INICIO",
+  kbPorOmision: "MAE_WEB_KB_POR_OMISION",
+  kbsAntiguas: "MAE_WEB_KBS_ANTIGUAS",
+  rutasAntiguas: "MAE_WEB_RUTAS_ANTIGUAS",
   firmar: "MAE_WEB_FIRMAR_KBS",
+  contacto: "MAE_WEB_CONTACTO_ACCESO",
+  esperaAlta: "MAE_WEB_ESPERA_ALTA_MIN",
+  internoPuerto: "MAE_WEB_INTERNO_PUERTO",
+  internoEscucha: "MAE_WEB_INTERNO_ESCUCHA",
+  tokenMetricas: "MAE_WEB_METRICAS_TOKEN_FICHERO",
 } as const;
 
 /** La autoridad extra de Node (la del demonio, si no es de una pública): Node la lee al arrancar. */
 export const CA_EXTRA = "NODE_EXTRA_CA_CERTS";
+
+/**
+ * Con "0" (y solo "0": así lo compara Node), Node no comprueba ningún certificado TLS. Los fetch del
+ * servidor (lector.ts, interno.ts y el proveedor, oidc.ts) no lo fijan petición a petición como
+ * alDemonio (guardas.ts): hasta que haya un único cliente de salida, dependen de que no se arranque así.
+ */
+export const TLS_APAGADO = "NODE_TLS_REJECT_UNAUTHORIZED";
 
 /**
  * El secreto más corto que se admite: 32 caracteres. RFC 6749 §10.10 pide que adivinar una credencial
@@ -91,13 +116,25 @@ export const CA_MAX = 1024 * 1024;
  * - Las sesiones: 10 000 por omisión (sesiones.ts), cada una con sus tokens en memoria.
  * - Las entradas a medias: 1000 por omisión; cualquiera sin sesión puede empezar una.
  * - Los proxies de confianza delante (MAE_WEB_PROXY_DE_CONFIANZA): más de 10 saltos es una errata.
+ * - Lo que la página de la clave espera el alta tras vincular (MAE_WEB_ESPERA_ALTA_MIN, en minutos:
+ *   lo que tarda la sincronización de los grupos, con su margen): más de 4 horas es una errata.
  */
 export const TOPES = {
   plazo: { min: 1_000, max: 120_000 },
   maxSesiones: { min: 1, max: 100_000 },
   maxEntradas: { min: 1, max: 100_000 },
   proxies: { min: 1, max: 10 },
+  esperaAlta: { min: 1, max: 240 },
 } as const;
+
+/**
+ * El buzón de MAE_WEB_CONTACTO_ACCESO: una dirección de correo sencilla, en ASCII (lo que va a un
+ * enlace mailto: sin codificar nada: sin «%», comillas, espacios ni «?»), de 254 caracteres como mucho
+ * (RFC 5321 §4.5.3.1.3).
+ */
+export const CORREO =
+  /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+const CORREO_MAX = 254;
 
 /** La versión que se admite (un commit, una etiqueta): lo que va a cada línea del registro. */
 const VERSION = /^[A-Za-z0-9._-]{1,64}$/;
@@ -188,6 +225,19 @@ function urlHttps(v: string, conConsulta: boolean): boolean {
     // «https://x/?» tiene search "" pero no es la URL sin consulta.
     (conConsulta || (u.search === "" && !v.includes("?")))
   );
+}
+
+/**
+ * Un secreto de un fichero (el del cliente OIDC, el token de /metricas): su contenido sin el salto de
+ * línea final (el de un editor de texto o de `echo`); nada más se quita. null si no es uno válido: de
+ * SECRETO_MIN a SECRETO_MAX caracteres ASCII visibles.
+ */
+function secretoDelFichero(b: Buffer): string | null {
+  let s = b.toString("latin1");
+  if (s.endsWith("\r\n")) s = s.slice(0, -2);
+  else if (s.endsWith("\n")) s = s.slice(0, -1);
+  if (s.length < SECRETO_MIN || s.length > SECRETO_MAX || !VISIBLE.test(s)) return null;
+  return s;
 }
 
 /** El código de un error de E/S (ENOENT, EACCES…), o nada. */
@@ -282,21 +332,23 @@ export function leerConfiguracion(
     problemas.push(`${V.editor}: tiene que ser una ruta absoluta (la carpeta de la construcción)`);
 
   // Las KB en las que el editor firma cada edición (ADR-0017, enmienda del 2026-11-21): kb-id
-  // separados por comas. Solo con el editor; sin la variable, en ninguna.
+  // separados por comas, o «*»: en todas (lo que pide un demonio con require_signed_content_ops, que
+  // vale para todas sus KB: una KB creada después de escribir la lista no queda sin firmar). Solo con
+  // el editor; sin la variable, en ninguna.
   const textoFirmar = opcional(V.firmar);
-  const firmar = textoFirmar === undefined ? [] : textoFirmar.split(",").map((k) => k.trim());
+  const todas = textoFirmar?.trim() === "*";
+  const firmar =
+    textoFirmar === undefined || todas ? [] : textoFirmar.split(",").map((k) => k.trim());
   if (textoFirmar !== undefined) {
-    if (
-      firmar.some((k) => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(k)) ||
-      new Set(firmar).size !== firmar.length
-    )
+    if (!todas && (firmar.some((k) => !esKbId(k)) || new Set(firmar).size !== firmar.length))
       problemas.push(
-        `${V.firmar}: kb-id distintos, separados por comas (minúsculas, cifras y «-»)`,
+        `${V.firmar}: «*» (todas), o kb-id distintos, separados por comas (minúsculas, cifras y «-»)`,
       );
     if (construccion === undefined) problemas.push(`${V.firmar}: solo con ${V.editor}`);
   }
 
   const plazoMs = entero(V.plazo, TOPES.plazo);
+  const esperaAltaMin = entero(V.esperaAlta, TOPES.esperaAlta);
   const maxSesiones = entero(V.maxSesiones, TOPES.maxSesiones);
   const maxEntradas = entero(V.maxEntradas, TOPES.maxEntradas);
 
@@ -313,6 +365,49 @@ export function leerConfiguracion(
     problemas.push(
       `${V.inicio}: una ruta de este servidor (empieza por «/», sin «//» ni espacios)`,
     );
+  // Las direcciones del sitio de antes (antiguas.ts): la KB de /<id> y de
+  // /tags/…, y las de /<kb>/<id> (kb-id distintos, separados por comas). Sin ninguna, ninguna 301.
+  const kbPorOmision = opcional(V.kbPorOmision);
+  if (kbPorOmision !== undefined && !esKbId(kbPorOmision))
+    problemas.push(`${V.kbPorOmision}: un kb-id (minúsculas, cifras y «-»)`);
+  const textoAntiguas = opcional(V.kbsAntiguas);
+  const kbsAntiguas =
+    textoAntiguas === undefined ? [] : textoAntiguas.split(",").map((k) => k.trim());
+  if (
+    textoAntiguas !== undefined &&
+    (kbsAntiguas.some((k) => !esKbId(k)) || new Set(kbsAntiguas).size !== kbsAntiguas.length)
+  )
+    problemas.push(
+      `${V.kbsAntiguas}: kb-id distintos, separados por comas (minúsculas, cifras y «-»)`,
+    );
+  // Y el mapa de las rutas por nombre (rutas-antiguas.ts): un fichero; si no vale, no se arranca.
+  const rutaMapa = opcional(V.rutasAntiguas);
+  let mapa: MapaAntiguas | undefined;
+  if (rutaMapa !== undefined) {
+    if (!isAbsolute(rutaMapa))
+      problemas.push(`${V.rutasAntiguas}: tiene que ser una ruta absoluta (el fichero del mapa)`);
+    else
+      try {
+        const b = leer(rutaMapa, MAPA_MAX_BYTES);
+        if (b.length > MAPA_MAX_BYTES)
+          problemas.push(`${V.rutasAntiguas}: más de ${String(MAPA_MAX_BYTES)} bytes`);
+        else mapa = leerMapaAntiguas(new TextDecoder("utf-8", { fatal: true }).decode(b));
+      } catch (e) {
+        // Sus problemas nombran rutas y claves del fichero: a la línea, solo la clase y cuántos.
+        if (e instanceof MapaInvalido)
+          problemas.push(
+            `${V.rutasAntiguas}: el mapa no vale (${e.name}, ${String(e.problemas.length)} problema(s)); ` +
+              "el detalle, con comprobar-rutas-antiguas.ts",
+          );
+        else if (e instanceof TypeError)
+          problemas.push(`${V.rutasAntiguas}: el fichero no es UTF-8`);
+        else problemas.push(`${V.rutasAntiguas}: no se puede leer el fichero${codigo(e)}`);
+      }
+  }
+  // A quién escribir si no se puede abrir una página con la clave ya vinculada (lector.ts): un buzón.
+  const contacto = opcional(V.contacto);
+  if (contacto !== undefined && (contacto.length > CORREO_MAX || !CORREO.test(contacto)))
+    problemas.push(`${V.contacto}: una dirección de correo (un buzón: nombre@dominio, en ASCII)`);
   if (!VERSION.test(version))
     problemas.push(`${V.version}: de 1 a 64 caracteres, solo letras, cifras, «.», «_» y «-»`);
 
@@ -330,10 +425,8 @@ export function leerConfiguracion(
       problemas.push(`${V.secreto}: no se puede leer el fichero${codigo(e)}`);
     }
     if (b !== null) {
-      let s = b.toString("latin1");
-      if (s.endsWith("\r\n")) s = s.slice(0, -2);
-      else if (s.endsWith("\n")) s = s.slice(0, -1);
-      if (s.length < SECRETO_MIN || s.length > SECRETO_MAX || !VISIBLE.test(s))
+      const s = secretoDelFichero(b);
+      if (s === null)
         problemas.push(
           `${V.secreto}: el fichero no tiene un secreto válido (de ${String(SECRETO_MIN)} a ` +
             `${String(SECRETO_MAX)} caracteres ASCII visibles, y como mucho un salto de línea al final)`,
@@ -341,6 +434,54 @@ export function leerConfiguracion(
       else secreto = s;
     }
   }
+
+  // El puerto interno (interno.ts): la salud y las métricas, para quien vigila producción, en un
+  // puerto que el proxy no publica. Sin MAE_WEB_INTERNO_PUERTO, no hay (la imagen lo pone).
+  const textoInterno = opcional(V.internoPuerto);
+  const puertoInterno =
+    textoInterno !== undefined && NUMERO.test(textoInterno) ? Number(textoInterno) : NaN;
+  if (textoInterno !== undefined && !(puertoInterno >= 1 && puertoInterno <= 65535))
+    problemas.push(`${V.internoPuerto}: tiene que ser un entero entre 1 y 65535`);
+  else if (textoInterno !== undefined && puertoInterno === puerto)
+    problemas.push(
+      `${V.internoPuerto}: tiene que ser otro que ${V.puerto} (las métricas no van al puerto público)`,
+    );
+  const direccionInterna = opcional(V.internoEscucha);
+  if (direccionInterna !== undefined && isIP(direccionInterna) === 0)
+    problemas.push(`${V.internoEscucha}: tiene que ser una dirección IP (0.0.0.0, ::, 127.0.0.1…)`);
+  if (direccionInterna !== undefined && textoInterno === undefined)
+    problemas.push(`${V.internoEscucha}: solo con ${V.internoPuerto}`);
+  // El token de /metricas: como el secreto del cliente, solo en un fichero.
+  let tokenMetricas: string | undefined;
+  const rutaToken = opcional(V.tokenMetricas);
+  if (rutaToken !== undefined) {
+    if (textoInterno === undefined)
+      problemas.push(`${V.tokenMetricas}: solo con ${V.internoPuerto}`);
+    if (!isAbsolute(rutaToken))
+      problemas.push(`${V.tokenMetricas}: tiene que ser una ruta absoluta`);
+    else {
+      let b: Buffer | null = null;
+      try {
+        b = leer(rutaToken, SECRETO_MAX + 2);
+      } catch (e) {
+        problemas.push(`${V.tokenMetricas}: no se puede leer el fichero${codigo(e)}`);
+      }
+      if (b !== null) {
+        const s = secretoDelFichero(b);
+        if (s === null)
+          problemas.push(
+            `${V.tokenMetricas}: el fichero no tiene un token válido (de ${String(SECRETO_MIN)} a ` +
+              `${String(SECRETO_MAX)} caracteres ASCII visibles, y como mucho un salto de línea al final)`,
+          );
+        else tokenMetricas = s;
+      }
+    }
+  }
+
+  if (env[TLS_APAGADO] === "0")
+    problemas.push(
+      `${TLS_APAGADO}: con 0, Node no comprueba los certificados TLS; quítala del entorno`,
+    );
 
   // La autoridad del demonio, si no es de una pública: Node la lee al arrancar, pero si no puede, solo
   // avisa y sigue sin ella. Aquí, si no se puede leer o no tiene un certificado, no se arranca.
@@ -389,11 +530,37 @@ export function leerConfiguracion(
     // El editor, solo desde el propio origen: sus páginas las sirve este mismo servidor.
     ...(construccion === undefined
       ? {}
-      : { editor: { origenes: [origen], construccion, ...(firmar.length > 0 ? { firmar } : {}) } }),
+      : {
+          editor: {
+            origenes: [origen],
+            construccion,
+            ...(todas ? { firmar: TODAS } : firmar.length > 0 ? { firmar } : {}),
+          },
+        }),
     ...(registro === "0" ? {} : { registro: { version, proxies } }),
     ...(inicio === undefined ? {} : { inicio }),
+    ...(kbPorOmision === undefined && kbsAntiguas.length === 0 && mapa === undefined
+      ? {}
+      : {
+          antiguas: {
+            ...(kbPorOmision === undefined ? {} : { porOmision: kbPorOmision }),
+            kbs: kbsAntiguas,
+            ...(mapa === undefined ? {} : { mapa }),
+          },
+        }),
+    ...(contacto === undefined ? {} : { contactoAcceso: contacto }),
+    ...(esperaAltaMin === undefined ? {} : { esperaAltaMin }),
+    ...(textoInterno === undefined
+      ? {}
+      : { interno: { version, ...(tokenMetricas === undefined ? {} : { token: tokenMetricas }) } }),
   };
-  return { opciones, escucha: { direccion, puerto } };
+  return {
+    opciones,
+    escucha: { direccion, puerto },
+    ...(textoInterno === undefined
+      ? {}
+      : { interno: { direccion: direccionInterna ?? direccion, puerto: puertoInterno } }),
+  };
 }
 
 /** La línea del registro al arrancar: nada secreto (ni el secreto ni dónde está). */
@@ -404,7 +571,12 @@ export function resumen(c: Configuracion): string {
     `servidor: http://${dir}:${String(c.escucha.puerto)} para ${o.origen}; ` +
     `demonio ${o.demonio.origin}; emisor ${o.sesiones.oidc.emisor}; ` +
     `editor ${o.editor === undefined ? "no" : "sí"}; ` +
-    `firma en ${o.editor?.firmar === undefined ? "ninguna KB" : o.editor.firmar.join(", ")}; ` +
-    `registro de actividad ${o.registro === undefined ? "no" : "sí"}`
+    `firma en ${o.editor?.firmar === undefined ? "ninguna KB" : o.editor.firmar === TODAS ? "todas las KB" : o.editor.firmar.join(", ")}; ` +
+    `registro de actividad ${o.registro === undefined ? "no" : "sí"}; ` +
+    `interno ${
+      c.interno === undefined
+        ? "no"
+        : `http://${c.interno.direccion.includes(":") ? `[${c.interno.direccion}]` : c.interno.direccion}:${String(c.interno.puerto)} (métricas ${o.interno?.token === undefined ? "sin" : "con"} token)`
+    }`
   );
 }

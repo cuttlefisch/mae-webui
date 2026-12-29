@@ -7,7 +7,14 @@
 import { spawnSync } from "node:child_process";
 import { createServer, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { explicar, PLAZOS_MS, sondearEnClaro, tiempoMaximo } from "../comun/sonda-en-claro.ts";
+import {
+  conTestigo,
+  explicar,
+  PLAZOS_MS,
+  sondearEnClaro,
+  tiempoMaximo,
+  type Resultado,
+} from "../comun/sonda-en-claro.ts";
 
 /** Lo que mandó el demonio a un `$/ping` en claro (medido): una alerta TLS. */
 const ALERTA = Buffer.from("15030300020232", "hex");
@@ -121,6 +128,53 @@ describe("la sonda en claro", () => {
     }
   });
 
+  it("acepta y calla (rootlesskit 3), con un testigo que contesta al primer intento: nadie contesta por fuera", async () => {
+    const callado = await servidor(() => undefined);
+    const demonio = await servidor((s) => s.once("data", () => s.end(ALERTA)));
+    const fuera = await sondearEnClaro("127.0.0.1", callado, [50, 100]);
+    const testigo = await sondearEnClaro("127.0.0.1", demonio, [50, 100]);
+    expect(fuera.alcance).toBe("sin saber");
+    expect(conTestigo(fuera, testigo), explicar("127.0.0.1", callado, fuera)).toBe("no");
+  });
+
+  it("acepta y calla, con un testigo que también calla: sigue sin saberse", async () => {
+    const callado = await servidor(() => undefined);
+    const fuera = await sondearEnClaro("127.0.0.1", callado, [50, 100]);
+    const testigo = await sondearEnClaro("127.0.0.1", callado, [50, 100]);
+    expect(conTestigo(fuera, testigo)).toBe("sin saber");
+  });
+});
+
+describe("conTestigo: el silencio de fuera, solo con un testigo que contesta en seguida", () => {
+  const r = (alcance: Resultado["alcance"], intentos = 1): Resultado => ({
+    alcance,
+    intentos: Array.from({ length: intentos }, () =>
+      alcance === "sí"
+        ? { tipo: "datos" as const, conecto: true, recibido: ALERTA }
+        : alcance === "no"
+          ? { tipo: "cortada" as const, conecto: true, codigo: "ECONNRESET" }
+          : { tipo: "pendiente" as const, conecto: true },
+    ),
+    recibido: alcance === "sí" ? ALERTA : Buffer.alloc(0),
+  });
+  it("datos por fuera: «sí», conteste el testigo o no", () => {
+    expect(conTestigo(r("sí"), r("sí"))).toBe("sí");
+    expect(conTestigo(r("sí"), r("sin saber", 3))).toBe("sí");
+  });
+  it("cortada o rechazada por fuera: «no», sin mirar al testigo", () => {
+    expect(conTestigo(r("no"), r("sin saber", 3))).toBe("no");
+  });
+  it("silencio por fuera y el testigo contesta al primer intento: «no»", () => {
+    expect(conTestigo(r("sin saber", 3), r("sí", 1))).toBe("no");
+  });
+  it("silencio por fuera y el testigo no contesta, o solo después de repetir: «sin saber»", () => {
+    expect(conTestigo(r("sin saber", 3), r("sin saber", 3))).toBe("sin saber");
+    expect(conTestigo(r("sin saber", 3), r("no"))).toBe("sin saber");
+    expect(conTestigo(r("sin saber", 3), r("sí", 2))).toBe("sin saber");
+  });
+});
+
+describe("los plazos de la sonda", () => {
   it("los plazos: el primero, más que los 1,5 s que se quedaron cortos; cada uno más largo; pocos", () => {
     expect(PLAZOS_MS[0]).toBeGreaterThan(1_500);
     for (let i = 1; i < PLAZOS_MS.length; i++) {

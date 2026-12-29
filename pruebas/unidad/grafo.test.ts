@@ -157,6 +157,18 @@ describe("graphData", () => {
     expect(g.idOf("no/esta")).toBeUndefined();
   });
 
+  it("la arista de MAE 0.14.260 ([origen, destino, rel, origin], #1119), como un par", () => {
+    const g = graphData(
+      indice,
+      respuesta([
+        ["hub:inicio", "atom:uno", "links-to", "body"],
+        ["atom:uno", "plain", "part-of", "property"],
+      ]),
+    );
+    expect(g.data["hub/inicio"]?.links).toEqual(["atom/uno"]);
+    expect(g.data["atom/uno"]?.links).toEqual(["plain"]);
+  });
+
   it("fuera: lo roto o de otra KB (a un lado o al otro), a sí misma, repetido y lo que no es un par de textos", () => {
     const g = graphData(
       indice,
@@ -168,6 +180,9 @@ describe("graphData", () => {
         ["fuera", "atom:uno"],
         ["hub:inicio"],
         ["hub:inicio", "plain", "x"],
+        ["hub:inicio", "plain", 3, "body"],
+        ["hub:inicio", "plain", "links-to", null],
+        ["hub:inicio", "plain", "links-to", "body", "x"],
         ["hub:inicio", 3],
         "hub:inicio->plain",
         null,

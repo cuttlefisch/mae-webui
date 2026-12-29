@@ -16,12 +16,16 @@ const base = `http://127.0.0.1:${process.env["MAE_WEB_PUERTO"] ?? "5179"}`;
 // Con MAE_WEB_OIDC=1 (npm run test:navegador:oidc), solo las pruebas OIDC contra el authentik de
 // desarrollo (pruebas/navegador/entorno/oidc-editor.spec.ts y oidc-lector.spec.ts, la sesión del
 // servidor del editor y del lector; oidc-componentes.spec.ts, los componentes de MAE por el lector;
-// oidc-vinculada.spec.ts, el contrato del demonio sin navegador), de una en una: los dos navegadores
-// entran con los mismos usuarios, authentik no acepta dos veces el mismo código TOTP, y la tabla de
-// vinculaciones del demonio es una. Sin ella, todo lo demás, sin esas pruebas (las páginas entran con
+// oidc-vinculada.spec.ts, el contrato del demonio sin navegador; oidc-atribucion.spec.ts, cada edición
+// de quien entró, con la firma obligatoria, como en producción; oidc-revocacion.spec.ts, quitar a
+// alguien de un grupo), de una en una: los dos navegadores entran con los mismos usuarios, authentik
+// no acepta dos veces el mismo código TOTP, la tabla de vinculaciones del demonio es una, y quien está
+// en cada grupo de authentik también. Sin ella, todo lo demás, sin esas pruebas (las páginas entran con
 // los tokens de desarrollo).
 const oidc = process.env["MAE_WEB_OIDC"] === "1";
-const PRUEBAS_OIDC = /\/oidc-(vinculada|lector|componentes|documentos|editor)\.spec\.ts$/;
+// Todas las oidc-*.spec.ts, por su nombre y no en una lista: una que faltaba en ella no corría, y la
+// vuelta salía bien sin ella.
+const PRUEBAS_OIDC = /\/oidc-[a-z-]+\.spec\.ts$/;
 // Con MAE_WEB_FLUJOS=1 además (npm run test:flujos), solo los flujos de uso (ADR-0021,
 // pruebas/navegador/entorno/flujos/): entran con OIDC como las de arriba, de uno en uno.
 const flujos = oidc && process.env["MAE_WEB_FLUJOS"] === "1";
@@ -43,7 +47,11 @@ export default defineConfig({
   forbidOnly: true,
   retries: 0,
   reporter: [["list"]],
-  use: { baseURL: base },
+  // Contra el demonio de verdad (el entorno, OIDC y los flujos), una acción o una navegación que no acaba
+  // falla a los 30 s, con su nombre: sin tope (el de Playwright es ninguno), una página colgada se comía
+  // los minutos de la prueba y la prueba moría sin decir dónde (así pasó en los flujos 11 y 14, y en
+  // oidc-exportar-pagina-nueva: 240 s sin decir en qué paso, y la vuelta OIDC pasó de su tope).
+  use: { baseURL: base, ...(entorno ? { actionTimeout: 30_000, navigationTimeout: 30_000 } : {}) },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     { name: "firefox", use: { ...devices["Desktop Firefox"] } },

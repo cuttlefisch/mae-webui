@@ -1,14 +1,16 @@
 #+title: mae-web
+#+ESTADO: 2026-12-29 — lector y editor construidos y probados con MAE 0.14.346.
 
 Editor y lector web, de código abierto, para bases de conocimiento (KB) de MAE: bases de
 conocimiento personales que se leen y se editan en el navegador. La KB es *nativa* de MAE: la verdad
 es el CRDT de =mae-daemon=, no un directorio de ficheros =.org=. Varias personas o varias pestañas
 pueden editar a la vez; el historial, la papelera y la vuelta atrás son los de MAE.
 
-Estado: prototipo. Hay el Worker de mae-org (vista previa y resaltado con =syntax=), el editor
-(CodeMirror con el resaltado de mae-org, el formato a la vista, varias pestañas y varios editores a
-la vez sobre el demonio, por su WebSocket), un almacén de lectura y un entorno de desarrollo con
-=mae-daemon= de verdad.
+Estado: el de la línea =#+ESTADO= de arriba, con su fecha (una prueba de CI falla si se queda más de siete días
+por detrás del último commit). Están el lector y el editor: la vista de solo lectura, el editor CodeMirror con el
+resaltado de mae-org sobre el demonio de verdad (su WebSocket, el transporte C), varias pestañas y editores a la
+vez, las ediciones firmadas, la revisión de documentos, el historial y la papelera, con sus pruebas unitarias, de
+navegador y de entorno ([[file:docs/contribuir.org][contribuir]]).
 
 * Documentación
 

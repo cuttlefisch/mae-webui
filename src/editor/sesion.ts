@@ -15,10 +15,13 @@
 // (POST /_/identity/challenge) y presenta la prueba (POST /_/identity/bind); la pestaña firma el reto
 // con la clave, que nunca llega aquí. Con el reto, el SharedWorker dice el emisor, el sujeto y la
 // audiencia de SU sesión (/_/yo), nunca los que trae el reto: son los que la pestaña firma como suyos.
+import { rpcRequest } from "./rpc.ts";
 import type { Language } from "./idioma.ts";
 import type { Estado } from "./oidc.ts";
-import { CONTROLS_TEXT } from "./textos-controles.ts";
+import { CONTROLS_TEXT, sessionMessageIn } from "./textos-controles.ts";
+import { pageHasUnsentText } from "./texto-sin-mandar.ts";
 import type { PedirHttp } from "./transporte-c.ts";
+import { esHuella, esIdentificadorMae } from "../comun/ids.ts";
 
 /** Una KB de kb/query.my_kbs (MAE 0.14.152). */
 export interface KbDeLaLista {
@@ -26,6 +29,8 @@ export interface KbDeLaLista {
   title: string | null;
   role: string;
   encryption: string;
+  /** Si la lee por un grupo del directorio (MAE): solo «directory»; otro valor no se toma. */
+  via?: "directory";
 }
 
 export type ASesion =
@@ -33,9 +38,16 @@ export type ASesion =
   /** `volver`: la ruta de la pestaña, a la que se vuelve al entrar (el servidor la comprueba). */
   | { t: "sesion/entrar"; volver?: string }
   | { t: "sesion/salir" }
-  | { t: "sesion/mis-kbs" }
+  /** `fondo`: la pide la aplicación sola (no cuenta como actividad de la sesión). */
+  | { t: "sesion/mis-kbs"; fondo?: boolean }
+  /** La persona usa la página (vigilarActividad): la sesión del servidor cuenta actividad. */
+  | { t: "sesion/actividad" }
   | { t: "sesion/reto"; n: number; huella: string }
-  | { t: "sesion/vincular"; n: number; cuerpo: CuerpoVincular };
+  | { t: "sesion/vincular"; n: number; cuerpo: CuerpoVincular }
+  /** La vinculación de la cuenta (GET /identity/binding): su huella, para sustituirla. */
+  | { t: "sesion/mi-vinculacion"; n: number }
+  /** Quitar la clave propia de huella `huella` (POST /identity/unbind): MAE la revoca. */
+  | { t: "sesion/desvincular"; n: number; huella: string };
 
 export type DeSesion =
   | { t: "sesion/estado"; estado: Estado }
@@ -49,6 +61,8 @@ export type DeSesion =
   | { t: "sesion/mis-kbs"; kbs: KbDeLaLista[] }
   | ({ t: "sesion/reto"; n: number } & RetoDeLaSesion)
   | ({ t: "sesion/vinculada"; n: number } & Vinculacion)
+  | { t: "sesion/mi-vinculacion"; n: number; huella: string }
+  | { t: "sesion/desvinculada"; n: number; huella: string }
   | {
       t: "sesion/error";
       que: "entrar" | "salir" | "mis-kbs";
@@ -56,7 +70,7 @@ export type DeSesion =
     }
   | {
       t: "sesion/error";
-      que: "reto" | "vincular";
+      que: QueIdentidad;
       n: number;
       mensaje: string;
       /** El tipo de la negativa del demonio (kind, o error), si la hubo. */
@@ -109,6 +123,12 @@ export interface PuertoSesion {
 export const RUTA_CONSULTA_SERVIDOR = "/_/kb/query";
 export const RUTA_RETO_SERVIDOR = "/_/identity/challenge";
 export const RUTA_VINCULAR_SERVIDOR = "/_/identity/bind";
+/** Sustituir mi clave (ADR-0017, enmienda del 2026-12-14): quitar la propia, y leer cuál es. */
+export const RUTA_DESVINCULAR_SERVIDOR = "/_/identity/unbind";
+export const RUTA_MI_VINCULACION_SERVIDOR = "/_/identity/binding";
+
+/** Lo que se pide al demonio sobre la identidad, por el SharedWorker. */
+export type QueIdentidad = "reto" | "vincular" | "mi-vinculacion" | "desvincular";
 /** Salir por el servidor: un formulario con el token anti-CSRF (src/servicio/sesion/rutas.ts). */
 export const RUTA_SALIR_SERVIDOR = "/_/salir";
 
@@ -128,7 +148,7 @@ export interface SesionDelTrabajador {
   /** Sale (la del servidor, nada aquí: sale la pestaña, con el formulario y `csrf`). */
   salir(): Promise<void>;
   /** Vuelve a mirar la sesión (cada vez que una pestaña saluda). */
-  refrescar?(): Promise<void>;
+  refrescar?(fondo?: boolean): Promise<void>;
   /** El token anti-CSRF de la sesión, para salir. */
   readonly csrf?: string | undefined;
 }
@@ -142,6 +162,16 @@ const POR_EL_SERVIDOR = {
   credentials: "same-origin",
 } as const;
 
+/** Una consulta que no contestó 200: su estado, para saber si es que no hay sesión (401). */
+export class QueryRefused extends Error {
+  override readonly name = "QueryRefused";
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /**
  * Una llamada kb/query.* al escucha HTTPS del demonio, por el servidor (RUTA_CONSULTA_SERVIDOR), con
  * la sesión de quien pregunta. El error no lleva el cuerpo: el estado, y el código y el tipo de MAE si
@@ -152,11 +182,12 @@ export async function consultarKb(
   metodo: string,
   params: Record<string, unknown>,
   pedir: PedirConsulta = (u, i) => fetch(u, i),
+  fondo = false,
 ): Promise<unknown> {
   const r = await pedir(url, {
     method: "POST",
-    headers: { ...POR_EL_SERVIDOR.headers },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: metodo, params }),
+    headers: { ...POR_EL_SERVIDOR.headers, ...(fondo ? { "X-Mae-Web-Fondo": "1" } : {}) },
+    body: JSON.stringify(rpcRequest(metodo, params)),
     cache: "no-store",
     credentials: POR_EL_SERVIDOR.credentials,
     redirect: "error",
@@ -172,15 +203,15 @@ export async function consultarKb(
     // El tipo de MAE (kind: group_required, identity_not_bound…) si lo hay; si no, error (un 401
     // invalid_token no lleva kind). Como /ws/ticket (transporte-c.ts). Nada más del cuerpo.
     const e = typeof o["kind"] === "string" ? o["kind"] : o["error"];
-    const codigo = typeof e === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(e) ? ` ${e}` : "";
-    throw new Error(`${metodo}: ${String(r.status)}${codigo}`);
+    const codigo = typeof e === "string" && esIdentificadorMae(e) ? ` ${e}` : "";
+    throw new QueryRefused(`${metodo}: ${String(r.status)}${codigo}`, r.status);
   }
   const error = o["error"] as { code?: unknown; data?: { kind?: unknown } } | undefined;
   if (error !== undefined) {
     // data.kind, con la misma guarda que el código del escucha: solo un identificador, nunca texto
     // libre de la respuesta (llega a la pestaña como mensaje).
     const k = error.data?.kind;
-    const tipo = typeof k === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(k) ? ` ${k}` : "";
+    const tipo = typeof k === "string" && esIdentificadorMae(k) ? ` ${k}` : "";
     throw new Error(
       `${metodo}: ${typeof error.code === "number" ? String(error.code) : "?"}${tipo}`,
     );
@@ -214,9 +245,6 @@ function motivoDe(senal: AbortSignal | undefined): Error {
   const m: unknown = senal?.reason;
   return m instanceof Error ? m : new DOMException("La petición se canceló.", "AbortError");
 }
-
-/** Un identificador de MAE (kind, error, field): nada de texto libre de una respuesta. */
-const IDENTIFICADOR = /^[a-z][a-z0-9_]{0,63}$/;
 
 /**
  * Una negativa del escucha a /identity/*: el estado HTTP, el tipo (kind de MAE o, si no, error) y,
@@ -296,9 +324,9 @@ export async function pedirIdentidad(
     typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   if (r.status !== 200) {
     const k = typeof o["kind"] === "string" ? o["kind"] : o["error"];
-    const tipo = typeof k === "string" && IDENTIFICADOR.test(k) ? k : undefined;
+    const tipo = typeof k === "string" && esIdentificadorMae(k) ? k : undefined;
     const f = o["field"];
-    const campo = typeof f === "string" && IDENTIFICADOR.test(f) ? f : undefined;
+    const campo = typeof f === "string" && esIdentificadorMae(f) ? f : undefined;
     throw new ErrorDelDemonio(que, r.status, tipo, campo);
   }
   return o;
@@ -328,16 +356,36 @@ export function leerReto(o: Record<string, unknown>): { id: string; reto: string
   return { id, reto };
 }
 
+/** GET /identity/binding: la huella de la clave vinculada a la cuenta (lo demás no se usa). */
+export function leerMiVinculacion(o: Record<string, unknown>): string {
+  const f = o["fingerprint"];
+  if (typeof f !== "string" || !esHuella(f)) {
+    throw new ErrorDelDemonio("/identity/binding", 200, "unexpected_answer");
+  }
+  return f;
+}
+
+/**
+ * POST /identity/unbind: que se quitó y revocó la clave que se pidió (`huella`), no otra. Sin
+ * «revoked: true», la de antes seguiría valiendo por mTLS: no se da por quitada.
+ */
+export function leerDesvinculacion(o: Record<string, unknown>, huella: string): string {
+  if (o["unbound"] !== huella || o["revoked"] !== true) {
+    throw new ErrorDelDemonio("/identity/unbind", 200, "unexpected_answer");
+  }
+  return huella;
+}
+
 /** Lo que dice /identity/bind al vincular: principal, kind y bound_by, solo identificadores. */
 export function leerVinculacion(o: Record<string, unknown>): Vinculacion {
   const { principal, kind, bound_by } = o;
   if (
     typeof principal !== "string" ||
-    !/^SHA256:[A-Za-z0-9+/]{43}$/.test(principal) ||
+    !esHuella(principal) ||
     typeof kind !== "string" ||
-    !IDENTIFICADOR.test(kind) ||
+    !esIdentificadorMae(kind) ||
     typeof bound_by !== "string" ||
-    !IDENTIFICADOR.test(bound_by)
+    !esIdentificadorMae(bound_by)
   ) {
     throw new ErrorDelDemonio("/identity/bind", 200, "unexpected_answer");
   }
@@ -371,7 +419,13 @@ export function leerMisKbs(r: unknown): KbDeLaLista[] {
     ) {
       throw new Error("kb/query.my_kbs dio una KB sin su forma");
     }
-    return { kb_id: o["kb_id"], title: o["title"], role: o["role"], encryption: o["encryption"] };
+    return {
+      kb_id: o["kb_id"],
+      title: o["title"],
+      role: o["role"],
+      encryption: o["encryption"],
+      ...(o["via"] === "directory" ? { via: "directory" as const } : {}),
+    };
   });
 }
 
@@ -410,11 +464,13 @@ export class ControlSesion {
   }
 
   /** La URL de una petición al demonio: siempre por el servidor. */
-  private url(que: "consulta" | "reto" | "vincular"): string {
+  private url(que: "consulta" | QueIdentidad): string {
     const ruta = {
       consulta: RUTA_CONSULTA_SERVIDOR,
       reto: RUTA_RETO_SERVIDOR,
       vincular: RUTA_VINCULAR_SERVIDOR,
+      "mi-vinculacion": RUTA_MI_VINCULACION_SERVIDOR,
+      desvincular: RUTA_DESVINCULAR_SERVIDOR,
     };
     return new URL(ruta[que], this.origen).href;
   }
@@ -428,8 +484,20 @@ export class ControlSesion {
   }
 
   private async atender(p: PuertoSesion, m: ASesion): Promise<void> {
-    if (m.t === "sesion/reto" || m.t === "sesion/vincular") {
+    if (
+      m.t === "sesion/reto" ||
+      m.t === "sesion/vincular" ||
+      m.t === "sesion/mi-vinculacion" ||
+      m.t === "sesion/desvincular"
+    ) {
       await this.atenderVinculacion(p, m);
+      return;
+    }
+    if (m.t === "sesion/actividad") {
+      // /_/yo, que cuenta como actividad; sin sesión no hay nada que alargar. Tras un fallo al leerlo
+      // («error»: la red, un 502) se vuelve a leer: quien sigue escribiendo no pierde la sesión por eso.
+      const { estado } = this.sesion.estado;
+      if (estado === "dentro" || estado === "error") await this.sesion.refrescar?.();
       return;
     }
     const que = m.t.slice("sesion/".length) as "hola" | "entrar" | "salir" | "mis-kbs";
@@ -455,7 +523,13 @@ export class ControlSesion {
           return;
         }
         case "sesion/mis-kbs": {
-          const r = await consultarKb(this.url("consulta"), "kb/query.my_kbs", {}, this.pedir);
+          const r = await consultarKb(
+            this.url("consulta"),
+            "kb/query.my_kbs",
+            {},
+            this.pedir,
+            m.fondo === true,
+          );
           this.enviar(p, { t: "sesion/mis-kbs", kbs: leerMisKbs(r) });
           return;
         }
@@ -467,19 +541,51 @@ export class ControlSesion {
         que,
         mensaje: e instanceof Error ? e.message : String(e),
       });
+      // Sin sesión: se mira /_/yo, y si terminó lo saben todas las pestañas, también la de quien solo
+      // lee y no la ha dejado (la lista se pide sola cada REFRESCO_KBS_MS). Solo con un 401: un fallo
+      // pasajero no saca a nadie.
+      if (e instanceof QueryRefused && e.status === 401)
+        await this.sesion.refrescar?.(m.t === "sesion/mis-kbs" && m.fondo === true);
     }
   }
 
   /** El reto y la prueba de la vinculación, por el servidor, con la sesión (ADR-0017). */
   private async atenderVinculacion(
     p: PuertoSesion,
-    m: Extract<ASesion, { t: "sesion/reto" | "sesion/vincular" }>,
+    m: Extract<
+      ASesion,
+      { t: "sesion/reto" | "sesion/vincular" | "sesion/mi-vinculacion" | "sesion/desvincular" }
+    >,
   ): Promise<void> {
     const n = typeof m.n === "number" && Number.isSafeInteger(m.n) ? m.n : -1;
-    const que = m.t === "sesion/reto" ? "reto" : "vincular";
+    const que: QueIdentidad =
+      m.t === "sesion/reto"
+        ? "reto"
+        : m.t === "sesion/vincular"
+          ? "vincular"
+          : m.t === "sesion/mi-vinculacion"
+            ? "mi-vinculacion"
+            : "desvincular";
     try {
+      if (m.t === "sesion/mi-vinculacion") {
+        const r = await pedirIdentidad(this.url("mi-vinculacion"), {}, this.pedir);
+        this.enviar(p, { t: "sesion/mi-vinculacion", n, huella: leerMiVinculacion(r) });
+        return;
+      }
+      if (m.t === "sesion/desvincular") {
+        if (typeof m.huella !== "string" || !esHuella(m.huella)) {
+          throw new Error("no es la huella de una clave de miembro");
+        }
+        const r = await pedirIdentidad(
+          this.url("desvincular"),
+          { fingerprint: m.huella },
+          this.pedir,
+        );
+        this.enviar(p, { t: "sesion/desvinculada", n, huella: leerDesvinculacion(r, m.huella) });
+        return;
+      }
       if (m.t === "sesion/reto") {
-        if (typeof m.huella !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(m.huella)) {
+        if (typeof m.huella !== "string" || !esHuella(m.huella)) {
           throw new Error("no es la huella de una clave de miembro");
         }
         // El emisor, el sujeto y la audiencia de ESTA sesión (/_/yo), la misma con que se pide el
@@ -559,11 +665,16 @@ export class ClienteSesion {
   language: Language = "en";
   alEstado: (e: Estado) => void = () => undefined;
   alError: (que: string, mensaje: string) => void = () => undefined;
+  /**
+   * Si un formulario de esta pestaña tiene texto sin mandar (texto-sin-mandar.ts): el SharedWorker solo
+   * sabe de los cambios del cuerpo de la página. Las pruebas lo cambian.
+   */
+  unsentText: () => boolean = pageHasUnsentText;
   private esperandoKbs: { ok: (k: KbDeLaLista[]) => void; mal: (e: Error) => void }[] = [];
   private n = 0;
   private readonly esperando = new Map<
     number,
-    { ok: (v: RetoDeLaSesion | Vinculacion) => void; mal: (e: Error) => void }
+    { ok: (v: RetoDeLaSesion | Vinculacion | string) => void; mal: (e: Error) => void }
   >();
   private readonly plazoMs: number;
 
@@ -582,7 +693,14 @@ export class ClienteSesion {
       puerto.postMessage({ t: "sesion/hola" } satisfies ASesion);
     };
     addEventListener("focus", otraVez);
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", otraVez);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", otraVez);
+      // Escribir y leer van por el WebSocket, que el servidor no mira: sin esto, quien usa la página
+      // sin pedir nada por HTTP perdería la sesión a los 15 minutos.
+      vigilarActividad(document, () => {
+        puerto.postMessage({ t: "sesion/actividad" } satisfies ASesion);
+      });
+    }
   }
 
   /**
@@ -632,6 +750,13 @@ export class ClienteSesion {
       case "sesion/mis-kbs":
         for (const w of this.esperandoKbs.splice(0)) w.ok(m.kbs);
         return;
+      case "sesion/mi-vinculacion":
+      case "sesion/desvinculada": {
+        const w = this.esperando.get(m.n);
+        this.esperando.delete(m.n);
+        w?.ok(m.huella);
+        return;
+      }
       case "sesion/reto":
       case "sesion/vinculada": {
         const w = this.esperando.get(m.n);
@@ -652,7 +777,12 @@ export class ClienteSesion {
       case "sesion/error":
         if (m.que === "mis-kbs") {
           for (const w of this.esperandoKbs.splice(0)) w.mal(new Error(m.mensaje));
-        } else if (m.que === "reto" || m.que === "vincular") {
+        } else if (
+          m.que === "reto" ||
+          m.que === "vincular" ||
+          m.que === "mi-vinculacion" ||
+          m.que === "desvincular"
+        ) {
           const w = this.esperando.get(m.n);
           this.esperando.delete(m.n);
           w?.mal(
@@ -728,17 +858,34 @@ export class ClienteSesion {
     return this.pedirAlTrabajador({ t: "sesion/vincular", n: ++this.n, cuerpo }, senal);
   }
 
+  /** La huella de la clave vinculada a la cuenta (GET /identity/binding), por el servidor. */
+  miVinculacion(senal?: AbortSignal): Promise<string> {
+    return this.pedirAlTrabajador({ t: "sesion/mi-vinculacion", n: ++this.n }, senal);
+  }
+
+  /** Quita la clave propia de huella `huella` (POST /identity/unbind); MAE la revoca. */
+  desvincular(huella: string, senal?: AbortSignal): Promise<string> {
+    return this.pedirAlTrabajador({ t: "sesion/desvincular", n: ++this.n, huella }, senal);
+  }
+
   /**
    * Entra (ADR-0005, enmienda del 2026-11-27): pide al SharedWorker la URL de entrar, que vuelve a la
    * ruta de esta pestaña. Sin cambios sin mandar, se va a entrar en esta misma pestaña, como en
    * cualquier sitio. Con ellos, en una ventana aparte: si esta pestaña se fuera y era la última, el
    * SharedWorker se cerraría y se perderían. Esa ventana vuelve a la misma página, que saluda al
    * SharedWorker; él dice a todas que hay sesión, y esta la cierra (recibir, «sesion/estado»).
+   * Igual con texto sin mandar en un formulario de esta pestaña (el título de una página nueva, un
+   * comentario de revisión): se perdería al irse la pestaña (unsentText).
    * La ventana se abre al llegar la respuesta, unos milisegundos después del clic: dentro de la
    * activación del clic, que dura segundos (HTML, «transient activation»).
    */
   entrar(): void {
     this.puerto.postMessage({ t: "sesion/entrar", volver: location.pathname } satisfies ASesion);
+  }
+
+  /** Mira otra vez si hay sesión (el SharedWorker, /_/yo): el estado llega por alEstado. */
+  checkAgain(): void {
+    this.puerto.postMessage({ t: "sesion/hola" } satisfies ASesion);
   }
 
   /** A la URL de entrar del SharedWorker, solo si es de este mismo origen. */
@@ -753,7 +900,7 @@ export class ClienteSesion {
       this.alError("entrar", CONTROLS_TEXT[this.language].session.signInElsewhere);
       return;
     }
-    if (!pendiente) {
+    if (!pendiente && !this.unsentText()) {
       location.assign(u.href);
       return;
     }
@@ -777,28 +924,76 @@ export class ClienteSesion {
   }
 
   /** Las KB de quien entró (kb/query.my_kbs, por el servidor, desde el SharedWorker). */
-  misKbs(): Promise<KbDeLaLista[]> {
+  misKbs(fondo = false): Promise<KbDeLaLista[]> {
     return new Promise((ok, mal) => {
       this.esperandoKbs.push({ ok, mal });
-      this.puerto.postMessage({ t: "sesion/mis-kbs" } satisfies ASesion);
+      this.puerto.postMessage({
+        t: "sesion/mis-kbs",
+        ...(fondo ? { fondo } : {}),
+      } satisfies ASesion);
     });
   }
 }
-
-/**
- * Lo que dice el estado de la sesión, en palabras (el estado, para el estilo, en data-estado), en el
- * idioma por omisión; los de cada idioma, en textos-controles.ts.
- */
-export const TEXTO_SESION: Readonly<Record<Exclude<Estado["estado"], "dentro">, string>> =
-  CONTROLS_TEXT.en.session.states;
-
-/** El rol de una KB, en palabras (en el idioma por omisión, como TEXTO_SESION). */
-export const TEXTO_ROL: Readonly<Record<string, string>> = CONTROLS_TEXT.en.session.roles;
 
 /** Cada cuánto se vuelven a pedir las KB mientras se ve la página (la pertenencia cambia sola). */
 export const REFRESCO_KBS_MS = 5 * 60_000;
 /** Lo menos entre dos peticiones al volver a la pestaña. */
 export const REFRESCO_KBS_FOCO_MS = 60_000;
+/** Cada cuánto, a lo más, una pestaña dice que la persona la usa. */
+export const AVISO_ACTIVIDAD_MS = 60_000;
+
+/** Lo que hace el temporizador: con la pestaña oculta, nada (al volver a ella se lee otra vez). */
+export function refrescoPeriodico(
+  doc: { readonly visibilityState: string },
+  refrescar: (fondo: boolean) => void,
+): () => void {
+  return () => {
+    if (doc.visibilityState !== "hidden") refrescar(true);
+  };
+}
+
+/** Donde vigilarActividad escucha: el documento de la pestaña (o, de él, el de un marco). */
+export type DocVigilado = Pick<EventTarget, "addEventListener"> & {
+  querySelectorAll?: (selector: "iframe") => Iterable<unknown>;
+};
+
+/**
+ * Llama a `avisar` cuando la persona usa la página (teclado, puntero, rueda; lo que hace un script no
+ * cuenta), a lo más una vez cada AVISO_ACTIVIDAD_MS. También en sus marcos (la vista previa): sus
+ * eventos no llegan al documento de la pestaña, y se escuchan en el documento de cada uno, en los que
+ * ya hay y en los que carguen después (también al recargar).
+ */
+export function vigilarActividad(
+  doc: DocVigilado,
+  avisar: () => void,
+  ahora: () => number = () => Date.now(),
+): void {
+  let ultimo = -Infinity;
+  const usa = (e: Event) => {
+    if (!e.isTrusted || ahora() - ultimo < AVISO_ACTIVIDAD_MS) return;
+    ultimo = ahora();
+    avisar();
+  };
+  const escuchar = (d: DocVigilado) => {
+    for (const t of ["keydown", "pointerdown", "wheel", "touchstart"])
+      d.addEventListener(t, usa, { capture: true, passive: true });
+  };
+  // El mismo oyente dos veces en un documento no se añade; el de un documento que se fue, se va con él.
+  const delMarco = (marco: unknown) => {
+    const d = (marco as { contentDocument?: DocVigilado | null } | null)?.contentDocument;
+    if (d) escuchar(d);
+  };
+  escuchar(doc);
+  // `load` no sube, pero en captura el documento ve el de cada marco.
+  doc.addEventListener(
+    "load",
+    (e) => {
+      delMarco(e.target);
+    },
+    true,
+  );
+  for (const marco of doc.querySelectorAll?.("iframe") ?? []) delMarco(marco);
+}
 
 export interface OpcionesBarraSesion {
   /** Con el selector de las KB de quien entró (la carcasa). */
@@ -811,8 +1006,14 @@ export interface OpcionesBarraSesion {
   alKbs?: (kbs: readonly KbDeLaLista[]) => void;
   /** Enlaces de la KB que van también en el menú (en pantalla estrecha, la cabecera no los tiene). */
   enlacesMenu?: readonly { id: string; texto: string; href: string }[];
+  /** El selector del idioma (selector-idioma.ts), al final del menú. */
+  languageControl?: HTMLElement;
   /** El idioma de sus textos (textos-controles.ts): el inglés, si no se dice. */
   language?: Language;
+  /** Quien estaba dentro ya no lo está (true), o vuelve a estarlo (false). Un corte no es ninguno. */
+  onEnded?: (ended: boolean) => void;
+  /** Entró otra persona que la que estaba en esta página: lo que se ve es de la de antes. */
+  onOtherPerson?: () => void;
 }
 
 /**
@@ -834,7 +1035,8 @@ export function montarSesion(
 ): { refrescarKbs: () => void } {
   const language = op.language ?? "en";
   const t = CONTROLS_TEXT[language].session;
-  const textoRol = (r: string) => t.roles[r] ?? r;
+  const textoRol = (k: { role: string; via?: string }) =>
+    `${t.roles[k.role] ?? k.role}${k.via === "directory" ? ` · ${t.viaDirectory}` : ""}`;
   cliente.language = language;
   const barra = document.createElement("div");
   barra.id = "sesion";
@@ -880,6 +1082,7 @@ export function montarSesion(
     deLaKb.append(a);
   }
   menu.append(...(deLaKb.childElementCount > 0 ? [deLaKb] : []), lista, otraVez);
+  if (op.languageControl) menu.append(op.languageControl);
   selector.append(resumen, menu);
 
   barra.append(...(op.conKbs ? [selector, " "] : []), estado, " ", aviso, " ", entrar, " ", salir);
@@ -888,12 +1091,12 @@ export function montarSesion(
   let dentro = false;
   let ultima = 0;
   let pidiendo: Promise<void> | undefined;
-  const pintarKbs = (): Promise<void> => {
+  const pintarKbs = (fondo: boolean): Promise<void> => {
     if (!op.conKbs || !dentro) return Promise.resolve();
     pidiendo ??= (async () => {
       ultima = Date.now();
       try {
-        const kbs = await cliente.misKbs();
+        const kbs = await cliente.misKbs(fondo);
         lista.dataset["estado"] = "lista";
         lista.dataset["veces"] = String(Number(lista.dataset["veces"] ?? "0") + 1);
         delete lista.dataset["error"];
@@ -909,16 +1112,14 @@ export function montarSesion(
             if (k.kb_id === op.kbActual) a.setAttribute("aria-current", "page");
             const rol = document.createElement("span");
             rol.className = "rol-kb";
-            rol.textContent = textoRol(k.role);
+            rol.textContent = textoRol(k);
             li.append(a, " ", rol);
             return li;
           }),
         );
         const actual = kbs.find((k) => k.kb_id === op.kbActual);
         resumen.textContent =
-          actual !== undefined
-            ? `${actual.title ?? actual.kb_id} · ${textoRol(actual.role)}`
-            : t.myKbs;
+          actual !== undefined ? `${actual.title ?? actual.kb_id} · ${textoRol(actual)}` : t.myKbs;
         resumen.title = op.kbActual ?? "";
         op.alKbs?.(kbs);
       } catch (e) {
@@ -931,31 +1132,43 @@ export function montarSesion(
     })();
     return pidiendo;
   };
-  const refrescarKbs = () => {
-    void pintarKbs();
+  /** `fondo`: nadie lo pidió (el temporizador, la conexión que vuelve, un cambio de estado). */
+  const refrescarKbs = (fondo = true) => {
+    void pintarKbs(fondo);
   };
   if (op.conKbs) {
-    setInterval(refrescarKbs, REFRESCO_KBS_MS);
+    setInterval(refrescoPeriodico(document, refrescarKbs), REFRESCO_KBS_MS);
     const alVolver = () => {
       if (document.visibilityState === "hidden") return;
-      if (Date.now() - ultima >= REFRESCO_KBS_FOCO_MS) refrescarKbs();
+      if (Date.now() - ultima >= REFRESCO_KBS_FOCO_MS) refrescarKbs(false);
     };
     addEventListener("focus", alVolver);
     document.addEventListener("visibilitychange", alVolver);
   }
 
   let antes: string | undefined;
+  /** Alguien estuvo dentro en esta página: sin eso, «fuera» no es una sesión que terminó. */
+  let seen = false;
+  /** Quién fue la última persona que estuvo dentro en esta página (su sujeto). */
+  let person: string | undefined;
   cliente.alEstado = (e) => {
     // Las KB, al entrar (o al cambiar de persona), no con cada aviso.
     const ahora = e.estado === "dentro" ? `dentro:${e.quien?.sub ?? ""}` : e.estado;
     const nuevo = ahora !== antes;
     antes = ahora;
     dentro = e.estado === "dentro";
+    if (dentro) {
+      seen = true;
+      op.onEnded?.(false);
+      const now = e.quien?.sub;
+      if (person !== undefined && now !== undefined && now !== person) op.onOtherPerson?.();
+      person = now ?? person;
+    } else if (seen && (e.estado === "fuera" || e.estado === "terminada")) op.onEnded?.(true);
     barra.dataset["estado"] = e.estado;
     estado.textContent = dentro
       ? (e.quien?.nombre ?? e.quien?.usuario ?? e.quien?.sub ?? "")
       : t.states[e.estado as Exclude<Estado["estado"], "dentro">];
-    aviso.textContent = e.mensaje ?? "";
+    aviso.textContent = e.mensaje === undefined ? "" : sessionMessageIn(e.mensaje, language);
     entrar.hidden = dentro;
     salir.hidden = !dentro;
     selector.hidden = !dentro;
@@ -975,6 +1188,13 @@ export function montarSesion(
   salir.addEventListener("click", () => {
     cliente.salir();
   });
-  otraVez.addEventListener("click", refrescarKbs);
-  return { refrescarKbs };
+  otraVez.addEventListener("click", () => {
+    refrescarKbs(false);
+  });
+  // Desde fuera (app.ts, la conexión que vuelve): de fondo.
+  return {
+    refrescarKbs: () => {
+      refrescarKbs();
+    },
+  };
 }

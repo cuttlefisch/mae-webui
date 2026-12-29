@@ -3,6 +3,7 @@
 // servidor de ese fichero guarda las sesiones en su memoria), y después la misma cookie. Así no se
 // espera a un código TOTP nuevo en cada combinación (authentik no acepta dos veces el mismo).
 import { expect, test, type BrowserContext, type Cookie, type Page } from "@playwright/test";
+import { abrirColumnaIzq } from "../../columnas.ts";
 import type { Usuario } from "../../../../desarrollo/authentik.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "../oidc-comun.ts";
 
@@ -37,6 +38,6 @@ export async function irAlIndice(page: Page): Promise<void> {
     await page.locator("#ruta-kb").click();
     return;
   }
-  if (!(await page.locator("#nombre-kb").isVisible())) await page.locator("#plegar-izq").click();
+  await abrirColumnaIzq(page, page.locator("#nombre-kb"));
   await page.locator("#nombre-kb").click();
 }

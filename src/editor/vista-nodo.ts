@@ -6,12 +6,18 @@
 import { montarFilaRevision } from "./vista-fila-revision.ts";
 import { montarBorrarPagina } from "./vista-paginas.ts";
 import { montarHistorial } from "./vista-historial.ts";
-import { nombreDeCopia, textoDeModo, textoDePresentes } from "./estado-conexion.ts";
+import {
+  detalleEnIdioma,
+  nombreDeCopia,
+  textoDeModo,
+  textoDePresentes,
+} from "./estado-conexion.ts";
 import { cursoresDe } from "./presencia-cm.ts";
 import { type EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { esquemaDe, pintarEsquema } from "../componentes/esquema.ts";
 import { mapaDeEnlaces } from "../mae-org/enlaces.ts";
+import { pedidorDeBorradas } from "../demonio/titulos-kb.ts";
 import type { ClienteMaeOrg } from "../mae-org/cliente.ts";
 import { montarBarra } from "./barra.ts";
 import { montarCabecera } from "./cabecera.ts";
@@ -20,9 +26,12 @@ import { montarPropiedades } from "./propiedades.ts";
 import { abrirBuscador, fuenteDeNodos } from "./buscador-nodos.ts";
 import { almacenLocal, cambiarModo, guardarModo, leerModo } from "./formato-cm.ts";
 import type { NodoDelIndice } from "./mensajes.ts";
-import type { ClientePestana } from "./pestana.ts";
+import { PaginaFueraDeKb, PaginaNoAbierta, type ClientePestana } from "./pestana.ts";
 import { crearVista, extensionesDeVista } from "./vista.ts";
 import { ControlVistaPrevia } from "./vista-previa.ts";
+import { adjuntosDe } from "../mae-org/adjuntos.ts";
+import { FLOOR_MODEL_NODE } from "./rutas.ts";
+import { FLOORS_TEXT } from "./textos-plantas.ts";
 import { uiLanguage } from "./idioma.ts";
 import { PAGE_TEXT } from "./textos-pagina.ts";
 import { montarLectura } from "./vista-lectura.ts";
@@ -42,10 +51,28 @@ export interface ContextoNodo {
   lista(estado: "1" | "error"): void;
   /** La KB (para reconocer las direcciones de sus páginas al pegar o soltar) y la dirección de sus
    * revisiones (la fila del estado de la revisión). */
+  /** La vista de las plantas de la KB: la página del mapa (floor-model) lleva a ella. */
+  plantas?: string;
   kb: string;
   revisiones: string;
   /** La dirección del índice de la KB (para volver desde un nodo parado). */
   indice: string;
+  /** Se borró esta página desde aquí: su id y el título que tenía. */
+  borrada?: (id: string, titulo: string) => void;
+  /**
+   * La dirección de una página de la KB (parametros.ts, enlacePagina), sin consulta: la de sus enlaces
+   * del cuerpo (la consulta de la vista la pone el clic, vista-previa.ts).
+   */
+  paginaHref: (id: string) => string;
+  /**
+   * La huella de quien escribe en esta pestaña: el principal de session/hello que dice el SharedWorker
+   * (clave-trabajador.ts, «vinculada»), si ya se sabe. El historial dice «tú» en sus versiones.
+   */
+  yo?: () => string | undefined;
+  /** Avisa cuando cambia la huella propia (vista-historial.ts); devuelve cómo dejar de oír. */
+  alCambiarYo?: (f: () => void) => () => void;
+  /** Avisa cada vez que lo escrito queda todo guardado (la fila de la revisión); devuelve cómo dejar de oír. */
+  alGuardado?: (f: () => void) => () => void;
 }
 
 export { CLAVE_VISTA_PREVIA } from "./vista-lectura.ts";
@@ -70,7 +97,7 @@ export function montarNodo(
   const t = PAGE_TEXT[uiLanguage()];
   const elModo = buscar("#modo");
   // El centro: la lectura primero, «Editar» y «Hecho», el título y la página compuesta.
-  const lectura = montarLectura(raices.centro, idNodo);
+  const lectura = montarLectura(raices.centro, idNodo, ctx.kb);
 
   // Lo cambia el desmontar (abajo), mientras se abre el nodo: se lee con sigueViva(), no se da por true.
   let vivo = true;
@@ -89,10 +116,32 @@ export function montarNodo(
   );
   // El estado de la revisión de la página, en «Estado y prioridad».
   al.push(
-    montarFilaRevision(raices.derecha, { kb: ctx.kb, nodo: idNodo, revisiones: ctx.revisiones }),
+    montarFilaRevision(raices.derecha, {
+      kb: ctx.kb,
+      nodo: idNodo,
+      revisiones: ctx.revisiones,
+      pageTitle: () => (buscar("#titulo") as HTMLInputElement).value || idNodo,
+      ...(ctx.alGuardado === undefined ? {} : { alGuardado: ctx.alGuardado }),
+    }),
   );
+  // La página del mapa de las plantas (floor-model): su fuente es un bloque JSON; arriba, qué es y el
+  // camino a la vista de las plantas (el explorador y el índice ya llevan a ella).
+  if (idNodo === FLOOR_MODEL_NODE && ctx.plantas !== undefined) {
+    const tm = FLOORS_TEXT[uiLanguage()].mapPage;
+    const aviso = document.createElement("p");
+    aviso.className = "aviso-mapa";
+    aviso.id = "aviso-mapa";
+    const a = document.createElement("a");
+    a.href = ctx.plantas;
+    a.textContent = tm.link;
+    aviso.append(`${tm.text} `, a);
+    buscar("#meta-pagina").before(aviso);
+    al.push(() => {
+      aviso.remove();
+    });
+  }
   // El historial de la página (columna derecha): se lee al abrir su sección.
-  al.push(montarHistorial(raices.derecha, cliente, idNodo));
+  al.push(montarHistorial(raices.derecha, cliente, idNodo, ctx.yo, ctx.alCambiarYo));
   // «Borrar esta página» (columna derecha): borrada, al índice.
   al.push(
     montarBorrarPagina(
@@ -100,6 +149,8 @@ export function montarNodo(
       () => cliente.borrarPagina(idNodo),
       ctx.indice,
       () => (buscar("#titulo") as HTMLInputElement).value || idNodo,
+      () => cliente.leer("kb/query.links", { node_id: idNodo, direction: "to" }),
+      (titulo) => ctx.borrada?.(idNodo, titulo),
     ),
   );
   const maeOrg = ctx.maeOrg();
@@ -143,10 +194,20 @@ export function montarNodo(
   // Los nodos de la KB, para el buscador del enlace.
   const nodosIndice = fuenteDeNodos();
   const elegirNodo = () => abrirBuscador(document.body, nodosIndice);
+  // Las páginas en la papelera (ADR-125 D6 de MAE): otra vez con cada índice (borrar o restaurar una
+  // lo cambia); vale la respuesta de la última petición (titulos-kb.ts).
+  const pedirBorradas = pedidorDeBorradas(
+    (m, p) => cliente.leer(m, p),
+    (b) => {
+      vistaPrevia.cambiaronLasBorradas(b);
+    },
+    sigueViva,
+  );
   al.push(
     ctx.alIndice((nodos) => {
       nodosIndice.poner(nodos);
-      vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos));
+      vistaPrevia.cambiaronLosEnlaces(mapaDeEnlaces(nodos, ctx.paginaHref));
+      void pedirBorradas();
     }),
   );
 
@@ -199,7 +260,18 @@ export function montarNodo(
       soltar();
       if (!sigueViva()) return;
       // No se pudo abrir (no está en la KB, no es miembro…): se dice, en vez de una página en blanco.
-      elModo.textContent = t.couldNotOpen(idNodo, e instanceof Error ? e.message : String(e));
+      // Una que no está en la KB, en palabras de la persona (no el mensaje interno de la sesión).
+      elModo.textContent =
+        e instanceof PaginaFueraDeKb
+          ? t.notInKb
+          : t.couldNotOpen(
+              idNodo,
+              detalleEnIdioma(
+                e instanceof Error ? e.message : String(e),
+                uiLanguage(),
+                e instanceof PaginaNoAbierta ? e.motivoSesion : undefined,
+              ),
+            );
       ctx.lista("error");
       return;
     }
@@ -282,6 +354,17 @@ export function montarNodo(
         read: (m, p) => cliente.leer(m, p),
       }),
     ];
+    // Los adjuntos del nodo (sus imágenes en la página): una lectura al abrir. Si falla, la página
+    // sale sin ellos (cada [[attachment:…]], sin resolver), como antes de llegar.
+    cliente.leer("kb/query.get", { node_id: idNodo }).then(
+      (r) => {
+        if (!sigueViva()) return;
+        const campos = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
+        const a = adjuntosDe(ctx.kb, campos["attachments"]);
+        if (a !== null) vistaPrevia.cambiaronLosAdjuntos(a);
+      },
+      () => undefined,
+    );
     // Si MAE negó el título nuevo en la lista de la KB (el índice sigue con el de antes), se dice aquí.
     const avisoLista = buscar("#titulo-lista-aviso");
     nodo.alTituloLista = (error) => {

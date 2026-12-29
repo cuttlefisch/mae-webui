@@ -73,5 +73,16 @@ export function tiposDeLosEjemplos(): Set<string> {
     const k = ((e["output"] as Obj)["error"] as Obj)["kind"];
     if (typeof k === "string") tipos.add(k);
   }
+  // Subir un PDF a una KB de solo lectura: el ejemplo es de kb-writers/, no de review-api/.
+  const subida = JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, "..", "datos", "kb-writers", "upload_read_only.json"),
+      "utf8",
+    ),
+  ) as Record<string, Obj | undefined>;
+  for (const quien of ["editor_upload", "approver_upload"]) {
+    const k = subida[quien]?.["kind"];
+    if (typeof k === "string") tipos.add(k);
+  }
   return tipos;
 }

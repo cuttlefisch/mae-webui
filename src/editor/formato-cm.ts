@@ -37,6 +37,7 @@ import {
 } from "@codemirror/view";
 import type { ElementoFormato, Tramo } from "../mae-org/formato.ts";
 import { ControlPeticiones } from "./resaltado-cm.ts";
+import { readStorage, storageOrNone, writeStorage } from "./almacen-navegador.ts";
 
 /** Lo que el modo necesita: una función que dé los elementos de un texto (el Worker de mae-org). */
 export type Formateador = (texto: string) => Promise<ElementoFormato[]>;
@@ -486,29 +487,18 @@ type Almacen = Pick<Storage, "getItem" | "setItem">;
  * el texto plano, solo si se eligió.
  */
 export function leerModo(almacen: Almacen | undefined): boolean {
-  try {
-    return almacen?.getItem(CLAVE_MODO) !== "texto";
-  } catch {
-    // Un navegador que no deja usar localStorage: el modo por omisión.
-    return true;
-  }
+  // Si el navegador no deja leer, el modo por omisión.
+  return readStorage(almacen, CLAVE_MODO) !== "texto";
 }
 
 /** localStorage, o undefined si leerlo falla (con los datos del sitio bloqueados, el propio acceso lanza). */
 export function almacenLocal(
   g: { readonly localStorage?: Almacen } = globalThis,
 ): Almacen | undefined {
-  try {
-    return g.localStorage;
-  } catch {
-    return undefined;
-  }
+  return storageOrNone(() => g.localStorage);
 }
 
 export function guardarModo(almacen: Almacen | undefined, activo: boolean): void {
-  try {
-    almacen?.setItem(CLAVE_MODO, activo ? "formato" : "texto");
-  } catch {
-    // Sin localStorage, el modo vale para esta página y no se recuerda.
-  }
+  // Si no se puede guardar, el modo vale para esta página y no se recuerda.
+  writeStorage(almacen, CLAVE_MODO, activo ? "formato" : "texto");
 }

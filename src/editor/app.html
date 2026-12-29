@@ -13,7 +13,6 @@
     <title>mae-web</title>
     <script src="/prepaint.js"></script>
     <link rel="stylesheet" href="/vendor/mae-sitio/palette.css" />
-    <link rel="stylesheet" href="/vendor/mae-floors/src/floors.css" />
     <link rel="stylesheet" href="/vendor/mae-floors-v2/floors.css" />
     <link rel="stylesheet" href="/vendor/quartz-chord-graph/styles.css" />
     <link rel="stylesheet" href="/src/editor/estilos.css" />
@@ -25,11 +24,10 @@
     <link rel="stylesheet" href="/src/editor/estilos-derecha.css" />
     <link rel="stylesheet" href="/src/editor/estilos-meta.css" />
     <link rel="stylesheet" href="/src/editor/estilos-buscar.css" />
-    <link rel="stylesheet" href="/src/editor/estilos-cambios.css" />
     <link rel="stylesheet" href="/src/editor/estilos-ampliar.css" />
   </head>
   <body>
-    <a class="saltar" href="#vista">Ir al contenido</a>
+    <a class="saltar" id="saltar" href="#vista">Skip to content</a>
     <button
       type="button"
       class="pestana-panel izquierdo"
@@ -169,7 +167,7 @@
         <label id="etiqueta-titulo-nueva-pagina" for="titulo-nueva-pagina"
           >Title <span class="obligatorio">(required)</span></label
         >
-        <input id="titulo-nueva-pagina" type="text" autocomplete="off" required />
+        <input id="titulo-nueva-pagina" type="text" autocomplete="off" required data-unsent-text />
         <p id="error-nueva-pagina" role="alert" hidden></p>
         <div class="dialogo-botones">
           <button type="button" id="cancelar-nueva-pagina">Cancel</button>
@@ -192,11 +190,51 @@
       <form method="dialog" class="dialogo-cuerpo">
         <p>
           <span id="antes-titulo-borrar-pagina">“</span><span id="titulo-borrar-pagina"></span
-          ><span id="despues-titulo-borrar-pagina">” leaves the KB. Its history stays in MAE.</span>
+          ><span id="despues-titulo-borrar-pagina"
+            >” goes to the KB's bin and leaves the KB. It stays there, with its history, until the
+            KB's owner purges it. You can undo this for a few minutes, or restore it from the bin on
+            the index; after that, only the owner can.</span
+          >
         </p>
+        <p id="enlaces-borrar-pagina" hidden></p>
         <div class="dialogo-botones">
           <button type="button" id="cancelar-borrar-pagina">Cancel</button>
           <button type="submit" id="confirmar-borrar-pagina" class="boton-peligro">Delete</button>
+        </div>
+      </form>
+    </wa-dialog>
+
+    <!-- «Pedir la revisión» de la página (vista-fila-revision.ts): sus textos, del catálogo
+         (textos-revision.ts) al abrirlo; los documentos, la página abierta. -->
+    <wa-dialog id="dialogo-pedir-revision" label="Request review">
+      <form method="dialog" class="dialogo-cuerpo pedir-revision">
+        <p id="intro-pedir-revision"></p>
+        <p id="etiqueta-docs-pedir-revision" class="pedir-revision-etiqueta"></p>
+        <ul id="docs-pedir-revision" class="pedir-revision-docs"></ul>
+        <label id="etiqueta-motivo-pedir-revision" for="motivo-pedir-revision"></label>
+        <textarea
+          id="motivo-pedir-revision"
+          rows="4"
+          required
+          aria-describedby="ayuda-motivo-pedir-revision"
+          data-unsent-text
+        ></textarea>
+        <p id="ayuda-motivo-pedir-revision" class="pedir-revision-ayuda"></p>
+        <label id="etiqueta-nombre-pedir-revision" for="nombre-pedir-revision"></label>
+        <input
+          id="nombre-pedir-revision"
+          type="text"
+          autocomplete="off"
+          aria-describedby="ayuda-nombre-pedir-revision"
+          data-unsent-text
+        />
+        <p id="ayuda-nombre-pedir-revision" class="pedir-revision-ayuda"></p>
+        <p id="error-pedir-revision" role="alert" hidden></p>
+        <div class="dialogo-botones">
+          <button type="button" id="cancelar-pedir-revision">Cancel</button>
+          <button type="submit" id="enviar-pedir-revision" class="boton-principal">
+            Request review
+          </button>
         </div>
       </form>
     </wa-dialog>
@@ -206,7 +244,7 @@
         <article class="hoja indice">
           <h1 id="titulo-vista"></h1>
           <p id="indice-resumen" class="indice-resumen" role="status"></p>
-          <p id="indice-aviso"></p>
+          <p id="indice-aviso" role="status"></p>
           <div class="indice-paginas" id="indice-paginas"></div>
         </article>
       </div>
@@ -247,10 +285,13 @@
         <div class="hoja-desplazable">
           <article class="hoja">
             <section id="cabecera-nodo">
+              <!-- Las carpetas de la página (:PART_OF:, ADR-0008), de arriba abajo: app.ts, pintarMigas. -->
+              <nav id="migas" class="migas"></nav>
               <h1 id="titulo-vista" class="titulo-lectura"></h1>
               <label class="oculto-visual" for="titulo"></label>
               <input id="titulo" type="text" autocomplete="off" readonly />
-              <p id="tiempo-lectura" class="tiempo-lectura" hidden></p>
+              <!-- Su línea, siempre (vacía hasta que llega la página compuesta): no baja «Editar». -->
+              <p id="tiempo-lectura" class="tiempo-lectura"></p>
               <!-- Lo de la página bajo su título, como en el sitio: fechas, estado y etiquetas, y
                    «Copiar enlace» (meta-pagina.ts). -->
               <div class="meta-pagina" id="meta-pagina"></div>
@@ -363,7 +404,7 @@
           <div class="seccion-cuerpo">
             <p id="historial-estado" class="clave-ayuda" role="status"></p>
             <ol class="versiones" id="versiones"></ol>
-            <button type="button" id="versiones-mas" hidden>Ver más</button>
+            <button type="button" id="versiones-mas" hidden>Show more</button>
           </div>
         </details>
       </wa-details>
@@ -374,32 +415,26 @@
         <article class="hoja" id="plantas">
           <h1 id="titulo-vista">Plantas</h1>
           <p id="plantas-estado" class="clave-ayuda" aria-live="polite"></p>
+          <!-- Sin mapa en esta KB: las demás KB de quien lee, cada una a su vista de plantas. -->
+          <div id="plantas-otras" class="plantas-otras" hidden></div>
+          <!-- En el teléfono y sin WebGL: los grupos de la escena (groupTree de MAE), como listas
+               anidadas (vista-plantas.ts, paintOutline). -->
           <div id="plantas-2d" hidden>
-            <wa-radio-group id="plantas-planta" label="Planta" size="s"></wa-radio-group>
-            <ul
-              class="plantas-elementos"
-              id="plantas-elementos"
-              aria-label="Lo que hay en esta planta"
-            ></ul>
+            <div class="plantas-arboles" id="plantas-arbol"></div>
           </div>
           <div class="plantas-ancho" id="plantas-ancho" hidden>
-            <wa-radio-group
-              class="plantas-pisos"
-              id="plantas-pisos"
-              label="Planta"
-              size="s"
-            ></wa-radio-group>
-            <div class="plantas-mandos" id="plantas-mandos" hidden>
-              <wa-radio-group
-                class="plantas-disposicion"
-                id="plantas-disposicion"
-                label="Disposición"
-                orientation="horizontal"
-                size="s"
-              ></wa-radio-group>
-              <button type="button" class="plantas-aqui" id="plantas-aqui" aria-pressed="true">
-                Estás aquí
-              </button>
+            <div
+              class="plantas-mandos"
+              id="plantas-mandos"
+              role="group"
+              aria-label="Mandos de la vista"
+            >
+              <wa-button id="plantas-reiniciar" size="small" appearance="outlined">
+                Restablecer la vista
+              </wa-button>
+              <wa-button id="plantas-aqui" size="small" appearance="outlined" hidden>
+                Ocultar «Estás aquí»
+              </wa-button>
             </div>
             <div
               class="plantas-escena"
@@ -442,27 +477,23 @@
     <template id="t-revisiones">
       <div class="hoja-desplazable">
         <article class="hoja hoja-ancha" id="revision">
-          <h1 id="titulo-vista">Revisión de documentos</h1>
+          <h1 id="titulo-vista">Document review</h1>
           <p id="revision-estado" role="status" aria-live="polite"></p>
           <p id="revision-error" role="alert"></p>
           <section aria-labelledby="h-pendientes">
-            <h2 id="h-pendientes">Pendientes</h2>
+            <h2 id="h-pendientes">Pending</h2>
             <p id="pendientes-aviso"></p>
             <div id="pendientes"></div>
-            <button id="pendientes-mas" type="button" hidden>Más</button>
+            <button id="pendientes-mas" type="button" hidden>More</button>
           </section>
           <section id="seccion-en-vigor" aria-labelledby="h-en-vigor">
-            <h2 id="h-en-vigor">En vigor (lista maestra)</h2>
+            <h2 id="h-en-vigor">In force (master list)</h2>
             <p class="botones-lista">
-              <button
-                id="en-vigor-csv"
-                type="button"
-                aria-label="Descargar CSV de la lista maestra"
-              >
-                Descargar CSV
+              <button id="en-vigor-csv" type="button" aria-label="Download the master list as CSV">
+                Download CSV
               </button>
-              <button id="en-vigor-imprimir" type="button" aria-label="Imprimir la lista maestra">
-                Imprimir
+              <button id="en-vigor-imprimir" type="button" aria-label="Print the master list">
+                Print
               </button>
             </p>
             <p id="en-vigor-error" class="error-lista" role="alert"></p>
@@ -473,16 +504,16 @@
               </thead>
               <tbody></tbody>
             </table>
-            <button id="en-vigor-mas" type="button" aria-label="Más documentos en vigor" hidden>
-              Más
+            <button id="en-vigor-mas" type="button" aria-label="More documents in force" hidden>
+              More
             </button>
           </section>
           <section id="seccion-historia" aria-labelledby="h-historia">
-            <h2 id="h-historia">Historia de una solicitud</h2>
+            <h2 id="h-historia">History of a request, or the KB's record</h2>
             <form id="historia-form">
-              <label for="historia-solicitud">Solicitud</label>
-              <input id="historia-solicitud" type="text" required autocomplete="off" />
-              <button type="submit">Ver la historia</button>
+              <label for="historia-solicitud">Request (empty: the KB's whole record)</label>
+              <input id="historia-solicitud" type="text" autocomplete="off" />
+              <button type="submit">View the history</button>
             </form>
             <p id="historia-error" class="error-lista" role="alert"></p>
             <p id="historia-aviso"></p>
@@ -492,14 +523,39 @@
               </thead>
               <tbody></tbody>
             </table>
-            <button
-              id="historia-csv"
-              type="button"
-              aria-label="Descargar CSV de la historia"
-              hidden
-            >
-              Descargar CSV
+            <button id="historia-csv" type="button" aria-label="Download the history as CSV" hidden>
+              Download CSV
             </button>
+          </section>
+          <section id="seccion-politica" aria-labelledby="h-politica" hidden>
+            <h2 id="h-politica">Review policy</h2>
+            <p class="botones-lista">
+              <button id="politica-ver" type="button">Show the review policy</button>
+              <button id="politica-cambiar" type="button">Change the policy</button>
+              <button
+                id="politica-csv"
+                type="button"
+                aria-label="Download the permission declaration as CSV"
+              >
+                Download CSV
+              </button>
+              <button
+                id="politica-imprimir"
+                type="button"
+                aria-label="Print the permission declaration"
+              >
+                Print
+              </button>
+            </p>
+            <p id="politica-estado" role="status" aria-live="polite"></p>
+            <p id="politica-error" class="error-lista" role="alert"></p>
+            <table id="politica" class="tabla-lista">
+              <thead>
+                <tr></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <div id="politica-form" hidden></div>
           </section>
         </article>
       </div>

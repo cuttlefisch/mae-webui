@@ -3,6 +3,8 @@
 // (src/editor/revisiones.ts) contra cada ejemplo de MAE (pruebas/datos/revisiones/): cada petición
 // se construye igual, cada respuesta se lee igual, cada negativa sale con su kind y sus datos, y
 // una respuesta a la que le falta un campo o lo trae con otro tipo no se lee (los que sobran, sí).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
@@ -23,6 +25,7 @@ import {
   llamarConsultaRevision,
   llamarRevision,
   peticionRevision,
+  SIN_KB,
   rutaBlobs,
   subirPdf,
   type EstadoDocumento,
@@ -35,6 +38,7 @@ import {
   ACTOS_CONTROLADOS,
   LECTURAS,
   METODOS_REVISION as DEL_SERVIDOR,
+  SIN_KB as SIN_KB_SERVIDOR,
 } from "../../src/servicio/bff/pasarela-revisiones.ts";
 import { ejemplosRpc, ficherosRevision, tiposDeLosEjemplos } from "../comun/datos-revisiones.ts";
 
@@ -59,9 +63,18 @@ function lanza(f: () => unknown): unknown {
 }
 
 describe("los métodos", () => {
-  it("son los 16 del contrato, los mismos que deja pasar el servidor", () => {
+  it("son los 18 del contrato, los mismos que deja pasar el servidor", () => {
     expect([...METODOS_REVISION].sort()).toEqual([...DEL_SERVIDOR].sort());
-    expect(METODOS_REVISION).toHaveLength(16);
+    expect(METODOS_REVISION).toHaveLength(18);
+  });
+
+  it("sin kb_id, solo kb/review.my_pending: una lectura, en el editor y en el servidor", () => {
+    expect([...SIN_KB]).toEqual(["kb/review.my_pending"]);
+    expect([...SIN_KB_SERVIDOR]).toEqual([...SIN_KB]);
+    for (const m of SIN_KB) {
+      expect(LECTURAS.has(m), m).toBe(true);
+      expect(ACTOS.has(m), m).toBe(false);
+    }
   });
 
   it("los controlados (segundo factor) son los tres de MAE que pasan, y todos son actos", () => {
@@ -87,6 +100,10 @@ describe("los métodos", () => {
         "kb/query.get, kb/query.list",
         // La lectura de una revisión: va por /_/kb/query (llamarConsultaRevision), no por aquí.
         "kb/query.get",
+        // La búsqueda (también en la vista publicada): va por la sesión (buscar.ts), no por aquí.
+        "kb/query.search",
+        // Un documento por su código (MAE v0.14.279): el editor todavía no lo pide.
+        "kb/review.by_code",
       ]),
     );
   });
@@ -94,7 +111,11 @@ describe("los métodos", () => {
 
 describe("las peticiones", () => {
   /** Las de los ejemplos que el editor no manda: les falta lo que el método exige. */
-  const INCOMPLETAS = new Set(["request.json: no reason given"]);
+  const INCOMPLETAS = new Set([
+    "request.json: no reason given",
+    // limit cuenta solicitudes, desde 1: el editor no pide 0.
+    "my_pending.json: a limit below 1",
+  ]);
   for (const e of NUESTROS)
     it(`${e.fichero}: ${e.nombre}`, () => {
       const params = e.request["params"] as ParametrosRevision[MetodoRevision];
@@ -103,6 +124,26 @@ describe("las peticiones", () => {
       if (INCOMPLETAS.has(`${e.fichero}: ${e.nombre}`)) expect(hacer).toThrow(TypeError);
       else expect(hacer()).toEqual(e.request);
     });
+
+  it("kb/review.my_pending: sin kb_id; solo limit (desde 1) y cursor (no vacío)", () => {
+    const pedir = (p: unknown) => () =>
+      peticionRevision("kb/review.my_pending", p as ParametrosRevision["kb/review.my_pending"]);
+    expect(pedir({})()).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "kb/review.my_pending",
+      params: {},
+    });
+    expect(pedir({ limit: 1, cursor: "c" })().params).toEqual({ limit: 1, cursor: "c" });
+    for (const malo of [
+      { kb_id: "k" },
+      { principal: "p" },
+      { limit: 0 },
+      { limit: 2.5 },
+      { cursor: "" },
+    ])
+      expect(pedir(malo), JSON.stringify(malo)).toThrow(TypeError);
+  });
 
   it("sin kb_id, o con uno que no vale, no se construye", () => {
     expect(() => peticionRevision("kb/review.status", { kb_id: "", node_id: "n" })).toThrow(
@@ -209,9 +250,13 @@ describe("las respuestas de cada ejemplo", () => {
 });
 
 describe("todas las negativas", () => {
-  it("las 40 de ADR-113 E11, y cada una sale en algún ejemplo", () => {
-    expect(TIPOS_ERROR.size).toBe(40);
-    expect(tiposDeLosEjemplos()).toEqual(new Set(TIPOS_ERROR));
+  it("las 41 de ADR-113 E11 más unknown_code, published_view_only y kb_read_only, y cada una sale en algún ejemplo", () => {
+    expect(TIPOS_ERROR.size).toBe(44);
+    // classification_missing (MAE #1325) aún no está en los ejemplos copiados: llega al mover la
+    // fijación.
+    expect(new Set([...tiposDeLosEjemplos(), "classification_missing"])).toEqual(
+      new Set(TIPOS_ERROR),
+    );
   });
 });
 
@@ -248,9 +293,29 @@ function otroTipo(x: unknown): unknown {
 }
 /**
  * Los campos que pueden faltar: el revision_id de una espera solo lo trae kb/review.pending; el draft
- * de kb/review.status, MAE no lo da a quien solo lee la versión publicada (ADR-113 enmienda 5).
+ * de kb/review.status, MAE no lo da a quien solo lee la versión publicada (ADR-113 enmienda 5); quién
+ * pidió una revisión, MAE 0.14.260 no lo dice (requested_by.label siempre nulo; abajo). En la política,
+ * draft_readers y group_labels no los manda un demonio de antes de la enmienda 6 de ADR-113
+ * (0.14.260); la etiqueta de una entrada falta si el demonio no tiene ninguna, y una entrada
+ * es un grupo o un miembro (sin el uno, el otro: entradaPolitica exige uno de los dos).
  */
-const PUEDE_FALTAR = [/\.waiting_for\.\d+\.revision_id$/, /^draft$/];
+const PUEDE_FALTAR = [
+  /\.waiting_for\.\d+\.revision_id$/,
+  /^draft$/,
+  /^requests\.\d+\.requested_by\.(label|group|member)$/,
+  /^policy\.(draft_readers|group_labels)$/,
+  // forbid_self_approval (MAE #1318, desde 0.14.338): un demonio de antes no lo manda.
+  /^policy\.forbid_self_approval$/,
+  // MAE #1325, desde 0.14.341: la clasificación (ADR-113 enmienda 7).
+  /^policy\.(classification_key|classification_required|classification_lowering_acts|vocabulary_node)$/,
+  /^policy\.(reviewers|approvers|draft_readers)\.\d+\.(label|group|member)$/,
+  // Un mapa (grupo → nombre): sin una entrada, es otro mapa, no otra forma.
+  /^policy\.group_labels\..+$/,
+  // kb/review.my_pending: las cuentas por motivo son un mapa sin los motivos que no tienen ninguna.
+  /^totals\.blocked_by_reason\..+$/,
+];
+/** Los objetos que son mapas, no registros: una clave de más es una entrada más, no algo que sobra. */
+const MAPAS = [/^policy\.group_labels$/, /^totals\.blocked_by_reason$/];
 
 describe("lo estricto", () => {
   for (const e of BIEN)
@@ -285,7 +350,13 @@ describe("lo estricto", () => {
           const objetos = [[], ...rutas(resultado)].filter((r) => {
             let v: unknown = resultado;
             for (const k of r) v = (v as Record<string | number, unknown>)[k];
-            return typeof v === "object" && v !== null && !Array.isArray(v) && !(clave in v);
+            return (
+              typeof v === "object" &&
+              v !== null &&
+              !Array.isArray(v) &&
+              !(clave in v) &&
+              !MAPAS.some((m) => m.test(r.join(".")))
+            );
           });
           fc.pre(objetos.length > 0);
           const ruta = objetos[n % objetos.length] ?? [];
@@ -396,6 +467,28 @@ describe("la subida de un PDF (POST /kb/<kb>/blobs)", () => {
     });
     expect(init.credentials).toBe("same-origin");
     await expect(subirPdf("A/B", bytes, pedir)).rejects.toThrow(TypeError);
+  });
+
+  it("subirPdf a una KB de solo lectura: la negativa de MAE (upload_read_only.json, v0.14.299), kb_read_only con su 403, para quien edita y para quien aprueba", async () => {
+    const f = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "..", "datos", "kb-writers", "upload_read_only.json"),
+        "utf8",
+      ),
+    ) as Record<string, unknown>;
+    const estado = f["status"] as number;
+    expect(estado).toBe(403);
+    const bytes = new TextEncoder().encode("%PDF-1.4\n");
+    for (const quien of ["editor_upload", "approver_upload"]) {
+      const pedir: Pedir = () => Promise.resolve(Response.json(f[quien], { status: estado }));
+      const e = await subirPdf("kb", bytes, pedir).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e, quien).toBeInstanceOf(ErrorRevision);
+      expect((e as ErrorRevision).kind, quien).toBe("kb_read_only");
+      expect((e as ErrorRevision).estado, quien).toBe(403);
+    }
   });
 });
 
@@ -508,6 +601,88 @@ describe("la condición que se muestra", () => {
     expect(
       condicionDelDocumento(con({ working_version: vieja.version, revisions: [rechazada, nueva] })),
     ).toBe("en_revision");
+  });
+});
+
+/**
+ * La política del ejemplo de MAE 864f6f48 (#1325), docs/verification/fixtures/review-api/policy.json,
+ * «an approver who is not the owner reads it», tal cual. Aquí hasta que se muevan los ejemplos
+ * copiados.
+ */
+const POLITICA_CON_CLASIFICACION = `{
+  "kb_id": "0b8c5d0e-3f4a-4c61-9d2e-5a7b8c9d0e1f",
+  "owner_kind": "person",
+  "policy": {
+    "review_enabled": true,
+    "in_force_on_approval": false,
+    "required_acts": ["reviewed", "approved"],
+    "reviewers": [{ "group": null, "label": "Quality reviewers" }],
+    "approvers": [{ "group": null, "label": "Quality approvers" }],
+    "draft_readers": [{ "member": null, "label": "Usuario 1 Reader" }],
+    "approval_requires_mfa": true,
+    "forbid_self_approval": false,
+    "approval_requires_rendered_pdf": false,
+    "approval_record": "act",
+    "reauth_max_age_secs": 300,
+    "attachment_retention_days": null,
+    "code_prefixes": ["PRO", "IT"],
+    "classification_key": "classification",
+    "classification_required": false,
+    "classification_lowering_acts": ["reviewed"],
+    "vocabulary_node": "5e2a7c1d-8b3f-4d6a-9c0e-1f2a3b4c5d6e"
+  },
+  "you": { "owner": false, "may_set_policy": false, "capacities": ["approver"] }
+}`;
+
+describe("la política con clasificación (MAE #1325)", () => {
+  const leer = (cambio: Obj) => {
+    const r = JSON.parse(POLITICA_CON_CLASIFICACION) as { policy: Obj };
+    Object.assign(r.policy, cambio);
+    return leerRespuesta("kb/review.policy", { jsonrpc: "2.0", id: 91, result: r }).policy;
+  };
+
+  it("se lee, con sus cuatro campos", () => {
+    expect(leer({})).toMatchObject({
+      classification_key: "classification",
+      classification_required: false,
+      classification_lowering_acts: ["reviewed"],
+      vocabulary_node: "5e2a7c1d-8b3f-4d6a-9c0e-1f2a3b4c5d6e",
+    });
+  });
+
+  it("apagada: la propiedad y el vocabulario, nulos", () => {
+    expect(leer({ classification_key: null, vocabulary_node: null })).toMatchObject({
+      classification_key: null,
+      vocabulary_node: null,
+    });
+  });
+
+  it("con otro tipo, no se lee", () => {
+    for (const k of [
+      "classification_key",
+      "classification_required",
+      "classification_lowering_acts",
+      "vocabulary_node",
+    ])
+      expect(
+        lanza(() => leer({ [k]: 42 })),
+        k,
+      ).toBeInstanceOf(FormaInvalida);
+  });
+
+  it("sin ellos (un demonio de antes), se lee y no aparecen", () => {
+    const ejemplo = BIEN.find((e) => e.method === "kb/review.policy");
+    if (ejemplo === undefined) throw new Error("falta el ejemplo de kb/review.policy");
+    // El ejemplo de MAE los trae desde 0.14.343: se quitan, como no los mandaría 0.14.340.
+    const respuesta = structuredClone(ejemplo.response) as { result: { policy: Obj } };
+    const deClasificacion = (k: string) => /classification|vocabulary/.test(k);
+    const politica = respuesta.result.policy;
+    expect(Object.keys(politica).filter(deClasificacion)).toHaveLength(4);
+    respuesta.result.policy = Object.fromEntries(
+      Object.entries(politica).filter(([k]) => !deClasificacion(k)),
+    );
+    const p = leerRespuesta("kb/review.policy", respuesta).policy;
+    expect(Object.keys(p).filter((k) => /classification|vocabulary/.test(k))).toEqual([]);
   });
 });
 
@@ -691,5 +866,68 @@ describe("la lectura de una revisión (kb/query.get con revision)", () => {
       ["kb", "n", ""],
     ] as const)
       await expect(llamarConsultaRevision(kb, nodo, rev, nunca)).rejects.toThrow(TypeError);
+  });
+});
+
+describe("quien pidió la revisión (kb/review.pending): lo que contesta MAE 0.14.260", () => {
+  // MAE contesta siempre requested_by { label: null } (review/reads.rs), aunque su ejemplo traiga una
+  // etiqueta: lo vio la prueba de punta a punta contra el demonio (pruebas/navegador/entorno/
+  // oidc-revision.spec.ts). Nulo es «no lo dice».
+  const conQuien = (quien: unknown): Obj => {
+    const e = EJEMPLOS.find(
+      (x) =>
+        x.method === "kb/review.pending" &&
+        ((x.response["result"] as Obj | undefined)?.["requests"] as unknown[] | undefined)?.length,
+    );
+    if (!e) throw new Error("sin un ejemplo de kb/review.pending con solicitudes");
+    const r = structuredClone(e.response);
+    const primera = ((r["result"] as Obj)["requests"] as Obj[])[0];
+    if (!primera) throw new Error("sin solicitudes");
+    primera["requested_by"] = quien;
+    return r;
+  };
+  const quienDe = (r: unknown) => ((r as Obj)["requests"] as Obj[])[0]?.["requested_by"];
+
+  it("label null: se lee, sin quién", () => {
+    expect(quienDe(leerRespuesta("kb/review.pending", conQuien({ label: null })))).toEqual({});
+  });
+  it("con su etiqueta (el ejemplo de MAE): la etiqueta", () => {
+    expect(quienDe(leerRespuesta("kb/review.pending", conQuien({ label: "Requester" })))).toEqual({
+      label: "Requester",
+    });
+  });
+  it("una etiqueta vacía, o que no es texto: FormaInvalida", () => {
+    for (const mal of [{ label: "" }, { label: 3 }, { member: false }, null, "Requester"])
+      expect(lanza(() => leerRespuesta("kb/review.pending", conQuien(mal)))).toBeInstanceOf(
+        FormaInvalida,
+      );
+  });
+});
+
+describe("forbid_self_approval en la política (MAE #1318)", () => {
+  const ejemplo = BIEN.find((e) => e.method === "kb/review.policy");
+  if (ejemplo === undefined) throw new Error("no hay un ejemplo de kb/review.policy");
+  const con = (valor: unknown) => {
+    const resultado = structuredClone(ejemplo.response["result"]) as Obj;
+    (resultado["policy"] as Obj)["forbid_self_approval"] = valor;
+    return { ...ejemplo.response, result: resultado };
+  };
+  it("se lee cuando viene, y no aparece si un demonio de antes no lo manda", () => {
+    expect(leerRespuesta("kb/review.policy", con(true)).policy.forbid_self_approval).toBe(true);
+    expect(leerRespuesta("kb/review.policy", con(false)).policy.forbid_self_approval).toBe(false);
+    // Sin el campo, como lo manda un demonio de antes de 0.14.338.
+    const sinCampo = structuredClone(ejemplo.response["result"]) as Obj;
+    delete (sinCampo["policy"] as Obj)["forbid_self_approval"];
+    expect(
+      "forbid_self_approval" in
+        leerRespuesta("kb/review.policy", { ...ejemplo.response, result: sinCampo }).policy,
+    ).toBe(false);
+  });
+  it("de otro tipo, no se lee", () => {
+    for (const v of ["true", 1, null, {}])
+      expect(
+        lanza(() => leerRespuesta("kb/review.policy", con(v))),
+        JSON.stringify(v),
+      ).toBeInstanceOf(FormaInvalida);
   });
 });

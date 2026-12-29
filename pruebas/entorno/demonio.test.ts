@@ -19,6 +19,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
 } from "../../src/demonio/kb.ts";
 import {
   abrirComo,
@@ -86,13 +87,19 @@ beforeAll(async () => {
     { id: "n1", titulo: "Uno", cuerpo: "* Uno\nTexto 𝄞 ñ\n", creado: "0" },
     { id: "n2", titulo: "Dos", cuerpo: "Dos\r\n", creado: "0" },
   ];
-  await a.pedir("kb/share", {
+  const compartida1 = await a.pedir("kb/share", {
     kb_id: kb,
     name: kb,
     creator: "editor-a",
     collection_state: estadoBase64(docColeccion(kb, "editor-a", nodos, id)),
     nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
   });
+  await comprobarSembrados(
+    (m, p) => a.pedir(m, p),
+    kb,
+    nodos.map((n) => n.id),
+    compartida1,
+  );
   await a.pedir("kb/add_member", {
     kb_id: kb,
     member: huellaEditor("editor-b"),
@@ -218,7 +225,7 @@ describe("el demonio del entorno (key + mTLS)", () => {
     const kbt = `${kb}-titulos`;
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
     const nodos = [{ id: "n1", titulo: "Del nodo", cuerpo: "uno\n", creado: "0" }];
-    await a.pedir("kb/share", {
+    const compartida2 = await a.pedir("kb/share", {
       kb_id: kbt,
       name: kbt,
       creator: "editor-a",
@@ -233,6 +240,12 @@ describe("el demonio del entorno (key + mTLS)", () => {
       ),
       nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      kbt,
+      nodos.map((n) => n.id),
+      compartida2,
+    );
     const titulo = async () =>
       ((await a.pedir("kb/query.list", { kb_id: kbt })) as { nodes: { title: string }[] }).nodes[0]
         ?.title;
@@ -268,13 +281,19 @@ describe("el demonio del entorno (key + mTLS)", () => {
       },
       { id: "n2", titulo: "Sin nada", cuerpo: "", creado: "0" },
     ];
-    await a.pedir("kb/share", {
+    const compartida3 = await a.pedir("kb/share", {
       kb_id: kbq,
       name: kbq,
       creator: "editor-a",
       collection_state: estadoBase64(docColeccion(kbq, "editor-a", nodos, id)),
       nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      kbq,
+      nodos.map((n) => n.id),
+      compartida3,
+    );
     const r = (await a.pedir("kb/query.list", { kb_id: kbq })) as { nodes: unknown[] };
     expect(r.nodes[0]).toMatchObject({ id: "n1", aliases: ["Furgoneta"], tags: ["flota"] });
     expect(r.nodes[1]).toMatchObject({ id: "n2", aliases: [], tags: [] });
@@ -296,13 +315,19 @@ describe("el demonio del entorno (key + mTLS)", () => {
       cuerpo: `* ${n}\n`,
       creado: "0",
     }));
-    await a.pedir("kb/share", {
+    const compartida4 = await a.pedir("kb/share", {
       kb_id: kbq,
       name: kbq,
       creator: "editor-a",
       collection_state: estadoBase64(docColeccion(kbq, "editor-a", nodos, id)),
       nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, id)) })),
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      kbq,
+      nodos.map((n) => n.id),
+      compartida4,
+    );
     type Pagina = {
       nodes: { id: string; version: string; title: string }[];
       next_after: string | null;
@@ -388,7 +413,7 @@ describe("el demonio del entorno (key + mTLS)", () => {
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
     const n1 = { id: "n1", titulo: "Uno", cuerpo: "uno\n", creado: "0" };
     const n2 = { id: "n2", titulo: "Dos", cuerpo: "dos\n", creado: "0" };
-    await a.pedir("kb/share", {
+    const compartida5 = await a.pedir("kb/share", {
       kb_id: kbu,
       name: kbu,
       creator: "editor-a",
@@ -396,6 +421,7 @@ describe("el demonio del entorno (key + mTLS)", () => {
       collection_state: estadoBase64(docColeccion(kbu, "editor-a", [n1, n2], id)),
       nodes: [{ id: n1.id, state: estadoBase64(docNodo(n1, id)) }],
     });
+    await comprobarSembrados((m, p) => a.pedir(m, p), kbu, [n1.id], compartida5);
     const r = (await a.pedir("kb/query.list", { kb_id: kbu })) as { nodes: unknown[] };
     expect(r.nodes).toHaveLength(2);
     expect(r.nodes[0]).toMatchObject({ id: "n1", title: "Uno" });
@@ -407,13 +433,14 @@ describe("el demonio del entorno (key + mTLS)", () => {
     const kbt = `${kb}-tipos`;
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
     const n1 = { id: "n1", titulo: "Uno", cuerpo: "uno\n", creado: "0", etiquetas: ["a"] };
-    await a.pedir("kb/share", {
+    const compartida6 = await a.pedir("kb/share", {
       kb_id: kbt,
       name: kbt,
       creator: "editor-a",
       collection_state: estadoBase64(docColeccion(kbt, "editor-a", [n1], id)),
       nodes: [{ id: n1.id, state: estadoBase64(docNodo(n1, id)) }],
     });
+    await comprobarSembrados((m, p) => a.pedir(m, p), kbt, [n1.id], compartida6);
     const estado = async () =>
       ((await a.pedir("kb/node_fetch", { kb_id: kbt, node_id: "n1" })) as { state: string }).state;
     // Un cambio sobre el nodo tal como está en el demonio: solo lo que hace `cambiar`.
@@ -475,7 +502,11 @@ describe("el demonio del entorno (key + mTLS)", () => {
     const a = await como("editor-a");
     const e = await a.pedir("kb/join", { kb_id: "no-existe-nunca" }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ErrorDemonio);
-    expect((e as ErrorDemonio).message).toMatch(/not found/);
+    // Su código de JSON-RPC y su texto, tal cual. Lo que dice de una KB que no existe («not found», o la negativa
+    // de quien no es miembro, que no dice si existe) no es lo que se prueba aquí.
+    const err = e as ErrorDemonio;
+    expect(Number.isInteger(err.codigo), "con su código").toBe(true);
+    expect(err.message).toMatch(/not found|not a member/);
   });
 
   it("kb/node_fetch suscribe al nodo, pero sin el tipo sync_update no llega nada", async () => {

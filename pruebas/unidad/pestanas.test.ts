@@ -3,9 +3,21 @@
 // MessageChannel de verdad, el proveedor de verdad y el demonio de mentira: varias pestañas de un
 // navegador sobre el mismo nodo, sin Y.Doc en ninguna.
 import { ESPERA_TITULO_LISTA_MS } from "../../src/editor/despacho.ts";
+import { CerradaAntesDelSaludo } from "../../src/editor/conexion.ts";
+import { KIND_CLAVE_CERRADA } from "../../src/editor/mensajes.ts";
 import { getSyncedVersion, sendableUpdates } from "@codemirror/collab";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
+import {
+  isNoAccess,
+  JOIN_PENDING_TEXT,
+  NO_ACCESS,
+  NO_ACCESS_TEXT,
+  noAccessSentence,
+  onTabSeen,
+} from "../../src/editor/no-access.ts";
+import { detalleEnIdioma } from "../../src/editor/estado-conexion.ts";
 import { Despachador, type TiemposPresencia } from "../../src/editor/despacho.ts";
 import {
   cursoresDe,
@@ -16,6 +28,7 @@ import {
 import {
   LECTURAS_POR_SESION,
   type DePestana,
+  type ModoNodo,
   type NodoDelIndice,
 } from "../../src/editor/mensajes.ts";
 import {
@@ -24,6 +37,8 @@ import {
   NodoEnPestana,
   type PuertoPestana,
   ErrorDeLectura,
+  PaginaFueraDeKb,
+  PaginaNoAbierta,
 } from "../../src/editor/pestana.ts";
 import { type OpcionesProveedor, ProveedorMae } from "../../src/editor/proveedor.ts";
 import { DemonioFalso } from "../comun/demonio-falso.ts";
@@ -174,6 +189,16 @@ function demonio() {
   return d;
 }
 
+describe("abrir una página que no está en la KB", () => {
+  it("la negativa llega a la pestaña como PaginaFueraDeKb (la vista lo dice en palabras suyas)", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b");
+    const c = pestaña();
+    await abrir(c, "n1");
+    await expect(c.abrir("no-esta")).rejects.toBeInstanceOf(PaginaFueraDeKb);
+  });
+});
+
 describe("restaurar una versión (kb/history.rollback, firmado; ADR-116 P4 de MAE)", () => {
   type ToSign = { kb: string; node: string; seq: number; baseSeq: number; epoch: bigint };
   const fakeSigned = (o: ToSign) => ({
@@ -219,7 +244,14 @@ describe("restaurar una versión (kb/history.rollback, firmado; ADR-116 P4 de MA
     const c = pestaña();
     await abrir(c, "n1");
     await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
-    await expect(c.restoreVersion("n1", 2, 3)).rejects.toThrow(/abre tu clave/);
+    const e = await c.restoreVersion("n1", 2, 3).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    // Con su kind (no por el texto).
+    expect(e).toBeInstanceOf(ErrorDeLectura);
+    expect((e as ErrorDeLectura).kind).toBe("key_not_open");
+    expect(KIND_CLAVE_CERRADA).toBe("key_not_open");
     expect(d.rollbacks).toEqual([]);
   });
 
@@ -238,6 +270,52 @@ describe("restaurar una versión (kb/history.rollback, firmado; ADR-116 P4 de MA
     expect(d.rollbacks).toEqual([]);
   });
 
+  it("sin conexión, restaurar y crear una página llegan con kind «no_connection», como las lecturas", async () => {
+    const d = demonio();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      espera: () => 60_000,
+      firma: { debe: () => false, firmar: () => null, signRollback: fakeSigned },
+    });
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    d.retenerJoin = new Promise(() => undefined);
+    d.cortar(HB);
+    await hasta(() => proveedores.at(-1)?.estado === "sin-conexion", 3000, "sin conexión");
+    const fallo = (x: Promise<unknown>) =>
+      x.then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    for (const e of [
+      await fallo(c.restoreVersion("n1", 2, 3)),
+      await fallo(c.crearPagina("Nueva")),
+    ]) {
+      expect(e).toBeInstanceOf(ErrorDeLectura);
+      expect((e as ErrorDeLectura).kind).toBe("no_connection");
+    }
+    expect(d.rollbacks).toEqual([]);
+  });
+
+  it("restaurar que el demonio hizo sin que llegara la respuesta: «no_answer», no «no se restauró»", async () => {
+    // El demonio aplica la restauración y la conexión cae antes de contestar: no se sabe si se hizo,
+    // y decir «no se restauró» sería falso.
+    const d = demonio();
+    d.cortarTrasRollback = HB;
+    const { pestaña } = withSigner(d, fakeSigned);
+    const c = pestaña();
+    await abrir(c, "n1");
+    await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+    const e = await c.restoreVersion("n1", 2, 3).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(d.rollbacks).toHaveLength(1);
+    expect(d.latestVersion).toBe(4);
+    expect(e).toBeInstanceOf(ErrorDeLectura);
+    expect((e as ErrorDeLectura).kind).toBe("no_answer");
+  });
+
   it("si la página cambió mientras tanto, la negativa llega con su kind (stale_version)", async () => {
     const d = demonio();
     d.latestVersion = 5;
@@ -254,6 +332,23 @@ describe("restaurar una versión (kb/history.rollback, firmado; ADR-116 P4 de MA
 });
 
 describe("las páginas: crear, renombrar en la lista y borrar (ADR-036, enmienda 2, de MAE)", () => {
+  it("crear en una KB org-literal-v1: la página nace completa; en una de MAE, sin ID ni org_header", async () => {
+    for (const orgLiteral of [true, false]) {
+      const d = demonio();
+      if (orgLiteral) d.coleccion.getMap("collection").set("body_format", "org-literal-v1");
+      const { pestaña } = navegador(d);
+      const c = pestaña();
+      await abrir(c, "n1");
+      await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+      const id = await c.crearPagina("Nueva");
+      const nodo = d.nodos.get(id)?.getMap("node");
+      expect(nodo, "la página, en el demonio").toBeDefined();
+      expect((nodo?.get("props") as Y.Map<unknown>).toJSON()).toEqual(orgLiteral ? { ID: id } : {});
+      expect(nodo?.has("org_header")).toBe(orgLiteral);
+      expect(nodo?.get("schema_v")).toBe(orgLiteral ? "2" : undefined);
+    }
+  });
+
   it("crear: primero su contenido (sin listar) y después su alta con el título; llega al índice de la pestaña", async () => {
     const d = demonio();
     const { pestaña } = navegador(d);
@@ -484,7 +579,9 @@ describe("pestañas y SharedWorker", () => {
       "kb/history.list",
       "kb/query.get",
       "kb/query.graph",
+      "kb/query.links",
       "kb/query.search",
+      "kb/query.titles",
     ]);
   });
 
@@ -508,6 +605,36 @@ describe("pestañas y SharedWorker", () => {
     expect(e).toBeInstanceOf(ErrorDeLectura);
     expect((e as ErrorDeLectura).kind).toBe("not_member");
   });
+
+  // Los dos momentos sin conexión, cada uno fijado: con la espera de reconexión a 5 ms, cuál veía la
+  // lectura dependía de la carga de la máquina.
+  it.each([
+    { momento: "antes de reconectar", espera: 60_000, uniones: 1 },
+    { momento: "reconectado y aún en el saludo (kb/join)", espera: 5, uniones: 2 },
+  ])(
+    "una lectura sin conexión ($momento) llega con kind «no_connection», que la interfaz dice en su idioma",
+    async ({ espera, uniones }) => {
+      const d = demonio();
+      const { pestaña } = navegador(d, "editor-b", undefined, undefined, { espera: () => espera });
+      const c = pestaña();
+      await abrir(c, "n1");
+      await hasta(() => proveedores.at(-1)?.estado === "en-linea", 3000, "en línea");
+      d.retenerJoin = new Promise(() => undefined);
+      d.cortar(HB);
+      await hasta(
+        () => proveedores.at(-1)?.estado === "sin-conexion" && d.uniones.length === uniones,
+        3000,
+        "sin conexión",
+      );
+      const e = await c.leer("kb/query.search", { query: "uno" }).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect((e as ErrorDeLectura).kind).toBe("no_connection");
+      expect(d.leidas).toEqual([]);
+      expect(d.peticiones.map((p) => p.metodo)).not.toContain("kb/query.search");
+    },
+  );
 
   it("cada pestaña sabe si hay algo sin mandar («pendiente» en el estado): sin conexión, en cuanto se escribe; al llegar, que no (la página lo dice y avisa antes de irse)", async () => {
     const d = demonio();
@@ -755,6 +882,8 @@ describe("pestañas y SharedWorker", () => {
     const mala = pestaña({ editor: "editor-a", kb: "otra-kb", url: "ws://falso" });
     await hasta(() => mala.estado.estado === "bloqueado");
     await expect(mala.abrir("n2")).rejects.toThrow(/otro editor/);
+    // Lo que espera respuesta la tiene, también restaurar: no se queda colgada.
+    await expect(mala.restoreVersion("n2", 1, 2)).rejects.toThrow(/otro editor/);
   });
 
   it("cerrar un nodo mientras se abre no deja fijado lo que se puede olvidar", async () => {
@@ -860,6 +989,135 @@ describe("pestañas y SharedWorker", () => {
     d.retenerRespuestaUpdate = undefined;
     soltar();
     await hasta(() => d.texto("n2") === "t dosabc");
+  });
+});
+
+describe("los nodos que ya no tiene ninguna pestaña dejan el proveedor", () => {
+  const GRACIA = 30;
+  const tres = () => {
+    const d = new DemonioFalso("kb1", { n1: "uno", n2: "dos", n3: "tres" }, HA);
+    d.ponerMiembro(HB, "editor");
+    return d;
+  };
+  /** Los nodos que el proveedor tiene abiertos (privado: es lo que se prueba). */
+  const tiene = () =>
+    [...(proveedores[0] as unknown as { nodos: Map<string, unknown> }).nodos.keys()].sort();
+  /**
+   * Con el reloj falso (setTimeout, clearTimeout y Date): los mensajes entre pestañas y SharedWorker
+   * (MessageChannel) siguen de verdad, y el reloj avanza de milisegundo en milisegundo. Así «no se
+   * suelta» se mira muy pasada la gracia sin esperarla.
+   */
+  const correr = async (ms: number) => {
+    for (let t = 0; t < ms; t++) {
+      await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(1);
+    }
+  };
+  const hastaConReloj = async (cond: () => boolean, que: string, ms = 3000) => {
+    for (let t = 0; !cond(); t++) {
+      if (t > ms) throw new Error(`no llegó a tiempo: ${que}`);
+      await correr(1);
+    }
+  };
+  /** Cien veces la gracia: una liberación tardía también se ve. */
+  const pasaLaGracia = () => correr(GRACIA * 100);
+  const traidas = (d: DemonioFalso, conexion: number) =>
+    d.peticiones.filter((x) => x.conexion === conexion && x.metodo === "kb/node_fetch").length;
+
+  it("cerradas sus pestañas (cerrar o adios), no queda ninguno, y al reconectar no se trae ninguno", async () => {
+    const d = tres();
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      graciaLiberarMs: GRACIA,
+    });
+    const a = pestaña();
+    const b = pestaña();
+    await abrir(a, "n1");
+    await abrir(a, "n2");
+    await abrir(b, "n3");
+    expect(tiene()).toEqual(["n1", "n2", "n3"]);
+    a.cerrar("n1");
+    a.cerrar("n2");
+    b.adios();
+    await hasta(() => tiene().length === 0, 2000, "se sueltan");
+    d.cortar(HB);
+    await hasta(() => d.conexiones === 2 && proveedores[0]?.estado === "en-linea");
+    expect(traidas(d, 2)).toBe(0);
+  });
+
+  it("el que otra pestaña tiene, y el que tiene texto sin mandar, se quedan; este se suelta al salir", async () => {
+    try {
+      await quedanYSeSuelta();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  async function quedanYSeSuelta() {
+    const d = tres();
+    let sinClave = true;
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      graciaLiberarMs: GRACIA,
+      firma: { debe: () => sinClave, firmar: () => null },
+    });
+    const a = pestaña();
+    const b = pestaña();
+    await abrir(a, "n1");
+    await abrir(b, "n1");
+    const dos = await abrir(a, "n2");
+    await abrir(a, "n3");
+    escribir(dos, 0, "sin mandar ");
+    await hasta(() => proveedores[0]?.hayPendiente === true);
+    // Abiertos con el reloj de verdad; desde aquí (las liberaciones, la reconexión), el falso.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    a.cerrar("n1");
+    a.cerrar("n2");
+    a.cerrar("n3");
+    await hastaConReloj(() => !tiene().includes("n3"), "n3 se suelta");
+    await pasaLaGracia();
+    expect(tiene()).toEqual(["n1", "n2"]);
+    d.cortar(HB);
+    await hastaConReloj(() => d.conexiones === 2 && traidas(d, 2) === 2, "reconecta y los trae");
+    await pasaLaGracia();
+    expect(traidas(d, 2)).toBe(2);
+    expect(tiene()).toEqual(["n1", "n2"]);
+    sinClave = false;
+    proveedores[0]?.mandarPendientes();
+    await hastaConReloj(() => d.texto("n2") === "sin mandar dos", "se manda");
+    await hastaConReloj(() => tiene().join() === "n1", "n2 se suelta ya mandado");
+  }
+
+  it("cerrado mientras se abría: también se suelta", async () => {
+    const d = tres();
+    const { despacho, pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      graciaLiberarMs: GRACIA,
+    });
+    const a = pestaña();
+    await abrir(a, "n1");
+    // Lo que entra en los nodos del proveedor: n2 tiene que llegar a entrar (si no, «se suelta» se
+    // cumpliría sin haber soltado nada).
+    const nodos = (proveedores[0] as unknown as { nodos: Map<string, unknown> }).nodos;
+    const entraron: string[] = [];
+    const poner = nodos.set.bind(nodos);
+    nodos.set = (k: string, v: unknown) => {
+      entraron.push(k);
+      return poner(k, v);
+    };
+    const abriendo = () =>
+      [...(despacho as unknown as { pestanas: Set<{ abriendo: Set<string> }> }).pestanas].some(
+        (q) => q.abriendo.has("n2"),
+      );
+    // El nodo, retenido en el demonio hasta que la pestaña lo haya cerrado.
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    void a.abrir("n2").catch(() => undefined);
+    await hasta(() => traidas(d, 1) === 2 && abriendo());
+    a.cerrar("n2");
+    await hasta(() => !abriendo(), 2000, "el cierre llega al SharedWorker");
+    expect(entraron).not.toContain("n2");
+    d.retenerFetch = undefined;
+    soltar();
+    await hasta(() => entraron.includes("n2"), 2000, "n2 llega a abrirse");
+    await hasta(() => tiene().join() === "n1", 2000, "n2 se suelta");
   });
 });
 
@@ -1854,6 +2112,29 @@ describe("el índice (la lista de nodos de la KB)", () => {
     await hasta(() => t.estado.detalle === undefined);
   });
 
+  it("si la lista no llega, la pestaña sabe por qué (el centro lo dice), también si la pide después; al llegar, deja de saberlo", async () => {
+    const d = demonio();
+    d.fallarLista = 2;
+    const { pestaña } = navegador(d, "editor-b", undefined, undefined, { refrescoTitulosMs: 50 });
+    const t = pestaña();
+    const motivos: (string | undefined)[] = [];
+    const vistos: unknown[] = [];
+    t.alFallarIndice = (m) => motivos.push(m);
+    t.alIndice = (n) => vistos.push(n);
+    t.pedirIndice();
+    await hasta(() => motivos.some((m) => m?.includes("failed to read collection") === true));
+    expect(vistos).toEqual([]);
+    // Otra pestaña que pide el índice mientras falla lo sabe enseguida, sin esperar al siguiente fallo.
+    const otra = pestaña();
+    const suyos: (string | undefined)[] = [];
+    otra.alFallarIndice = (m) => suyos.push(m);
+    otra.pedirIndice();
+    await hasta(() => suyos.some((m) => m?.includes("failed to read collection") === true));
+    // Al llegar la lista, el fallo se quita (undefined) y sale el índice.
+    await hasta(() => vistos.length === 1);
+    await hasta(() => motivos.at(-1) === undefined && motivos.length > 1);
+  });
+
   it("si los títulos siguen sin llegar, cada intento espera el doble que el anterior", async () => {
     const d = demonio();
     d.fallarLista = 1000;
@@ -2373,5 +2654,317 @@ describe("el tope del cuerpo de un nodo (ADR-109 D6)", () => {
     expect(t.lienzo.state.selection.main.head).toBe(1);
     // Sin nada suyo sin aceptar, nada se perdió: no lo dice.
     expect(avisos).toEqual([]);
+  });
+});
+
+describe("not_member: «try again» and the tab being seen again (no-access.ts)", () => {
+  async function blocked() {
+    const d = new DemonioFalso("kb1", { n1: "uno" }, HA);
+    d.restrictive = true;
+    const { pestaña } = navegador(d);
+    const client = pestaña();
+    await expect(client.abrir("n1")).rejects.toThrow(NO_ACCESS_TEXT);
+    await hasta(() => client.estado.estado === "bloqueado");
+    expect(client.estado.detalle).toBe(NO_ACCESS_TEXT);
+    expect(client.estado.motivo).toBe("sin-acceso");
+    const joins = () => d.peticiones.filter((x) => x.metodo === "kb/join").length;
+    expect(joins()).toBe(1);
+    return { d, client, joins };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+
+  it("«try again» makes exactly one kb/join; once allowed, it joins and the page opens", async () => {
+    const { d, client, joins } = await blocked();
+    client.retryAccess();
+    await hasta(() => joins() === 2);
+    await settle();
+    expect(joins()).toBe(2);
+    expect(client.estado.detalle).toBe(NO_ACCESS_TEXT);
+    d.ponerMiembro(HB, "editor");
+    client.retryAccess();
+    const { lienzo } = await abrir(client, "n1");
+    expect(texto({ lienzo })).toBe("uno");
+    await hasta(() => client.estado.estado === "en-linea");
+    expect(joins()).toBe(3);
+    // In line, the request does nothing.
+    client.retryAccess();
+    await settle();
+    expect(joins()).toBe(3);
+  });
+
+  it("a join waiting to be accepted (status pending): its own sentence, and «try again» joins once accepted", async () => {
+    const d = new DemonioFalso("kb1", { n1: "uno" }, HA);
+    const { pestaña } = navegador(d);
+    const client = pestaña();
+    await expect(client.abrir("n1")).rejects.toThrow(JOIN_PENDING_TEXT);
+    await hasta(() => client.estado.estado === "bloqueado");
+    expect(client.estado.detalle).toBe(JOIN_PENDING_TEXT);
+    expect(client.estado.motivo).toBe("pendiente");
+    expect(isNoAccess(client.estado.motivo)).toBe(true);
+    expect(noAccessSentence(client.estado.motivo, "en")).toBe(NO_ACCESS.en.pending);
+    expect(detalleEnIdioma(JOIN_PENDING_TEXT, "en", client.estado.motivo)).toBe(
+      NO_ACCESS.en.pending,
+    );
+    const joins = () => d.peticiones.filter((x) => x.metodo === "kb/join").length;
+    expect(joins()).toBe(1);
+    d.ponerMiembro(HB, "editor");
+    client.retryAccess();
+    const { lienzo } = await abrir(client, "n1");
+    expect(texto({ lienzo })).toBe("uno");
+    await hasta(() => client.estado.estado === "en-linea");
+    expect(joins()).toBe(2);
+  });
+
+  it("the tab seen again (visibilitychange and focus together) re-checks once; hidden, not at all", async () => {
+    const { client, joins } = await blocked();
+    const doc = Object.assign(new EventTarget(), { hidden: true });
+    const win = new EventTarget();
+    onTabSeen(doc, win, () => {
+      client.retryAccess();
+    });
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(joins()).toBe(1);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    win.dispatchEvent(new Event("focus"));
+    await hasta(() => joins() === 2);
+    await settle();
+    expect(joins()).toBe(2);
+  });
+
+  it("seen again and again (switching windows): at most one check per gap, so the page is not remounted each time", () => {
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const win = new EventTarget();
+    let t = 1_000;
+    let checks = 0;
+    onTabSeen(
+      doc,
+      win,
+      () => checks++,
+      30_000,
+      () => t,
+    );
+    win.dispatchEvent(new Event("focus"));
+    expect(checks).toBe(1);
+    t += 29_999;
+    win.dispatchEvent(new Event("focus"));
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(checks).toBe(1);
+    t += 1;
+    win.dispatchEvent(new Event("focus"));
+    expect(checks).toBe(2);
+  });
+});
+
+describe("why the session ended reaches the tab (motivoSesion)", () => {
+  function setup() {
+    const d = demonio();
+    const { espiada } = navegador(d);
+    return { d, ...espiada() };
+  }
+
+  it("an open page that stops carries it in its mode", async () => {
+    const { d, cliente, espia } = setup();
+    await abrir(cliente, "n1");
+    d.retirada = true;
+    d.cerrarDocumento(HB, undefined, "slow_consumer");
+    await hasta(() => cliente.estado.estado === "bloqueado");
+    const stopped = () =>
+      espia.recibidos
+        .map((m) => (m as { modo?: ModoNodo }).modo?.parado)
+        .find((p) => p !== undefined);
+    await hasta(() => stopped() !== undefined);
+    expect(stopped()).toMatchObject({ motivo: "detenido", motivoSesion: "retirada" });
+  });
+
+  it("a page that is not opened carries it in the error the tab gets", async () => {
+    const { d, cliente } = setup();
+    d.retirada = true;
+    const error = await cliente.abrir("n1").then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(PaginaNoAbierta);
+    expect((error as PaginaNoAbierta).motivoSesion).toBe("retirada");
+  });
+});
+
+describe("Despachador.reconectar: tras vincular la clave o el alta en la KB (ADR-0017, enmienda del 2026-12-04)", () => {
+  it("la sesión terminada por no ser miembro vuelve sin cerrar la pestaña: tras el alta, otro proveedor se une y la página se abre", async () => {
+    // HB aún no es miembro de la KB: kb/join «pending».
+    const d = new DemonioFalso("kb1", { n1: "uno", n2: "dos" }, HA);
+    const { despacho, pestaña } = navegador(d);
+    const cliente = pestaña();
+    const estados: string[] = [];
+    cliente.alCambiarEstado = (e) => estados.push(e.estado);
+    await expect(cliente.abrir("n1")).rejects.toThrow(/solicitud pendiente/);
+    await hasta(() => cliente.estado.estado === "bloqueado");
+    expect(proveedores).toHaveLength(1);
+    // Sin el alta todavía: vuelve a probar, y vuelve a quedarse fuera (reanudable otra vez).
+    expect(despacho.reconectar()).toBe(true);
+    await hasta(() => proveedores.length === 2 && proveedores[1]?.estado === "bloqueado");
+    // Con el alta: la misma pestaña, en línea, y la página se abre.
+    d.ponerMiembro(HB, "editor");
+    expect(despacho.reconectar()).toBe(true);
+    const { lienzo } = await abrir(cliente, "n1");
+    expect(texto({ lienzo })).toBe("uno");
+    await hasta(() => cliente.estado.estado === "en-linea");
+    expect(estados).toContain("conectando");
+    expect(proveedores).toHaveLength(3);
+    // En línea, no hay nada que reanudar.
+    expect(despacho.reconectar()).toBe(false);
+    expect(proveedores).toHaveLength(3);
+  });
+
+  it("la clave de la sesión revocada (4410: se sustituyó): el proveedor no vuelve solo, pero tras arreglarlo fuera otro sí (#73)", async () => {
+    // Un administrador quita la clave de la cuenta (la revoca) y la vincula a otra mientras la página
+    // de la clave espera: «Comprobar otra vez» tenía que poder volver a conectar. Antes, la sesión
+    // terminaba sin poder reanudarse, y la página se quedaba en «Comprobando…» sin pedir nada más.
+    const d = new DemonioFalso("kb1", { n1: "uno" }, HA);
+    d.ponerMiembro(HB, "editor");
+    const { despacho, pestaña } = navegador(d);
+    const cliente = pestaña();
+    await abrir(cliente, "n1");
+    await hasta(() => cliente.estado.estado === "en-linea");
+    d.cerrarCon(HB, 4410, "key_revoked");
+    await hasta(() => cliente.estado.estado === "bloqueado");
+    expect(cliente.estado.motivo).toBe("clave-sustituida");
+    // Solo, no vuelve: la clave revocada no vale ni reconectando.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(d.conexiones).toBe(1);
+    expect(proveedores).toHaveLength(1);
+    // Con la página abierta en la pestaña, no: lo que la pestaña guarde sin mandar se perdería al
+    // montarla otra vez.
+    expect(despacho.intentarReconectar()).toBe("algo-abierto");
+    expect(proveedores).toHaveLength(1);
+    cliente.cerrar("n1");
+    const abiertas = () =>
+      [
+        ...(despacho as unknown as { pestanas: Set<{ nodos: Map<string, unknown> }> }).pestanas,
+      ].some((q) => q.nodos.size > 0);
+    await hasta(() => !abiertas());
+    // Tras vincular otra (fuera de aquí), la página de la clave lo pide: otra sesión, que MAE autentica
+    // de nuevo.
+    expect(despacho.reconectar()).toBe(true);
+    await hasta(() => d.conexiones === 2 && cliente.estado.estado === "en-linea");
+    expect(proveedores).toHaveLength(2);
+  });
+
+  it("4410 antes de session/hello (la clave revocada al abrir): igual que después, con su motivo y reanudable; no vuelve solo (#73, Firefox)", async () => {
+    // Antes, un cierre antes del saludo era un corte más: «sin-conexion», sin motivo, y se reconectaba
+    // solo; la página de la clave no sabía que la clave ya no valía.
+    const d = new DemonioFalso("kb1", { n1: "uno" }, HA);
+    d.ponerMiembro(HB, "editor");
+    let intentos = 0;
+    const { despacho, pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      conectar: () => {
+        intentos++;
+        return intentos === 1
+          ? Promise.reject(new CerradaAntesDelSaludo("4410 key_revoked", 4410))
+          : d.conectar(HB);
+      },
+    });
+    const cliente = pestaña();
+    await hasta(() => cliente.estado.estado === "bloqueado");
+    expect(cliente.estado.motivo).toBe("clave-sustituida");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(intentos).toBe(1);
+    expect(despacho.reconectar()).toBe(true);
+    await hasta(() => cliente.estado.estado === "en-linea");
+    expect(intentos).toBe(2);
+  });
+
+  it("la clave revocada con algo sin mandar: tampoco reanuda (se mandaría con otra clave)", async () => {
+    const d = new DemonioFalso("kb1", { n1: "uno" }, HA);
+    d.ponerMiembro(HB, "editor");
+    const { despacho, pestaña } = navegador(d, "editor-b", undefined, undefined, {
+      firma: { debe: () => true, firmar: () => null },
+    });
+    const cliente = pestaña();
+    const t = await abrir(cliente, "n1");
+    escribir(t, 0, "sin mandar ");
+    await hasta(() => proveedores[0]?.hayPendiente === true);
+    d.cerrarCon(HB, 4410, "key_revoked");
+    await hasta(() => cliente.estado.estado === "bloqueado");
+    // Reanudable (la clave revocada se arregla fuera): lo que lo impide es lo que no se mandó.
+    expect(proveedores[0]?.reanudable).toBe(true);
+    expect(proveedores[0]?.hayPendiente).toBe(true);
+    expect(despacho.intentarReconectar()).toBe("algo-abierto");
+    expect(proveedores).toHaveLength(1);
+  });
+
+  it("con algo sin mandar, nunca (se perdería); ni si la sesión no terminó por algo que se arregla fuera", async () => {
+    const creados: { reanudable: boolean; hayPendiente: boolean; cerrado: boolean }[] = [];
+    const despacho = new Despachador(() => {
+      const p = {
+        reanudable: true,
+        hayPendiente: true,
+        cerrado: false,
+        alCambiarNodos: () => undefined,
+        alFallarLista: () => undefined,
+        alPresencia: () => undefined,
+        alNodoListo: () => undefined,
+        alCambiarEstado: () => undefined,
+        cerrar() {
+          this.cerrado = true;
+        },
+      };
+      creados.push(p);
+      return p as unknown as ProveedorMae;
+    });
+    // Antes de saludar ninguna pestaña, no hay proveedor que reanudar.
+    expect(despacho.reconectar()).toBe(false);
+    const canal = new MessageChannel();
+    canales.push(canal);
+    despacho.conectar(canal.port1);
+    canal.port2.postMessage({ t: "hola", editor: "editor-b", kb: "kb1", url: "ws://falso" });
+    await hasta(() => creados.length === 1);
+    const primero = creados[0];
+    if (primero === undefined) throw new Error("sin proveedor");
+    expect(despacho.reconectar()).toBe(false);
+    primero.hayPendiente = false;
+    primero.reanudable = false;
+    expect(despacho.reconectar()).toBe(false);
+    expect(creados).toHaveLength(1);
+    primero.reanudable = true;
+    expect(despacho.reconectar()).toBe(true);
+    expect(creados).toHaveLength(2);
+    expect(primero.cerrado).toBe(true);
+  });
+
+  it("el fallo de la lista del proveedor de antes deja de decirse en el índice al reconectar", async () => {
+    const fallos: ((motivo: string | undefined) => void)[] = [];
+    const despacho = new Despachador(() => {
+      const p = {
+        reanudable: true,
+        hayPendiente: false,
+        alCambiarNodos: () => undefined,
+        alFallarLista: (f: (motivo: string | undefined) => void) => {
+          fallos.push(f);
+          return () => undefined;
+        },
+        alPresencia: () => undefined,
+        alNodoListo: () => undefined,
+        alCambiarEstado: () => undefined,
+        cerrar: () => undefined,
+      };
+      return p as unknown as ProveedorMae;
+    });
+    const canal = new MessageChannel();
+    canales.push(canal);
+    const recibido: { t: string; motivo?: string }[] = [];
+    canal.port2.onmessage = (e: MessageEvent<{ t: string; motivo?: string }>) => {
+      recibido.push(e.data);
+    };
+    despacho.conectar(canal.port1);
+    canal.port2.postMessage({ t: "hola", editor: "editor-b", kb: "kb1", url: "ws://falso" });
+    canal.port2.postMessage({ t: "indice" });
+    await hasta(() => fallos.length === 1);
+    fallos[0]?.("kb/query.list: sin nodes");
+    await hasta(() => recibido.some((m) => m.t === "indice-fallo" && m.motivo !== undefined));
+    expect(despacho.reconectar()).toBe(true);
+    await hasta(() => recibido.filter((m) => m.t === "indice-fallo").length === 2);
+    expect(recibido.filter((m) => m.t === "indice-fallo").at(-1)).toEqual({ t: "indice-fallo" });
   });
 });

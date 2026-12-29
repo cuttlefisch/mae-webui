@@ -5,8 +5,10 @@
 //
 // - POST /_/kb/review: un objeto JSON-RPC de kb/review.* (una lista cerrada, METODOS_REVISION), al
 //   demonio en POST /, como /_/kb/query (pasarela.ts). Las lecturas (status, pending, in_force,
-//   events) pasan sin más; cada acto (ACTOS) pasa igual y además va al registro de actividad
-//   (evento «acto»).
+//   events, policy, my_pending) pasan sin más; cada acto (ACTOS) pasa igual y además va al registro de
+//   actividad (evento «acto»). Todos llevan un kb_id que valga, salvo kb/review.my_pending (SIN_KB): lo
+//   que espera a quien pregunta, en todas sus KB, que solo lleva limit y cursor (PARAMS_SIN_KB). El
+//   demonio contesta de quien es el token, el de la sesión: nadie pide lo de otro.
 // - POST /_/kb/<kb-id>/blobs: los bytes de un PDF, al demonio en POST /kb/<kb-id>/blobs (ADR-115),
 //   con su Content-Digest (sha-256) tal cual, sin guardarlos enteros en memoria y con un tope
 //   (MAX_PDF). También va al registro (acto «subir_pdf», con la huella que declara Content-Digest).
@@ -14,6 +16,10 @@
 // - GET o HEAD /_/kb/<kb-id>/blobs/<sha256>: un adjunto (el PDF de una revisión), del demonio en
 //   GET /kb/<kb-id>/blobs/<sha256> (ADR-115), en flujo y solo si es un PDF; con las cabeceras de
 //   aquí (una descarga, nunca en la página). Va al registro como una lectura («adjunto»).
+//   Y, por la misma ruta, sin X-Mae-Web, lo que enlaza una página (src/mae-org/adjuntos.ts): una
+//   imagen que pide un <img> del marco; y, en un enlace de la página que se abre en otra pestaña, una
+//   imagen o un PDF (las descargas), este como descarga. Del mismo origen (Sec-Fetch-Site), y
+//   cada uno solo lo suyo (downloadKind).
 //
 // Las tres, con las guardas de /_/kb/query: una página del editor (el Origin exacto, Sec-Fetch-Site
 // y X-Mae-Web), una sesión viva y un tope de peticiones por persona. Lo que vuelve del demonio pasa
@@ -24,29 +30,38 @@
 //
 // Al registro no va nunca texto libre: ni un comentario, ni un motivo, ni el nombre de un conjunto,
 // ni nada de lo que conteste el demonio salvo un identificador con forma de identificador
-// (IDENTIFICADOR).
+// (IDENTIFICADOR) y el kind de una negativa como palabra fija de las listas, o «otro»
+// (tipoParaRegistro).
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { request as pedirHttp } from "node:http";
 import { request as pedirHttps } from "node:https";
 import {
+  alAcabar,
   alDemonio,
   Cubos,
+  avisarFallo,
   desdeElEditor,
   leerCuerpo,
   responderJson,
+  seFue,
   type FuenteDeSesiones,
+  type LineasPendientes,
 } from "./guardas.ts";
 import { objeto, PETICIONES_POR_MINUTO, resultadoDe } from "./pasarela.ts";
 import {
   dichoDemonio,
+  recordarDireccion,
   SIN_RESPUESTA,
   type Acto,
   type DichoDemonio,
   type Registro,
   type Resultado,
+  type TipoDeActo,
 } from "./registro.ts";
 import { esKbId } from "./rutas.ts";
 import type { Quien } from "../../editor/oidc.ts";
+import { esIdentificadorMae } from "../../comun/ids.ts";
+import { paramsRevisionValen } from "../../comun/parametros-revision.ts";
 
 export const RUTA_REVISION = "/_/kb/review";
 
@@ -56,7 +71,32 @@ export const LECTURAS: ReadonlySet<string> = new Set([
   "kb/review.pending",
   "kb/review.in_force",
   "kb/review.events",
+  // La política, para cualquier miembro: no es un acto (antes se leía con set_policy, que sí lo era).
+  "kb/review.policy",
+  // Lo que espera a quien pregunta, en todas sus KB (ADR-117, MAE v0.14.283): no es de una KB.
+  "kb/review.my_pending",
 ]);
+
+/** Los métodos que no son de una KB: sin kb_id (sus parámetros, en src/comun/parametros-revision.ts). */
+export const SIN_KB: ReadonlySet<string> = new Set(["kb/review.my_pending"]);
+
+/** Lo más largo que pasa un cursor (opaco, del demonio). */
+export const MAX_CURSOR = 1024;
+
+/**
+ * Si los params de un método SIN_KB valen: limit un entero y cursor un texto de hasta MAX_CURSOR (que
+ * no lleven más lo mira antes paramsRevisionValen). Lo que valen lo decide el demonio (un limit de 0, un cursor que no dio él:
+ * invalid_params).
+ */
+export function paramsSinKbValen(params: Record<string, unknown>): boolean {
+  const limit = params["limit"];
+  if ("limit" in params && !(typeof limit === "number" && Number.isSafeInteger(limit)))
+    return false;
+  const cursor = params["cursor"];
+  if ("cursor" in params && !(typeof cursor === "string" && cursor.length <= MAX_CURSOR))
+    return false;
+  return true;
+}
 
 /** Los actos: cada uno, con su nombre en el registro (el del método sin «kb/review.»). */
 export const ACTOS: ReadonlyMap<string, Acto> = new Map<string, Acto>([
@@ -119,6 +159,80 @@ export const FIRMA_PDF = Buffer.from("%PDF-", "latin1");
 /** Las descargas a la vez de una persona: cada una ocupa un socket con el demonio. */
 export const MAX_DESCARGAS_POR_PERSONA = 4;
 
+/**
+ * Las imágenes a la vez de una persona, aparte de las descargas: una página con varias las pide
+ * todas al abrirse (seis a la vez por servidor un navegador con HTTP/1.1; más con HTTP/2), y la que
+ * pasa del tope no se ve (429). Cada una ocupa un socket con el demonio, como una descarga, pero el
+ * demonio las acota (ADR-115, D3a).
+ */
+export const MAX_IMAGENES_POR_PERSONA = 16;
+
+/**
+ * Los tipos de imagen que se sirven, por el Content-Type del demonio (que los olfatea y los limpia al
+ * subirlos: ADR-115, D3a), con su extensión. Los de src/mae-org/adjuntos.ts (TIPOS_IMAGEN).
+ */
+export const IMAGENES: ReadonlyMap<string, string> = new Map([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/gif", "gif"],
+  ["image/webp", "webp"],
+  ["image/svg+xml", "svg"],
+]);
+
+/**
+ * La CSP de un SVG: es un documento, y abierto solo podría llevar guiones. Sandbox (sin scripts, en
+ * un origen aparte) y nada de fuera; sus estilos en línea, sí (sin ellos, muchos SVG se ven mal).
+ */
+export const CSP_SVG = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+
+/**
+ * Quién pide un adjunto: el editor con fetch (X-Mae-Web), un <img> de esta página, o un enlace de esta
+ * página que se abre (Sec-Fetch-Dest: document).
+ */
+export type DownloadMode = "editor" | "image" | "link";
+
+/**
+ * Qué se da del tipo `type` (el Content-Type del demonio, en minúsculas y sin parámetros) a quien lo
+ * pide así: «image» (con cabecerasDeImagen), «pdf» (una descarga) o null (no se da).
+ * - El editor: solo un PDF (el de una revisión).
+ * - Un <img>: solo una imagen.
+ * - Un enlace que se abre: una imagen, o un PDF que se descarga (las descargas de una página,
+ *   [[attachment:x.pdf]]).
+ */
+export function downloadKind(mode: DownloadMode, type: string): "image" | "pdf" | null {
+  const image = IMAGENES.has(type);
+  const pdf = type === "application/pdf";
+  if (mode === "editor") return pdf ? "pdf" : null;
+  if (mode === "image") return image ? "image" : null;
+  return image ? "image" : pdf ? "pdf" : null;
+}
+
+/**
+ * Las cabeceras de una imagen: su tipo (uno de IMAGENES), y que no se olfatee, no se guarde ni se
+ * use desde otro sitio. Un SVG, además de su CSP, como descarga: abierto en una pestaña no se pinta
+ * como página (en un <img>, Content-Disposition no cuenta, y ahí un SVG no ejecuta nada).
+ */
+export function cabecerasDeImagen(
+  tipo: string,
+  huella: string,
+  largo: string | undefined,
+): Record<string, string> {
+  const ext = IMAGENES.get(tipo);
+  if (ext === undefined) throw new RangeError("no es un tipo de imagen de la lista");
+  const svg = tipo === "image/svg+xml";
+  return {
+    "Content-Type": tipo,
+    ...(largo === undefined ? {} : { "Content-Length": String(Number(largo)) }),
+    "Content-Disposition": `${svg ? "attachment" : "inline"}; filename="${huella}.${ext}"`,
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": svg ? CSP_SVG : "sandbox; default-src 'none'",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    Vary: "Cookie",
+  };
+}
+
 /** El plazo de una descarga entera, desde que el demonio contesta. */
 export const PLAZO_DESCARGA_MS = 5 * 60_000;
 
@@ -128,8 +242,6 @@ export const PLAZO_DESCARGA_MS = 5 * 60_000;
  * registro.
  */
 export const IDENTIFICADOR = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-/** Un kind de MAE: solo un identificador, nunca texto. */
-const TIPO = /^[a-z][a-z0-9_]{0,63}$/;
 /** Content-Digest con una sola huella sha-256 (RFC 9530): 32 bytes en base64. */
 const DIGEST = /^sha-256=:([A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=):$/;
 
@@ -153,13 +265,46 @@ export const TIPOS_DENEGADO: ReadonlySet<string> = new Set([
   "performer_not_satisfied",
   "mfa_required",
   "reauthentication_required",
+  // Quien solo lee la versión publicada: es su papel.
+  "published_view_only",
 ]);
-/** Las que dicen que lo nombrado no existe: «no_existe». Las demás, «error». */
+/** Las que dicen que lo nombrado no existe: «no_existe». */
 export const TIPOS_NO_EXISTE: ReadonlySet<string> = new Set([
   "unknown_request",
   "unknown_revision",
   "node_not_in_kb",
   "blob_missing",
+  "unknown_code",
+]);
+/**
+ * Las que dicen que la petición, entendida, no se hace por sí misma: su forma, el estado de lo que
+ * nombra, o un tope (los de los ejemplos de MAE, pruebas/datos/revisiones/): «rechazado». No dicen nada
+ * de quien la pide.
+ */
+export const TIPOS_RECHAZADO: ReadonlySet<string> = new Set([
+  "act_out_of_order",
+  "attachment_exists",
+  "attachment_type",
+  "blob_hash_mismatch",
+  "classification_missing",
+  "controlled_copy_mismatch",
+  "doc_code_taken",
+  "e2e_unsupported",
+  "invalid_params",
+  "invalid_transition",
+  "performer_not_person",
+  "quota_exceeded",
+  "rendered_pdf_mismatch",
+  "rendered_pdf_required",
+  "retention_below_floor",
+  "retention_not_elapsed",
+  "review_not_enabled",
+  "set_incomplete",
+  "signed_pdf_required",
+  "source_mismatch",
+  "stale_version",
+  "tenant_quota_exceeded",
+  "vocabulary_violation",
 ]);
 
 export interface OpcionesRevisiones {
@@ -170,6 +315,8 @@ export interface OpcionesRevisiones {
   peticionesPorMinuto?: number;
   /** El registro de actividad (registro.ts): un «acto» por cada acto y por cada subida. */
   registro?: Registro;
+  /** Las líneas que esperan a su petición al demonio, para escribirlas al parar (servidor.ts). */
+  pendientes?: LineasPendientes;
   /** El plazo del cuerpo de una subida (PLAZO_SUBIDA_MS): un cuerpo que llega a gotas no la retiene más. */
   plazoSubidaMs?: number;
   /** El tope de una descarga (MAX_DESCARGA). */
@@ -183,21 +330,59 @@ type Objeto = Record<string, unknown>;
 const esObjeto = (v: unknown): v is Objeto =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** El kind de una negativa del demonio: el de JSON-RPC (error.data.kind) o el de la ruta de blobs. */
-export function tipoDe(cuerpo: Objeto): string | null {
+/**
+ * Las que son de nuestro lado a sabiendas: la configuración del demonio, no la persona ni la petición
+ * («error»).
+ */
+export const TIPOS_ERROR: ReadonlySet<string> = new Set(["second_factor_unconfigured"]);
+
+/** Lo que dice la línea de un acto en «tipo» cuando el kind no está en ninguna lista. */
+export const TIPO_OTRO = "otro";
+
+/** El kind tal cual venga, sin mirarlo: el de JSON-RPC (error.data.kind) o el de la ruta de blobs. */
+function kindCrudo(cuerpo: Objeto): unknown {
   const e = cuerpo["error"];
-  let k: unknown;
   if (esObjeto(e)) {
     const datos = e["data"];
-    k = esObjeto(datos) ? datos["kind"] : undefined;
-  } else k = cuerpo["kind"];
-  return typeof k === "string" && TIPO.test(k) ? k : null;
+    return esObjeto(datos) ? datos["kind"] : undefined;
+  }
+  return cuerpo["kind"];
+}
+
+/** El kind de una negativa del demonio: el de JSON-RPC (error.data.kind) o el de la ruta de blobs. */
+export function tipoDe(cuerpo: Objeto): string | null {
+  const k = kindCrudo(cuerpo);
+  return typeof k === "string" && esIdentificadorMae(k) ? k : null;
+}
+
+/**
+ * El kind para la línea de un acto: una palabra fija de las listas (TIPOS_DENEGADO, TIPOS_NO_EXISTE,
+ * TIPOS_RECHAZADO, TIPOS_ERROR), TIPO_OTRO si el demonio dijo uno que no está en ellas (con su forma o
+ * sin ella: nunca su texto), o null si no dijo ninguno. Así se separa un reto que la persona cumple
+ * después (mfa_required y una línea «ok» luego) de una negativa que quedó.
+ */
+export function tipoParaRegistro(cuerpo: Objeto | undefined): TipoDeActo | null {
+  if (cuerpo === undefined) return null;
+  const k = kindCrudo(cuerpo);
+  if (k === undefined || k === null) return null;
+  if (
+    typeof k === "string" &&
+    (TIPOS_DENEGADO.has(k) ||
+      TIPOS_NO_EXISTE.has(k) ||
+      TIPOS_RECHAZADO.has(k) ||
+      TIPOS_ERROR.has(k))
+  )
+    return k as TipoDeActo;
+  return TIPO_OTRO as TipoDeActo;
 }
 
 /** El resultado de un kind, para el registro. */
 export function resultadoDeTipo(tipo: string): Resultado {
   if (TIPOS_DENEGADO.has(tipo)) return "denegado";
   if (TIPOS_NO_EXISTE.has(tipo)) return "no_existe";
+  if (TIPOS_RECHAZADO.has(tipo)) return "rechazado";
+  // Uno que no se conoce (y second_factor_unconfigured, la configuración del demonio): error, para
+  // que se mire.
   return "error";
 }
 
@@ -248,8 +433,10 @@ interface Vista {
   acto?: Acto;
   kb?: string;
   objeto?: string | null;
-  /** La respuesta del demonio que pasó al navegador. */
+  /** La respuesta del demonio (la que pasó al navegador, o la que ya no le llegó). */
   respuesta?: Objeto;
+  /** Su estado HTTP. */
+  estadoDemonio?: number;
   /** Lo que contestó el demonio, desde que se le pidió algo. */
   demonio?: DichoDemonio;
 }
@@ -264,20 +451,43 @@ export function crearRevisiones(o: OpcionesRevisiones): {
   const cubos = new Cubos(porMinuto / 60, porMinuto);
 
   /**
-   * Al cerrarse la respuesta: el acto al registro, si ya se sabe cuál (con lo que se mandó, o como
-   * un error sin estado si el navegador se fue antes). Devuelve si la respuesta ya se cerró:
-   * entonces no se pide nada al demonio (un acto sin su línea).
+   * La línea del acto, una vez: porque se pasó al demonio, o porque acabó la respuesta sin pasarlo
+   * (una negativa de aquí, o el navegador que se fue antes). Pasado al demonio, se escribe cuando
+   * acaba esa petición, por donde acabe (contestó, falló, venció el plazo, se cortó): nunca la deja
+   * sin escribir que el navegador se vaya, ni que la respuesta no emita «close» (dos en
+   * tubería). `cerrada()`: si el navegador ya se fue; entonces no se
+   * pide nada al demonio (y la línea dice error, sin estado).
    */
-  const alCerrar = (req: IncomingMessage, res: ServerResponse, vista: Vista): (() => boolean) => {
+  const alCerrar = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    vista: Vista,
+  ): { cerrada: () => boolean; reenviado: (arriba: ClientRequest) => void } => {
     let cerrada = false;
-    res.once("close", () => {
-      cerrada = true;
+    let reenviado = false;
+    let escrita = false;
+    /** El navegador se fue antes de que acabara su respuesta: lo que se le escriba después no le llega. */
+    let seFueAntes = false;
+    const escribir = (): void => {
+      if (escrita) return;
+      escrita = true;
+      o.pendientes?.delete(escribir);
       const registro = o.registro;
       if (registro === undefined || vista.acto === undefined || vista.kb === undefined) return;
-      const estado = res.headersSent ? res.statusCode : null;
-      const resultado = resultadoDeRespuesta(estado, vista.respuesta);
+      const estado = res.headersSent && !seFueAntes ? res.statusCode : null;
+      // Sin navegador pero con la respuesta del demonio: el resultado es el del acto, por la misma
+      // regla (su kind, luego su estado); «error», solo si no se sabe nada.
+      const resultado =
+        estado === null && vista.respuesta !== undefined && vista.estadoDemonio !== undefined
+          ? resultadoDeRespuesta(vista.estadoDemonio, vista.respuesta)
+          : resultadoDeRespuesta(estado, vista.respuesta);
       const r = vista.respuesta?.["result"];
-      const hecho = esObjeto(r) ? r : undefined;
+      // Lo que hizo el demonio, aunque el navegador ya no lo vea: su event_id ata la línea a su
+      // registro firmado.
+      const hecho =
+        vista.respuesta !== undefined && !Object.hasOwn(vista.respuesta, "error") && esObjeto(r)
+          ? r
+          : undefined;
       const ok = resultado === "ok";
       let objetoActo = vista.objeto ?? null;
       // kb/review.request no nombra ninguno: su objeto es la solicitud que abre.
@@ -288,7 +498,11 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         acto: vista.acto,
         kb: vista.kb,
         objeto: objetoActo,
+        // Solo si salió bien en el demonio (con la regla de arriba, también sin navegador): una
+        // respuesta que no es un éxito no da un id en que fiarse.
         idActo: ok ? identificador(hecho?.["event_id"]) : null,
+        // Solo de una negativa: una respuesta buena no tiene kind que decir.
+        tipo: ok ? null : tipoParaRegistro(vista.respuesta),
         req,
         sesion: vista.de?.id ?? null,
         quien: vista.de?.quien ?? null,
@@ -296,8 +510,26 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         estado,
         demonio: vista.demonio ?? null,
       });
+    };
+    alAcabar(res, () => {
+      cerrada = true;
+      if (!res.writableFinished) seFueAntes = true;
+      if (!reenviado) escribir();
     });
-    return () => cerrada;
+    return {
+      // seFue además del aviso: un socket ya destruido avisa de su cierre en una fase posterior del
+      // bucle, y una espera (el token) que acaba antes ya vería la conexión cortada.
+      cerrada: () => cerrada || seFue(res),
+      reenviado: (arriba) => {
+        reenviado = true;
+        o.pendientes?.add(escribir);
+        // En la vuelta siguiente: cuando el demonio corta su respuesta a medias, el «close» de la
+        // petición llega antes que el «error» de la respuesta, que es el que manda el 502.
+        arriba.once("close", () => {
+          setImmediate(escribir);
+        });
+      },
+    };
   };
 
   /** Las guardas comunes; null si ya se contestó. */
@@ -334,13 +566,25 @@ export function crearRevisiones(o: OpcionesRevisiones): {
     return { origen, token: () => sesion.token() };
   };
 
-  /** Lo que contesta el demonio a `arriba`, al navegador: solo un objeto JSON con un estado final. */
-  const contestar = (arriba: ClientRequest, res: ServerResponse, vista: Vista): void => {
+  /**
+   * Lo que contesta el demonio a `arriba`, al navegador: solo un objeto JSON con un estado final. Con
+   * `cortarSiSeVa` (la subida), si el navegador se va mientras el cuerpo aún va, se corta: el demonio
+   * recibe una petición a medias y no guarda nada. Sin él (un acto, ya mandado entero), se espera al demonio:
+   * cortar no deshace el acto, solo perdería lo que contestó.
+   */
+  const contestar = (
+    arriba: ClientRequest,
+    res: ServerResponse,
+    vista: Vista,
+    cortarSiSeVa = false,
+  ): void => {
     vista.demonio = SIN_RESPUESTA;
-    // Si el navegador se va, no se espera al demonio.
-    res.on("close", () => {
-      if (!res.writableFinished) arriba.destroy();
-    });
+    if (cortarSiSeVa)
+      alAcabar(res, () => {
+        // Solo mientras el cuerpo aún va: entero, el demonio ya lo tiene, y cortar solo perdería lo
+        // que contesta.
+        if (!res.writableFinished && !arriba.writableFinished) arriba.destroy();
+      });
     arriba.on("timeout", () => {
       arriba.destroy(new Error("sin respuesta"));
     });
@@ -380,6 +624,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
           return;
         }
         vista.respuesta = respuesta;
+        vista.estadoDemonio = estado;
         // Tal cual: las negativas también (kind y sus datos), y mfa_required y
         // reauthentication_required con ellas, para que el editor pida lo que falte.
         responderJson(res, estado, respuesta);
@@ -389,7 +634,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
 
   const revisar = (req: IncomingMessage, res: ServerResponse): void => {
     const vista: Vista = {};
-    const cerrada = alCerrar(req, res, vista);
+    const linea = alCerrar(req, res, vista);
     const g = guardas(req, res, /^application\/json\s*(?:;|$)/i, vista);
     if (g === null) return;
     void (async () => {
@@ -408,21 +653,39 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         responderJson(res, 403);
         return;
       }
-      // Todos llevan kb_id (ADR-113, E9): sin uno que valga, nada al demonio.
+      // Todos llevan kb_id (ADR-113, E9): sin uno que valga, nada al demonio. Salvo los SIN_KB, que
+      // no llevan más que limit y cursor.
       const params = cuerpo["params"];
-      if (!esObjeto(params) || typeof params["kb_id"] !== "string" || !esKbId(params["kb_id"])) {
+      // Solo con los parámetros que manda el editor (src/comun/parametros-revision.ts): con otro, 400 sin
+      // preguntar al demonio.
+      if (!esObjeto(params) || !paramsRevisionValen(metodo, params)) {
         responderJson(res, 400);
         return;
       }
+      let kb: string | null = null;
+      if (SIN_KB.has(metodo)) {
+        if (!paramsSinKbValen(params)) {
+          responderJson(res, 400);
+          return;
+        }
+      } else {
+        const k = params["kb_id"];
+        if (typeof k !== "string" || !esKbId(k)) {
+          responderJson(res, 400);
+          return;
+        }
+        kb = k;
+      }
       const acto = ACTOS.get(metodo);
       if (acto !== undefined) {
+        // Un acto es siempre de una KB (ninguno es SIN_KB; lo dice una prueba).
         const objetoActo = objetoDe(params);
-        if (objetoActo === undefined) {
+        if (objetoActo === undefined || kb === null) {
           responderJson(res, 400);
           return;
         }
         vista.acto = acto;
-        vista.kb = params["kb_id"];
+        vista.kb = kb;
         vista.objeto = objetoActo;
       }
       const token = await g.token();
@@ -430,8 +693,16 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         responderJson(res, 401);
         return;
       }
-      if (cerrada()) return;
-      const salida = Buffer.from(JSON.stringify(cuerpo));
+      if (linea.cerrada()) return;
+      // Vuelto a escribir con lo comprobado y nada más: otra clave del cuerpo no llega al demonio.
+      const salida = Buffer.from(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          ...(Object.hasOwn(cuerpo, "id") ? { id: cuerpo["id"] } : {}),
+          method: metodo,
+          params,
+        }),
+      );
       const arriba = pedir({
         ...alDemonio(o.demonio, "/"),
         method: "POST",
@@ -442,9 +713,11 @@ export function crearRevisiones(o: OpcionesRevisiones): {
           "Content-Length": String(salida.length),
         },
       });
+      linea.reenviado(arriba);
       contestar(arriba, res, vista);
       arriba.end(salida);
-    })().catch(() => {
+    })().catch((e: unknown) => {
+      avisarFallo("revisiones", e);
       if (!res.headersSent) responderJson(res, 502);
     });
   };
@@ -453,7 +726,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
     const digest = digestDe(req.headers["content-digest"]);
     // Toda subida va al registro, también las que se niegan antes de ver la sesión (sin persona).
     const vista: Vista = { acto: "subir_pdf", kb, objeto: digest?.hex ?? null };
-    const cerrada = alCerrar(req, res, vista);
+    const linea = alCerrar(req, res, vista);
     // Una conexión por subida: lo que no se lea de un cuerpo (una negativa antes de leerlo, o
     // pasado el tope) no se lee después para seguir con la conexión.
     res.setHeader("Connection", "close");
@@ -482,7 +755,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         responderJson(res, 401);
         return;
       }
-      if (cerrada()) return;
+      if (linea.cerrada()) return;
       const arriba = pedir({
         ...alDemonio(o.demonio, `/kb/${kb}/blobs`),
         method: "POST",
@@ -495,7 +768,8 @@ export function crearRevisiones(o: OpcionesRevisiones): {
           ...(declarado === undefined ? {} : { "Content-Length": String(Number(declarado)) }),
         },
       });
-      contestar(arriba, res, vista);
+      linea.reenviado(arriba);
+      contestar(arriba, res, vista, true);
       // El cuerpo, a trozos y contado: pasado MAX_PDF, el demonio recibe una petición cortada (no
       // guarda nada: le faltan bytes) y el navegador, 413.
       let llevados = 0;
@@ -530,13 +804,16 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         clearTimeout(plazo);
         arriba.destroy();
       });
-    })().catch(() => {
+    })().catch((e: unknown) => {
+      avisarFallo("subida", e);
       if (!res.headersSent) responderJson(res, 502);
     });
   };
 
   /** Las descargas en curso de cada persona (MAX_DESCARGAS_POR_PERSONA). */
   const enCurso = new Map<string, number>();
+  /** Las imágenes en curso de cada persona (MAX_IMAGENES_POR_PERSONA). */
+  const imagenesEnCurso = new Map<string, number>();
 
   /**
    * Un adjunto, del demonio al navegador: solo un PDF (lo dice su tipo y lo dicen sus primeros
@@ -544,7 +821,15 @@ export function crearRevisiones(o: OpcionesRevisiones): {
    * una descarga, en un sandbox, y que no se guarda (son documentos aprobados: tras salir, o tras
    * perder el acceso, no queda una copia en la caché del navegador). Del demonio pasa su tamaño; sus
    * negativas, con su estado (401, 403, 404, 405) y su objeto JSON; lo demás, 502. La página lo pide
-   * con fetch (X-Mae-Web): un enlace suelto, de esta página o de otra, no descarga.
+   * con fetch (X-Mae-Web).
+   *
+   * Sin X-Mae-Web, lo que enlaza una página: el navegador tiene que decir que la pide esta misma
+   * página (Sec-Fetch-Site: same-origin; sin la cabecera, no). Un <img> (Sec-Fetch-Dest image), solo
+   * una imagen; un enlace que se abre (document), una imagen o un PDF: downloadKind. Una
+   * imagen, con cabecerasDeImagen; un PDF, como el del editor (una descarga, y sus primeros bytes, los
+   * de un PDF). Un 403 (quien no puede leer la KB), un 404, un 405 u otro tipo, un 404 igual y vacío:
+   * quien no puede leer la KB no sabe si el adjunto existe. Un enlace de otro sitio no pasa. Con el token de la persona,
+   * como todo: el demonio decide con él si puede leer la KB (y lo publicado, ADR-113 enmienda 5).
    */
   const descargar = (
     req: IncomingMessage,
@@ -555,8 +840,10 @@ export function crearRevisiones(o: OpcionesRevisiones): {
     const vista: { de?: { id: string | null; quien: Quien }; demonio?: DichoDemonio } = {};
     /** El cuerpo se cortó a medias (el demonio, el tope o el plazo): la descarga no está entera. */
     let cortada = false;
+    /** Una imagen que el demonio negó (403) y se contestó como una que no existe: al registro, negada. */
+    let negadaComoNoExiste = false;
     const max = o.maxDescarga ?? MAX_DESCARGA;
-    res.once("close", () => {
+    alAcabar(res, () => {
       const registro = o.registro;
       if (registro === undefined) return;
       const enviado = res.headersSent;
@@ -568,8 +855,11 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         kb,
         objeto: huella,
         pagina: "adjunto",
-        resultado:
-          !enviado || cortada || !res.writableFinished ? "error" : resultadoDe(res.statusCode),
+        resultado: negadaComoNoExiste
+          ? "denegado"
+          : !enviado || cortada || !res.writableFinished
+            ? "error"
+            : resultadoDe(res.statusCode),
         estado: enviado ? res.statusCode : null,
         demonio: vista.demonio ?? null,
       });
@@ -582,16 +872,32 @@ export function crearRevisiones(o: OpcionesRevisiones): {
     // editor. X-Mae-Web obliga a la comprobación previa de CORS a quien pida desde otro origen.
     const origen = req.headers.origin;
     const sitio = req.headers["sec-fetch-site"];
+    const destino = req.headers["sec-fetch-dest"];
+    // Quién la pide: el editor con fetch (X-Mae-Web: un PDF, con sus negativas); o, sin X-Mae-Web,
+    // esta misma página (Sec-Fetch-Site: same-origin): un <img> (una imagen) o un enlace que se abre
+    // (una imagen, o un PDF que se descarga). Lo que no dice el navegador, no pasa.
+    const mode: DownloadMode | null =
+      req.headers["x-mae-web"] === "1"
+        ? "editor"
+        : sitio !== "same-origin"
+          ? null
+          : destino === "image"
+            ? "image"
+            : destino === "document"
+              ? "link"
+              : null;
     if (
       (origen !== undefined && !origenes.has(origen)) ||
       (sitio !== undefined && sitio !== "same-origin") ||
-      req.headers["x-mae-web"] !== "1"
+      mode === null
     ) {
       responderJson(res, 403);
       return;
     }
     const id = o.idDeSesion(req);
-    const sesion = o.sesiones.de(id);
+    // Una imagen no cuenta como actividad: el navegador la pide solo al repintar la página (también
+    // con los cambios de otros) y un <img> no puede poner cabeceras; lo de la persona, se avisa aparte.
+    const sesion = o.sesiones.de(id, { actividad: mode !== "image" });
     if (sesion === null) {
       responderJson(res, 401);
       return;
@@ -602,15 +908,20 @@ export function crearRevisiones(o: OpcionesRevisiones): {
       return;
     }
     const sub = sesion.quien.sub;
-    if ((enCurso.get(sub) ?? 0) >= MAX_DESCARGAS_POR_PERSONA) {
+    // Las imágenes, con su cuenta y su tope: una página llena de ellas no deja sin descargas.
+    const [cuenta, tope] =
+      mode === "image"
+        ? [imagenesEnCurso, MAX_IMAGENES_POR_PERSONA]
+        : [enCurso, MAX_DESCARGAS_POR_PERSONA];
+    if ((cuenta.get(sub) ?? 0) >= tope) {
       responderJson(res, 429);
       return;
     }
-    enCurso.set(sub, (enCurso.get(sub) ?? 0) + 1);
-    res.once("close", () => {
-      const n = (enCurso.get(sub) ?? 1) - 1;
-      if (n <= 0) enCurso.delete(sub);
-      else enCurso.set(sub, n);
+    cuenta.set(sub, (cuenta.get(sub) ?? 0) + 1);
+    alAcabar(res, () => {
+      const n = (cuenta.get(sub) ?? 1) - 1;
+      if (n <= 0) cuenta.delete(sub);
+      else cuenta.set(sub, n);
     });
     void (async () => {
       const token = await sesion.token();
@@ -618,7 +929,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         responderJson(res, 401);
         return;
       }
-      if (res.closed) return;
+      if (seFue(res)) return;
       const arriba = pedir({
         ...alDemonio(o.demonio, `/kb/${kb}/blobs/${huella}`),
         method: req.method,
@@ -640,7 +951,7 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         res.destroy();
       };
       // Si el navegador se va, no se espera al demonio.
-      res.on("close", () => {
+      alAcabar(res, () => {
         if (!res.writableFinished) arriba.destroy();
       });
       arriba.on("timeout", () => {
@@ -650,28 +961,45 @@ export function crearRevisiones(o: OpcionesRevisiones): {
       arriba.on("response", (r) => {
         vista.demonio = dichoDemonio(r.headers);
         const estado = r.statusCode ?? 0;
+        const tipo = (r.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+        const kind = downloadKind(mode, tipo);
+        // Sin X-Mae-Web, la negativa no dice nada: ni si la KB existe, ni si el adjunto está.
+        const opaque = mode !== "editor";
+        if (opaque && (estado !== 200 || kind === null)) {
+          r.destroy();
+          // 401: el token de la persona ya no vale (el demonio lo mira antes que la KB: no dice
+          // nada de ella). Lo que dice algo del adjunto o de la KB, un 404 igual para todo.
+          if (estado === 401) responderJson(res, 401);
+          else if (estado === 200 || estado === 403 || estado === 404 || estado === 405) {
+            negadaComoNoExiste = estado === 403;
+            responderJson(res, 404);
+          } else responderJson(res, 502);
+          return;
+        }
         if (estado === 200) {
-          const tipo = (r.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
           const largo = r.headers["content-length"];
           if (
-            tipo !== "application/pdf" ||
+            kind === null ||
             (largo !== undefined && (!/^\d{1,15}$/.test(largo) || Number(largo) > max))
           ) {
             r.destroy();
             responderJson(res, 502);
             return;
           }
-          const cabeceras = {
-            "Content-Type": "application/pdf",
-            ...(largo === undefined ? {} : { "Content-Length": String(Number(largo)) }),
-            "Content-Disposition": `attachment; filename="${huella}.pdf"`,
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox; default-src 'none'",
-            "Referrer-Policy": "no-referrer",
-            "Cross-Origin-Resource-Policy": "same-origin",
-            Vary: "Cookie",
-          };
+          const asImage = kind === "image";
+          const cabeceras = asImage
+            ? cabecerasDeImagen(tipo, huella, largo)
+            : {
+                "Content-Type": "application/pdf",
+                ...(largo === undefined ? {} : { "Content-Length": String(Number(largo)) }),
+                "Content-Disposition": `attachment; filename="${huella}.pdf"`,
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox; default-src 'none'",
+                "Referrer-Policy": "no-referrer",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                Vary: "Cookie",
+              };
           if (req.method === "HEAD") {
             r.resume();
             res.writeHead(200, cabeceras).end();
@@ -682,11 +1010,12 @@ export function crearRevisiones(o: OpcionesRevisiones): {
           arriba.setTimeout(0);
           const plazo = setTimeout(cortar, o.plazoDescargaMs ?? PLAZO_DESCARGA_MS);
           plazo.unref();
-          res.once("close", () => {
+          alAcabar(res, () => {
             clearTimeout(plazo);
           });
-          /** Los primeros bytes, hasta ver si empiezan como un PDF. */
-          let principio: Buffer | null = Buffer.alloc(0);
+          /** Los primeros bytes, hasta ver si empiezan como un PDF (una imagen no los espera). */
+          let principio: Buffer | null = asImage ? null : Buffer.alloc(0);
+          if (asImage) res.writeHead(200, cabeceras);
           let llevados = 0;
           const pasar = (t: Buffer) => {
             if (!res.write(t)) {
@@ -753,12 +1082,15 @@ export function crearRevisiones(o: OpcionesRevisiones): {
         });
       });
       arriba.end();
-    })().catch(() => {
+    })().catch((e: unknown) => {
+      avisarFallo("descarga", e);
       if (!res.headersSent) responderJson(res, 502);
     });
   };
 
   const atender = (req: IncomingMessage, res: ServerResponse): boolean => {
+    // La dirección, ya (registro.ts): la línea puede escribirse con el socket destruido.
+    recordarDireccion(req);
     const url = req.url ?? "";
     if (url === RUTA_REVISION) {
       revisar(req, res);

@@ -49,6 +49,12 @@ import { comprobarTrama } from "../../src/editor/conexion.ts";
 import type { Conexion, LimitesSesion } from "../../src/editor/proveedor.ts";
 
 /** Lo de C de una conexión de mentira. */
+/**
+ * La negativa de MAE a escribir en una KB de solo lectura, sin el texto: la de su ejemplo
+ * (kb-writers/read_only.json, write_refused; editor.test.ts lo comprueba).
+ */
+export const NEGATIVA_SOLO_LECTURA = { code: -32603, data: { kind: "kb_read_only" } } as const;
+
 export interface OpcionesConexionFalsa {
   /** El principal de session/hello (si no se dice, la huella de quien conecta). */
   principal?: string;
@@ -58,6 +64,8 @@ export interface OpcionesConexionFalsa {
   limites?: LimitesSesion;
   /** Un tope de trama que el cliente no conoce: una más grande cierra la conexión con 1009. */
   tope1009?: number;
+  /** session/hello con content_ops.signed: "required" (el demonio exige firmar). */
+  firmaRequerida?: boolean;
 }
 
 type Mensaje = Record<string, unknown>;
@@ -91,8 +99,27 @@ export class DemonioFalso {
   readonly listas: { metodo: string; params: Record<string, unknown> }[] = [];
   /** Los nodos con revisiones de la revisión de documentos (no se borran). */
   readonly conRevisiones = new Set<string>();
+  /**
+   * La papelera (ADR-125 de MAE): lo borrado, con quién lo borró, cuándo y hasta cuándo puede
+   * deshacerlo. Como MAE: el alta del mismo id lo restaura a quien lo borró, dentro de su ventana; a
+   * cualquier otro, in_bin. Un kb/node_update de un nodo en ella, in_bin. Con el título que tenía:
+   * kb/query.titles lo da en `deleted` (desde MAE 0.14.291).
+   */
+  readonly papelera = new Map<
+    string,
+    { quien: string; borrado: number; hasta: number; titulo: string }
+  >();
+  /** La ventana para deshacer ([bin] undo_minutes), en segundos. */
+  ventanaDeshacerS = 600;
+  /** El reloj del demonio, en segundos (undo_until y deleted_at son de su reloj). */
+  ahoraS: () => number = () => Math.floor(Date.now() / 1000);
   /** The restore requests that arrived (kb/history.rollback), with their params. */
   readonly rollbacks: Record<string, unknown>[] = [];
+  /**
+   * Con una huella: aplica la restauración y corta las sesiones de esa huella sin contestar (lo hecho
+   * en el demonio, sin que llegue la respuesta).
+   */
+  cortarTrasRollback: string | undefined;
   /** The latest version a restore must be based on (stale_version otherwise). */
   latestVersion = 3;
   /** Si está, MAE niega las altas y bajas de la lista con esto (una firma que no vale, un rol). */
@@ -103,19 +130,30 @@ export class DemonioFalso {
   readonly leidas: { metodo: string; params: Record<string, unknown> }[] = [];
   readonly kb: string;
   readonly nodos = new Map<string, Y.Doc>();
-  readonly coleccion = new Y.Doc();
+  coleccion = new Y.Doc();
   private secuencia = 0;
   readonly sesiones = new Set<Sesion>();
   /** Si está, kb/node_fetch espera a esta promesa antes de contestar (con el estado de antes). */
   retenerFetch: Promise<void> | undefined;
+  /** Si está, se llama una vez con la respuesta a kb/join ya hecha, antes de que salga. */
+  antesDeContestarJoin: (() => void) | undefined;
   /** Si está, kb/join espera a esta promesa antes de contestar. */
   retenerJoin: Promise<void> | undefined;
   /** Si está, la respuesta a kb/node_update (ya aplicado) espera a esta promesa. */
   retenerRespuestaUpdate: Promise<void> | undefined;
   /** El tope del demonio para un documento, en bytes de UTF-8 del cuerpo (quota_exceeded). */
   topeDocumento: number | undefined;
+  /** Si es true, la KB es de solo lectura: kb/node_update se niega como MAE (kb_read_only). */
+  soloLecturaKb = false;
   /** Si está, kb/node_update falla con este mensaje. */
   rechazarUpdates: string | undefined;
+  /** El data.kind de ese rechazo; sin él, sin data (como un demonio de antes). */
+  rechazarUpdatesKind: string | undefined;
+  /**
+   * La encarnación de la KB (MAE, desde 0.14.339): kb/join la da en decimal y la valla la mete en el
+   * identificador de cliente. undefined: como un demonio de antes (no la da, y la valla usa 0).
+   */
+  encarnacion: bigint | undefined;
   /** Si está, rechazarUpdates vale solo para tantos kb/node_update más. */
   rechazarUpdatesVeces: number | undefined;
   /** Si es true, kb/node_update se aplica pero la respuesta no llega (la conexión se corta). */
@@ -136,6 +174,13 @@ export class DemonioFalso {
   conexiones = 0;
   /** Cuántos kb/join más fallan con un error de MAE (como "failed to read collection"). */
   fallarJoin = 0;
+  /** The kind those failures carry (e.g. collection_unavailable); none by default. */
+  fallarJoinKind: string | undefined;
+  /**
+   * The KB's join policy is restrictive: kb/join answers a non-member with kind not_member, as MAE also
+   * answers a KB that does not exist (stranger_view), instead of «pending».
+   */
+  restrictive = false;
   /** Si está, kb/join falla con too_many_open_docs (B4). */
   demasiadosDocs = false;
   /** Si está, kb/node_fetch falla con too_many_open_docs (B4). */
@@ -164,6 +209,12 @@ export class DemonioFalso {
    * without the collection (published_view_only: true) and kb/node_fetch refuses them.
    */
   readonly publishedViewOnly = new Set<string>();
+  /**
+   * KB withdrawn by its operator (MAE `mae-daemon kb withdraw`, kb-withdraw/member_refused.json):
+   * kb/join and kb/node_fetch refuse a member with kind kb_withdrawn; a non-member gets what it got
+   * before (stranger_unchanged.json).
+   */
+  retirada = false;
   /** Documento → clientID de presencia → huella de quien lo usó primero (B5). */
   private readonly dueñosPresencia = new Map<string, Map<number, string>>();
   private readonly quitados = new Set<string>();
@@ -182,9 +233,20 @@ export class DemonioFalso {
     }
     this.roles().set(creadora, { role: "owner", label: "creadora", epoch: "0" });
     // Lo que cambie desde aquí se reparte a las sesiones unidas, como en MAE.
+    this.repartirColeccion();
+  }
+
+  private repartirColeccion(): void {
     this.coleccion.on("update", (u: Uint8Array) => {
       this.repartir(`kbc:${this.kb}`, u, undefined);
     });
+  }
+
+  /** Pone la colección como estaba en una copia (Y.encodeStateAsUpdate). */
+  volverAColeccion(copia: Uint8Array): void {
+    this.coleccion = new Y.Doc();
+    Y.applyUpdate(this.coleccion, copia);
+    this.repartirColeccion();
   }
 
   private roles(): Y.Map<unknown> {
@@ -429,6 +491,7 @@ export class DemonioFalso {
     return Promise.resolve({
       ...(c.sinPrincipal ? {} : { principal: c.principal ?? huella }),
       ...(c.limites === undefined ? {} : { limites: c.limites }),
+      ...(c.firmaRequerida === undefined ? {} : { firmaRequerida: c.firmaRequerida }),
       enviar: (m) => {
         if (!s.abierta) return;
         const texto = JSON.stringify(m);
@@ -539,7 +602,11 @@ export class DemonioFalso {
         }
         if (this.fallarJoin > 0) {
           this.fallarJoin--;
-          mal(`kb not found or failed to read collection: ${this.kb}`);
+          mal(
+            `kb not found or failed to read collection: ${this.kb}`,
+            -32603,
+            this.fallarJoinKind === undefined ? undefined : { kind: this.fallarJoinKind },
+          );
           return;
         }
         if (this.demasiadosDocs) {
@@ -554,7 +621,17 @@ export class DemonioFalso {
           return;
         }
         if (!this.miembro(s.huella)) {
+          if (this.restrictive) {
+            mal(`not a member of KB '${this.kb}'`, -32603, { kind: "not_member" });
+            return;
+          }
           ok({ kb_id: this.kb, status: "pending" });
+          return;
+        }
+        if (this.retirada) {
+          mal(`KB '${this.kb}' has been withdrawn from this server by its operator`, -32603, {
+            kind: "kb_withdrawn",
+          });
           return;
         }
         if (this.publishedViewOnly.has(s.huella)) {
@@ -588,8 +665,12 @@ export class DemonioFalso {
                 principal: this.principalDelJoin === undefined ? s.huella : this.principalDelJoin,
               }),
           epoch: (this.miembro(s.huella) as { epoch: string }).epoch,
+          ...(this.encarnacion === undefined ? {} : { incarnation: String(this.encarnacion) }),
           ...(pagina.siguiente === undefined ? {} : { next_after: pagina.siguiente }),
         };
+        const antes = this.antesDeContestarJoin;
+        this.antesDeContestarJoin = undefined;
+        antes?.();
         ok(
           typeof p["after"] === "string" && this.cambiarPaginaJoin ? this.cambiarPaginaJoin(r) : r,
         );
@@ -715,12 +796,62 @@ export class DemonioFalso {
         ok(respuesta);
         return;
       }
+      case "kb/query.titles": {
+        // Como MAE (0.14.291, ADR-125 D6): los títulos de los nodos (pairs) y los de la papelera con el
+        // que tenían (deleted), los que empiezan por `prefix` si viene. Sin topes aquí.
+        if (typeof p["kb_id"] !== "string") {
+          mal("invalid 'kb_id'", -32602, { kind: "invalid_params", param: "kb_id" });
+          return;
+        }
+        if (p["prefix"] != null && typeof p["prefix"] !== "string") {
+          mal("invalid 'prefix'", -32602, { kind: "invalid_params", param: "prefix" });
+          return;
+        }
+        if (!this.miembro(s.huella)) {
+          mal("not a member");
+          return;
+        }
+        const prefijo = typeof p["prefix"] === "string" ? p["prefix"] : "";
+        const orden = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+        const enLaColeccion = [
+          ...(this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>).keys(),
+        ]
+          .filter((id) => id.startsWith(prefijo))
+          .sort(orden);
+        const vivos = enLaColeccion.filter((id) => !this.noDisponibles.has(id));
+        ok({
+          kb_id: this.kb,
+          encryption: "none",
+          pairs: vivos.map((id) => {
+            const t = this.nodos.get(id)?.getMap("node").get("title");
+            return [id, t instanceof Y.Text ? t.toJSON() : ""];
+          }),
+          // Quien lee la vista publicada no recibe la papelera (como MAE: sin la clave).
+          ...(this.publishedViewOnly.has(s.huella)
+            ? {}
+            : {
+                deleted: [...this.papelera]
+                  .filter(([id]) => id.startsWith(prefijo))
+                  .sort(([a], [b]) => orden(a, b))
+                  .map(([id, b]) => [id, b.titulo]),
+              }),
+          unavailable: enLaColeccion.filter((id) => this.noDisponibles.has(id)),
+          truncated: false,
+        });
+        return;
+      }
       case "kb/node_fetch": {
         const nodo = String(p["node_id"]);
         s.docs.add(`kbn:${this.kb}:${nodo}`);
         const doc = this.nodos.get(nodo);
         if (!this.miembro(s.huella)) {
           mal("not a member");
+          return;
+        }
+        if (this.retirada) {
+          mal(`KB '${this.kb}' has been withdrawn from this server by its operator`, -32603, {
+            kind: "kb_withdrawn",
+          });
           return;
         }
         if (this.publishedViewOnly.has(s.huella)) {
@@ -759,6 +890,10 @@ export class DemonioFalso {
           return;
         }
         this.latestVersion++;
+        if (this.cortarTrasRollback !== undefined) {
+          this.cortar(this.cortarTrasRollback);
+          return;
+        }
         ok({
           kb_id: this.kb,
           node_id: p["node_id"],
@@ -794,9 +929,23 @@ export class DemonioFalso {
         }
         const nodos = this.coleccion.getMap("collection").get("nodes") as Y.Map<unknown>;
         if (m["method"] === "kb/collection_node_add") {
+          const enPapelera = this.papelera.get(nodo);
+          // Aquí solo escribe editor: la regla de la propietaria (restaura siempre) no se modela.
+          if (
+            enPapelera !== undefined &&
+            (enPapelera.quien !== s.huella || this.ahoraS() > enPapelera.hasta)
+          ) {
+            mal("node is in the bin; the owner restores it", -32603, {
+              kind: "in_bin",
+              deleted_at: enPapelera.borrado,
+              undo_until: enPapelera.hasta,
+            });
+            return;
+          }
+          this.papelera.delete(nodo);
           // Un alta de un id que ya está es un cambio de título (un upsert).
           nodos.set(nodo, typeof p["title"] === "string" ? p["title"] : "");
-          ok({ added: true, kb_id: this.kb, node_id: nodo });
+          ok({ added: true, kb_id: this.kb, node_id: nodo, restored: enPapelera !== undefined });
           return;
         }
         if (this.conRevisiones.has(nodo)) {
@@ -807,8 +956,25 @@ export class DemonioFalso {
           });
           return;
         }
+        const ahora = this.ahoraS();
+        const hasta = ahora + this.ventanaDeshacerS;
+        if (nodos.has(nodo)) {
+          // El título que tenía: el de su documento (el que da la lista), o el de la colección.
+          const delDoc = this.nodos.get(nodo)?.getMap("node").get("title");
+          const pista = nodos.get(nodo);
+          const titulo =
+            delDoc instanceof Y.Text ? delDoc.toJSON() : typeof pista === "string" ? pista : "";
+          this.papelera.set(nodo, { quien: s.huella, borrado: ahora, hasta, titulo });
+        }
         nodos.delete(nodo);
-        ok({ added: false, kb_id: this.kb, node_id: nodo });
+        ok({
+          added: false,
+          binned: true,
+          incoming_links: 0,
+          kb_id: this.kb,
+          node_id: nodo,
+          undo_until: hasta,
+        });
         return;
       }
       case "kb/node_update": {
@@ -824,7 +990,13 @@ export class DemonioFalso {
           mal("not a member");
           return;
         }
-        // Como MAE: no mira si el nodo sigue en "nodes" (escribir en uno quitado se acepta).
+        // Como MAE: no mira si el nodo sigue en "nodes" (escribir en uno quitado se acepta), salvo que
+        // esté en la papelera (ADR-125 D3, desde MAE 0.14.288): in_bin, y no aplica nada.
+        const enPapelera = this.papelera.get(nodo);
+        if (enPapelera !== undefined) {
+          mal("node is in the bin", -32603, { kind: "in_bin", deleted_at: enPapelera.borrado });
+          return;
+        }
         const fallosU = this.fallarFetch.get(nodo) ?? 0;
         if (fallosU > 0) {
           this.fallarFetch.set(nodo, fallosU - 1);
@@ -833,6 +1005,16 @@ export class DemonioFalso {
         }
         if (miembro.role === "viewer") {
           mal(`role 'viewer' may not Edit KB '${this.kb}'`);
+          return;
+        }
+        // Como MAE (collab_handler/access.rs): tras el papel, antes de la época y de la firma; la forma,
+        // la de su ejemplo (kb-writers/read_only.json, write_refused).
+        if (this.soloLecturaKb) {
+          mal(
+            `KB '${this.kb}' is read-only: its content changes only through its seed`,
+            NEGATIVA_SOLO_LECTURA.code,
+            { ...NEGATIVA_SOLO_LECTURA.data },
+          );
           return;
         }
         // El tope del demonio (ADR-109 D6): como MAE, -32006 con su tipo; no aplica nada.
@@ -859,12 +1041,13 @@ export class DemonioFalso {
             this.rechazarUpdates = undefined;
             this.rechazarUpdatesVeces = undefined;
           }
-          mal(motivo);
+          const kind = this.rechazarUpdatesKind;
+          mal(motivo, -32603, kind === undefined ? undefined : { kind });
           return;
         }
         const update = deBase64(String(p["update"]));
         // La valla de época: las operaciones nuevas, con el identificador derivado.
-        const esperado = idClienteKb(s.huella, BigInt(miembro.epoch));
+        const esperado = idClienteKb(s.huella, BigInt(miembro.epoch), this.encarnacion ?? 0n);
         const vector = Y.decodeStateVector(Y.encodeStateVector(doc));
         for (const st of Y.decodeUpdate(update).structs) {
           const nuevo = st.id.clock + st.length > (vector.get(st.id.client) ?? 0);

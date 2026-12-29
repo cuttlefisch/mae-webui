@@ -126,6 +126,22 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
     }
   });
 
+  it("un enlace a un nodo que la KB no tiene (no publicado) sale como texto: ni enlace ni su identificador", () => {
+    // Un enlace a un nodo que la KB no tiene no puede decir ni cómo se llama. El demonio compone sus páginas con el mismo compositor de MAE.
+    const ocultos = ["nota:reservada", "nota:hueco-7", "idea:contexto", "lista:otra"];
+    const texto = ocultos
+      .map((id, i) => (i % 2 === 0 ? `[[id:${id}][texto ${String(i)}]]` : `[[id:${id}]]`))
+      .join(" ");
+    const { html } = componer(maeOrg, { texto: `* T\n${texto}\n`, enlaces: ENLACES });
+    for (const id of ocultos) {
+      expect(html).not.toContain(id);
+      expect(html).not.toContain(encodeURIComponent(id));
+    }
+    expect(html).not.toContain("<a ");
+    expect(html.match(/class="org-unresolved"/g)).toHaveLength(ocultos.length);
+    expect(html).toContain("texto 0");
+  });
+
   it("los enlaces a nodos con identificador o título hostil salen, y con su ruta propia", () => {
     const texto = `[[id:hostil][d]] [[id:javascript:alert(1)]] ${ENLACES_HOSTILES}`;
     const { html } = componer(maeOrg, { texto, enlaces: ENLACES });
@@ -183,5 +199,68 @@ describe("componer() no deja salir nada fuera de la lista (la frontera de la pá
       // Sin semilla fija: una mezcla hostil nueva en cada vuelta (FC_SEED repite una).
       { numRuns: veces(300) },
     );
+  });
+
+  // mae-org v0.15.0 (ADR-125 B3 de MAE): un enlace a una página en la papelera, con el título que
+  // tenía (kb/query.titles, deleted; desde MAE v0.14.291 lo da componer(), con `borradas`). Cualquier
+  // editor escribe ese título y cualquier identificador: lo que sale tiene que caber en la lista.
+  const BORRADA = "5f0c2a9e-8d1b-4c3e-9a7f-2b6d4e8c1a03";
+  it("un enlace a una página en la papelera: span.org-unresolved con data-state=deleted y su último título, escapado", () => {
+    const { html } = componer(maeOrg, {
+      texto: `Ver [[id:${BORRADA}]] y [[id:${BORRADA}][la otra]].\n`,
+      enlaces: {},
+      borradas: { [BORRADA]: '<script>alert("x")</script> & más' },
+    });
+    expect(html).toContain(
+      // Texto, no un atributo: < > & escapados; las comillas no hace falta.
+      '<span class="org-unresolved" data-state="deleted">&lt;script&gt;alert("x")&lt;/script&gt; &amp; más</span>',
+    );
+    expect(html).toContain('<span class="org-unresolved" data-state="deleted">la otra</span>');
+  });
+
+  it("sin borradas, el mismo enlace sale sin resolver, sin data-state (como antes de la papelera)", () => {
+    const { html } = componer(maeOrg, { texto: `[[id:${BORRADA}][d]]\n`, enlaces: {} });
+    expect(html).not.toContain("data-state");
+    expect(html).toContain('class="org-unresolved"');
+  });
+
+  it("una página que está en el mapa de enlaces está viva aunque también venga en la papelera", () => {
+    const { html } = componer(maeOrg, {
+      texto: `[[id:${BORRADA}]]\n`,
+      enlaces: { [BORRADA]: { href: "/kb/x/p", title: "Viva" } },
+      borradas: { [BORRADA]: "Borrada" },
+    });
+    expect(html).toContain('href="/kb/x/p"');
+    expect(html).not.toContain("deleted");
+  });
+
+  it("un identificador y un título cualquiera en la papelera salen dentro de la lista", () => {
+    const texto = fc.oneof(fc.constantFrom(...HOSTILES), fc.string({ maxLength: 80 }));
+    const id = fc.oneof(
+      fc.constant(BORRADA),
+      fc.constant("__proto__"),
+      fc.string({ minLength: 1, maxLength: 40 }),
+    );
+    fc.assert(
+      fc.property(id, texto, fc.boolean(), (i, t, conDescripcion) => {
+        const enlace = conDescripcion ? `[[id:${i}][d]]` : `[[id:${i}]]`;
+        const { html } = componer(maeOrg, {
+          texto: `${enlace}\n`,
+          enlaces: {},
+          borradas: Object.fromEntries([[i, t]]),
+        });
+        comprobarHtml(html);
+      }),
+      { numRuns: veces(300) },
+    );
+  });
+
+  it("un mapa de la papelera mal formado es un error de mae-org, no un mapa vacío", () => {
+    expect(() =>
+      maeOrg.renderHtml({
+        text: `[[id:${BORRADA}]]\n`,
+        resolver: { deleted: { [BORRADA]: 7 } as unknown as Record<string, string> },
+      }),
+    ).toThrow();
   });
 });

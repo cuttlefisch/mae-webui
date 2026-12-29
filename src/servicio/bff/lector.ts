@@ -27,6 +27,7 @@ import {
   type Registro,
   type Resultado,
 } from "./registro.ts";
+import { MAX_RESPUESTA } from "./pasarela.ts";
 import { leerRuta, rutaDelLector, urlAlDemonio, type Ruta } from "./rutas.ts";
 import { entrarDesde, RUTA_PROPIA, volverA } from "./volver.ts";
 
@@ -61,19 +62,33 @@ export interface OpcionesLector {
   /** El cuerpo más grande que se acepta del demonio (bytes). */
   maxBytes?: number;
   /**
-   * El registro de actividad (registro.ts): una «lectura» por cada página pedida al demonio con el
-   * token de la persona, con su KB, el id del nodo (solo en una página de nodo) y el resultado. Nunca
+   * El registro de actividad (registro.ts): una «lectura» por cada página pedida con el token de la
+   * persona (al demonio, o, al navegar a una KB suya, solo kb/query.my_kbs: ADR-0023 paso 2), con su KB, el id del nodo (solo en una página de nodo) y el resultado. Nunca
    * la consulta ni el nombre de una etiqueta (es texto de quien escribe).
    */
   registro?: Registro;
   /**
    * La página de la clave de una KB (la del editor, si este servidor lo sirve: /_/editor/<kb>/clave,
-   * ADR-0020). Con ella,
-   * la 404 de una persona con sesión pero sin KB (sin vincular, o sin alta en ninguna: kb/query.my_kbs
-   * vacía) dice dónde vincular su clave. La 404 sigue siendo la misma para lo que no existe y para lo
-   * que no se puede leer: solo se dice lo que ya sabe la persona, que no tiene ninguna KB.
+   * ADR-0020). Con ella, la 404 de una persona con sesión que no es de esa KB (kb/query.my_kbs no la
+   * dice: sin vincular, sin alta, o con otras KB) dice dónde vincular su clave y a quién escribir. La
+   * 404 sigue siendo la misma para lo que no existe y para lo que no se puede leer: solo se dice lo que
+   * ya sabe la persona, que no es de esa KB.
    */
   paginaClave?: (kb: string) => string;
+  /**
+   * A quién escribir si, con la clave vinculada, sigue sin poder abrir la página (MAE_WEB_CONTACTO_ACCESO):
+   * un buzón compartido, nunca el nombre de una persona. Solo en la 404 con la pista de la clave.
+   */
+  contactoAcceso?: string;
+  /**
+   * La página de la app (el editor, ADR-0020) que lee lo mismo que una página del lector, si este
+   * servidor la sirve (paginaAppDe): con ella, la negativa del sitio de MAE a una KB con la revisión
+   * encendida (que no sirve ninguna página de esas KB: ADR-119 D8) lleva a la app, que da a cada uno
+   * su vista (ADR-0023). Solo si kb/query.my_kbs, con el token de la persona, dice esa KB con
+   * review_enabled: lo que la persona ya sabe. Y en una navegación (esNavegacion), la portada y las
+   * páginas de toda KB de la persona, antes de pedir la del sitio (ADR-0023, paso 2).
+   */
+  paginaApp?: (r: Ruta) => string | null;
   /** El origen de este servidor: el Origin con que pregunta kb/query.my_kbs (como la pasarela). */
   origen?: string;
 }
@@ -106,6 +121,13 @@ function leida(r: Exclude<Ruta, { tipo: "hoja" | "componente" }>): {
 
 /** Cuánto se espera al demonio, por omisión (OpcionesLector.plazoMs). */
 export const PLAZO_DEMONIO_MS = 10_000;
+
+/**
+ * Cuánto se espera a kb/query.my_kbs antes de llevar a la app (ADR-0023, paso 2): sin respuesta, la
+ * página del sitio, como antes. Corto porque se pregunta en cada navegación antes que la página, y lo
+ * que se pierde si no llega es solo la ida a la app (no se deja de servir nada).
+ */
+export const PLAZO_A_LA_APP_MS = 3_000;
 
 /** Las de toda respuesta propia (la 404, la redirección, el 502): sin scripts ni estilos. */
 const PROPIAS: Readonly<Record<string, string>> = {
@@ -152,22 +174,63 @@ const noExiste = (req: IncomingMessage, res: ServerResponse) => {
  */
 export const paginaClaveDe = (kb: string): string => `/_/editor/${kb}/clave`;
 
-/** La 404 con la pista de la clave (paginaClave), para `kb`, un kb-id (rutas.ts). */
-export function noExisteConPista(paginaClave: (kb: string) => string, kb: string): string {
+/**
+ * La página de la app para una del lector (ADR-0023): la portada y el índice de etiquetas, el índice
+ * de la KB; una etiqueta, el índice con ?etiqueta=; un nodo, su página. Las rutas de
+ * src/editor/rutas.ts (una prueba lo comprueba). Las demás (el explorador, las de un componente),
+ * ninguna: siguen siendo la 404.
+ */
+export function paginaAppDe(r: Ruta): string | null {
+  if (r.tipo === "portada" || r.tipo === "etiquetas") return `/_/editor/${r.kb}/`;
+  if (r.tipo === "etiqueta") return `/_/editor/${r.kb}/?etiqueta=${encodeURIComponent(r.etiqueta)}`;
+  if (r.tipo === "pagina") return `/_/editor/${r.kb}/nodo/${encodeURIComponent(r.id)}`;
+  return null;
+}
+
+/**
+ * La 404 con la pista de la clave (paginaClave), para `kb`, un kb-id (rutas.ts), a quien no es de esa
+ * KB: la misma si la página no existe y si no la puede leer, sin nombrarla. Dos pasos, en este orden (el
+ * primero es el caso común): vincular la clave; y si ya la tiene, a quién escribir (`contacto`, un buzón;
+ * sin él, a quien le envió el enlace).
+ */
+export function noExisteConPista(
+  paginaClave: (kb: string) => string,
+  kb: string,
+  contacto?: string,
+): string {
   const enlace = paginaClave(kb);
+  const quien =
+    contacto === undefined
+      ? "pide acceso a quien te envió el enlace"
+      : `escribe a <a href="mailto:${escapar(contacto)}">${escapar(contacto)}</a> con el enlace que ` +
+        "te han enviado";
   return paginaPropia(
-    "No existe",
-    "<p>Esta página no existe, o no la puedes leer.</p>" +
-      `<p>Si es tu primera vez: <a href="${escapar(enlace)}">vincula tu clave</a>. Sin ella, ` +
-      "no tienes ninguna KB.</p>",
+    "No puedes abrir esta página",
+    "<p>Puede que no exista o que aún no tengas acceso.</p>" +
+      "<ol>" +
+      `<li>Si es la primera vez que entras: <a href="${escapar(enlace)}">vincula tu clave</a> y ` +
+      "vuelve a abrir el enlace.</li>" +
+      `<li>Si ya tienes tu clave y sigues viendo esto, ${quien}.</li>` +
+      "</ol>",
   );
 }
 
 /**
- * Si la persona no tiene ninguna KB (kb/query.my_kbs, con su token, da una lista vacía). Cualquier
- * otra cosa (un error, otra forma, el demonio que no contesta): no, y la 404 es la de siempre.
+ * Lo más que se lee de la respuesta de kb/query.my_kbs: el mismo tope que la pasarela le pone cuando la
+ * pide el editor (MAX_RESPUESTA de pasarela.ts). Más, y no se sabe (null).
  */
-async function sinNingunaKb(o: OpcionesLector, token: string): Promise<boolean> {
+export const MAX_MIS_KBS = MAX_RESPUESTA;
+
+/**
+ * Las KB de la persona (kb/query.my_kbs, con su token), o null si no se sabe: un error, otra forma, el
+ * demonio que no contesta, una respuesta que pasa de MAX_MIS_KBS. Con null, la 404 es la de siempre.
+ */
+async function misKbs(
+  o: OpcionesLector,
+  token: string,
+  alContestar?: (cabeceras: Headers) => void,
+  plazoMs = o.plazoMs ?? PLAZO_DEMONIO_MS,
+): Promise<unknown[] | null> {
   try {
     const r = await fetch(new URL("/", o.demonio), {
       method: "POST",
@@ -178,18 +241,49 @@ async function sinNingunaKb(o: OpcionesLector, token: string): Promise<boolean> 
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs", params: {} }),
       redirect: "manual",
-      signal: AbortSignal.timeout(o.plazoMs ?? PLAZO_DEMONIO_MS),
+      signal: AbortSignal.timeout(plazoMs),
     });
+    alContestar?.(r.headers);
     if (r.status !== 200) {
       // Sin leer su cuerpo, la conexión podría quedarse ocupada hasta que lo recoja el recolector.
       await r.body?.cancel();
-      return false;
+      return null;
     }
-    const j = (await r.json()) as { result?: { kbs?: unknown } };
-    return Array.isArray(j.result?.kbs) && j.result.kbs.length === 0;
+    const cuerpo = await cuerpoAcotado(r, MAX_MIS_KBS);
+    if (cuerpo === null) return null;
+    const j = JSON.parse(cuerpo.toString("utf-8")) as { result?: { kbs?: unknown } } | null;
+    return Array.isArray(j?.result?.kbs) ? (j.result.kbs as unknown[]) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * Si `req` es una navegación del navegador (Sec-Fetch-Mode: navigate): alguien que abre un enlace, no
+ * un programa que pide la página (una exportación, una prueba, curl), que sigue recibiendo la del sitio.
+ * La cabecera la pone el navegador; quien la falsea solo elige entre dos vistas que ya puede leer.
+ */
+export const esNavegacion = (req: IncomingMessage): boolean =>
+  req.headers["sec-fetch-mode"] === "navigate";
+
+/** Si `kbs` (de misKbs) dice `kb`: la persona es de esa KB (con el papel que sea). */
+export function esDeLaKb(kbs: readonly unknown[], kb: string): boolean {
+  return kbs.some(
+    (k) =>
+      typeof k === "object" &&
+      k !== null &&
+      !Array.isArray(k) &&
+      (k as Record<string, unknown>)["kb_id"] === kb,
+  );
+}
+
+/** Si `kbs` (de misKbs) dice `kb` con la revisión encendida: review_enabled, exactamente true. */
+export function conRevision(kbs: readonly unknown[], kb: string): boolean {
+  return kbs.some((k) => {
+    if (typeof k !== "object" || k === null || Array.isArray(k)) return false;
+    const o = k as Record<string, unknown>;
+    return o["kb_id"] === kb && o["review_enabled"] === true;
+  });
 }
 const fallo = (req: IncomingMessage, res: ServerResponse) => {
   propia(req, res, 502, NO_DISPONIBLE);
@@ -233,7 +327,15 @@ async function pedir(
     return null;
   }
   alContestar?.(r.headers);
-  const max = o.maxBytes ?? 8 * 1024 * 1024;
+  const cuerpo = await cuerpoAcotado(r, o.maxBytes ?? 8 * 1024 * 1024);
+  return cuerpo === null ? null : { estado: r.status, cabeceras: r.headers, cuerpo };
+}
+
+/**
+ * El cuerpo de `r`, leído hasta `max` bytes: null si pasa (deja de leer en cuanto pasa, y lo cancela)
+ * o si no llega entero.
+ */
+async function cuerpoAcotado(r: Response, max: number): Promise<Buffer | null> {
   const partes: Buffer[] = [];
   let total = 0;
   try {
@@ -249,7 +351,7 @@ async function pedir(
   } catch {
     return null;
   }
-  return { estado: r.status, cabeceras: r.headers, cuerpo: Buffer.concat(partes) };
+  return Buffer.concat(partes);
 }
 
 /** Un recurso del sitio: una hoja o un guion, del demonio o de un componente (MAE #1013). */
@@ -272,12 +374,25 @@ function tipoDicho(cabeceras: Headers): string {
 /** Lo que dio el demonio para una hoja: su cuerpo, «no existe» o un fallo. */
 type Hoja = { tipo: "ok"; cuerpo: Buffer } | { tipo: "no" } | { tipo: "fallo" };
 /**
- * Las hojas ya pedidas, por servidor: la hoja es inmutable y va por su huella. Las de los componentes
- * van en la misma lista: su nombre empieza por «c-», que no es el de ninguna del demonio.
+ * Las hojas de un servidor: las que salieron bien (guardadas) y las que se están pidiendo (enCurso, que
+ * no cuentan en las guardadas: una petición que acabe mal no echa a ninguna). La hoja es inmutable y va
+ * por su huella. Las de los componentes van en las mismas listas: su nombre empieza por «c-», que no es
+ * el de ninguna del demonio.
  */
-const HOJAS = new WeakMap<OpcionesLector, Map<string, Promise<Hoja>>>();
+interface Hojas {
+  guardadas: Map<string, Hoja>;
+  enCurso: Map<string, Promise<Hoja>>;
+}
+const HOJAS = new WeakMap<OpcionesLector, Hojas>();
 const MAX_HOJAS = 8;
 const MAX_BYTES_HOJA = 1024 * 1024;
+/**
+ * Cuántas hojas distintas se apuntan a la vez como «en curso» (para que las peticiones a la vez compartan
+ * una): varias veces las que tiene un sitio; sin sesión cualquiera puede pedir nombres al azar. Con más, la
+ * nueva se pide igual, sin apuntarla: una hoja de verdad nunca se niega por las de otros (antes de esta
+ * lista tampoco había tope de lo que se pide al demonio).
+ */
+const MAX_HOJAS_EN_CURSO = 32;
 
 /**
  * La hoja `r`, pedida al demonio una sola vez: las peticiones a la vez comparten la misma, y la que
@@ -287,28 +402,31 @@ const MAX_BYTES_HOJA = 1024 * 1024;
 function pedirHoja(o: OpcionesLector, r: Recurso): Promise<Hoja> {
   let hojas = HOJAS.get(o);
   if (hojas === undefined) {
-    hojas = new Map();
+    hojas = { guardadas: new Map(), enCurso: new Map() };
     HOJAS.set(o, hojas);
   }
-  const ya = hojas.get(r.nombre);
+  const { guardadas, enCurso } = hojas;
+  const guardada = guardadas.get(r.nombre);
+  if (guardada !== undefined) return Promise.resolve(guardada);
+  const ya = enCurso.get(r.nombre);
   if (ya !== undefined) return ya;
-  const p = pedir({ ...o, maxBytes: MAX_BYTES_HOJA }, urlAlDemonio(o.demonio, r), null).then(
-    (d): Hoja => {
+  const traer = () =>
+    pedir({ ...o, maxBytes: MAX_BYTES_HOJA }, urlAlDemonio(o.demonio, r), null).then((d): Hoja => {
       if (d === null) return { tipo: "fallo" };
       if (d.estado === 404) return { tipo: "no" };
       if (d.estado !== 200 || !cabecerasFijadas(d.cabeceras, DE_HOJA)) return { tipo: "fallo" };
       if (tipoDicho(d.cabeceras) !== tipoDeRecurso(r.nombre)) return { tipo: "fallo" };
-      return { tipo: "ok", cuerpo: d.cuerpo };
-    },
-  );
-  if (hojas.size >= MAX_HOJAS) {
-    const vieja = hojas.keys().next().value;
-    if (vieja !== undefined) hojas.delete(vieja);
-  }
-  hojas.set(r.nombre, p);
-  void p.then((h) => {
-    if (h.tipo !== "ok") hojas.delete(r.nombre);
-  });
+      const h: Hoja = { tipo: "ok", cuerpo: d.cuerpo };
+      if (guardadas.size >= MAX_HOJAS) {
+        const vieja = guardadas.keys().next().value;
+        if (vieja !== undefined) guardadas.delete(vieja);
+      }
+      guardadas.set(r.nombre, h);
+      return h;
+    });
+  if (enCurso.size >= MAX_HOJAS_EN_CURSO) return traer();
+  const p = traer().finally(() => enCurso.delete(r.nombre));
+  enCurso.set(r.nombre, p);
   return p;
 }
 
@@ -392,6 +510,36 @@ async function deLaPersona(
       demonio: dicho,
     });
   };
+  // La app (ADR-0023, paso 2): quien abre en el navegador la portada o una página de una KB suya
+  // (kb/query.my_kbs, con su token: lo que ya sabe) va a la misma lectura en la app, que da a cada uno
+  // su vista, sin pedir la del sitio. A quien no es de la KB, si my_kbs no contesta con su forma, o si
+  // no es una navegación (esNavegacion), lo de antes. La puerta de grupo del demonio rechaza también
+  // my_kbs: quien no pasa no va a la app.
+  const appYa = esNavegacion(req) ? (o.paginaApp?.(r) ?? null) : null;
+  /** Lo que dijo my_kbs, si ya se preguntó (null: no contestó con su forma). */
+  let kbsYa: unknown[] | null | undefined;
+  if (appYa !== null) {
+    kbsYa = await misKbs(
+      o,
+      token,
+      (c) => {
+        dicho = dichoDemonio(c);
+      },
+      Math.min(o.plazoMs ?? PLAZO_DEMONIO_MS, PLAZO_A_LA_APP_MS),
+    );
+    if (kbsYa !== null && esDeLaKb(kbsYa, r.kb)) {
+      enviar(
+        req,
+        res,
+        302,
+        { ...PROPIAS, Vary: "Cookie, Sec-Fetch-Mode", Location: appYa },
+        Buffer.alloc(0),
+      );
+      anotar("ok", 302);
+      return;
+    }
+    dicho = SIN_RESPUESTA;
+  }
   const d = await pedir(o, urlAlDemonio(o.demonio, r), token, (c) => {
     dicho = dichoDemonio(c);
   });
@@ -407,17 +555,33 @@ async function deLaPersona(
     return;
   }
   // Toda negativa del demonio es una 404, y la nuestra: su cuerpo no pasa.
-  /** La 404: con la pista de la clave si la persona no tiene ninguna KB (paginaClave). */
-  const noExisteParaLaPersona = async (): Promise<void> => {
-    if (o.paginaClave !== undefined && (await sinNingunaKb(o, token))) {
-      propia(req, res, 404, noExisteConPista(o.paginaClave, r.kb));
-      return;
+  /**
+   * La 404: con la pista de la clave si la persona no es de esa KB (paginaClave; sin ninguna, o con
+   * otras): lo que ya sabe ella; a quien es de la KB, la de siempre. Con `aLaApp`
+   * (la 404 del sitio), antes, la app: si la persona tiene esa KB con la revisión encendida (paginaApp).
+   * Devuelve el estado que se mandó.
+   */
+  const noExisteParaLaPersona = async (aLaApp: boolean): Promise<number> => {
+    const app = aLaApp ? (o.paginaApp?.(r) ?? null) : null;
+    if (app === null && o.paginaClave === undefined) {
+      noExiste(req, res);
+      return 404;
+    }
+    // Si ya se preguntó, lo que dijo (también si no contestó con su forma: no se pregunta dos veces).
+    const kbs = kbsYa === undefined ? await misKbs(o, token) : kbsYa;
+    if (app !== null && kbs !== null && conRevision(kbs, r.kb)) {
+      enviar(req, res, 302, { ...PROPIAS, Location: app }, Buffer.alloc(0));
+      return 302;
+    }
+    if (o.paginaClave !== undefined && kbs !== null && !esDeLaKb(kbs, r.kb)) {
+      propia(req, res, 404, noExisteConPista(o.paginaClave, r.kb, o.contactoAcceso));
+      return 404;
     }
     noExiste(req, res);
+    return 404;
   };
   if (d.estado === 404 && cabecerasFijadas(d.cabeceras, DE_PAGINA)) {
-    await noExisteParaLaPersona();
-    anotar("no_existe", 404);
+    anotar("no_existe", await noExisteParaLaPersona(true));
     return;
   }
   // La puerta de grupo del demonio (oauth.allowed_groups) contesta antes de la ruta, con un 403
@@ -425,8 +589,7 @@ async function deLaPersona(
   // de la página (es la misma para todas), y su cuerpo tampoco pasa. Solo esa: otro 403 (un proxy mal
   // puesto delante del demonio, por ejemplo) sigue siendo un 502, que se ve como fallo.
   if (d.estado === 403 && esPuertaDeGrupo(d.cabeceras, d.cuerpo)) {
-    await noExisteParaLaPersona();
-    anotar("denegado", 404);
+    anotar("denegado", await noExisteParaLaPersona(false));
     return;
   }
   // Una página es HTML (mae_daemon site_response): otra cosa con las cabeceras de una página (la
@@ -471,6 +634,17 @@ function esJson(cuerpo: Buffer): boolean {
   }
 }
 
+/**
+ * /kb/<kb-id>/tags/, con la barra del final (la dirección del sitio de antes): el índice de etiquetas,
+ * como sin ella. No es una ruta de rutas.ts: al demonio llega la de sin barra, armada de nuevo.
+ */
+function indiceDeEtiquetas(url: string): Ruta | null {
+  const cruda = url.split("?")[0]?.split("#")[0] ?? "";
+  if (!cruda.endsWith("/tags/")) return null;
+  const r = leerRuta(cruda.slice(0, -1));
+  return r?.tipo === "etiquetas" ? r : null;
+}
+
 export async function atenderLector(
   o: OpcionesLector,
   req: IncomingMessage,
@@ -487,7 +661,7 @@ export async function atenderLector(
     return;
   }
   const url = req.url ?? "";
-  const r = leerRuta(url);
+  const r = leerRuta(url) ?? indiceDeEtiquetas(url);
   if (r?.tipo === "hoja" || r?.tipo === "componente") {
     // La hoja, solo con GET; la de un componente, igual.
     if (req.method !== "GET") {
