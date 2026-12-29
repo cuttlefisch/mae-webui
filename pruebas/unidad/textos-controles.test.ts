@@ -25,7 +25,7 @@ const vacios = (o: object): string[] =>
   Object.entries(o).flatMap(([k, v]: [string, unknown]) => {
     if (typeof v === "string") return v.trim() === "" ? [k] : [];
     if (typeof v === "function") {
-      const t: unknown = (v as (...a: unknown[]) => unknown)("x", "y");
+      const t = (v as (...a: unknown[]) => unknown)("x", "y");
       return typeof t === "string" && t.trim() !== "" ? [] : [k];
     }
     return typeof v === "object" && v !== null ? vacios(v).map((c) => `${k}.${c}`) : [];

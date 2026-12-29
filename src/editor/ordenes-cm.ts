@@ -399,7 +399,7 @@ export const ORDENES = [
  * hace nada (el editor no usa un lenguaje de CodeMirror; resalta mae-org) pero lo haría con uno. Con
  * el modo quitado, las órdenes devuelven false y la tecla sigue a CodeMirror.
  */
-export const atajosFormato: Extension = Prec.high(
+export const atajosFormato = Prec.high(
   keymap.of([
     ...ORDENES.map((o) => ({ key: o.atajo, run: o.orden })),
     // En una tabla, Tab y Mayús+Tab van de celda en celda (y la alinean); fuera, siguen a CodeMirror.

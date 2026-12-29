@@ -128,8 +128,7 @@ describe("el catálogo de la página", () => {
     expect(Object.keys(PAGE_TEXT.en).sort()).toEqual(Object.keys(PAGE_TEXT.es).sort());
     for (const idioma of ["en", "es"] as const)
       for (const [k, v] of Object.entries(PAGE_TEXT[idioma]) as [string, unknown][]) {
-        const texto: unknown =
-          typeof v === "function" ? (v as (...a: unknown[]) => unknown)(7, "x") : v;
+        const texto = typeof v === "function" ? (v as (...a: unknown[]) => unknown)(7, "x") : v;
         expect(typeof texto, `${idioma}.${k}`).toBe("string");
         expect(String(texto).trim(), `${idioma}.${k}`).not.toBe("");
       }
