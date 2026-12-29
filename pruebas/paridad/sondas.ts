@@ -29,4 +29,3 @@ export const RANURAS = [
   "panelDerecho",
   "pie",
 ] as const;
-export type Ranura = (typeof RANURAS)[number];

@@ -1,4 +1,5 @@
 #+title: ADR-0009 — Agente de estructura con identidad propia y revisión humana
+#+ESTADO_ADR: Propuesta
 
 * Estado
 

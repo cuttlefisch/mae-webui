@@ -15,6 +15,8 @@
 // abierto con kb/node_fetch), así que lo que diga de cada nodo no cambia nada aquí.
 import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
+import type { Motivo } from "./mensajes.ts";
+import { JOIN_PENDING_TEXT } from "./no-access.ts";
 import { PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
 
 /**
@@ -22,8 +24,33 @@ import { PUBLISHED_VIEW_ONLY_TEXT } from "./published-view.ts";
  * la respuesta no trae la colección (o no se puede leer), autorizó a otro principal, o las páginas no
  * avanzan o no acaban.
  */
+/**
+ * La encarnación de la KB cambió entre dos páginas de una misma unión (una restauración a mitad). Es
+ * pasajero: una unión nueva, desde la primera página, trae la encarnación de ahora. No es
+ * UnionImposible, que termina la sesión.
+ */
+export class EncarnacionCambiada extends Error {
+  override name = "EncarnacionCambiada";
+}
+
 export class UnionImposible extends Error {
   override name = "UnionImposible";
+  readonly motivo: Motivo | undefined;
+  constructor(mensaje: string, motivo?: Motivo) {
+    super(mensaje);
+    this.motivo = motivo;
+  }
+}
+
+/**
+ * La sesión aún no es miembro de la KB (kb/join «pending»: la solicitud, pendiente). Lo arregla el alta
+ * que da el propietario: tras ella, otra sesión puede unirse (ProveedorMae.reanudable).
+ */
+export class NoEsMiembro extends UnionImposible {
+  override name = "NoEsMiembro";
+  constructor(mensaje: string) {
+    super(mensaje, "pendiente");
+  }
 }
 
 /** Los parámetros de una página de kb/join: la primera sin `after`. */
@@ -83,6 +110,23 @@ export interface PaginaUnion {
   coleccion: string;
   /** El `after` de la página siguiente; undefined en la última. */
   siguiente: string | undefined;
+  /**
+   * La encarnación de la KB (MAE, desde 0.14.339: un u64 en decimal, "0" si nunca se restauró). Un
+   * demonio de antes no la manda: 0n, el identificador de cliente de siempre.
+   */
+  encarnacion: bigint;
+}
+
+const MAX_U64 = (1n << 64n) - 1n;
+
+/** La encarnación de una respuesta de kb/join: ausente, 0n; un u64 en decimal; si no, UnionImposible. */
+export function encarnacionDe(o: Record<string, unknown>): bigint {
+  const v = o["incarnation"];
+  if (v === undefined) return 0n;
+  if (typeof v !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(v) || BigInt(v) > MAX_U64) {
+    throw new UnionImposible("kb/join: incarnation no es un u64 en decimal");
+  }
+  return BigInt(v);
 }
 
 /**
@@ -100,14 +144,12 @@ export function leerPaginaUnion(
 ): PaginaUnion {
   const o = (typeof r === "object" && r !== null ? r : {}) as Record<string, unknown>;
   // Solo la versión publicada (MAE, ADR-113 enmienda 5): sin colección ni documentos; lo dice ya.
-  if (o["published_view_only"] === true) throw new UnionImposible(PUBLISHED_VIEW_ONLY_TEXT);
+  if (o["published_view_only"] === true)
+    throw new UnionImposible(PUBLISHED_VIEW_ONLY_TEXT, "solo-publicada");
   const coleccion = o["collection_state"];
   if (typeof coleccion !== "string") {
-    throw new UnionImposible(
-      o["status"] === "pending"
-        ? "esta identidad no es miembro de la KB (solicitud pendiente)"
-        : "kb/join sin estado de la colección",
-    );
+    if (o["status"] === "pending") throw new NoEsMiembro(JOIN_PENDING_TEXT);
+    throw new UnionImposible("kb/join sin estado de la colección");
   }
   // kb/join dice con qué principal autorizó (MAE: el mismo que session/hello, desde 0.14.144);
   // si fuera otro, el identificador de cliente no sería el que espera la valla. Si no lo dice
@@ -119,15 +161,17 @@ export function leerPaginaUnion(
   if (principal !== huella) {
     throw new UnionImposible("kb/join autorizó a otro principal que el de la sesión");
   }
+  const encarnacion = encarnacionDe(o);
   const siguiente = o["next_after"];
-  if (siguiente === undefined || siguiente === null) return { coleccion, siguiente: undefined };
+  if (siguiente === undefined || siguiente === null)
+    return { coleccion, siguiente: undefined, encarnacion };
   if (typeof siguiente !== "string") {
     throw new UnionImposible("kb/join: next_after no es texto ni null");
   }
   if (despues !== undefined && compararComoMae(siguiente, despues) <= 0) {
     throw new UnionImposible(`kb/join no avanza (next_after: ${siguiente}, tras ${despues})`);
   }
-  return { coleccion, siguiente };
+  return { coleccion, siguiente, encarnacion };
 }
 
 export interface OpcionesUnion {
@@ -136,8 +180,11 @@ export interface OpcionesUnion {
   huella: string;
   /** Pide una página (kb/join con estos parámetros). */
   pedir: (parametros: Record<string, unknown>) => Promise<unknown>;
-  /** Aplica el estado de la colección de una página (todas, en orden: son estado vivo). */
-  aplicar: (estadoColeccion: string) => void;
+  /**
+   * Aplica el estado de la colección de una página (todas, en orden: son estado vivo), con la
+   * encarnación de la KB (la misma en todas las páginas).
+   */
+  aplicar: (estadoColeccion: string, encarnacion: bigint) => void;
   /** Si se sigue: la misma conexión, y el proveedor ni cerrado ni terminado. */
   sigue: () => boolean;
 }
@@ -152,6 +199,7 @@ export interface OpcionesUnion {
 export async function unirsePorPaginas(op: OpcionesUnion): Promise<boolean> {
   let despues: string | undefined;
   let tope: number | undefined;
+  let encarnacion: bigint | undefined;
   for (let pedidas = 0; ; pedidas++) {
     if (tope !== undefined && pedidas >= tope) {
       throw new UnionImposible(`kb/join no acaba: más de ${String(tope)} páginas`);
@@ -164,7 +212,14 @@ export async function unirsePorPaginas(op: OpcionesUnion): Promise<boolean> {
     // La colección de la primera página se lee aquí una vez, solo para el tope; después, cada página
     // se aplica (una vez) y nada más.
     tope ??= paginasMaximas(nodosDeLaColeccion(pagina.coleccion));
-    op.aplicar(pagina.coleccion);
+    // Una restauración a mitad de la unión cambiaría la encarnación entre páginas: lo traído antes es
+    // de otra encarnación, y seguir mezclaría las dos. No se aplica esta página; quien llama vuelve a
+    // conectar, y la unión empieza otra vez por la primera.
+    if (encarnacion !== undefined && pagina.encarnacion !== encarnacion) {
+      throw new EncarnacionCambiada("kb/join: la encarnación cambió entre páginas");
+    }
+    encarnacion = pagina.encarnacion;
+    op.aplicar(pagina.coleccion, pagina.encarnacion);
     if (!op.sigue()) return false;
     if (pagina.siguiente === undefined) return true;
     despues = pagina.siguiente;

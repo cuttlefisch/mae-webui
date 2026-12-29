@@ -21,10 +21,14 @@
 #titulo {
   font-size: 1.75rem;
 }
-/* «Se lee en N min»: la línea discreta bajo el título (1rem, 1,6rem de interlínea). */
+/* «Se lee en N min»: la línea discreta bajo el título (1rem, 1,6rem de interlínea). La línea está
+   aunque aún no diga nada: el tiempo llega con la página compuesta (tras ESPERA_VISTA_PREVIA y mae-org),
+   con «Editar» ya activo, y al ponerse no lo baja (un clic que bajaba sobre «Editar» subía en otra parte
+   y no pasaba a editar). */
 .tiempo-lectura {
   margin: 0;
   padding: 0 6px;
+  min-height: 1.6rem;
   color: var(--texto);
   font-size: 1rem;
   line-height: 1.6rem;
@@ -67,6 +71,22 @@
 }
 #plegar-todo[aria-expanded="false"] svg {
   transform: rotate(-90deg);
+}
+
+/* ---------- Lo de encima de la página, leyendo: llega cuando «Editar» ya se puede pulsar y no lo baja ---------- */
+/* Quién más está (su cursor llega cuando llega): su línea se pinta en el margen de arriba de la hoja
+   (--hueco-paneles), sin ocupar sitio; una lista que no cabe en la línea se corta. */
+#vista:has(> .zona-edicion[data-vista="lectura"]) > #presentes:not(:empty) {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: var(--hueco-paneles);
+  margin-bottom: calc(-1 * var(--hueco-paneles));
+  line-height: var(--hueco-paneles);
+  white-space: nowrap;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  background: var(--fondo);
 }
 
 /* ---------- La barra, solo editando: el formato y la vista se desplazan de lado; «Hecho», siempre ---------- */
@@ -133,4 +153,31 @@
   .barra-edicion {
     padding-right: 1rem;
   }
+}
+
+/* ---------- Las migas (las carpetas de la página, :PART_OF:), encima del título, como en el sitio ---------- */
+/* Su línea está siempre en la lectura: llegan con la lectura del grafo y no bajan el título. */
+.migas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.4rem;
+  min-height: 1.4rem;
+  padding: 0 6px;
+  font-size: 0.9rem;
+  line-height: 1.4rem;
+  color: var(--texto);
+}
+.migas a {
+  color: var(--secondary);
+  text-decoration: none;
+}
+.migas a:hover {
+  text-decoration: underline;
+}
+.migas-sep {
+  color: var(--texto);
+  opacity: 0.6;
+}
+.zona-edicion:not([data-vista="lectura"]) .migas {
+  display: none;
 }

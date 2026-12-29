@@ -21,7 +21,12 @@ import * as Y from "yjs";
 import { abrirComo, huellaEditor, puertoVite, type Editor } from "../../../desarrollo/entorno.ts";
 import { componer } from "../../../src/mae-org/componer.ts";
 import { mapaDeEnlaces } from "../../../src/mae-org/enlaces.ts";
-import { CSP_MARCO, SANDBOX_MARCO } from "../../../src/editor/vista-previa.ts";
+import {
+  CSP_MARCO,
+  cspDelMarco,
+  fuenteDeImagenes,
+  SANDBOX_MARCO,
+} from "../../../src/editor/vista-previa.ts";
 import {
   guardadoHace,
   SE_GUARDARA,
@@ -30,6 +35,7 @@ import {
 } from "../../../src/editor/estado-conexion.ts";
 import { maeOrgNode } from "../comun.ts";
 import { LEFT_TEXT } from "../../../src/editor/textos-izquierda.ts";
+import { REVISION_TEXT } from "../../../src/editor/textos-revision.ts";
 import { botonEditar, editar, TEXTOS_PAGINA } from "../editar.ts";
 import { dirControlDe } from "../../../desarrollo/pasarela-c.ts";
 import {
@@ -40,6 +46,7 @@ import {
   estadoBase64,
   idClienteKb,
   type NodoSemilla,
+  comprobarSembrados,
 } from "../../../src/demonio/kb.ts";
 
 const kb = `pagina-${randomBytes(4).toString("hex")}`;
@@ -79,7 +86,7 @@ async function crearKb(
   const a = await abrirComo("editor-a");
   try {
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
-    await a.pedir("kb/share", {
+    const compartida = await a.pedir("kb/share", {
       kb_id: nombre,
       name: nombre,
       creator: "editor-a",
@@ -103,6 +110,12 @@ async function crearKb(
         return { id: n.id, state: estadoBase64(doc) };
       }),
     });
+    await comprobarSembrados(
+      (m, p) => a.pedir(m, p),
+      nombre,
+      nodos.map((n) => n.id),
+      compartida,
+    );
     await a.pedir("kb/add_member", {
       kb_id: nombre,
       member: huellaEditor("editor-b"),
@@ -366,7 +379,7 @@ test("cada editor ve el cursor y la selección del otro, con su nombre", async (
     // Y B no ve el suyo.
     await expect(pb.locator(".cm-presencia-cursor")).toHaveCount(0);
     // Quién más está en la página, en una línea, en cada una.
-    await expect(pa.locator("#presentes")).toHaveText("En esta página: editor-b");
+    await expect(pa.locator("#presentes")).toHaveText(TEXTOS_PAGINA.present("editor-b"));
     // B escribe: su cursor sigue donde escribe, también para A (el texto de antes de él, en A).
     await pb.keyboard.press("ArrowRight");
     await pb.keyboard.insertText("¡");
@@ -488,12 +501,12 @@ test("moverse entre las vistas de una KB en una pestaña no recarga la página n
   await irA("Tres", "* Tres", "n3");
   await page.locator("#a-revision").click();
   await expect(page).toHaveURL(new RegExp(`/_/editor/${nombre}/revisiones\\?editor=editor-a$`));
-  await expect(page.locator("#revision h1")).toHaveText("Revisión de documentos");
+  await expect(page.locator("#revision h1")).toHaveText(REVISION_TEXT.en.page.title);
   // Atrás: el nodo de antes; adelante: la revisión.
   await page.goBack();
   await expect(page.locator("#vista .cm-content")).toContainText("* Tres");
   await page.goForward();
-  await expect(page.locator("#revision h1")).toHaveText("Revisión de documentos");
+  await expect(page.locator("#revision h1")).toHaveText(REVISION_TEXT.en.page.title);
   expect(await marca()).toBe(1);
   expect(sesionesDe("editor-a", nombre)).toBe(sesiones);
   // Lo que se escribe en un nodo al que se vuelve llega al demonio (la vista nueva, con el mismo
@@ -584,6 +597,65 @@ test("lectura primero: la página se abre compuesta, con su título y su tiempo 
   await otra.close();
 });
 
+/**
+ * En la página (antes que su código): dónde está «Edit» en el primer fotograma tras activarse (le
+ * quitan disabled), en window.__editarAlActivarse: lo primero que se puede pulsar. Entonces aún no ha
+ * llegado la página compuesta (tras ESPERA_VISTA_PREVIA y mae-org).
+ */
+const MEDIR_EDITAR_AL_ACTIVARSE = () => {
+  const w = window as unknown as { __editarAlActivarse?: { x: number; y: number } };
+  addEventListener("DOMContentLoaded", () => {
+    const observador = new MutationObserver(() => {
+      const b = document.querySelector("#editar-pagina");
+      if (b === null || b.hasAttribute("disabled")) return;
+      observador.disconnect();
+      requestAnimationFrame(() => {
+        const r = b.getBoundingClientRect();
+        w.__editarAlActivarse = { x: Math.round(r.left), y: Math.round(r.top) };
+      });
+    });
+    observador.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    });
+  });
+};
+
+test("«Edit» no se mueve mientras la página termina de pintarse (issue 67): el tiempo de lectura llega después; antes lo bajaba, y un clic que bajaba sobre «Edit» subía en otra parte y no pasaba a editar", async ({
+  browser,
+}, info) => {
+  const nombre = `${kb}-${info.project.name}-editar-quieto`;
+  await crearKb(nombre);
+  // A lo ancho y con las tres columnas a 1024 (el flujo 3). En el teléfono, aún no: allí las fechas de
+  // MAE llegan después y pasan «Copy link» a otra línea, y «Edit» baja con ella.
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 1024, height: 768 },
+  ]) {
+    const c = await browser.newContext({ viewport });
+    try {
+      await c.addInitScript(MEDIR_EDITAR_AL_ACTIVARSE);
+      const page = await c.newPage();
+      await page.goto(`/_/editor/${nombre}/nodo/n1?editor=editor-a`);
+      await expect(page.locator("body[data-listo='1']")).toHaveCount(1);
+      // La página, compuesta: lo último que llega.
+      await expect(page.locator("#vista-previa-estado")).toHaveAttribute("data-estado", "al-dia");
+      await expect(page.locator("#tiempo-lectura")).toHaveText(TEXTOS_PAGINA.readingTime(1));
+      const alActivarse = await page.evaluate(
+        () => (window as unknown as { __editarAlActivarse?: unknown }).__editarAlActivarse,
+      );
+      const ahora = await page.locator("#editar-pagina").evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        return { x: Math.round(r.left), y: Math.round(r.top) };
+      });
+      expect(alActivarse, `a ${String(viewport.width)} px`).toEqual(ahora);
+    } finally {
+      await c.close();
+    }
+  }
+});
+
 test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Node con el texto del demonio (con sus \\r) y el mapa de enlaces de la KB; sigue lo que se escribe", async ({
   page,
 }, info) => {
@@ -604,16 +676,24 @@ test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Nod
   const estado = page.locator("#vista-previa-estado");
   await expect(marco.locator("body")).toContainText("Cuatro");
   await escribirAlFinal(page, "Ver [[id:n2]] y *más*.");
-  await expect(marco.locator('a[href="/n2"]')).toHaveCount(1);
+  // El enlace es la dirección de la página en la app (la que sirve el servidor), sin consulta (la lista
+  // cerrada de mae-org no la deja pasar); al ir, la de la vista (aquí, el editor de pruebas) va con ella.
+  const aN2 = (id: string) => `/_/editor/${nombre}/nodo/${encodeURIComponent(id)}`;
+  const enlaceN2 = marco.locator(`a[href="${aN2("n2")}"]`);
+  const irAN2 = new RegExp(`${aN2("n2")}\\?editor=editor-a$`);
+  await expect(enlaceN2).toHaveCount(1);
   await expect(estado).toHaveAttribute("data-estado", "al-dia");
   // El enlace dice el título del nodo, no el de la colección.
-  await expect(marco.locator('a[href="/n2"]')).toHaveText("Dos");
+  await expect(enlaceN2).toHaveText("Dos");
   // El texto de referencia es el del demonio (el que leerá el almacén de lectura), no el del editor.
   await expect.poll(() => enElDemonio(nombre, "n4")).toContain("Ver [[id:n2]] y *más*.");
   const texto = await enElDemonio(nombre, "n4");
   expect(texto).toContain("\r\n");
   expect(texto).toContain(" \r ");
-  const enlaces = mapaDeEnlaces(NODOS.map((n) => ({ id: n.id, titulo: n.titulo })));
+  const enlaces = mapaDeEnlaces(
+    NODOS.map((n) => ({ id: n.id, titulo: n.titulo })),
+    aN2,
+  );
   const esperado = componer(maeOrgNode, { texto, enlaces }).html;
   // Lo último que recibió el marco, tal cual (no releído), es lo de mae-org en Node...
   const recibido = await page.evaluate(
@@ -627,14 +707,36 @@ test("la vista previa es la página: el mismo HTML, tal cual, que mae-org en Nod
   const { visto, plegados, esperado: releido } = await vistaPreviaY(page, recibido);
   expect(plegados).toBe(0);
   expect(visto).toBe(releido);
-  // Un enlace abre la página del nodo en otra pestaña, sin opener.
+  // Con Ctrl, la página del nodo en otra pestaña, sin opener: la misma dirección, y se abre (hasta el
+  // 8/12 el enlace era /n2, y en otra pestaña salía la página de «no existe»; esto solo miraba la URL).
   const [otra] = await Promise.all([
     page.context().waitForEvent("page"),
-    marco.locator('a[href="/n2"]').click(),
+    enlaceN2.click({ modifiers: ["Control"] }),
   ]);
-  await expect.poll(() => otra.url()).toMatch(/\/n2$/);
+  await expect.poll(() => otra.url()).toMatch(irAN2);
   expect(await otra.evaluate(() => window.opener === null)).toBe(true);
+  await expect(otra.locator("body[data-listo='1']")).toHaveCount(1);
+  await expect(otra.frameLocator("#vista-previa iframe").locator("body")).toContainText("Dos");
   await otra.close();
+  // Un clic, a la página del nodo en esta misma pestaña, sin recargar ni abrir otra: como un enlace
+  // del explorador, y para leerla.
+  const nuevas: Page[] = [];
+  page.context().on("page", (p) => nuevas.push(p));
+  await page.evaluate(() => {
+    (globalThis as unknown as { sinRecargar?: boolean }).sinRecargar = true;
+  });
+  await enlaceN2.click();
+  await expect(page).toHaveURL(irAN2);
+  const marcoN2 = page.frameLocator("#vista-previa iframe");
+  await expect(marcoN2.locator("body")).toContainText("Dos");
+  await expect(marcoN2.locator("body")).not.toContainText("Cuatro");
+  // Leyendo: el botón «Edit», no el editor.
+  await expect(botonEditar(page)).toBeVisible();
+  await expect(page.locator("#vista .cm-content")).toBeHidden();
+  expect(
+    await page.evaluate(() => (globalThis as unknown as { sinRecargar?: boolean }).sinRecargar),
+  ).toBe(true);
+  expect(nuevas).toEqual([]);
 });
 
 test("la vista previa sigue el texto cuando se recarga, y lo que escribe otro editor", async ({
@@ -679,7 +781,9 @@ test("el marco de la vista previa lleva el sandbox y la CSP (cada uno probado so
         ?.querySelector('meta[http-equiv="Content-Security-Policy"]')
         ?.getAttribute("content") ?? "",
   );
-  expect(csp).toBe(CSP_MARCO);
+  // La de siempre, con img-src solo para los adjuntos de su KB (../vista-previa.spec.ts).
+  expect(csp).toBe(cspDelMarco(fuenteDeImagenes(new URL(page.url()).origin, nombre)));
+  expect(csp.startsWith(`${CSP_MARCO}; img-src `)).toBe(true);
   // Lo que sale de verdad, en todo el contexto (también lo que se abriera en otra pestaña): lo que
   // el servidor contesta (Chromium da "request" también para lo que la CSP para antes de la red).
   const pedidas: string[] = [];
@@ -1417,7 +1521,7 @@ test("las propiedades: se añaden con su clave y su valor, se cambian en su camp
       await expect(pa.locator("#propiedades-aviso")).toContainText(dice);
       await expect(clave).toHaveAttribute("aria-invalid", "true");
     }
-    await pb.getByLabel("Valor de COLOR").fill("a ");
+    await pb.getByLabel("Valor de COLOR").fill("a\u00a0");
     await pb.getByLabel("Valor de COLOR").press("Enter");
     await expect(pb.locator("#propiedades-aviso")).toContainText("otro tipo");
     await expect(filas(pa)).toHaveText(["COLOR"]);

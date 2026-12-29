@@ -1,4 +1,5 @@
 #+title: ADR-0016 — Los campos tipados en el editor
+#+ESTADO_ADR: Aceptada
 
 * Estado
 

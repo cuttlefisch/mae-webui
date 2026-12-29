@@ -68,6 +68,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
 } from "../src/demonio/kb.ts";
 import { listarKb, POR_PAGINA } from "../src/demonio/lista-kb.ts";
 import { ficheroDePagina } from "../src/lector/destino-ficheros.ts";
@@ -336,7 +337,7 @@ async function medir() {
   }));
   const bytesCuerpos = nodos.reduce((s, n) => s + Buffer.byteLength(n.cuerpo), 0);
   let t = ahora();
-  await a.pedir("kb/share", {
+  const compartida = await a.pedir("kb/share", {
     kb_id: kb,
     name: kb,
     creator: "editor-a",
@@ -344,6 +345,13 @@ async function medir() {
     nodes: nodos.map((n) => ({ id: n.id, state: estadoBase64(docNodo(n, idCliente)) })),
   });
   const msCompartir = ahora() - t;
+  // Fuera de lo medido: que kb/share dejó cada nodo (si no, la medida es de otra cosa).
+  await comprobarSembrados(
+    (m, p) => a.pedir(m, p),
+    kb,
+    nodos.map((n) => n.id),
+    compartida,
+  );
   await a.pedir("kb/add_member", {
     kb_id: kb,
     member: huellaEditor("lector"),

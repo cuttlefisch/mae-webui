@@ -22,8 +22,12 @@ import {
   PLAZO_IDENTIDAD_MS,
   PLAZO_TRABAJADOR_MS,
   type PuertoSesion,
+  RUTA_DESVINCULAR_SERVIDOR,
+  RUTA_MI_VINCULACION_SERVIDOR,
   RUTA_RETO_SERVIDOR,
   RUTA_VINCULAR_SERVIDOR,
+  leerDesvinculacion,
+  leerMiVinculacion,
   type SesionDelTrabajador,
   SinRespuesta,
 } from "../../src/editor/sesion.ts";
@@ -522,5 +526,139 @@ describe("nada en los almacenes del navegador (el SharedWorker y la pestaña)", 
     } finally {
       espia.restaurar();
     }
+  });
+});
+
+describe("sustituir mi clave: leer la vinculación propia y quitarla (ADR-0017, enmienda del 2026-12-14)", () => {
+  const OTRA = "SHA256:" + "B".repeat(42) + "E";
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("mi-vinculacion: POST /_/identity/binding con «{}», por el servidor; a la pestaña, solo la huella", async () => {
+    const pedidas: Pedida[] = [];
+    const c = new ControlSesion(sesionDentro(), "https://mae-web.example", (url, init) => {
+      pedidas.push({ url, init });
+      return respuesta(200, {
+        fingerprint: HUELLA,
+        bound_at: "2026-12-14T10:00:00Z",
+        bound_by: SECRETO,
+      });
+    });
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/mi-vinculacion", n: 3 });
+    expect(pedidas.map((p) => p.url)).toEqual([
+      `https://mae-web.example${RUTA_MI_VINCULACION_SERVIDOR}`,
+    ]);
+    porElServidor(pedidas[0]?.init);
+    expect(pedidas[0]?.init.body).toBe("{}");
+    expect(a.recibido).toEqual([{ t: "sesion/mi-vinculacion", n: 3, huella: HUELLA }]);
+    expect(JSON.stringify(a.recibido)).not.toContain(SECRETO);
+  });
+
+  it("desvincular: POST /_/identity/unbind con la huella; a la pestaña, la huella quitada", async () => {
+    const pedidas: Pedida[] = [];
+    const c = new ControlSesion(sesionDentro(), "https://mae-web.example", (url, init) => {
+      pedidas.push({ url, init });
+      return respuesta(200, { unbound: HUELLA, issuer: ISS, subject: SUB, revoked: true });
+    });
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/desvincular", n: 4, huella: HUELLA });
+    expect(pedidas.map((p) => p.url)).toEqual([
+      `https://mae-web.example${RUTA_DESVINCULAR_SERVIDOR}`,
+    ]);
+    porElServidor(pedidas[0]?.init);
+    expect(JSON.parse(pedidas[0]?.init.body ?? "")).toEqual({ fingerprint: HUELLA });
+    expect(a.recibido).toEqual([{ t: "sesion/desvinculada", n: 4, huella: HUELLA }]);
+  });
+
+  it("desvincular algo que no es una huella: no se pregunta al demonio", async () => {
+    const pedidas: Pedida[] = [];
+    const c = new ControlSesion(sesionDentro(), "https://mae-web.example", (url, init) => {
+      pedidas.push({ url, init });
+      return respuesta(200, {});
+    });
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/desvincular", n: 5, huella: "SHA256:corta" });
+    expect(pedidas).toHaveLength(0);
+    expect(a.recibido[0]).toMatchObject({ t: "sesion/error", que: "desvincular", n: 5 });
+  });
+
+  it("una negativa de paso (reauthentication_required, arriba en el cuerpo): con su kind, para «Confirmar que eres tú»", async () => {
+    const c = new ControlSesion(sesionDentro(), "https://mae-web.example", () =>
+      respuesta(403, {
+        error: "access_denied",
+        error_description: SECRETO,
+        kind: "reauthentication_required",
+        max_age: 120,
+      }),
+    );
+    const a = puerto();
+    c.conectar(a.p);
+    await a.mandar({ t: "sesion/desvincular", n: 6, huella: HUELLA });
+    expect(a.recibido[0]).toMatchObject({
+      t: "sesion/error",
+      que: "desvincular",
+      n: 6,
+      estado: 403,
+      tipo: "reauthentication_required",
+    });
+    expect(JSON.stringify(a.recibido)).not.toContain(SECRETO);
+  });
+
+  it("leerDesvinculacion: solo la huella pedida, y revocada", () => {
+    expect(leerDesvinculacion({ unbound: HUELLA, revoked: true }, HUELLA)).toBe(HUELLA);
+    for (const o of [
+      { unbound: OTRA, revoked: true },
+      { unbound: HUELLA, revoked: false },
+      { unbound: HUELLA },
+      { unbound: HUELLA, revoked: "true" },
+      {},
+    ]) {
+      expect(() => leerDesvinculacion(o, HUELLA)).toThrow(ErrorDelDemonio);
+    }
+  });
+
+  it("leerMiVinculacion: una huella de miembro, o no se lee", () => {
+    expect(leerMiVinculacion({ fingerprint: HUELLA })).toBe(HUELLA);
+    for (const o of [
+      {},
+      { fingerprint: "SHA256:corta" },
+      { fingerprint: 1 },
+      { principal: HUELLA },
+    ]) {
+      expect(() => leerMiVinculacion(o)).toThrow(ErrorDelDemonio);
+    }
+  });
+
+  it("en la pestaña: miVinculacion y desvincular, cada respuesta a la suya; una negativa, ErrorDelDemonio", async () => {
+    const { c, mandados, llegar } = clienteDePrueba();
+    const m1 = c.miVinculacion();
+    const d1 = c.desvincular(HUELLA);
+    const d2 = c.desvincular(OTRA);
+    const [n1, n2, n3] = mandados.filter((m) => m.t !== "sesion/hola").map((m) => m.n ?? -1);
+    expect(mandados.filter((m) => m.t !== "sesion/hola").map((m) => m.t)).toEqual([
+      "sesion/mi-vinculacion",
+      "sesion/desvincular",
+      "sesion/desvincular",
+    ]);
+    llegar({ t: "sesion/desvinculada", n: n2 ?? -1, huella: HUELLA });
+    llegar({ t: "sesion/mi-vinculacion", n: n1 ?? -1, huella: OTRA });
+    llegar({
+      t: "sesion/error",
+      que: "desvincular",
+      n: n3 ?? -1,
+      mensaje: "x",
+      estado: 403,
+      tipo: "mfa_required",
+    });
+    expect(await m1).toBe(OTRA);
+    expect(await d1).toBe(HUELLA);
+    const e = await rechazo(d2);
+    expect(e).toBeInstanceOf(ErrorDelDemonio);
+    expect((e as ErrorDelDemonio).tipo).toBe("mfa_required");
   });
 });

@@ -24,6 +24,7 @@ import {
   type Grouping,
 } from "./grafo.ts";
 import { uiLanguage, type Language } from "./idioma.ts";
+import { readStorage, storageOrNone, writeStorage } from "./almacen-navegador.ts";
 import type { NodoDelIndice } from "./mensajes.ts";
 import { ErrorDeLectura, type ClientePestana } from "./pestana.ts";
 import { RIGHT_TEXT, type RightText } from "./textos-derecha.ts";
@@ -34,7 +35,11 @@ import { withLinks } from "./enlaces-cuerpo.ts";
 export const PROPERTIES_OPEN_KEY = "mae-web-propiedades-pagina";
 
 export interface RightColumnDeps {
-  client: Pick<ClientePestana, "leer">;
+  /**
+   * La sesión del SharedWorker, o (quien lee por HTTP, columna-lector.ts) el grafo ya leído: ese no
+   * se completa con los cuerpos (enlaces-cuerpo.ts).
+   */
+  client: Pick<ClientePestana, "leer"> | { readGraph(): Promise<unknown> };
   /** Se suscribe al índice de la KB (lo llama ya con el último, si lo hay); devuelve cómo dejarlo. */
   onIndex(f: (nodes: readonly NodoDelIndice[]) => void): () => void;
   /** Corre lo que lee una sola vez, cuando hay sesión con MAE (SessionGate.once). */
@@ -47,6 +52,8 @@ export interface RightColumnDeps {
   language?: Language;
   /** Cómo agrupa el explorador: las carpetas del grafo (Rings, Bubbles) son las mismas. */
   grouping?: Grouping;
+  /** Cada respuesta de kb/query.graph (el explorador saca de ella las carpetas de :PART_OF:). */
+  onGraphAnswer?(answer: unknown): void;
 }
 
 /** What is said when the graph can't be read: MAE's kind, or its message, short. */
@@ -68,13 +75,8 @@ export function graphNotice(b: GraphBuild, t: RightText): string {
   return b.truncated ? t.truncated : "";
 }
 
-const storage = (): Pick<Storage, "getItem" | "setItem"> | undefined => {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-};
+const storage = (): Pick<Storage, "getItem" | "setItem"> | undefined =>
+  storageOrNone(() => localStorage);
 
 /** Lo de la columna de la página que se ve ahora (la plantilla de esa página). */
 interface Shown {
@@ -134,14 +136,17 @@ export class RightColumn {
     this.canvas.className = "grafo-lienzo";
     this.source = new GraphSource({
       // Las aristas, las de MAE; si no da ninguna (una KB sembrada: enlaces-cuerpo.ts), de los cuerpos.
-      read: () =>
-        withLinks(
-          (method, params) => d.client.leer(method, params),
+      read: () => {
+        const c = d.client;
+        if ("readGraph" in c) return c.readGraph();
+        return withLinks(
+          (method, params) => c.leer(method, params),
           (done, total) => {
             this.pagesRead = { done, total };
             if (this.state.kind === "reading") this.paint();
           },
-        ),
+        );
+      },
       onIndex: (f) => d.onIndex(f),
       whenSession: (read) => d.whenSession(read),
       onChange: (s) => {
@@ -149,6 +154,7 @@ export class RightColumn {
         this.paint();
       },
       ...(d.grouping ? { grouping: d.grouping } : {}),
+      ...(d.onGraphAnswer ? { onAnswer: (a: unknown) => d.onGraphAnswer?.(a) } : {}),
     });
   }
 
@@ -227,21 +233,14 @@ export class RightColumn {
       return svg;
     };
     group.append(icon("expand-icon"), icon("collapse-icon"));
-    let open = false;
-    try {
-      open = storage()?.getItem(PROPERTIES_OPEN_KEY) === "1";
-    } catch {
-      // Sin almacenamiento: plegado.
-    }
+    // Sin almacenamiento: plegado.
+    const open = readStorage(storage(), PROPERTIES_OPEN_KEY) === "1";
     group.toggleAttribute("open", open);
     const remember = (e: Event) => {
       // Los de dentro (un desplegable, una ayuda) también dicen wa-show y wa-hide: solo el suyo.
       if (e.target !== group) return;
-      try {
-        storage()?.setItem(PROPERTIES_OPEN_KEY, e.type === "wa-show" ? "1" : "0");
-      } catch {
-        // Sin almacenamiento: solo esta vez.
-      }
+      // Sin almacenamiento: solo esta vez.
+      writeStorage(storage(), PROPERTIES_OPEN_KEY, e.type === "wa-show" ? "1" : "0");
     };
     group.addEventListener("wa-show", remember);
     group.addEventListener("wa-hide", remember);
@@ -256,6 +255,9 @@ export class RightColumn {
     if (!s) return;
     const t = this.text;
     const st = this.state;
+    // Leyendo, la región del grafo está ocupada (aria-busy): lo que hay debajo (retroenlaces, esquema,
+    // propiedades) aún puede moverse. Lista o fallida, ya no: los retroenlaces se pintan aquí mismo.
+    s.graphSlot.setAttribute("aria-busy", st.kind === "reading" ? "true" : "false");
     if (st.kind === "reading") {
       s.graphNotice.textContent = this.pagesRead
         ? t.readingPages(this.pagesRead.done, this.pagesRead.total)

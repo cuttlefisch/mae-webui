@@ -4,18 +4,34 @@
 // panel con las páginas que tienen ese texto, cada una con su título y un trozo, con lo buscado
 // resaltado. Ctrl/Cmd+K lleva al buscador; ↑ ↓ eligen; Intro abre la elegida; Esc cierra.
 //
-// Los datos, de MAE: kb/query.search por la sesión del SharedWorker (mensajes.ts, LECTURAS_POR_SESION),
-// siempre de la KB de la sesión. MAE da hasta su tope de resultados (kb_query_max_search_results) y
+// Los datos, de MAE: kb/query.search, siempre de la KB de la página. Quien edita, por la sesión del
+// SharedWorker (mensajes.ts, LECTURAS_POR_SESION); quien no tiene /ws (la versión publicada, el
+// directorio) y en una KB de solo lectura, por HTTP (searchReader). MAE da hasta su tope de resultados (kb_query_max_search_results) y
 // mira hasta su tope de páginas (max_scan_nodes): si paró antes de mirarlas todas lo dice
-// (`truncated`), y aquí se dice también. El trozo es el principio del cuerpo (200 caracteres, como lo
+// (`truncated`), y aquí se dice también. A quien solo lee una KB con revisión, MAE le busca en la vista
+// publicada (ADR-113 enmienda 5, v0.14.282: `view` "published"): solo en las versiones en vigor, por su
+// título y su cuerpo congelados; cada resultado trae su revisión (su código y su número, que se enseñan)
+// y la cuenta dice cuántas no se pudieron leer (`unavailable`, un fallo del demonio). Lo buscado nunca
+// coincide con un código de documento: eso es kb/review.by_code. El trozo es el principio del cuerpo (200 caracteres, como lo
 // da MAE), sin el marcado de org que no se lee; si lo buscado está más adelante, el trozo empieza
 // cerca de ello.
 //
 // Lo que se escribe se calma (SEARCH_SETTLE_MS) y una respuesta vieja (de un texto que ya no es el
 // del buscador) no se pinta nunca. Todo con createElement y textContent (Trusted Types): ni un título
 // ni un trozo se leen como marcado; el resaltado son elementos <mark> creados aquí.
+import { rpcRequest } from "./rpc.ts";
 import { uiLanguage } from "./idioma.ts";
+import { revisionPublicada, VISTA_PUBLICADA } from "./publicada.ts";
+import {
+  ErrorRevision,
+  FormaInvalida,
+  RUTA_CONSULTA_REVISION,
+  errorDe,
+  postRpc,
+  type Pedir,
+} from "./revisiones.ts";
 import { SEARCH_TEXT, type SearchText } from "./textos-buscar.ts";
+import { SEARCH_MAX_CHARS } from "./tope-busqueda.ts";
 
 /** Lo que tarda en buscar tras la última tecla: cada búsqueda lee en el demonio hasta su tope. */
 export const SEARCH_SETTLE_MS = 200;
@@ -29,43 +45,165 @@ export const EXCERPT_CHARS = 200;
 /** Cuántos caracteres de antes de lo buscado se dejan, si el trozo no empieza por ello. */
 export const SNIPPET_LEAD = 40;
 
+/** La revisión en vigor de la que sale un resultado de la vista publicada: lo que se enseña de ella. */
+export interface SearchHitRevision {
+  /** null mientras no tiene código. */
+  docCode: string | null;
+  rev: number | null;
+}
+
+/** Dónde está lo buscado en el trozo, como lo da MAE (con la búsqueda por palabras): juntos, el trozo. */
+export interface SearchHighlight {
+  before: string;
+  match: string;
+  after: string;
+}
+
 /** Un resultado de kb/query.search. */
 export interface SearchHit {
   id: string;
   title: string;
   excerpt: string;
+  /**
+   * Solo de un demonio con la búsqueda por palabras (su respuesta trae `highlight` en cada resultado):
+   * el trozo ya es texto plano, alrededor de lo buscado. null si la página salió por su título o una
+   * etiqueta (el trozo es entonces el principio del cuerpo). Sin la clave, el trozo es el de antes (el
+   * principio del cuerpo, en crudo) y se limpia aquí.
+   */
+  highlight?: SearchHighlight | null;
+  /** Solo en la vista publicada: la revisión en vigor de la que salen el título y el trozo. */
+  revision?: SearchHitRevision;
 }
 
 /** Una respuesta de kb/query.search, ya comprobada. */
 export interface SearchAnswer {
   hits: SearchHit[];
+  /** Las páginas que coinciden entre las miradas (null de un demonio que no lo dice). */
+  matched: number | null;
+  /** Dónde empieza la página siguiente de resultados; null en la última (o de un demonio sin páginas). */
+  nextOffset: number | null;
   scanned: number;
   total: number;
   truncated: boolean;
+  /** De la vista publicada (`view` "published"): solo las versiones en vigor. */
+  published: boolean;
+  /** Las revisiones en vigor miradas cuyo texto congelado no se pudo leer (un fallo del demonio). */
+  unavailable: number;
 }
 
-/** La respuesta de kb/query.search, si tiene su forma; si no, undefined. */
+/**
+ * La respuesta de kb/query.search, si tiene su forma; si no, undefined. Un resultado sin id se salta.
+ * Una respuesta de la vista publicada con un resultado sin su revisión en vigor no es una búsqueda (se
+ * dice, no se enseña a medias), ni una `view` que no sea "published".
+ */
 export function parseSearchAnswer(answer: unknown): SearchAnswer | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
   const a = answer as Record<string, unknown>;
   if (!Array.isArray(a["results"])) return undefined;
+  const view = a["view"];
+  if (view !== undefined && view !== "published") return undefined;
+  const published = view === "published";
   const hits: SearchHit[] = [];
   for (const r of a["results"] as unknown[]) {
     if (typeof r !== "object" || r === null) continue;
-    const { id, title, excerpt } = r as Record<string, unknown>;
+    const o = r as Record<string, unknown>;
+    const { id, title, excerpt, revision } = o;
     if (typeof id !== "string" || id === "") continue;
-    hits.push({
+    const hit: SearchHit = {
       id,
       title: typeof title === "string" && title.trim() !== "" ? title : id,
       excerpt: typeof excerpt === "string" ? excerpt : "",
-    });
+    };
+    if ("highlight" in o) hit.highlight = readHighlight(o["highlight"], hit.excerpt);
+    if (published) {
+      const read = inForce(revision);
+      if (read === undefined) return undefined;
+      hit.revision = read;
+    }
+    hits.push(hit);
   }
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
   return {
     hits,
+    matched: count(a["matched"]),
+    nextOffset: count(a["next_offset"]),
     scanned: num(a["scanned"]),
     total: num(a["total"]),
     truncated: a["truncated"] === true,
+    published,
+    unavailable: num(a["unavailable"]),
+  };
+}
+
+/**
+ * El resaltado de un resultado, si tiene su forma y juntos sus tres trozos son el trozo; si no, null (el
+ * trozo se enseña sin él: un resaltado que no casa con lo que se ve no se pinta).
+ */
+function readHighlight(v: unknown, excerpt: string): SearchHighlight | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { before, match, after } = v as Record<string, unknown>;
+  if (typeof before !== "string" || typeof match !== "string" || typeof after !== "string")
+    return null;
+  if (match === "" || before + match + after !== excerpt) return null;
+  return { before, match, after };
+}
+
+/** La revisión de un resultado de la vista publicada, si lo es y está en vigor; si no, undefined. */
+function inForce(v: unknown): SearchHitRevision | undefined {
+  try {
+    const r = revisionPublicada(v, "kb/query.search.results[].revision");
+    return r.state === "in_force" ? { docCode: r.doc_code, rev: r.rev } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const SEARCH = "kb/query.search";
+
+export interface SearchReaderOptions {
+  kb: string;
+  /** La KB es de solo lectura (kb/query.capabilities): se busca en su copia de trabajo, por HTTP. */
+  readOnly: () => boolean;
+  /** Se lee solo la versión publicada (directory-reader.ts, readsPublishedOnly): por HTTP, en ella. */
+  publishedOnly: () => boolean;
+  /** La lectura por la sesión del SharedWorker: la de quien edita. */
+  session: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  pedir?: Pedir;
+}
+
+/**
+ * De dónde busca el panel, según quién lee en el momento de buscar (igual que las páginas: app.ts). Las
+ * de HTTP van por el servidor (pasarela.ts); su negativa es un ErrorRevision con el kind de MAE, y sin
+ * red, `kind` "no_connection".
+ */
+export function searchReader(
+  o: SearchReaderOptions,
+): (method: string, params: Record<string, unknown>) => Promise<unknown> {
+  const pedir: Pedir = o.pedir ?? ((u, i) => fetch(u, i));
+  return async (method, params) => {
+    const readOnly = o.readOnly();
+    if (method !== SEARCH || (!readOnly && !o.publishedOnly())) return o.session(method, params);
+    const r = await postRpc(
+      RUTA_CONSULTA_REVISION,
+      SEARCH,
+      rpcRequest(SEARCH, {
+        kb_id: o.kb,
+        ...params,
+        ...(readOnly ? {} : { view: VISTA_PUBLICADA }),
+      }),
+      async (u, i) => {
+        try {
+          return await pedir(u, i);
+        } catch {
+          throw new ErrorRevision(SEARCH, "no_connection");
+        }
+      },
+    );
+    if (typeof r !== "object" || r === null) throw new FormaInvalida(SEARCH);
+    if ("error" in r) throw errorDe(SEARCH, r.error);
+    return "result" in r ? r.result : undefined;
   };
 }
 
@@ -76,10 +214,12 @@ export interface Piece {
 }
 
 /**
- * Un carácter sin mayúsculas ni minúsculas, como compara MAE (fold_key: caseless de Unicode), lo
- * bastante: a mayúsculas y luego a minúsculas («ß» → «ss», «Σ»/«ς» → «σ»). Los acentos cuentan.
+ * Un carácter como compara MAE (sin mayúsculas, sin acentos, la «ñ» como «n»), lo bastante: sin sus
+ * marcas (NFD sin las combinantes), a mayúsculas y luego a minúsculas («ß» → «ss», «Σ»/«ς» → «σ»).
+ * Una marca suelta (la de un carácter descompuesto) se pliega a nada: va con el carácter de antes.
  */
-const foldChar = (c: string): string => c.toUpperCase().toLowerCase();
+const foldChar = (c: string): string =>
+  c.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase().toLowerCase();
 
 /**
  * `text` sin mayúsculas, con de dónde sale cada unidad: `start[i]` y `end[i]`, el carácter del original
@@ -92,6 +232,8 @@ export function foldWithMap(text: string): { folded: string; start: number[]; en
   let at = 0;
   for (const c of text) {
     const f = foldChar(c);
+    // Una marca que se pliega a nada va con el carácter de antes: lo que lo resalta, la lleva.
+    if (f === "") for (let k = end.length - 1; k >= 0 && end[k] === at; k--) end[k] = at + c.length;
     for (let k = 0; k < f.length; k++) {
       start.push(at);
       end.push(at + c.length);
@@ -102,9 +244,28 @@ export function foldWithMap(text: string): { folded: string; start: number[]; en
   return { folded, start, end };
 }
 
-/** Lo buscado como lo compara MAE: en NFC, sin los blancos de los lados y sin mayúsculas. */
+/** Lo buscado como lo compara MAE: en NFC, sin los blancos de los lados y plegado. */
 export function foldQuery(query: string): string {
   return foldWithMap(query.normalize("NFC").trim()).folded;
+}
+
+/**
+ * Lo que se resalta de lo buscado: cada frase entre comillas, entera, y cada palabra suelta,
+ * plegadas; sin las #etiquetas (una etiqueta no es texto de la página). Sin repetidos.
+ */
+export function queryTerms(query: string): string[] {
+  const out = new Set<string>();
+  const rest = query.replace(/"([^"]*)"/g, (_m, phrase: string) => {
+    const f = foldQuery(phrase.replace(/\s+/g, " "));
+    if (f !== "") out.add(f);
+    return " ";
+  });
+  for (const w of rest.split(/\s+/)) {
+    if (w === "" || w.startsWith("#")) continue;
+    const f = foldQuery(w.replace(/"/g, ""));
+    if (f !== "") out.add(f);
+  }
+  return [...out];
 }
 
 /** Cuántos caracteres tiene lo buscado (sin los blancos de los lados): para el mínimo. */
@@ -114,19 +275,26 @@ export function queryLength(query: string): number {
 }
 
 /**
- * `text` en trozos, con cada aparición de `query` (sin mayúsculas, como en MAE) resaltada. Las
- * apariciones no se pisan; dos que se tocan son un solo resaltado. Sin nada que buscar, un trozo.
+ * `text` en trozos, con cada aparición de cada palabra o frase de `query` (queryTerms, plegadas como en
+ * MAE) resaltada. Dos apariciones que se tocan o se pisan son un solo resaltado. Sin nada que buscar,
+ * un trozo.
  */
 export function highlightPieces(text: string, query: string): Piece[] {
-  const t = text.normalize("NFC");
-  const needle = foldQuery(query);
+  return markedPieces(text.normalize("NFC"), queryTerms(query), []);
+}
+
+/** `t` (ya en NFC) en trozos, con `terms` y los tramos de `extra` (en unidades de `t`) resaltados. */
+function markedPieces(t: string, terms: readonly string[], extra: [number, number][]): Piece[] {
   if (t === "") return [];
-  if (needle === "") return [{ text: t, mark: false }];
+  if (terms.length === 0 && extra.length === 0) return [{ text: t, mark: false }];
   const { folded, start, end } = foldWithMap(t);
+  const found: [number, number][] = extra.filter(([a, b]) => a < b);
+  for (const needle of terms)
+    for (let i = folded.indexOf(needle); i !== -1; i = folded.indexOf(needle, i + needle.length))
+      found.push([start[i] ?? 0, end[i + needle.length - 1] ?? t.length]);
+  found.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const ranges: [number, number][] = [];
-  for (let i = folded.indexOf(needle); i !== -1; i = folded.indexOf(needle, i + needle.length)) {
-    const a = start[i] ?? 0;
-    const b = end[i + needle.length - 1] ?? t.length;
+  for (const [a, b] of found) {
     const last = ranges.at(-1);
     if (last && a <= last[1]) last[1] = Math.max(last[1], b);
     else ranges.push([a, b]);
@@ -164,8 +332,35 @@ export function cleanExcerpt(raw: string): string {
 }
 
 /**
- * El trozo de un resultado, en trozos resaltados: si lo buscado aparece lejos del principio, desde un
- * poco antes (SNIPPET_LEAD), por un blanco, con «…» delante.
+ * El trozo de un resultado, en trozos resaltados. De un demonio con la búsqueda por palabras
+ * (`highlight` en la respuesta), el trozo tal cual lo da MAE, ya alrededor de lo buscado: su resaltado
+ * marcado, y las demás palabras buscadas que salgan en el resto también. De uno de antes, snippetPieces.
+ */
+export function hitSnippetPieces(hit: SearchHit, query: string): Piece[] {
+  if (hit.highlight === undefined) return snippetPieces(hit.excerpt, query);
+  if (hit.highlight === null) return highlightPieces(hit.excerpt, query);
+  const { before, match, after } = hit.highlight;
+  const t = hit.excerpt;
+  // El tramo de MAE, junto con las palabras buscadas, sobre el trozo entero (una frase puede cruzarlo).
+  if (t === t.normalize("NFC"))
+    return markedPieces(t, queryTerms(query), [[before.length, before.length + match.length]]);
+  return [
+    ...highlightPieces(before, query),
+    { text: match, mark: true },
+    ...highlightPieces(after, query),
+  ].reduce<Piece[]>((out, p) => {
+    const last = out.at(-1);
+    if (p.text === "") return out;
+    if (last && last.mark === p.mark) last.text += p.text;
+    else out.push({ ...p });
+    return out;
+  }, []);
+}
+
+/**
+ * El trozo de un demonio de antes de la búsqueda por palabras (el principio del cuerpo, en crudo), en
+ * trozos resaltados: si lo buscado aparece lejos del principio, desde un poco antes (SNIPPET_LEAD), por
+ * un blanco, con «…» delante.
  */
 export function snippetPieces(excerpt: string, query: string, lead = SNIPPET_LEAD): Piece[] {
   const text = cleanExcerpt(excerpt);
@@ -187,7 +382,13 @@ export function snippetPieces(excerpt: string, query: string, lead = SNIPPET_LEA
 export type SearchState =
   | { kind: "closed" }
   | { kind: "searching"; query: string; previous?: SearchAnswer }
-  | { kind: "results"; query: string; answer: SearchAnswer }
+  | {
+      kind: "results";
+      query: string;
+      answer: SearchAnswer;
+      /** La página siguiente («más»): en camino, o falló (lo de antes se queda). */
+      more?: "loading" | "failed";
+    }
   | { kind: "failed"; query: string; message: string };
 
 /** Lo que se dice si la búsqueda falló: la negativa de MAE por su kind, o su mensaje. */
@@ -204,8 +405,8 @@ export function searchFailure(e: unknown, t: SearchText): string {
 type Timers = Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 
 export interface SearcherOptions {
-  /** kb/query.search con lo buscado. */
-  read: (query: string) => Promise<unknown>;
+  /** kb/query.search con lo buscado; `offset`, solo para la página siguiente (la primera no lo manda). */
+  read: (query: string, offset?: number) => Promise<unknown>;
   onState: (s: SearchState) => void;
   text: SearchText;
   settleMs?: number;
@@ -312,6 +513,49 @@ export class Searcher {
     );
   }
 
+  /**
+   * La página siguiente de lo que está a la vista, si MAE dijo que la hay: sus resultados van
+   * detrás de los que ya están (sin repetir ninguno), y la cuenta y el tope son los de la última
+   * respuesta. Si se escribe otra cosa mientras llega, se tira. Si falla, lo de antes se queda.
+   */
+  more(): void {
+    const c = this.current;
+    if (c.kind !== "results" || c.answer.nextOffset === null || c.more === "loading") return;
+    const mine = this.seq;
+    const { query, answer: before } = c;
+    this.set({ kind: "results", query, answer: before, more: "loading" });
+    let read: Promise<unknown>;
+    try {
+      read = this.o.read(query, before.nextOffset ?? 0);
+    } catch (e) {
+      read = Promise.reject(e instanceof Error ? e : new Error(String(e)));
+    }
+    read.then(
+      (r) => {
+        if (mine !== this.seq) return;
+        const next = parseSearchAnswer(r);
+        if (next === undefined || next.published !== before.published) {
+          this.set({ kind: "results", query, answer: before, more: "failed" });
+          return;
+        }
+        const seen = new Set(before.hits.map((h) => h.id));
+        const answer = {
+          ...next,
+          hits: [...before.hits, ...next.hits.filter((h) => !seen.has(h.id))],
+        };
+        // Una página que no avanza no da otra: «más» no se queda pidiendo lo mismo.
+        if (answer.nextOffset !== null && answer.nextOffset <= (before.nextOffset ?? 0))
+          answer.nextOffset = null;
+        this.shown = answer;
+        this.set({ kind: "results", query, answer });
+      },
+      () => {
+        if (mine !== this.seq) return;
+        this.set({ kind: "results", query, answer: before, more: "failed" });
+      },
+    );
+  }
+
   private set(s: SearchState): void {
     this.current = s;
     this.o.onState(s);
@@ -328,16 +572,39 @@ export interface KeyState {
 export interface KeyOutcome {
   state: KeyState;
   handled: boolean;
-  /** El resultado que se abre (su índice). */
-  follow?: number;
+  /** El resultado que se abre (su índice) y si en otra pestaña. */
+  follow?: { index: number; newTab: boolean };
 }
+
+/** Las teclas modificadoras que acompañan a una tecla (las de un KeyboardEvent). */
+export interface KeyModifiers {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}
+
+const NO_MODIFIERS: KeyModifiers = {
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  altKey: false,
+};
 
 /**
  * Una tecla en el buscador con `count` resultados a la vista. ↓ ↑ eligen, dando la vuelta; Intro abre
- * el elegido. Intro sin elegido no es del panel: lo cierra y sigue al buscador, que abre la primera
- * página del explorador (como antes del panel). Esc cierra el panel (y no sigue: el cajón se queda).
+ * el elegido y cierra el panel. Ctrl/⌘+Intro o Mayús+Intro lo abren en otra pestaña y el panel se
+ * queda abierto con el elegido, para abrir varios seguidos (como Ctrl+clic); con Alt, es Intro a
+ * secas. Intro sin elegido (con o sin modificadoras) no es del panel: lo cierra y sigue al buscador,
+ * que abre la primera página del explorador (como antes del panel). Esc cierra el panel (y no sigue:
+ * el cajón se queda).
  */
-export function searchKey(s: KeyState, key: string, count: number): KeyOutcome {
+export function searchKey(
+  s: KeyState,
+  key: string,
+  count: number,
+  mods: KeyModifiers = NO_MODIFIERS,
+): KeyOutcome {
   const pass = { state: s, handled: false };
   switch (key) {
     case "ArrowDown":
@@ -352,10 +619,14 @@ export function searchKey(s: KeyState, key: string, count: number): KeyOutcome {
           : (s.active + (down ? 1 : count - 1)) % count;
       return { state: { open: true, active }, handled: true };
     }
-    case "Enter":
-      if (s.open && s.active >= 0 && s.active < count)
-        return { state: { open: false, active: -1 }, handled: true, follow: s.active };
-      return { state: { open: false, active: -1 }, handled: false };
+    case "Enter": {
+      if (!s.open || s.active < 0 || s.active >= count)
+        return { state: { open: false, active: -1 }, handled: false };
+      const newTab = (mods.ctrlKey || mods.metaKey || mods.shiftKey) && !mods.altKey;
+      const follow = { index: s.active, newTab };
+      if (newTab) return { state: s, handled: true, follow };
+      return { state: { open: false, active: -1 }, handled: true, follow };
+    }
     case "Escape":
       if (!s.open) return pass;
       return { state: { open: false, active: -1 }, handled: true };
@@ -380,6 +651,20 @@ export function isSearchShortcut(e: {
     !e.shiftKey &&
     e.key.toLowerCase() === "k"
   );
+}
+
+/**
+ * Si un clic en un resultado cierra el panel: solo el clic a secas con el botón principal, que sigue
+ * el enrutador. Con Ctrl, ⌘ o Mayús, o con otro botón, el navegador abre el enlace en otra pestaña o
+ * ventana y el panel se queda, como con Ctrl+Intro.
+ */
+export function closesOnClick(e: {
+  button: number;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  return e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey;
 }
 
 // ---------- El DOM: fino, sobre lo de arriba ----------
@@ -415,6 +700,8 @@ export interface SearchMount {
 export function mountSearch(m: SearchMount, doc: Document = document): () => void {
   const t = SEARCH_TEXT[uiLanguage()];
   const win = doc.defaultView ?? window;
+  // Que nadie llegue a la negativa del servidor por escribir o pegar de más.
+  m.input.setAttribute("maxlength", String(SEARCH_MAX_CHARS));
   const panel = doc.createElement("div");
   panel.id = "buscar-panel";
   panel.className = "buscar-panel";
@@ -434,10 +721,18 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
   hint.className = "buscar-teclas";
   hint.setAttribute("aria-hidden", "true");
   hint.textContent = t.keysHint;
-  panel.append(status, list, hint);
+  // «Más»: solo si MAE dijo que hay otra página; un botón, al final de la lista.
+  const moreButton = doc.createElement("button");
+  moreButton.type = "button";
+  moreButton.className = "buscar-mas";
+  moreButton.textContent = t.more;
+  moreButton.hidden = true;
+  panel.append(status, list, moreButton, hint);
   m.anchor.after(panel);
 
   let keys: KeyState = { open: false, active: -1 };
+  /** Si lo último pintado era «cargando más». */
+  let loadingMore = false;
   let links: HTMLAnchorElement[] = [];
 
   const place = () => {
@@ -473,11 +768,17 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
       a.className = "buscar-resultado";
       a.href = m.hrefOf(h.id);
       a.dataset["resultado"] = h.id;
+      if (h.revision?.docCode != null) {
+        const code = doc.createElement("span");
+        code.className = "buscar-codigo";
+        code.textContent = t.revisionTag(h.revision.docCode, h.revision.rev);
+        a.append(code);
+      }
       const title = doc.createElement("span");
       title.className = "buscar-titulo";
       renderPieces(title, highlightPieces(h.title, query));
       a.append(title);
-      const pieces = snippetPieces(h.excerpt, query);
+      const pieces = hitSnippetPieces(h, query);
       if (pieces.length > 0) {
         const snippet = doc.createElement("span");
         snippet.className = "buscar-trozo";
@@ -497,17 +798,23 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
 
   const searcher = new Searcher({
     text: t,
-    read: (query) => m.read("kb/query.search", { query }),
+    read: (query, offset) =>
+      m.read("kb/query.search", offset === undefined ? { query } : { query, offset }),
     onState: (s) => {
       panel.dataset["estado"] = s.kind;
+      // La respuesta que sigue a «cargando más» es la página siguiente: lo elegido se queda.
+      const wasLoading = loadingMore;
+      loadingMore = s.kind === "results" && s.more === "loading";
       switch (s.kind) {
         case "closed":
           list.replaceChildren();
           links = [];
+          moreButton.hidden = true;
           show(false);
           return;
         case "searching":
           status.textContent = t.searching;
+          moreButton.hidden = true;
           // Lo de antes se queda a la vista mientras llega lo nuevo (no parpadea).
           if (s.previous === undefined) {
             list.replaceChildren();
@@ -516,11 +823,29 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
           break;
         case "results": {
           const { answer } = s;
-          const said = [answer.hits.length === 0 ? t.noResults : t.found(answer.hits.length)];
+          const shown = answer.hits.length;
+          const said = [
+            shown === 0
+              ? t.noResults
+              : answer.matched !== null && answer.matched > shown
+                ? t.foundOf(shown, answer.matched)
+                : t.found(shown),
+          ];
+          if (answer.published) said.unshift(t.publishedView);
           if (answer.truncated) said.push(t.truncated(answer.scanned, answer.total));
+          if (answer.unavailable > 0) said.push(t.unavailable(answer.unavailable));
+          if (s.more === "failed") said.push(t.moreFailed);
           status.textContent = said.join(" · ");
-          keys = { ...keys, active: -1 };
-          paintList(answer, s.query);
+          const before = links.length;
+          const moreHadFocus = doc.activeElement === moreButton;
+          // Con la página siguiente, lo elegido se queda; con otra búsqueda, nada elegido.
+          if (s.more === undefined && !wasLoading) keys = { ...keys, active: -1 };
+          if (s.more !== "loading") paintList(answer, s.query);
+          moreButton.hidden = answer.nextOffset === null;
+          moreButton.disabled = s.more === "loading";
+          moreButton.textContent = s.more === "loading" ? t.moreLoading : t.more;
+          // Quien pidió más con el botón sigue en el primero de los nuevos (el botón puede irse).
+          if (moreHadFocus && s.more === undefined && links.length > before) links[before]?.focus();
           paintActive();
           break;
         }
@@ -528,6 +853,7 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
           status.textContent = s.message;
           list.replaceChildren();
           links = [];
+          moreButton.hidden = true;
           break;
       }
       if (doc.activeElement === m.input || m.input.matches(":focus-within")) show(true);
@@ -536,6 +862,13 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
 
   const ac = new AbortController();
   const opts = { signal: ac.signal };
+  moreButton.addEventListener(
+    "click",
+    () => {
+      searcher.more();
+    },
+    opts,
+  );
   const close = () => {
     show(false);
   };
@@ -562,24 +895,28 @@ export function mountSearch(m: SearchMount, doc: Document = document): () => voi
       if (e.isComposing) return;
       // ↓ con resultados y el panel cerrado (tras Esc): lo abre otra vez.
       if (e.key === "ArrowDown" && !keys.open && links.length > 0) show(true);
-      const out = searchKey(keys, e.key, links.length);
+      const out = searchKey(keys, e.key, links.length, e);
       keys = out.state;
       if (out.handled) e.preventDefault();
       if (!keys.open) show(false);
       if (out.follow !== undefined) {
-        const a = links[out.follow];
-        if (a) m.go(a.href);
-        return;
+        const a = links[out.follow.index];
+        // En otra pestaña, como los enlaces de fuera de la vista previa; el panel se queda.
+        if (a && out.follow.newTab) win.open(a.href, "_blank", "noopener,noreferrer");
+        else if (a) m.go(a.href);
+        if (!out.follow.newTab) return;
       }
       paintActive();
     },
     opts,
   );
-  // Un clic en un resultado lo sigue el enrutador (es un enlace); el panel se cierra.
+  // Un clic a secas en un resultado lo sigue el enrutador (es un enlace) y el panel se cierra; con una
+  // modificadora lo abre el navegador en otra pestaña y el panel se queda (closesOnClick). El botón
+  // central no da «click» sino «auxclick», así que tampoco llega aquí: el panel se queda.
   panel.addEventListener(
     "click",
     (e) => {
-      if (e.target instanceof Element && e.target.closest("a[href]")) close();
+      if (e.target instanceof Element && e.target.closest("a[href]") && closesOnClick(e)) close();
     },
     opts,
   );

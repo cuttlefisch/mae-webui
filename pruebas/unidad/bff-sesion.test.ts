@@ -6,8 +6,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,12 +18,13 @@ import { crearServidor } from "../../src/servicio/bff/servidor.ts";
 import { VOLVER_MAX } from "../../src/servicio/bff/volver.ts";
 import { PLAZO_CIERRE_MS } from "../../src/servicio/bff/ws.ts";
 import { NO_EXISTE } from "../../src/servicio/html.ts";
-import { COOKIE_ENTRADA, COOKIE_SESION, PAGINA_ENTRAR } from "../../src/servicio/sesion/rutas.ts";
+import { COOKIE_ENTRADA, COOKIE_SESION } from "../../src/servicio/sesion/rutas.ts";
 import {
   INACTIVA_MS,
+  Lleno,
   MAX_POR_PERSONA,
   MAXIMA_MS,
-  type Sesiones,
+  Sesiones,
 } from "../../src/servicio/sesion/sesiones.ts";
 import { CONFIG, Proveedor } from "../comun/proveedor-oidc.ts";
 import { conexionesHasta, subidaMedioAbierta } from "../comun/subida-medio-abierta.ts";
@@ -176,41 +176,6 @@ function construccionDePrueba(): string {
   return dir;
 }
 
-/** La orden de la comprobación de salud del Dockerfile (HEALTHCHECK … CMD [...]), tal cual. */
-function ordenDeSalud(): string[] {
-  const dockerfile = readFileSync(new URL("../../Dockerfile", import.meta.url), "utf8");
-  const m = /^HEALTHCHECK[^\n]*\\\n\s*CMD (\[.*\])$/m.exec(dockerfile);
-  if (m?.[1] === undefined) throw new Error("el Dockerfile no tiene un HEALTHCHECK … CMD [...]");
-  return JSON.parse(m[1]) as string[];
-}
-
-/** La salida de la comprobación de salud contra el puerto `p` de 127.0.0.1. */
-function salud(p: number): Promise<number> {
-  const [orden, ...args] = ordenDeSalud();
-  expect(orden).toBe("node");
-  return new Promise((ok) => {
-    execFile(
-      process.execPath,
-      args,
-      { env: { PATH: process.env["PATH"] ?? "", MAE_WEB_PUERTO: String(p) }, timeout: 10_000 },
-      (e) => {
-        ok(e === null ? 0 : typeof e.code === "number" ? e.code : -1);
-      },
-    );
-  });
-}
-
-// La comprobación de salud de la imagen pide GET /_/ sin sesión. Lo que contesta /_/ es de este
-// servidor (sesion/rutas.ts), no de la imagen: aquí se ve en cada pull request, sin construir la
-// imagen (el trabajo imagen solo corre cuando cambia el Dockerfile). Pasó: /_/ pasó de 302 a la página
-// de entrar y la comprobación, que esperaba 302, dio la imagen por enferma.
-describe("la comprobación de salud del Dockerfile", () => {
-  it("da sano a este servidor sin sesión, y no a otro que contesta 200 con otra cosa", async () => {
-    expect(await salud(puerto)).toBe(0);
-    expect(await salud((demonio.address() as AddressInfo).port)).toBe(1);
-  });
-});
-
 describe("entrar", () => {
   it("la cookie de entrada (Lax, corta) y al proveedor; la vuelta da la de sesión (Strict) y un refresco", async () => {
     const e = await pedir("/_/entrar");
@@ -349,12 +314,10 @@ describe("con sesión", () => {
     expect(p.peticiones.filter((q) => q.campos["grant_type"] === "refresh_token")).toHaveLength(1);
     expect(p.maxEnVuelo).toBe(1);
   });
-  it("sin sesión, /_/ es la página de entrar: con qué se entra, y el enlace a /_/entrar; sin cookie nueva", async () => {
+  it("sin sesión, /_/ lleva derecho a entrar (/_/entrar), sin una página con un enlace; sin cookie nueva", async () => {
     const r = await pedir("/_/");
-    expect(r.estado).toBe(200);
-    expect(r.cuerpo).toBe(PAGINA_ENTRAR);
-    expect(r.cuerpo).toContain('href="/_/entrar"');
-    expect(r.cuerpo).toContain("Entrar con tu cuenta de producción");
+    expect(r.estado).toBe(302);
+    expect(r.headers["location"]).toBe("/_/entrar");
     expect(r.headers["set-cookie"]).toBeUndefined();
     expect(r.headers["cache-control"]).toMatch(/no-store/);
   });
@@ -491,6 +454,32 @@ describe("salir", () => {
     expect(nulo.estado).toBe(403);
     expect(sesiones.cuantas).toBe(1);
   });
+  it("la CSP de /_/: nada se carga ni se conecta (default-src 'none', sin connect-src ni script-src); solo su formulario sale", async () => {
+    // Un script en esta página no llega a la pasarela: el navegador corta el fetch antes de salir (se
+    // vio en kb-espejo, que lo intentaba). Lo que se quiere de ella: el formulario de salir, nada más.
+    const c = await entrar();
+    const r = await pedir("/_/", { headers: { Cookie: c } });
+    expect(r.estado).toBe(200);
+    const csp = String(r.headers["content-security-policy"]);
+    const directivas = new Map(
+      csp.split(";").map((d) => {
+        const [nombre = "", ...valores] = d.trim().split(/\s+/);
+        return [nombre.toLowerCase(), valores.join(" ")] as const;
+      }),
+    );
+    expect(directivas.get("default-src")).toBe("'none'");
+    for (const suelta of [
+      "connect-src",
+      "script-src",
+      "script-src-elem",
+      "script-src-attr",
+      "worker-src",
+    ])
+      expect(directivas.has(suelta), suelta).toBe(false);
+    expect(directivas.get("form-action")).toBe("'self'");
+    expect(directivas.get("frame-ancestors")).toBe("'none'");
+    expect(directivas.get("base-uri")).toBe("'none'");
+  });
   it("con todo en orden: borra la sesión, revoca su renovación y quita la cookie", async () => {
     const c = await entrar();
     const r = await pedir("/_/salir", formulario(c, await csrf(c)));
@@ -581,8 +570,8 @@ describe("al arrancar", () => {
           ok({ estado: res.statusCode ?? 0, donde: res.headers.location });
         }).on("error", mal);
       });
-      // Sin sesión, la página de entrar (no una redirección).
-      expect(r).toEqual({ estado: 200, donde: undefined });
+      // Sin sesión, derecho a entrar (y por TLS: si no lo hablara, no habría respuesta).
+      expect(r).toEqual({ estado: 302, donde: "/_/entrar" });
     } finally {
       await new Promise((ok) => s.close(ok));
     }
@@ -606,6 +595,34 @@ describe("lo que no se puede abusar", () => {
       headers: { Cookie: `${COOKIE_ENTRADA}=${valor(cookies(a).get(COOKIE_ENTRADA))}` },
     });
     expect(v.estado).toBe(200);
+  });
+  const conTope = (maxEntradas: number, pedirAlProveedor = p.pedir) =>
+    new Sesiones({
+      oidc: { ...CONFIG, vuelta: `${ORIGEN}/_/vuelta`, secreto: SECRETO },
+      dependencias: { pedir: pedirAlProveedor, ahora: () => p.ahora },
+      maxEntradas,
+    });
+  it("entradas a la vez: nunca más que el tope", async () => {
+    const s = conTope(2);
+    const todas = await Promise.allSettled(Array.from({ length: 6 }, () => s.empezar()));
+    expect(todas.map((r) => r.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "rejected",
+      "rejected",
+      "rejected",
+    ]);
+    await expect(s.empezar()).rejects.toBeInstanceOf(Lleno);
+  });
+  it("una entrada que falla al empezar no se queda con el sitio", async () => {
+    let caido = true;
+    const s = conTope(1, (...a) =>
+      caido ? Promise.reject(new TypeError("caído")) : p.pedir(...a),
+    );
+    await expect(s.empezar()).rejects.toThrow();
+    caido = false;
+    await expect(s.empezar()).resolves.toHaveProperty("id");
   });
   it("una vuelta falsa (otro state) no gasta la entrada: la de verdad sigue valiendo", async () => {
     const e = await pedir("/_/entrar");
@@ -834,7 +851,14 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
       const r = await pedir(ruta, {
         metodo: "POST",
         headers: ruta.endsWith("/blobs") ? conPdf(c) : delEditor(c),
-        cuerpo: ruta === "/_/kb/review" ? revision : ruta.endsWith("/blobs") ? pdf : consulta,
+        cuerpo:
+          ruta === "/_/kb/review"
+            ? revision
+            : ruta.endsWith("/blobs")
+              ? pdf
+              : ruta.startsWith("/_/identity/")
+                ? "{}"
+                : consulta,
       });
       // El demonio de prueba contesta HTML a todo: ni un ticket ni un objeto JSON.
       expect(r.estado).toBe(502);
@@ -851,5 +875,109 @@ describe("las rutas del editor en el servidor (ws.ts, pasarela.ts)", () => {
     });
     expect(sin.estado).toBe(401);
     expect(llegadas).toEqual([]);
+  });
+});
+
+describe("la inactividad es de la persona: lo que la aplicación pide sola no alarga la sesión", () => {
+  const EDITOR = "https://editor.example";
+  const fondo = { actividad: false };
+  const MIN = 60_000;
+
+  it("solo con consultas de fondo, se acaba a los 15 minutos", async () => {
+    const id = valor(await entrar());
+    for (let i = 0; i < 3; i++) {
+      p.ahora += 5 * MIN;
+      // Viva, la consulta de fondo la da: la petición no se rompe.
+      expect(sesiones.de(id, fondo)?.quien).toBeDefined();
+    }
+    p.ahora += 1;
+    expect(sesiones.de(id, fondo)).toBeNull();
+    expect(sesiones.cuantas).toBe(0);
+  });
+
+  it("una petición de la persona sí la alarga", async () => {
+    const id = valor(await entrar());
+    p.ahora += 14 * MIN;
+    expect(sesiones.de(id)).not.toBeNull();
+    p.ahora += 14 * MIN;
+    expect(sesiones.de(id, fondo)).not.toBeNull();
+  });
+
+  /** Si, con `peticion` a los 10 minutos de entrar, la sesión sigue a los 20. */
+  async function alarga(ruta: string, deMas: Record<string, string>): Promise<boolean> {
+    await desmontar();
+    await montar({}, { origenes: [EDITOR] });
+    const c = await entrar();
+    p.ahora += 10 * MIN;
+    const r = await pedir(ruta, {
+      metodo: "POST",
+      headers: {
+        Origin: EDITOR,
+        "X-Mae-Web": "1",
+        "Content-Type": "application/json",
+        Cookie: c,
+        ...deMas,
+      },
+      cuerpo: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "kb/query.my_kbs" }),
+    });
+    // La petición llegó al demonio de prueba: la de fondo se atiende igual.
+    expect(r.estado).not.toBe(401);
+    expect(llegadas.length).toBeGreaterThan(0);
+    p.ahora += 10 * MIN;
+    return sesiones.de(valor(c), fondo) !== null;
+  }
+
+  it.each(["/_/kb/query", "/_/ws/ticket"])(
+    "%s: sin la cabecera cuenta; con X-Mae-Web-Fondo: 1, no",
+    async (ruta) => {
+      expect(await alarga(ruta, {})).toBe(true);
+      expect(await alarga(ruta, { "X-Mae-Web-Fondo": "1" })).toBe(false);
+    },
+  );
+
+  it("/_/yo: igual", async () => {
+    await desmontar();
+    await montar({}, { origenes: [EDITOR] });
+    const c = await entrar();
+    p.ahora += 10 * MIN;
+    const r = await pedir("/_/yo", {
+      headers: { "X-Mae-Web": "1", "X-Mae-Web-Fondo": "1", Cookie: c },
+    });
+    expect(r.estado).toBe(200);
+    p.ahora += 10 * MIN;
+    expect(sesiones.de(valor(c), fondo)).toBeNull();
+  });
+
+  it("la subida a /ws (la abre el SharedWorker solo) no cuenta", async () => {
+    await desmontar();
+    await montar({}, { origenes: [EDITOR] });
+    const c = await entrar();
+    p.ahora += 10 * MIN;
+    const estado = await new Promise<number>((ok, mal) => {
+      const q = request({
+        host: "127.0.0.1",
+        port: puerto,
+        path: "/ws",
+        headers: {
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+          "Sec-WebSocket-Protocol": `mae.v1, mae.ticket.${"T".repeat(43)}`,
+          Origin: EDITOR,
+          Cookie: c,
+        },
+      });
+      q.on("response", (r) => {
+        r.resume();
+        ok(r.statusCode ?? 0);
+      });
+      q.on("error", mal);
+      q.end();
+    });
+    // Pasó de la sesión al demonio de prueba, que no sube: 502.
+    expect(estado).toBe(502);
+    p.ahora += 10 * MIN;
+    expect(sesiones.de(valor(c), fondo)).toBeNull();
   });
 });

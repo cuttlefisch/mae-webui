@@ -7,13 +7,14 @@
 //   (textContent): el título y un extracto en texto plano, sacado del org de la página con una función
 //   pura (orgToPlainText). Nada del cuerpo de otra página llega a ser HTML, ni aquí ni en el marco.
 // - El texto llega por la sesión de la pestaña (kb/query.get, ya permitida: mensajes.ts), una lectura
-//   por página, guardada mientras dure la pestaña. mae-org tiene una operación `text`, pero su Worker no
+//   por página, guardada un rato (PREVIEW_MAX_AGE_MS, PREVIEW_CACHE_MAX). mae-org tiene una operación `text`, pero su Worker no
 //   la ofrece (src/mae-org/protocolo.ts): con ella, el extracto saldría con las macros expandidas.
 // - En el marco solo se escuchan eventos; no se pone nada en él.
 //
 // La lógica (qué enlace es de una página, el texto plano, el extracto, la espera y dónde va el globo),
 // en funciones puras con sus pruebas (pruebas/unidad/vista-enlace.test.ts); aquí, el DOM.
 import { tieneUrl } from "../mae-org/enlaces.ts";
+import { leerRuta } from "./rutas.ts";
 import { uiLanguage } from "./idioma.ts";
 import { READING_AIDS_TEXT, type ReadingAidsText } from "./textos-ampliar.ts";
 import type { Temporizador } from "./vista-previa.ts";
@@ -24,21 +25,32 @@ export const ESPERA_ENLACE = 300;
 /** Cuántos caracteres del texto de la página lleva el globo. */
 export const LARGO_EXTRACTO = 600;
 
+/** Previews kept per tab: far more than a reader hovers in one sitting, and a few hundred kB at most. */
+export const PREVIEW_CACHE_MAX = 200;
+
+/** How long a preview is served before reading again: an edited target shows fresh within minutes. */
+export const PREVIEW_MAX_AGE_MS = 5 * 60_000;
+
 /**
- * The page a link of the composed page goes to, if it is one of the KB: the href that hrefNodo
- * (src/mae-org/enlaces.ts) writes, "/<id encoded>", optionally with "#anchor". Anything else (another
- * site, a path with more segments, a query, an anchor alone) is not.
+ * The page a link of the composed page goes to, if it is one of the KB: the app route of a page
+ * (rutas.ts, the href that mapaDeEnlaces gets from enlacePagina), a path on this site, with any query
+ * and "#anchor". Anything else (another site, a path that is not a page's route, an anchor alone) is
+ * not.
  */
 export function pageIdOfHref(href: string | null | undefined): string | undefined {
-  const m = /^\/([^/?#]+)(?:#.*)?$/s.exec(href?.trim() ?? "");
-  if (!m?.[1]) return undefined;
-  let id: string;
+  const h = href?.trim() ?? "";
+  if (!h.startsWith("/")) return undefined;
+  // Una base inventada: lo que la resuelva a otro origen («//otro», «/\otro») no es de este sitio.
+  const BASE = "https://pagina.invalid";
+  let url: URL;
   try {
-    id = decodeURIComponent(m[1]);
+    url = new URL(h, BASE);
   } catch {
     return undefined;
   }
-  return id !== "" && tieneUrl(id) ? id : undefined;
+  if (url.origin !== BASE) return undefined;
+  const r = leerRuta(url.pathname);
+  return r?.vista === "nodo" && tieneUrl(r.nodo) ? r.nodo : undefined;
 }
 
 /** How much of a body is read for the snippet: enough for a page's start, bounded for a huge one. */
@@ -270,8 +282,11 @@ export function previewOf(id: string, answer: unknown): Preview {
 export type SessionRead = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
 let read: SessionRead | undefined;
-/** The previews read in this tab, by page id (only the title and the snippet are kept). */
-const cache = new Map<string, Promise<Preview>>();
+/**
+ * The previews read in this tab, by page id (only the title and the snippet are kept), the least
+ * recently used first.
+ */
+const cache = new Map<string, { preview: Promise<Preview>; readAt: number }>();
 
 /** La lectura de la sesión de la pestaña (app.ts, al crear su cliente). */
 export function setPreviewRead(r: SessionRead): void {
@@ -283,20 +298,31 @@ export function forgetPreviews(): void {
   cache.clear();
 }
 
-/** The preview of page `id`: read once per tab; a failed read is not kept (it is tried again later). */
+/**
+ * The preview of page `id`: read once, and again after PREVIEW_MAX_AGE_MS; a failed read is not kept
+ * (it is tried again later).
+ */
 export function previewOfPage(id: string): Promise<Preview> {
   const known = cache.get(id);
-  if (known) return known;
+  cache.delete(id);
+  if (known && Date.now() - known.readAt < PREVIEW_MAX_AGE_MS) {
+    // Again at the end: the most recently used.
+    cache.set(id, known);
+    return known.preview;
+  }
   if (!read) return Promise.resolve({ unavailable: true });
-  const p = read("kb/query.get", { node_id: id }).then(
+  const preview: Promise<Preview> = read("kb/query.get", { node_id: id }).then(
     (answer) => previewOf(id, answer),
     () => {
-      cache.delete(id);
+      // Only its own entry: a newer read of the same page may have taken its place meanwhile.
+      if (cache.get(id)?.preview === preview) cache.delete(id);
       return { unavailable: true } as const;
     },
   );
-  cache.set(id, p);
-  return p;
+  cache.set(id, { preview, readAt: Date.now() });
+  const oldest = cache.keys().next();
+  if (cache.size > PREVIEW_CACHE_MAX && !oldest.done) cache.delete(oldest.value);
+  return preview;
 }
 
 /** The preview box of the editor's page (one per page). */

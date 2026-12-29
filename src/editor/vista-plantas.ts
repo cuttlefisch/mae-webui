@@ -1,33 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Las plantas de una KB (ADR-122 de MAE: el mapa de su sistema, por plantas): la vista lee el modelo
-// (floor_model/1, un artefacto de la KB que se lee por la sesión del SharedWorker, con el permiso de la
-// KB) y lo enseña. En pantalla ancha, la vista en 3D de MAE (vendor/mae-floors-v2: three.js, tres
-// disposiciones, «Estás aquí»), con nuestros mandos alrededor; sin WebGL, la de antes
-// (vendor/mae-floors), de respaldo. En el teléfono, una planta a la vez, con sus elementos como enlaces
-// a sus páginas. Todo con textContent.
+// (floor_model/1: su página, por la sesión del SharedWorker; sin ella, o sin esa página, el que deriva MAE,
+// por HTTP; en ambos casos con el permiso de la KB) y lo enseña. En pantalla ancha, la vista en 3D de
+// MAE (vendor/mae-floors-v2: three.js, la
+// disposición agrupada, el nombre de cada planta en la escena, «Estás aquí»), con nuestros mandos
+// alrededor. En el teléfono y sin WebGL, los mismos grupos que la escena (groupTree del módulo) como
+// listas anidadas, con cada elemento enlazado a su página. Todo con textContent.
 //
 // Lo que depende del contrato floor_model/1 está en parseFloorModel (se fija con el ejemplo de MAE).
-import {
-  ModelError,
-  mount as mountFloors,
-  parseModel as parseModuleModel,
-  ties,
-  type FloorsHandle,
-} from "../../vendor/mae-floors/src/index.ts";
-import type { LayoutName, StackHandle, StackOptions } from "../../vendor/mae-floors-v2/floors.js";
+import { rpcErrorKind, rpcRequest } from "./rpc.ts";
+import type {
+  FaceplateHandle,
+  FaceplatePick,
+  FloorModel as ModuleModel,
+  FloorTree,
+  InspectedPorts,
+  StackCamera,
+  StackHandle,
+  StackOptions,
+  StackStrings,
+  TreeRegion,
+} from "../../vendor/mae-floors-v2/floors.js";
 import { mount as mountGraph } from "../../vendor/quartz-chord-graph/mount.js";
-import type WaRadioGroup from "@awesome.me/webawesome/dist/components/radio-group/radio-group.js";
 import { crearIcono } from "../componentes/iconos.ts";
 import type { ClientePestana } from "./pestana.ts";
 import { ErrorDeLectura } from "./pestana.ts";
+import { ErrorRevision, postRpc, RUTA_CONSULTA_REVISION, type Pedir } from "./revisiones.ts";
 import { uiLanguage } from "./idioma.ts";
+import { readStorage, storageOrNone, writeStorage } from "./almacen-navegador.ts";
 import { FLOORS_TEXT, type FloorsText } from "./textos-plantas.ts";
-
-/** What this view uses of a wa-radio-group (Web Awesome). */
-type RadioGroup = HTMLElement & Pick<WaRadioGroup, "value">;
+import {
+  findFloorsKb,
+  leaveArrival,
+  rememberedFloorsKb,
+  rememberFloorsKb,
+  takeArrival,
+  type OtherKb,
+} from "./plantas-otra-kb.ts";
 
 /** The id of the map's node in a KB (agreed with MAE; ADR-121 T11 serves it natively later). */
-export const FLOOR_MODEL_NODE = "floor-model";
+export { FLOOR_MODEL_NODE } from "./rutas.ts";
 
 /** The only contract version this view reads. */
 export const FLOOR_MODEL_SCHEMA = "floor_model/1";
@@ -364,12 +376,93 @@ export function modelFromNodeAnswer(raw: unknown): unknown {
 }
 
 /**
+ * MAE's answer to kb/query.get for a page the KB doesn't have (0.14.260: collab_handler
+ * require_node_in_kb). The same, on purpose, for a page of another KB and for a KB that didn't load (so
+ * nobody probes for ids): in each, the derived map is the one to ask for, and MAE says if it can't.
+ */
+export const NO_PAGE = "node_not_in_kb";
+
+/** The method of MAE's derived map. */
+export const DERIVED_MODEL = "kb/query.floor_model";
+
+/**
+ * MAE's derived map of `kb`, by the server (/_/kb/query, with the person's session: MAE 0.14.260 serves
+ * kb/query.floor_model on its HTTPS listener, not on /ws). Its result, unparsed; a refusal as an
+ * ErrorDeLectura with MAE's kind (only an identifier, else none) and its message: readFloorModel says the
+ * message for invalid_params, and floorsRefusal says it (cut short, as text) when there is no kind.
+ */
+export async function requestDerivedModel(
+  kb: string,
+  request: Pedir = (u, i) => fetch(u, i),
+): Promise<unknown> {
+  let answer: unknown;
+  try {
+    answer = await postRpc(
+      RUTA_CONSULTA_REVISION,
+      DERIVED_MODEL,
+      rpcRequest(DERIVED_MODEL, { kb_id: kb }),
+      request,
+    );
+  } catch (e) {
+    // The server's refusal (no session, too many requests, an answer too big: 502) by its kind.
+    if (e instanceof ErrorRevision) throw new ErrorDeLectura(e.message, e.kind);
+    throw e;
+  }
+  const o = (typeof answer === "object" && answer !== null ? answer : {}) as Record<
+    string,
+    unknown
+  >;
+  const error = o["error"];
+  if (typeof error === "object" && error !== null) {
+    const e = error as Record<string, unknown>;
+    throw new ErrorDeLectura(typeof e["message"] === "string" ? e["message"] : "", rpcErrorKind(e));
+  }
+  if (!Object.hasOwn(o, "result")) throw new InvalidFloorModel("MAE's answer has no result");
+  return o["result"];
+}
+
+/**
+ * The KB's model, unparsed:
+ * - its map page (`node`, the fixed «floor-model»), if the KB has one: a floor_model/1 written into the KB
+ *   before MAE derived it (a json block, modelFromNodeAnswer);
+ * - else MAE's own, derived from the KB's map type and its pages (`derive`: kb/query.floor_model, ADR-121
+ *   T11b; MAE 0.14.260): asked only when MAE says the KB has no such page (NO_PAGE), never on another
+ *   refusal.
+ * Without a /ws session (`client` null: a directory-group or published-only reader, or offline) the page
+ * can't be asked for, so the derived map is, by HTTP. So it is when the page read fails with no kind: the
+ * connection, not MAE's refusal (which always has one), and MAE still checks who may have the derived map.
+ * MAE's refusal to derive one (invalid_params: no type declares :MAP: in, over its node or port caps, an
+ * end-to-end KB) is said with MAE's own reason, as a map that doesn't read; its other refusals, by kind.
+ */
+export async function readFloorModel(
+  client: Pick<ClientePestana, "leer"> | null,
+  node: string | null,
+  derive: () => Promise<unknown>,
+): Promise<unknown> {
+  if (client !== null && node !== null) {
+    try {
+      return modelFromNodeAnswer(await client.leer("kb/query.get", { node_id: node }));
+    } catch (e) {
+      if (!(e instanceof ErrorDeLectura && (e.kind === NO_PAGE || e.kind === undefined))) throw e;
+    }
+  }
+  try {
+    return await derive();
+  } catch (e) {
+    if (e instanceof ErrorDeLectura && e.kind === "invalid_params")
+      throw new InvalidFloorModel(e.message.replace(/\s+/g, " ").trim().slice(0, 300));
+    throw e;
+  }
+}
+
+/**
  * What is said when the model cannot be read: MAE's refusal by its kind, or why the model doesn't
  * read. The details in brackets (MAE's kind, a field of floor_model/1) stay as they are: they name the
  * failure, in any language.
  */
 export function floorsRefusal(e: unknown, t: FloorsText = FLOORS_TEXT[uiLanguage()]): string {
-  if (e instanceof ErrorDeLectura && e.kind !== undefined && t.refusals[e.kind] !== undefined)
+  // Only the kinds the texts have (Object.hasOwn: «constructor» is an identifier too, never a text).
+  if (e instanceof ErrorDeLectura && e.kind !== undefined && Object.hasOwn(t.refusals, e.kind))
     return t.refusals[e.kind] ?? "";
   if (e instanceof InvalidFloorModel) return t.unreadable(e.message);
   // Lo demás, con lo que dijo MAE (su kind, o su mensaje), para que el fallo se nombre solo.
@@ -382,52 +475,78 @@ export function floorsRefusal(e: unknown, t: FloorsText = FLOORS_TEXT[uiLanguage
   return t.readFailed(detail.replace(/\s+/g, " ").trim().slice(0, 160));
 }
 
-/** The 3D view's layouts, in the switch's order (MAE's LAYOUTS: a unit test holds them equal). */
-export const FLOORS_LAYOUTS: readonly LayoutName[] = ["chords", "rings", "bubbles"];
+/**
+ * When this KB has no map (no_map_type): how the view finds the KB that has it and goes there
+ * (plantas-otra-kb.ts). Without it (no server session), the refusal alone is said.
+ */
+export interface FloorsElsewhere {
+  /** This KB's id. */
+  current: string;
+  /** The reader's other KBs, when known and whenever they change; returns how to stop. */
+  otherKbs: (on: (kbs: readonly OtherKb[]) => void) => () => void;
+  /** Another KB's derived map (requestDerivedModel): resolves if it has one. */
+  probe: (kb: string) => Promise<unknown>;
+  /** The link to a KB's floors view. */
+  floorsHref: (kb: string) => string;
+  /** Goes to a KB's floors view, in place of this one (location.replace). */
+  go: (kb: string) => void;
+  /** Where the found KB is remembered (localStorage), and the arrival line left (sessionStorage). */
+  local?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined;
+  session?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined;
+}
 
-/** The layout when the reader has chosen none in this browser (MAE's DEFAULT_LAYOUT). */
-export const DEFAULT_FLOORS_LAYOUT: LayoutName = "chords";
+/** Where this browser keeps a KB's camera (the module's StackCamera, as JSON): this, and the KB's id. */
+export const FLOORS_CAMERA_KEY = "mae-web-plantas-camara";
 
-/** Where this browser keeps the reader's layout (only the name of one of FLOORS_LAYOUTS). */
-export const FLOORS_LAYOUT_KEY = "mae-web-plantas-disposicion";
+export const cameraKey = (kb: string): string => `${FLOORS_CAMERA_KEY}:${kb}`;
 
-export function isFloorsLayout(v: unknown): v is LayoutName {
-  return FLOORS_LAYOUTS.includes(v as LayoutName);
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * What of a stored value can be a camera: yaw, tilt and zoom when they are finite numbers, and the
+ * target when it is three. Anything else is dropped, never passed on; the module clamps the ranges
+ * (and takes Home's value for what is missing).
+ */
+export function cameraFrom(raw: unknown): Partial<StackCamera> | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const out: Partial<StackCamera> = {};
+  if (finite(o["yaw"])) out.yaw = o["yaw"];
+  if (finite(o["tilt"])) out.tilt = o["tilt"];
+  if (finite(o["zoom"])) out.zoom = o["zoom"];
+  const t: unknown = o["target"];
+  if (Array.isArray(t) && t.length === 3) {
+    const [x, y, z] = t as unknown[];
+    if (finite(x) && finite(y) && finite(z)) out.target = [x, y, z];
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
 }
 
 /**
- * The layout chosen in this browser, or the default: with nothing stored, something else stored, or
- * storage absent or throwing (private, blocked site data). Never throws.
+ * The camera this browser kept for `kb`, or undefined: with nothing stored, something that isn't a
+ * camera, or storage absent or throwing (private, blocked site data). A convenience: never throws.
  */
-export function storedLayout(storage: Pick<Storage, "getItem"> | undefined): LayoutName {
+export function storedCamera(
+  storage: Pick<Storage, "getItem"> | undefined,
+  kb: string,
+): Partial<StackCamera> | undefined {
   try {
-    const v = storage?.getItem(FLOORS_LAYOUT_KEY);
-    return isFloorsLayout(v) ? v : DEFAULT_FLOORS_LAYOUT;
-  } catch {
-    return DEFAULT_FLOORS_LAYOUT;
-  }
-}
-
-/** Keeps the layout chosen; whether it was kept (without storage, it holds for this page only). */
-export function storeLayout(
-  storage: Pick<Storage, "setItem"> | undefined,
-  layout: LayoutName,
-): boolean {
-  if (storage === undefined || !isFloorsLayout(layout)) return false;
-  try {
-    storage.setItem(FLOORS_LAYOUT_KEY, layout);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function browserStorage(): Storage | undefined {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
+    const v = readStorage(storage, cameraKey(kb));
+    return v === null ? undefined : cameraFrom(JSON.parse(v));
   } catch {
     return undefined;
   }
+}
+
+/** Keeps the camera for `kb`; whether it was kept (without storage, it holds for this page only). */
+export function storeCamera(
+  storage: Pick<Storage, "setItem"> | undefined,
+  kb: string,
+  camera: unknown,
+): boolean {
+  const c = cameraFrom(camera);
+  if (c === undefined) return false;
+  return writeStorage(storage, cameraKey(kb), JSON.stringify(c));
 }
 
 /** A box on screen (a DOMRect's fields). */
@@ -459,12 +578,29 @@ export function visibleAnchor<R extends ScreenBox>(
 }
 
 /**
- * The 3D view's theme (its THEME_VARS, and the two more its stylesheet reads): our palette's roles, as
- * var() set on the view's root. The view reads them back computed, so they come as the palette's
- * colours; three.js reads only plain colours (hex, rgb(), hsl(); never color-mix() or 8-digit hex), so
- * each one is a token that is a plain #rrggbb in every palette (pruebas/unidad/vista-plantas.test.ts).
- * When the mode or the palette changes, setTheme() reads them again.
+ * The 3D view's theme (its THEME_VARS, and those its stylesheet reads): our palette's roles, as var()
+ * set on the view's root. The view reads them back computed, so they come as the palette's colours;
+ * three.js reads only plain colours (hex, rgb(), hsl(); never color-mix() or 8-digit hex), so each
+ * colour is a token that is a plain #rrggbb in every palette (pruebas/unidad/vista-plantas-3d.test.ts).
+ * Links: always drawn, translucent, in the ink; the selection's, in the accent, at 3:1
+ * or more against the slab in every palette (the same test). When the mode or the palette changes,
+ * setTheme() reads them again.
+ *
+ * FROM_MAE_SHEET are left to the module's own sheet, which sets them per mode (data-mode, as ours):
+ * the rest links' opacity (0.1 light, 0.15 dark), the region blocks' opacity and their tints by kind,
+ * and the names' halo (a ring in --floors-slab, so in our slab). The module chooses them per mode (ADR-122
+ * amendment 5); a value here would be one for both modes.
  */
+export const FROM_MAE_SHEET: readonly string[] = [
+  "--floors-halo",
+  "--floors-link-rest-opacity",
+  "--floors-region-group",
+  "--floors-region-opacity",
+  "--floors-region-place",
+  "--floors-region-rack",
+  "--floors-region-room",
+];
+
 export const FLOORS_THEME: Readonly<Record<string, string>> = {
   "--floors-background": "var(--fondo)",
   "--floors-ink": "var(--texto)",
@@ -474,26 +610,242 @@ export const FLOORS_THEME: Readonly<Record<string, string>> = {
   "--floors-rim": "var(--apagado)",
   "--floors-text": "var(--texto)",
   "--floors-panel": "var(--fondo)",
+  "--floors-link-rest": "var(--texto)",
+  "--floors-link-selected": "var(--tertiary)",
+  // El de aviso, no el de error: --error y --aviso-failure no llegan a 3:1 sobre la losa en ayu claro
+  // (2,56) ni en sourcerer oscuro (2,77). El conflicto también se dice con palabras (strings.conflict).
+  "--floors-conflict": "var(--aviso-warning)",
 };
 
 /** What changes the palette on <html> (vendor/mae-sitio/palette.css): the mode, the palette, its accent. */
 export const THEME_ATTRIBUTES: readonly string[] = ["data-mode", "data-theme", "data-emphasis"];
 
-/** The model as MAE's modules read it (for ties()). */
-type ModuleModel = ReturnType<typeof parseModuleModel>;
-
 /**
- * What hovering an entry marks in the 3D view (its highlight): the map's elements tied to it (ties()
- * of MAE: the same as the view lights when it is selected), itself among them when it is one. Sorted.
+ * What hovering an entry marks in the 3D view (its highlight), sorted: for an element, itself and what
+ * its links and port links reach; for a document, the elements it covers or links to; for an aspect,
+ * the elements it is about. Only elements of the map.
  */
-export function hoverTargets(model: ModuleModel, id: string): string[] {
-  const nodes = new Set(model.nodes.map((n) => n.id));
-  return [...ties(model, id).ids].filter((x) => nodes.has(x)).sort();
+export function hoverTargets(m: ModuleModel, id: string): string[] {
+  const nodes = new Set(m.nodes.map((n) => n.id));
+  const out = new Set<string>([id]);
+  for (const l of m.links) {
+    if (l.from === id) out.add(l.to);
+    if (l.to === id) out.add(l.from);
+  }
+  for (const l of m.port_links) {
+    if (l.a.node === id) out.add(l.b.node);
+    if (l.b.node === id) out.add(l.a.node);
+  }
+  for (const t of m.tie_links) if (t.src === id) out.add(t.dst);
+  for (const a of m.aspects) if (a.id === id) a.about.forEach((x) => out.add(x));
+  return [...out].filter((x) => nodes.has(x)).sort();
+}
+
+/** The entries of our lists (documents and aspects) tied to the selection: what covers it, links to it or is about it. */
+export function tiedEntries(m: ModuleModel, selected: string | null): Set<string> {
+  const out = new Set<string>();
+  if (selected === null) return out;
+  for (const t of m.tie_links) if (t.dst === selected) out.add(t.src);
+  for (const a of m.aspects) if (a.about.includes(selected)) out.add(a.id);
+  return out;
 }
 
 /** «Estás aquí»: on the selection when it is an element of the map; on nothing otherwise. */
 export function hereFor(model: FloorModel, selected: string | null): string[] | null {
   return selected !== null && model.nodes.some((n) => n.id === selected) ? [selected] : null;
+}
+
+/** The pin's switch is hidden while there is nothing to pin (hereFor gives null): it would do nothing. */
+export function hereToggleHidden(model: FloorModel, selected: string | null): boolean {
+  return hereFor(model, selected) === null;
+}
+
+/** The 3D module's words (its `strings`), from our catalogue. */
+export function floorsStrings(t: FloorsText): StackStrings {
+  return {
+    canvas: t.canvas,
+    hint: t.hint,
+    reset: t.reset,
+    elements: t.elements,
+    conflict: t.conflict,
+    showDevices: t.showDevices,
+    showMembers: t.showMembers,
+    showFaceplate: t.showFaceplate,
+    closeFaceplate: t.closeFaceplate,
+  };
+}
+
+const pageFrom = (p: { kb: string; node_id: string } | undefined): ModelPage | undefined =>
+  p === undefined ? undefined : { kb: p.kb, nodeId: p.node_id };
+
+/** An element of the map as a list names it: its label and, if it has one, its page. */
+export interface NamedNode {
+  id: string;
+  label: string;
+  page?: ModelPage;
+}
+
+function namer(m: ModuleModel): (id: string) => NamedNode {
+  const byId = new Map(m.nodes.map((n) => [n.id, n]));
+  return (id) => {
+    const n = byId.get(id);
+    const page = pageFrom(n?.page);
+    return { id, label: n?.label ?? id, ...(page ? { page } : {}) };
+  };
+}
+
+/**
+ * One entry of the nested list (the phone's, and a browser's without WebGL): a region of the scene
+ * with what it holds, or an element. Containment is nesting, never a link (ADR-122, B3).
+ */
+export interface OutlineEntry extends NamedNode {
+  role: "region" | "group" | "unplaced" | "element";
+  /** A group's place, root first, without the element it is named after (on a floor below). */
+  where: string[];
+  children: OutlineEntry[];
+}
+
+export interface OutlineFloor {
+  id: string;
+  label: string;
+  entries: OutlineEntry[];
+}
+
+/** MAE's 3D module (vendor/mae-floors-v2), as loaded. */
+type StackModule = typeof import("../../vendor/mae-floors-v2/floors.js");
+
+/**
+ * The map as the scene draws it: MAE's default fold (ADR-122 amendment 5, its DEFAULT_MERGE: the data
+ * link floor into the network floor, each VLAN a region around the subnet it holds), applied once, here,
+ * so that the counts, the rail, the nested list and the scene name the same floors (the
+ * two floors held nearly the same things twice). The scene is then mounted with `merge: null`. What
+ * MAE's parse does not keep (the map's type and facet, its crossing relations, each node's facets) stays
+ * as read. A map without both floors comes back as MAE reads it; a folded one, unchanged.
+ */
+export function foldedModel(
+  mod: Pick<StackModule, "parseModel" | "mergeLayers" | "DEFAULT_MERGE" | "ModelError">,
+  raw: unknown,
+): Record<string, unknown> {
+  let parsed: ModuleModel;
+  try {
+    parsed = mod.parseModel(raw);
+  } catch (e) {
+    throw e instanceof mod.ModelError ? new InvalidFloorModel(e.message) : e;
+  }
+  return {
+    ...(raw as Record<string, unknown>),
+    ...(mod.mergeLayers(parsed, mod.DEFAULT_MERGE) as unknown as Record<string, unknown>),
+  };
+}
+
+/**
+ * The scene's groups as a nested list (MAE's groupTree, the same the scene packs): per floor, from the
+ * top one down as they are stacked, each region with its regions and then its elements, each in the
+ * tree's order; what has no place, last, by kind. An unplaced bucket's label is its kind.
+ */
+export function floorOutline(m: ModuleModel, trees: readonly FloorTree[]): OutlineFloor[] {
+  const named = namer(m);
+  const element = (id: string): OutlineEntry => ({
+    ...named(id),
+    role: "element",
+    where: [],
+    children: [],
+  });
+  const region = (r: TreeRegion): OutlineEntry => {
+    const children = [...r.children.map(region), ...r.members.map(element)];
+    if (r.role === "unplaced")
+      return { id: r.id, label: r.label, role: "unplaced", where: [], children };
+    return {
+      ...named(r.id),
+      role: r.role,
+      where: r.role === "group" ? r.path.slice(0, -1).map((s) => s.label) : [],
+      children,
+    };
+  };
+  const labels = new Map(m.floors.map((f) => [f.id, f.label]));
+  return [...trees].reverse().map((t) => ({
+    id: t.floor,
+    label: labels.get(t.floor) ?? t.floor,
+    entries: [...t.regions, ...t.unplaced].map(region),
+  }));
+}
+
+/** One cell of a port row's further columns: text, or the elements a link-valued cell names. */
+export interface PortAttr {
+  name: string;
+  value: string | NamedNode[];
+}
+
+/** A row of a device's port table, as the side panel lists it. */
+export interface PortRowView {
+  port: string;
+  /** What the row says it is connected to (several for a shared port); none when unspecified. */
+  peers: NamedNode[];
+  peerPort?: string;
+  attrs: PortAttr[];
+  /** Two tables disagree about this port (port_conflicts): the scene draws none of its claims. */
+  conflict: boolean;
+  /** Nothing touches it (MAE's inspectPorts: no peer, no link, no conflict): folded under the table. */
+  unused: boolean;
+}
+
+/** The ends (node and port) a conflict's claim names, read defensively: the model doesn't type them. */
+function claimEnds(claim: unknown): [string, string][] {
+  if (typeof claim !== "object" || claim === null) return [];
+  const out: [string, string][] = [];
+  for (const side of ["a", "b"]) {
+    const e = (claim as Record<string, unknown>)[side];
+    if (typeof e !== "object" || e === null) continue;
+    const { node, port } = e as Record<string, unknown>;
+    if (typeof node === "string" && typeof port === "string") out.push([node, port]);
+  }
+  return out;
+}
+
+/**
+ * The selected device's ports (model.ports), in table order, used or not: each with what it connects
+ * to (a link to that element's page) and the port on its side, its other columns, whether two
+ * tables disagree about it, and whether nothing touches it (`unused`, as MAE's inspector says: it
+ * passes as `inspect`, from the module, loaded lazily). A row is in conflict when the conflict is
+ * about it or one of its claims names it. Empty for an element without a table.
+ */
+export function portTable(
+  m: ModuleModel,
+  node: string,
+  inspect: (m: ModuleModel, node: string) => InspectedPorts,
+): PortRowView[] {
+  const named = namer(m);
+  const key = (n: string, p: string) => JSON.stringify([n, p]);
+  const conflicted = new Set<string>();
+  for (const c of m.port_conflicts) {
+    conflicted.add(key(c.node, c.port));
+    for (const claim of c.claims) for (const [n, p] of claimEnds(claim)) conflicted.add(key(n, p));
+  }
+  const unused = new Set(inspect(m, node).unused.map((u) => u.row.port));
+  return (m.ports[node] ?? []).map((r) => ({
+    port: r.port,
+    peers: (r.peer ?? []).map(named),
+    ...(r.peer_port === undefined ? {} : { peerPort: r.peer_port }),
+    attrs: Object.entries(r.attrs ?? {}).map(([name, v]) => ({
+      name,
+      value: typeof v === "string" ? v : v.map(named),
+    })),
+    conflict: conflicted.has(key(node, r.port)),
+    unused: unused.has(r.port),
+  }));
+}
+
+/** Whether a node has a faceplate to draw (MAE's faceplate(): a port table, or a patch panel's positions). */
+export function hasFaceplate(f: {
+  grids: readonly unknown[];
+  logical: readonly unknown[];
+}): boolean {
+  return f.grids.length > 0 || f.logical.length > 0;
+}
+
+/** The nodes (and patch panels) along a picked port's path, once each, in path order: lit in the view. */
+export function pathNodes(pick: FaceplatePick): string[] {
+  return [...new Set(pick.path.map((s) => ("node" in s ? s.node : s.panel)))];
 }
 
 /** What webgl2Available asks a canvas: a WebGL2 context, and how to let it go. */
@@ -505,8 +857,8 @@ interface ProbeCanvas {
 
 /**
  * Whether this browser gives a WebGL2 context (three.js, in MAE's 3D view, needs one): asked once of a
- * canvas of its own and let go at once. Without it, the earlier view is mounted straight away, without
- * loading the 3D one: three.js would log its failure as console errors before the view throws
+ * canvas of its own and let go at once. Without it, the nested list is shown straight away, without
+ * mounting the 3D view: three.js would log its failure as console errors before the view throws
  * FloorsWebGLUnavailable (Firefox headless), and the flows count those as failures. That catch
  * stays, for a context that the probe gets and three.js doesn't.
  */
@@ -523,61 +875,61 @@ export function webgl2Available(
   }
 }
 
-/** The value of the floors picker that means no floor focused (all of them). */
-const ALL_FLOORS = "";
-
-/** MAE's 3D module (three.js, ~550 kB): loaded the first time a wide floors view opens, once. */
+/**
+ * MAE's 3D module (three.js, ~550 kB): loaded the first time the floors view opens, once. The phone
+ * and a browser without WebGL load it too, for its groupTree (the same groups as the scene).
+ */
 let stackModule: Promise<typeof import("../../vendor/mae-floors-v2/floors.js")> | undefined;
 const loadStack = () => (stackModule ??= import("../../vendor/mae-floors-v2/floors.js"));
-
-/** Lo que la vista ancha tiene montado: la de MAE en 3D, o la de antes (sin WebGL). */
-type Mounted =
-  { kind: "3d"; handle: StackHandle } | { kind: "fallback"; handle: FloorsHandle } | undefined;
 
 /**
  * Mounts the floors view in `root` (the t-plantas template). `nodeHref` gives the editor link of a
  * KB page. Wide, MAE's 3D view (vendor/mae-floors-v2) with our controls around it (Web Awesome:
- * src/componentes/web-awesome.ts): the floors picker, the layout switch and the «you are here» pin,
- * the documents and aspects, and the rail with what the selection is tied to. Without WebGL, the
- * earlier view (vendor/mae-floors; its own lists hidden, estilos.css). Narrow, one floor at a time.
+ * src/componentes/web-awesome.ts): «Reset view» and the «you are here» switch, the documents and
+ * aspects, and the rail with what the selection is tied to and, for a device, its ports. On a phone
+ * or without WebGL, the scene's groups as a nested list (MAE's groupTree).
  */
 export function mountFloorsView(
   root: ParentNode,
   client: Pick<ClientePestana, "leer">,
   nodeHref: (page: ModelPage) => string,
-  /** The id of the KB's map node (how it is found: agreed with MAE), or null if none. */
+  /** The id of the KB's map page (agreed with MAE), or null to ask MAE for its derived map. */
   locateModel: () => Promise<string | null>,
+  /** MAE's derived map, when the KB has no map page (requestDerivedModel, for this KB). */
+  deriveModel: () => Promise<unknown>,
   /**
-   * Corre lo que lee una sola vez, cuando hay sesión con MAE (sesion-lista.ts, SessionGate.once);
-   * devuelve con qué cancelarlo al cerrar la vista.
+   * Corre lo que lee una sola vez, cuando se sabe si hay sesión con MAE, y lo dice (sesion-lista.ts,
+   * SessionGate.settled); devuelve con qué cancelarlo al cerrar la vista.
    */
-  whenSession: (read: () => void) => () => void,
+  whenSettled: (read: (session: boolean) => void) => () => void,
   /** A KB's title, if known and meaningful (titulo-kb.ts); never its identifier. */
   kbTitle: (kb: string) => string | undefined = () => undefined,
-  /** Wide enough for the 3D view (MAE's module); narrower, one floor at a time. */
+  /** When this KB has no map: finding the one that has it (FloorsElsewhere). */
+  elsewhere?: FloorsElsewhere,
+  /** Wide enough for the 3D view (MAE's module); narrower, the nested list. */
   wide: MediaQueryList = matchMedia("(min-width: 761px)"),
   /** The view's texts, in the interface language. */
   text: FloorsText = FLOORS_TEXT[uiLanguage()],
 ): () => void {
   const status = root.querySelector<HTMLElement>("#plantas-estado");
-  const picker = root.querySelector<RadioGroup>("#plantas-planta");
-  const list = root.querySelector<HTMLElement>("#plantas-elementos");
-  if (!status || !picker || !list) return () => undefined;
+  const outlineBox = root.querySelector<HTMLElement>("#plantas-arbol");
+  if (!status || !outlineBox) return () => undefined;
   let alive = true;
   let model: FloorModel | undefined;
-  /** The same model as MAE's module reads it, for its ties() (what a selection reaches). */
+  /** The same model as MAE's module reads it (typed, with its ports), once the module is loaded. */
   let moduleModel: ModuleModel | undefined;
+  /** MAE's module itself, once loaded: its inspector reads the ports for the rail. */
+  let stackMod: Awaited<ReturnType<typeof loadStack>> | undefined;
   const flat = root.querySelector<HTMLElement>("#plantas-2d");
   const wideBox = root.querySelector<HTMLElement>("#plantas-ancho");
   const stage = root.querySelector<HTMLElement>("#plantas-3d");
   const rail = root.querySelector<HTMLElement>("#plantas-rail");
-  const floorsPicker = root.querySelector<RadioGroup>("#plantas-pisos");
   const groupsBox = root.querySelector<HTMLElement>("#plantas-grupos");
   const unanchoredBox = root.querySelector<HTMLElement>("#plantas-sin-sitio");
   const hiddenBox = root.querySelector<HTMLElement>("#plantas-oculto");
   const controls = root.querySelector<HTMLElement>("#plantas-mandos");
-  const layoutPicker = root.querySelector<RadioGroup>("#plantas-disposicion");
-  const hereButton = root.querySelector<HTMLButtonElement>("#plantas-aqui");
+  const resetButton = root.querySelector<HTMLElement>("#plantas-reiniciar");
+  const hereButton = root.querySelector<HTMLElement>("#plantas-aqui");
   // Los textos de la plantilla (t-plantas), en el idioma de la interfaz; la vista, con su idioma.
   // La raíz es la propia hoja (#plantas) en la carcasa; si no, la que lleva dentro.
   const sheet =
@@ -588,20 +940,22 @@ export function mountFloorsView(
   if (sheet) sheet.lang = lang;
   const title = root.querySelector("#plantas h1");
   if (title) title.textContent = text.title;
-  picker.setAttribute("label", text.floor);
-  floorsPicker?.setAttribute("label", text.floor);
-  list.setAttribute("aria-label", text.floorListLabel);
   stage?.setAttribute("aria-label", text.stageLabel);
   groupsBox?.setAttribute("aria-label", text.groupsLabel);
-  layoutPicker?.setAttribute("label", text.layout);
-  if (hereButton) hereButton.textContent = text.here;
-  let view: Mounted;
+  controls?.setAttribute("aria-label", text.controlsLabel);
+  if (resetButton) resetButton.textContent = text.reset;
+  let view: StackHandle | undefined;
+  /** The device whose faceplate the view says is open (onFaceplate), drawn in the rail; or null. */
+  let faceplateOpen: string | null = null;
+  let faceplateHandle: FaceplateHandle | undefined;
+  /** The nodes on the path through the port picked on the faceplate, lit in the view; or null. */
+  let pathLit: string[] | null = null;
   let selected: string | null = null;
   /** The pin's switch: on until the reader turns it off (for this page). */
-  let hereOn = hereButton?.getAttribute("aria-pressed") !== "false";
-  /** Each wide mount, numbered: a module that arrives after the view changed mounts nothing. */
+  let hereOn = true;
+  /** Each mount, numbered: a module that arrives after the view changed mounts nothing. */
   let generation = 0;
-  const storage = browserStorage();
+  const storage = storageOrNone(() => localStorage);
 
   /** A label, as a link to its page when it has one. */
   const labelled = (label: string, page: ModelPage | undefined): HTMLElement => {
@@ -616,7 +970,7 @@ export function mountFloorsView(
     return a;
   };
 
-  /** The documents tied to a node (the phone's list): what covers it and, fainter, what only links here. */
+  /** The documents tied to a node (the nested list): what covers it and, fainter, what only links here. */
   const documentList = (docs: readonly TiedDocument[]) => {
     const ul = document.createElement("ul");
     ul.className = "plantas-documentos";
@@ -629,14 +983,14 @@ export function mountFloorsView(
     return ul;
   };
 
-  /** Selects in the view mounted (the 3D one or the fallback); it calls onSelect back. */
+  /** Selects in the 3D view; it calls onSelect back. */
   const select = (id: string | null): void => {
-    view?.handle.select(id);
+    view?.select(id);
   };
   /** Hovering an entry marks, in the 3D view, what it is tied to; leaving, nothing. */
   const highlight = (id: string | null) => {
-    if (view?.kind !== "3d") return;
-    view.handle.highlight(id === null || !moduleModel ? null : hoverTargets(moduleModel, id));
+    // Al dejar una entrada, vuelve lo que estaba marcado: la ruta del puerto elegido en el panel frontal.
+    view?.highlight(id === null || !moduleModel ? pathLit : hoverTargets(moduleModel, id));
   };
 
   /** An entry of our lists: selecting it in the view (its ties light up, and the rail tells them). */
@@ -663,11 +1017,184 @@ export function mountFloorsView(
     return b;
   };
 
-  /** The rail beside the 3D view: the selection, its page, and what it is tied to (each, selectable). */
+  /**
+   * A device's ports, as a table: each peer, a link to its page; a row two tables disagree about,
+   * flagged. The ones nothing touches, folded under it («16 sin usar»), in a table of their own.
+   */
+  const portsSection = (rows: readonly PortRowView[]): HTMLElement => {
+    const section = document.createElement("section");
+    section.className = "plantas-puertos";
+    const h3 = document.createElement("h3");
+    h3.id = "plantas-puertos-titulo";
+    h3.textContent = text.ports;
+    section.append(h3);
+    const used = rows.filter((r) => !r.unused);
+    const unused = rows.filter((r) => r.unused);
+    if (used.length > 0) section.append(portsTable(used, h3.id));
+    if (unused.length > 0) {
+      const fold = document.createElement("details");
+      fold.className = "plantas-sin-usar";
+      const summary = document.createElement("summary");
+      summary.id = "plantas-sin-usar-titulo";
+      summary.textContent = text.portsUnused(unused.length);
+      fold.append(summary, portsTable(unused, summary.id));
+      section.append(fold);
+    }
+    return section;
+  };
+
+  /** One table of port rows, named by the heading `labelledBy`. */
+  const portsTable = (rows: readonly PortRowView[], labelledBy: string): HTMLTableElement => {
+    const table = document.createElement("table");
+    table.setAttribute("aria-labelledby", labelledBy);
+    const head = document.createElement("tr");
+    const c = text.portColumns;
+    for (const col of [c.port, c.peer, c.peerPort, c.other]) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = col;
+      head.append(th);
+    }
+    const thead = document.createElement("thead");
+    thead.append(head);
+    const tbody = document.createElement("tbody");
+    const names = (list: readonly NamedNode[]): Node[] =>
+      list.flatMap((n, i) => [
+        ...(i > 0 ? [document.createTextNode(", ")] : []),
+        labelled(n.label, n.page),
+      ]);
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      tr.dataset["port"] = r.port;
+      const port = document.createElement("th");
+      port.scope = "row";
+      port.textContent = r.port;
+      if (r.conflict) {
+        tr.dataset["conflict"] = "";
+        const flag = document.createElement("span");
+        flag.className = "plantas-puerto-conflicto";
+        flag.textContent = text.portConflict;
+        port.append(flag);
+      }
+      const peer = document.createElement("td");
+      peer.append(...names(r.peers));
+      const peerPort = document.createElement("td");
+      peerPort.textContent = r.peerPort ?? "";
+      const other = document.createElement("td");
+      other.append(
+        ...r.attrs.flatMap((a, i) => [
+          ...(i > 0 ? [document.createTextNode("; ")] : []),
+          document.createTextNode(`${a.name}: `),
+          ...(typeof a.value === "string" ? [document.createTextNode(a.value)] : names(a.value)),
+        ]),
+      );
+      tr.append(port, peer, peerPort, other);
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    return table;
+  };
+
+  /**
+   * The rail's zoom button, while the selection can't be clicked where it is drawn: a region drawn
+   * as a count («Show what it holds»), an element hidden in one («Zoom in to it»), or a rack whose
+   * devices are too thin («Show its devices»). Hidden otherwise. Its words follow the camera.
+   */
+  let devicesButton: HTMLButtonElement | undefined;
+  /** What the zoom button does now, with its words; null hides it. */
+  let zoomNow: { words: string; act: () => void } | null = null;
+  const paintDevicesButton = () => {
+    if (!devicesButton) return;
+    zoomNow = selected === null || !view ? null : zoomFor(selected, view);
+    devicesButton.hidden = zoomNow === null;
+    if (zoomNow !== null) devicesButton.textContent = zoomNow.words;
+  };
+  /**
+   * The zoom button for the selection, from what the view says the reader can see of it (an id can be
+   * drawn on more than one floor: a rack's node, and its group, ADR-122 B3).
+   */
+  const zoomFor = (id: string, v: StackHandle): { words: string; act: () => void } | null => {
+    const centre = () => {
+      v.centreOn(id);
+    };
+    const folded = v.collapsed(id);
+    // Su propia región, un recuento, y nada de él a la vista: centreOn acerca hasta abrirla.
+    if (folded === "self") return { words: text.showMembersButton, act: centre };
+    // Un armario a la vista con sus equipos aún finos.
+    if (v.thinIn(id)) return { words: text.showDevicesButton, act: centre };
+    // Todo él, escondido en recuentos.
+    if (folded === "inside") return { words: text.showItButton, act: centre };
+    // Se ve, pero quizá solo como el recuento de su grupo (collapsed() cuenta ese recuento como visto,
+    // porque lo nombra): ese, por su planta y su clave, se abre con openRegion.
+    for (const e of stage?.querySelectorAll<HTMLElement>(".mae-floors3d-region") ?? []) {
+      const { id: de, floor, region } = e.dataset;
+      if (de !== id || floor === undefined || region === undefined || e.hidden) continue;
+      if (v.regionFolded(floor, region) === "self")
+        return {
+          words: text.showMembersButton,
+          act: () => {
+            v.openRegion(floor, region);
+          },
+        };
+    }
+    return null;
+  };
+
+  /**
+   * A device's faceplate in the rail (MAE's renderFaceplate; the view in faceplate: "host" draws none):
+   * while closed, a button that opens it (the view says so by onFaceplate); open, its grids, its key
+   * and the path through a picked port, lit in the view; and a button that closes it.
+   */
+  const faceplateSection = (id: string): HTMLElement => {
+    if (faceplateOpen !== id || !moduleModel || !stackMod) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "plantas-abrir-panel";
+      open.textContent = text.showFaceplateButton;
+      open.addEventListener("click", () => {
+        view?.faceplate(id);
+      });
+      return open;
+    }
+    const section = document.createElement("section");
+    section.className = "plantas-panel-frontal";
+    const h3 = document.createElement("h3");
+    h3.id = "plantas-panel-frontal-titulo";
+    h3.textContent = text.faceplateTitle;
+    section.setAttribute("aria-labelledby", h3.id);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "plantas-cerrar-panel";
+    close.textContent = text.closeFaceplate;
+    close.addEventListener("click", () => {
+      view?.faceplate(null);
+    });
+    const box = document.createElement("div");
+    // Los colores del panel, los de la vista (FLOORS_THEME): fuera de ella, la hoja del módulo caería
+    // en sus valores por omisión (claros).
+    for (const [k, v] of Object.entries(FLOORS_THEME)) section.style.setProperty(k, v);
+    section.append(h3, close, box);
+    faceplateHandle = stackMod.renderFaceplate(box, moduleModel, id, {
+      locale: lang,
+      strings: text.faceplate,
+      // Sus títulos (chasis, miembros, módulos, posiciones), bajo nuestro h3 (WCAG 1.3.1).
+      headingLevel: 4,
+      onPick: (pick) => {
+        pathLit = pick === null ? null : pathNodes(pick);
+        view?.highlight(pathLit);
+      },
+    });
+    return section;
+  };
+
+  /** The rail beside the 3D view: the selection, its page, its ports and what it is tied to. */
   const paintRail = (id: string | null) => {
     if (!rail || !model) return;
+    faceplateHandle?.destroy();
+    faceplateHandle = undefined;
     const summary = selectionSummary(model, id);
     if (!summary) {
+      devicesButton = undefined;
       const p = document.createElement("p");
       p.className = "clave-ayuda";
       p.textContent = text.pickSomething;
@@ -683,6 +1210,22 @@ export function mountFloorsView(
     const h = document.createElement("h2");
     h.append(labelled(summary.label, summary.page));
     const parts: HTMLElement[] = [kind, h];
+    // Lo elegido que aún no se puede pulsar donde se pinta (un recuento, lo escondido en uno, o un
+    // armario de equipos demasiado finos): el botón acerca hasta que se pueda; con el teclado, es el
+    // único camino (el doble clic, no).
+    if (summary.kind === "node" && id !== null) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "plantas-ver-equipos";
+      b.addEventListener("click", () => {
+        zoomNow?.act();
+        // El botón se esconde al acercar (onCamera): el foco pasa a la escena, donde siguen las teclas.
+        stage?.querySelector<HTMLElement>("canvas.mae-floors3d-canvas")?.focus();
+      });
+      devicesButton = b;
+      paintDevicesButton();
+      parts.push(b);
+    } else devicesButton = undefined;
     const headings: Partial<Record<string, string>> = text.related[summary.kind];
     for (const [rel, heading] of Object.entries(headings)) {
       const items = summary.related.filter((r) => r.rel === rel);
@@ -707,79 +1250,55 @@ export function mountFloorsView(
       none.textContent = text.nothingRelated[summary.kind];
       parts.push(none);
     }
+    const ports =
+      id !== null && moduleModel && stackMod
+        ? portTable(moduleModel, id, stackMod.inspectPorts)
+        : [];
+    // El panel frontal: el de un equipo con tabla de puertos, o el de un panel de parcheo (sus posiciones).
+    if (id !== null && moduleModel && stackMod && hasFaceplate(stackMod.faceplate(moduleModel, id)))
+      parts.push(faceplateSection(id));
+    if (ports.length > 0) parts.push(portsSection(ports));
     rail.replaceChildren(...parts);
   };
 
-  /** What the selection reaches, on our controls: the entry chosen, the ones tied, the floors reached. */
+  /** What the selection reaches, on our lists: the entry chosen, and the ones tied to it. */
   const markSelection = () => {
-    if (!model) return;
-    const reach = moduleModel ? ties(moduleModel, selected).ids : new Set<string>();
+    const tied = moduleModel ? tiedEntries(moduleModel, selected) : new Set<string>();
     for (const b of groupsBox?.querySelectorAll<HTMLButtonElement>("button[data-id]") ?? []) {
       const id = b.dataset["id"] ?? "";
       b.setAttribute("aria-pressed", String(id === selected));
-      b.toggleAttribute("data-tied", id !== selected && reach.has(id));
+      b.toggleAttribute("data-tied", id !== selected && tied.has(id));
     }
-    const floors = new Set(model.nodes.filter((n) => reach.has(n.id)).map((n) => n.floor));
-    for (const r of floorsPicker?.querySelectorAll<HTMLElement>("wa-radio") ?? [])
-      r.toggleAttribute("data-reached", floors.has(r.getAttribute("value") ?? ""));
+  };
+
+  /** The pin's switch: hidden with nothing to pin; its words say what pressing it does. */
+  const paintHereButton = () => {
+    if (!hereButton || !model) return;
+    hereButton.hidden = hereToggleHidden(model, selected);
+    hereButton.textContent = hereOn ? text.hereHide : text.hereShow;
+    hereButton.dataset["on"] = String(hereOn);
   };
 
   const onSelect = (id: string | null) => {
     selected = id;
     paintRail(id);
     markSelection();
-    if (view?.kind !== "3d" || !model) return;
-    view.handle.setHere(hereFor(model, id));
-    // Lo marcado al pasar por una entrada se va: la entrada pudo irse con el rail repintado (sin «blur»).
-    view.handle.highlight(null);
+    paintHereButton();
+    if (!view || !model) return;
+    view.setHere(hereFor(model, id));
+    // Lo marcado al pasar por una entrada se va: la entrada pudo irse con el rail repintado (sin «blur»);
+    // y la ruta de un puerto elegido, con el panel frontal repintado.
+    pathLit = null;
+    view.highlight(null);
   };
 
-  const radio = (value: string, label: string, appearance?: "button"): HTMLElement => {
-    const r = document.createElement("wa-radio");
-    r.setAttribute("value", value);
-    if (appearance) r.setAttribute("appearance", appearance);
-    r.textContent = label;
-    return r;
-  };
-
-  /** The floors, highest first (as they are stacked), and «Todas»: picking one focuses it. */
-  const paintFloorsPicker = () => {
-    if (!model || !floorsPicker) return;
-    floorsPicker.replaceChildren(
-      radio(ALL_FLOORS, text.allFloors),
-      ...[...model.floors].reverse().map((f) => radio(f.id, f.label)),
-    );
-    floorsPicker.value = ALL_FLOORS;
-  };
-  const pickFloor = () => {
-    const v = floorsPicker?.value ?? ALL_FLOORS;
-    view?.handle.focus(v === ALL_FLOORS ? null : String(v));
-  };
-  /** The view focused a floor itself (PageUp, PageDown, Esc): the picker follows. */
-  const onFocus = (floor: string | null) => {
-    const v = floor ?? ALL_FLOORS;
-    if (floorsPicker && floorsPicker.value !== v) floorsPicker.value = v;
-  };
-
-  /** The layout switch (Cuerdas, Anillos, Globos), on the reader's choice. */
-  const paintLayoutPicker = (layout: LayoutName) => {
-    if (!layoutPicker) return;
-    layoutPicker.replaceChildren(...FLOORS_LAYOUTS.map((l) => radio(l, text.layouts[l], "button")));
-    layoutPicker.value = layout;
-  };
-  const pickLayout = () => {
-    const v = layoutPicker?.value;
-    if (view?.kind === "3d" && isFloorsLayout(v)) view.handle.setLayout(v);
-  };
-  /** The view switched layouts: kept for this browser, and the switch shows it. */
-  const onLayout = (layout: LayoutName) => {
-    storeLayout(storage, layout);
-    if (layoutPicker && layoutPicker.value !== layout) layoutPicker.value = layout;
-  };
   const toggleHere = () => {
     hereOn = !hereOn;
-    hereButton?.setAttribute("aria-pressed", String(hereOn));
-    if (view?.kind === "3d") view.handle.showHere(hereOn);
+    view?.showHere(hereOn);
+    paintHereButton();
+  };
+  const resetView = () => {
+    view?.resetView();
   };
 
   /** Our entry for a document or an aspect, for the view's tie lines, while it is in sight. */
@@ -908,106 +1427,238 @@ export function mountFloorsView(
     hiddenBox.hidden = notice === null;
   };
 
+  /**
+   * The line under the status: where the map is when this KB has none (no_map_type), or which KB the
+   * reader came from. With no_map_type: to the remembered KB at once; else, once the reader's other KBs
+   * are known, each is asked for its map (findFloorsKb) and the first that has one is opened. If none
+   * has, it is said, with the KBs that couldn't be asked as links.
+   */
+  const noteBox = root.querySelector<HTMLElement>("#plantas-otras");
+  let others: readonly OtherKb[] | undefined;
+  let noMap = false;
+  let searching = false;
+  let cameFrom: string | undefined;
+  const labelOf = (kb: string) => others?.find((o) => o.kb === kb)?.label ?? kb;
+  const note = (line: string, links: readonly OtherKb[] = []) => {
+    if (!noteBox) return;
+    const p = document.createElement("p");
+    p.textContent = line;
+    const items = links.map((o) => {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = elsewhere?.floorsHref(o.kb) ?? "";
+      a.title = o.kb;
+      // Aislado (bdi): un título de derecha a izquierda no descoloca lo de al lado.
+      const label = document.createElement("bdi");
+      label.textContent = o.label;
+      a.append(label);
+      li.append(a);
+      return li;
+    });
+    const list = document.createElement("ul");
+    list.append(...items);
+    noteBox.replaceChildren(...(items.length === 0 ? [p] : [p, list]));
+    noteBox.hidden = false;
+  };
+  const goTo = (kb: string) => {
+    if (!elsewhere) return;
+    leaveArrival(elsewhere.session, elsewhere.current, kb);
+    elsewhere.go(kb);
+  };
+  const lookElsewhere = () => {
+    if (!elsewhere || !noMap || searching || others === undefined) return;
+    searching = true;
+    // La recordada, solo si sigue entre las de quien lee (sin preguntarle: allí se comprueba).
+    const remembered = rememberedFloorsKb(elsewhere.local);
+    if (remembered !== undefined && others.some((o) => o.kb === remembered)) {
+      goTo(remembered);
+      return;
+    }
+    if (others.length === 0) {
+      note(text.noOtherKbs);
+      return;
+    }
+    note(text.searching);
+    void findFloorsKb(others, elsewhere.probe, () => alive).then((r) => {
+      if (r === undefined) return;
+      if (r.kind === "found") {
+        rememberFloorsKb(elsewhere.local, r.kb.kb);
+        goTo(r.kb.kb);
+        return;
+      }
+      if (r.unasked.length === 0) note(text.noneHasMap);
+      else note(text.unasked, r.unasked);
+    });
+  };
+  const paintCameFrom = () => {
+    if (cameFrom !== undefined && !noMap) note(text.cameFrom(labelOf(cameFrom)));
+  };
+  const stopOthers =
+    elsewhere?.otherKbs((kbs) => {
+      others = kbs;
+      paintCameFrom();
+      lookElsewhere();
+    }) ?? (() => undefined);
+  if (elsewhere) cameFrom = takeArrival(elsewhere.session, elsewhere.current);
+
+  /** Why the model can't be drawn, in the status line; with no_map_type, where the map is. */
+  const sayRefusal = (e: unknown) => {
+    status.textContent = floorsRefusal(e, text);
+    const kind = e instanceof ErrorDeLectura ? e.kind : undefined;
+    if (!elsewhere || (kind !== "no_map_type" && kind !== "not_member")) return;
+    // Lo recordado ya no vale aquí: se olvida (y se busca otra vez desde aquí, si no hay mapa).
+    if (rememberedFloorsKb(elsewhere.local) === elsewhere.current)
+      rememberFloorsKb(elsewhere.local, undefined);
+    if (kind !== "no_map_type") return;
+    noMap = true;
+    lookElsewhere();
+  };
+
   /** The model can't be drawn: said in the status line, and nothing half-drawn. */
   const refuse = (e: unknown) => {
-    status.textContent = floorsRefusal(e, text);
+    sayRefusal(e);
     if (wideBox) wideBox.hidden = true;
     if (flat) flat.hidden = true;
   };
 
-  /** The view mounted, and our controls on a clean selection. */
-  const mounted = (v: NonNullable<Mounted>) => {
-    view = v;
-    if (stage) stage.dataset["vista"] = v.kind === "3d" ? "3d" : "respaldo";
-    // El cambio de disposición y el «Estás aquí» son de la vista en 3D; la de antes no los tiene.
-    if (controls) controls.hidden = v.kind !== "3d";
-    selected = null;
-    paintFloorsPicker();
-    paintGroups();
-    onSelect(null);
-  };
-
-  /** Without WebGL, the earlier view (vendor/mae-floors), as before the 3D one. */
-  const mountFallback = () => {
-    if (!model || !stage) return;
-    mounted({ kind: "fallback", handle: mountFloors(stage, model.raw, { onSelect }) });
-  };
-
-  const mountStack = (mod: Awaited<ReturnType<typeof loadStack>>) => {
-    if (!model || !stage) return;
-    const layout = storedLayout(storage);
-    paintLayoutPicker(layout);
-    const options: StackOptions = {
-      controls: "host",
-      layout,
-      theme: { ...FLOORS_THEME },
-      locale: lang,
-      here: null,
-      showHere: hereOn,
-      onSelect,
-      onFocus,
-      onLayout,
-      anchorFor,
-      focusGraph: mountGraph,
-    };
-    let handle: StackHandle;
-    try {
-      handle = mod.mount(stage, model.raw, options);
-    } catch (e) {
-      if (e instanceof mod.FloorsWebGLUnavailable) {
-        mountFallback();
-        return;
-      }
-      if (e instanceof mod.ModelError) {
-        refuse(new InvalidFloorModel(e.message));
-        return;
-      }
-      throw e;
+  /** One entry of the nested list: its name (a link to its page) and, nested, what it holds. */
+  const outlineItem = (e: OutlineEntry): HTMLLIElement => {
+    const li = document.createElement("li");
+    li.dataset["role"] = e.role;
+    li.dataset["id"] = e.id;
+    const name =
+      e.role === "unplaced"
+        ? labelled(text.unplaced(e.label), undefined)
+        : labelled(e.label, e.page);
+    name.classList.add("plantas-arbol-nombre");
+    li.append(name);
+    if (e.where.length > 0) {
+      const where = document.createElement("span");
+      where.className = "plantas-arbol-donde";
+      where.textContent = text.groupWhere(e.where.join(" › "));
+      li.append(" ", where);
     }
-    mounted({ kind: "3d", handle });
+    if (e.role === "element" && model) {
+      // Sus documentos (el «rail»): lo que lo cubre y, más tenue, lo que solo enlaza aquí.
+      const docs = railFor(model, e.id);
+      if (docs.length > 0) li.append(documentList(docs));
+    }
+    if (e.children.length > 0) {
+      const ul = document.createElement("ul");
+      ul.append(...e.children.map(outlineItem));
+      li.append(ul);
+    }
+    return li;
   };
 
-  const unmount = () => {
-    generation++;
-    view?.handle.destroy();
-    view = undefined;
-    if (stage) delete stage.dataset["vista"];
+  /** On a phone or without WebGL: the scene's groups, floor by floor, as nested lists. */
+  const paintOutline = (outline: readonly OutlineFloor[]) => {
+    outlineBox.replaceChildren(
+      ...outline.map((f) => {
+        const section = document.createElement("section");
+        section.className = "plantas-planta";
+        section.dataset["floor"] = f.id;
+        const h = document.createElement("h2");
+        h.textContent = f.label;
+        const ul = document.createElement("ul");
+        ul.className = "plantas-arbol";
+        ul.setAttribute("aria-label", text.floorOutline(f.label));
+        ul.append(...f.entries.map(outlineItem));
+        section.append(h, ul);
+        return section;
+      }),
+    );
   };
 
-  /** 3D on a wide screen (MAE's module), one floor at a time on a narrow one; switches with the width. */
-  const applyMode = () => {
-    if (!model || !flat || !wideBox || !stage) return;
-    unmount();
-    if (!wide.matches) {
-      if (unanchoredBox) flat.append(unanchoredBox);
-      wideBox.hidden = true;
-      flat.hidden = false;
-      return;
-    }
-    try {
-      moduleModel = parseModuleModel(model.raw);
-    } catch (e) {
-      if (!(e instanceof ModelError)) throw e;
-      refuse(new InvalidFloorModel(e.message));
-      return;
-    }
-    // Lo que no tiene sitio, al lado, bajo los documentos; en el teléfono, bajo la lista.
+  /** The nested list in place of the scene. */
+  const showOutline = (mod: Awaited<ReturnType<typeof loadStack>>, m: ModuleModel) => {
+    if (!flat || !wideBox) return;
+    paintOutline(floorOutline(m, mod.groupTree(m)));
+    if (unanchoredBox) flat.append(unanchoredBox);
+    wideBox.hidden = true;
+    flat.hidden = false;
+    if (stage) stage.dataset["vista"] = "lista";
+  };
+
+  /** MAE's view in 3D, with our controls; without WebGL after all, the nested list. */
+  const mountStack = (mod: Awaited<ReturnType<typeof loadStack>>, m: ModuleModel) => {
+    if (!model || !stage || !flat || !wideBox) return;
+    // Lo que no tiene sitio, al lado, bajo los documentos.
     if (unanchoredBox) root.querySelector(".plantas-lado")?.append(unanchoredBox);
     // A la vista antes de montar: la vista en 3D mide su escena al montarse.
     wideBox.hidden = false;
     flat.hidden = true;
-    if (!webgl2Available()) {
-      mountFallback();
-      return;
+    const kb = model.kb;
+    const camera = storedCamera(storage, kb);
+    const options: StackOptions = {
+      controls: "host",
+      // Ya plegado (foldedModel, al leerlo): una vez, y el mismo para la lista, el rail y los recuentos.
+      merge: null,
+      theme: { ...FLOORS_THEME },
+      locale: lang,
+      strings: floorsStrings(text),
+      here: null,
+      showHere: hereOn,
+      ...(camera === undefined ? {} : { camera }),
+      onCamera: (c) => {
+        storeCamera(storage, kb, c);
+        paintDevicesButton();
+      },
+      onSelect,
+      anchorFor,
+      focusGraph: mountGraph,
+      faceplate: "host",
+      onFaceplate: (id) => {
+        faceplateOpen = id;
+        pathLit = null;
+        view?.highlight(null);
+        paintRail(selected);
+      },
+    };
+    try {
+      view = mod.mount(stage, model.raw, options);
+    } catch (e) {
+      if (e instanceof mod.FloorsWebGLUnavailable) {
+        showOutline(mod, m);
+        return;
+      }
+      throw e;
     }
+    stage.dataset["vista"] = "3d";
+    selected = null;
+    paintGroups();
+    onSelect(null);
+  };
+
+  const unmount = () => {
+    generation++;
+    view?.destroy();
+    view = undefined;
+    if (stage) delete stage.dataset["vista"];
+  };
+
+  /** 3D on a wide screen with WebGL (MAE's module); otherwise the nested list. Switches with the width. */
+  const applyMode = () => {
+    if (!model || !flat || !wideBox || !stage) return;
+    unmount();
     const mine = generation;
+    const show3d = wide.matches && webgl2Available();
     loadStack().then(
       (mod) => {
-        if (!alive || mine !== generation) return;
+        if (!alive || mine !== generation || !model) return;
         // Lo que falle al montarla (un error del módulo que no es el de sin WebGL), dicho como cualquier
         // negativa, sin dejar la escena vacía ni un rechazo sin atender.
         try {
-          mountStack(mod);
+          let m: ModuleModel;
+          try {
+            m = mod.parseModel(model.raw);
+          } catch (e) {
+            throw e instanceof mod.ModelError ? new InvalidFloorModel(e.message) : e;
+          }
+          moduleModel = m;
+          stackMod = mod;
+          if (show3d) mountStack(mod, m);
+          else showOutline(mod, m);
         } catch (e) {
           refuse(e);
         }
@@ -1027,7 +1678,7 @@ export function mountFloorsView(
 
   /** The palette or the mode changed: the 3D view reads its colours again (three.js has no CSS). */
   const retheme = () => {
-    if (view?.kind === "3d") view.handle.setTheme();
+    view?.setTheme();
   };
   const themeWatch = new MutationObserver(retheme);
   themeWatch.observe(document.documentElement, {
@@ -1036,35 +1687,20 @@ export function mountFloorsView(
   });
   const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
-  const paintFloor = () => {
-    if (!model) return;
-    const floor = String(picker.value ?? "");
-    list.replaceChildren(
-      ...model.nodes
-        .filter((n) => n.floor === floor)
-        .map((n) => {
-          const li = document.createElement("li");
-          li.append(labelled(n.label, n.page));
-          // Sus documentos (el «rail»): lo que lo cubre y, más tenue, lo que solo enlaza aquí.
-          const docs = model ? railFor(model, n.id) : [];
-          if (docs.length > 0) li.append(documentList(docs));
-          return li;
-        }),
-    );
-  };
-
   status.textContent = text.reading;
-  const cancelRead = whenSession(() => {
+  const cancelRead = whenSettled((session) => {
     locateModel()
-      .then((node) => {
-        if (node === null) throw new ErrorDeLectura("sin el mapa", "not_found");
-        return client.leer("kb/query.get", { node_id: node });
+      .then((node) => readFloorModel(session ? client : null, node, deriveModel))
+      // Nuestro contrato primero (sus negativas, las nuestras); después, plegado como lo dibuja la escena.
+      .then((raw) => {
+        parseFloorModel(raw);
+        return loadStack().then((mod) => foldedModel(mod, raw));
       })
       .then(
         (raw) => {
           if (!alive) return;
           try {
-            model = parseFloorModel(modelFromNodeAnswer(raw));
+            model = parseFloorModel(raw);
           } catch (e) {
             status.textContent = floorsRefusal(e, text);
             return;
@@ -1073,38 +1709,33 @@ export function mountFloorsView(
             status.textContent = text.noFloors;
             return;
           }
-          // En el teléfono, una planta a la vez, de la de arriba a la de abajo; al abrir, la de abajo.
-          picker.replaceChildren(...[...model.floors].reverse().map((f) => radio(f.id, f.label)));
-          picker.value = model.floors[0]?.id ?? null;
           status.textContent = text.counts(model.floors.length, model.nodes.length);
-          paintFloor();
+          if (elsewhere) rememberFloorsKb(elsewhere.local, elsewhere.current);
+          paintCameFrom();
           paintUnanchored();
           paintHidden();
           applyMode();
         },
         (e: unknown) => {
-          if (alive) status.textContent = floorsRefusal(e, text);
+          if (alive) sayRefusal(e);
         },
       );
   });
-  picker.addEventListener("change", paintFloor);
-  floorsPicker?.addEventListener("change", pickFloor);
-  layoutPicker?.addEventListener("change", pickLayout);
   hereButton?.addEventListener("click", toggleHere);
+  resetButton?.addEventListener("click", resetView);
   wideBox?.addEventListener("keydown", onKey);
   wide.addEventListener("change", applyMode);
   systemDark.addEventListener("change", retheme);
   return () => {
     alive = false;
     cancelRead();
+    stopOthers();
     unmount();
     themeWatch.disconnect();
     systemDark.removeEventListener("change", retheme);
     wide.removeEventListener("change", applyMode);
-    picker.removeEventListener("change", paintFloor);
-    floorsPicker?.removeEventListener("change", pickFloor);
-    layoutPicker?.removeEventListener("change", pickLayout);
     hereButton?.removeEventListener("click", toggleHere);
+    resetButton?.removeEventListener("click", resetView);
     wideBox?.removeEventListener("keydown", onKey);
   };
 }

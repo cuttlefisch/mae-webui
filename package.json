@@ -8,15 +8,18 @@
   },
   "scripts": {
     "construir:editor": "MAE_WEB_IDENTIDAD=servidor vite build",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src/editor --max-warnings=0 && eslint src/servicio --max-warnings=0 && eslint src --ignore-pattern 'src/editor/**' --ignore-pattern 'src/servicio/**' --max-warnings=0 && eslint . --ignore-pattern 'src/**' --ignore-pattern 'pruebas/**' --max-warnings=0 && eslint pruebas/unidad --max-warnings=0 && eslint pruebas --ignore-pattern 'pruebas/unidad/**' --max-warnings=0",
+    "typecheck": "node --max-old-space-size=768 node_modules/typescript/bin/tsc --noEmit",
+    "lint": "eslint src/editor --max-warnings=0 && eslint src/servicio --max-warnings=0 && eslint src --ignore-pattern 'src/editor/**' --ignore-pattern 'src/servicio/**' --max-warnings=0 && eslint . --ignore-pattern 'src/**' --ignore-pattern 'pruebas/**' --max-warnings=0 && eslint pruebas/unidad --ignore-pattern 'pruebas/unidad/[!a-l]*' --max-warnings=0 && eslint pruebas/unidad --ignore-pattern 'pruebas/unidad/[a-l]*' --max-warnings=0 && eslint pruebas/navegador --max-warnings=0 && eslint pruebas --ignore-pattern 'pruebas/unidad/**' --ignore-pattern 'pruebas/navegador/**' --max-warnings=0",
     "format": "prettier . --check",
     "test": "vitest run",
     "test:navegador": "playwright test",
     "test:entorno": "scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run",
     "test:navegador:entorno": "scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test",
-    "test:navegador:oidc": "MAE_WEB_OIDC=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test",
+    "test:navegador:oidc": "MAE_WEB_OIDC=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test --grep-invert @cuarentena",
+    "test:navegador:cuarentena": "MAE_WEB_OIDC=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test --grep @cuarentena --pass-with-no-tests",
+    "test:copia": "MAE_WEB_SIEMBRA_ORG=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run pruebas/entorno/copia-restaurada.test.ts",
     "test:siembra": "MAE_WEB_SIEMBRA_ORG=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run pruebas/entorno/siembra-org.test.ts",
+    "test:duenos": "MAE_WEB_SIEMBRA_ORG=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 vitest run pruebas/entorno/duenos.test.ts",
     "check": "npm run typecheck && npm run lint && npm run format && npm run test",
     "test:flujos": "MAE_WEB_OIDC=1 MAE_WEB_FLUJOS=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test",
     "test:flujos:contraste": "MAE_WEB_OIDC=1 MAE_WEB_FLUJOS=1 MAE_WEB_FLUJOS_CONTRASTE=1 scripts/entorno.sh pruebas env MAE_WEB_ENTORNO=1 playwright test --project=chromium",
@@ -34,9 +37,9 @@
     "prettier": "3.9.10",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",
-    "vite": "8.3.6",
+    "vite": "8.3.8",
     "vitest": "5.1.0",
-    "ws": "8.22.1"
+    "ws": "8.23.1"
   },
   "dependencies": {
     "@awesome.me/webawesome": "3.15.0",

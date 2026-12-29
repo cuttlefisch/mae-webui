@@ -4,11 +4,41 @@ byte, sin tocar. No se editan aquí: si MAE los cambia, se vuelven a copiar de s
 juntos esta nota y sus huellas.
 
 Repositorio: https://github.com/cuttlefisch/mae.git
-Rama: main (#1072 fusionada)
-Commit: f2af5fe9cac1d5a8f5e4a0965add04e59c148b71
+Rama: main (fusión de la PR #1172, b232377b; trae la #1167, la #1168, la #1169 y la #1171)
+Commit: b232377b14ffa83a7f453154df536b171187086c
 Ruta: docs/verification/fixtures/floor-model/
-Copiado: 2026-11-29 (floors[].placement, aditivo: ADR-122).
-sha256 README.md: 6b0d266b169715dedb749a8554d41cd2688b7a3fac9a37f023f7dbe66b132b58
+Copiado: 2026-12-05 (el esquema y su README ganan el inventario de la enmienda 3 de ADR-121: tipo,
+estado, fuente y miembro de cada fila, módulos, paneles, pilas y fuentes, todo aditivo; example.json y
+floor-model.org no cambian desde f2af5fe9).
+sha256 README.md: b00035a363c9eca8140080362e0af6373b7f9abf4996710da51a0709d89d4eb2
 sha256 example.json: 4a1c5079572b753ef9070a4f9806d085ad5356c5f19cdf6c735c7565f1457269
 sha256 floor-model.org: 5bc43758ab725e5670a9574e40e0cfe38e17474689e71c831dd03302bf12bc5a
-sha256 floor_model.schema.json: 0893b545cc66e825c7fa2a022538f2fb1dea131d1328fd9ff1980a7225fe1320
+sha256 floor_model.schema.json: 26ecd7018c6db04420f7117bbcfbc2a47943cb5d78913e4516445b6a271b3a63
+(el esquema, copiado otra vez el 2026-12-14 de db64a2cf, v0.14.303: lleva «external» en las filas, de
+961474ca, 2026-12-07, ADR-122 enmienda 5, opcional y añadido; los otros tres, los mismos bytes.)
+En 62a325b4 (v0.14.304), los cuatro, los mismos bytes.
+En f259bbfe (v0.14.309), también.
+
+inventario.json es nuestro (de las pruebas de la vista: vista-plantas-3d.test.ts y el flujo 15), hecho
+del inventario ficticio de MAE (shared/kb/tests/fixtures/floor-inventory/expected/floor_model.json: una
+empresa inventada, con las direcciones en los rangos de documentación de la RFC 5737):
+- en la fusión de la PR #1159 (621800e3, sha256
+  e4cf453ca970e50dd4b0a6a9b00ec8d857ad0bf141599226d410f66cc81d5848), la base;
+- en afdf2b12 (sha256 e4882d71b39dcaaef4a443a99d487c81d0906cbdc7bc4b6b9017744897ffedc0), las posiciones
+  en los armarios de la PR #1160: position y elevation de los nodos comunes, sus ocho piezas nuevas en
+  los armarios (con sus anchors y enlaces installed-in), position_conflicts y position_errors;
+- en b232377b (sha256
+  3f676eccf757d684c453b927b4acc26029c306a7064125bfb06d955e2c2d4126), el inventario de la enmienda 3
+  de ADR-121: filas con tipo, estado y fuente, pilas con sus miembros, módulos, un panel de parcheo,
+  un clúster con sus máquinas, las fuentes con su evidencia, address_conflicts e inventory_errors.
+  Se unió a tres bandas (afdf2b12, b232377b y lo nuestro) sin conflictos.
+Lo que se le añadió, todo inventado:
+- la sala de servidores se llama «CPD»;
+- un quinto armario en el laboratorio (Rack L5), con un servidor cableado al switch del laboratorio
+  (ge-5, por los dos lados, y su port_link);
+- la tabla entera de cada switch: ge-1 a ge-24, usados o no (los nuevos, físicos y sin nada al otro
+  lado), en orden;
+- seis máquinas virtuales más en el primer hipervisor (una rejilla en su grupo) y cinco aplicaciones
+  en ellas, dos enlazadas a otras;
+- documentos ligados (tied, tie_links), aspectos, un elemento sin sitio (unanchored) y some_hidden.
+Nada real: ni nombres, ni direcciones, ni ids.

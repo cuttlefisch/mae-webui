@@ -9,6 +9,7 @@ import {
   componentesLector,
   configuracionLector,
   DIR_COMPONENTES,
+  ejecutar,
   ETIQUETA_LECTOR,
   fijacionLector,
   KB_LECTOR,
@@ -44,6 +45,43 @@ describe("la configuración del demonio del lector", () => {
     expect(tras("[oauth.site_home]")).toBe(`"${KB_LECTOR}" = "${PAGINAS_LECTOR.portada.id}"`);
     expect(tras("[oauth.site_title]")).toBe(`"${KB_LECTOR}" = "${TITULO_SITIO_LECTOR}"`);
     expect(c).not.toContain("webview_enabled");
+  });
+  it("con firmaObligatoria, como en un despliegue real: require_signed_content_ops en [collab.auth], y sin ella, nada", () => {
+    const con = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      editor: { origen: "https://127.0.0.1:9477", topeSesionS: 75, firmaObligatoria: true },
+    }).split("\n");
+    const k = "require_signed_content_ops = true";
+    expect(con.filter((l) => l === k)).toHaveLength(1);
+    // En [collab.auth]: después de su cabecera y antes de la tabla siguiente.
+    expect(con.indexOf(k)).toBeGreaterThan(con.indexOf("[collab.auth]"));
+    expect(con.indexOf(k)).toBeLessThan(con.indexOf("[oauth]"));
+    const sin = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      editor: { origen: "https://127.0.0.1:9477", topeSesionS: 75 },
+    });
+    expect(sin).not.toContain("require_signed_content_ops");
+    expect(c).not.toContain("require_signed_content_ops");
+  });
+  it("con segundoFactor: second_factor_amr «mfa» y su ventana, en [oauth]; sin él, nada", () => {
+    const con = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      segundoFactor: true,
+    }).split("\n");
+    const amr = 'second_factor_amr = ["mfa"]';
+    expect(con.filter((l) => l === amr)).toHaveLength(1);
+    expect(con).toContain("second_factor_max_age_secs = 900");
+    // En [oauth]: después de su cabecera y antes de la tabla siguiente.
+    const siguiente = con.findIndex((l, i) => i > con.indexOf("[oauth]") && l.startsWith("["));
+    expect(con.indexOf(amr)).toBeGreaterThan(con.indexOf("[oauth]"));
+    expect(con.indexOf(amr)).toBeLessThan(siguiente);
+    expect(c).not.toContain("second_factor");
   });
   it("con el editor a través del servidor: /ws, mis KB y la vinculación, solo desde el origen del servidor, dentro de [oauth]", () => {
     const e = configuracionLector({
@@ -200,5 +238,71 @@ describe("los componentes de los documentos (componentes/documentos)", () => {
     const datos = JSON.parse(f["aviso-copia.json"] ?? "") as Record<string, unknown>;
     expect(Object.keys(datos)).toEqual(["texto"]);
     expect(String(datos["texto"])).not.toMatch(/https?:|\.[a-z]{2,}\/|@/);
+  });
+});
+
+describe("las portadas de otras KB ([oauth.site_home])", () => {
+  it("cada una en la tabla, tras la del lector; la del lector no se pisa", () => {
+    const e = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      portadas: { "kb-espejo": "8d25f512-a46f-4fa8-9cbc-5f4c1e724a90", [KB_LECTOR]: "otra" },
+    }).split("\n");
+    const i = e.indexOf("[oauth.site_home]");
+    expect(e.slice(i + 1, i + 3)).toEqual([
+      expect.stringMatching(new RegExp(`^"${KB_LECTOR}" = `)),
+      '"kb-espejo" = "8d25f512-a46f-4fa8-9cbc-5f4c1e724a90"',
+    ]);
+    expect(e).not.toContain(`"${KB_LECTOR}" = "otra"`);
+  });
+  it("lo que no cabe en una cadena de TOML no arranca", () => {
+    expect(() =>
+      configuracionLector({
+        dir: "/d",
+        puerto: 9478,
+        puertoAuthentik: 9476,
+        portadas: { a: 'x"' },
+      }),
+    ).toThrow("no cabe en una cadena de TOML");
+  });
+});
+
+describe("los lectores por el claim del grupo (MAE #1294)", () => {
+  it("[directory] con source «claims» y cada KB con sus grupos; sin la opción, nada de [directory]", () => {
+    const con = configuracionLector({
+      dir: "/d",
+      puerto: 9478,
+      puertoAuthentik: 9476,
+      lectoresPorClaim: { "kb-a": ["g-uno", "g-dos"], "kb-b": ["g-tres"] },
+    });
+    expect(con).toContain(
+      '[directory]\nsource = "claims"\n[directory.kbs]\n"kb-a" = ["g-uno", "g-dos"]\n"kb-b" = ["g-tres"]\n',
+    );
+    expect(con).toContain('groups_claim = "groups"');
+    expect(configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476 })).not.toContain(
+      "[directory]",
+    );
+  });
+  it("un grupo o una KB que no cabe en una cadena de TOML no se escribe", () => {
+    for (const lectoresPorClaim of [{ "kb-a": ['g"x'] }, { 'kb"a': ["g"] }])
+      expect(() =>
+        configuracionLector({ dir: "/d", puerto: 9478, puertoAuthentik: 9476, lectoresPorClaim }),
+      ).toThrow(/TOML/);
+  });
+});
+
+// Una orden que falla sin escribir nada en stderr (docker create parado por el plazo) tiene que decir
+// por qué: antes, el error quedaba en «docker create imagen: » y nada más.
+describe("ejecutar: el error dice la causa", () => {
+  it("parada por el plazo, sin nada en stderr: la señal y el plazo", async () => {
+    await expect(
+      ejecutar(process.execPath, ["-e", "setTimeout(() => undefined, 10000)"], undefined, 200),
+    ).rejects.toThrow(/: parada por SIGTERM \(plazo de 200 ms\)$/);
+  });
+  it("sale con un código y escribe en stderr: el código y lo que escribió", async () => {
+    await expect(
+      ejecutar(process.execPath, ["-e", "process.stderr.write('sin sitio'); process.exit(3)"]),
+    ).rejects.toThrow(/: código 3: sin sitio$/);
   });
 });

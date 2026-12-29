@@ -180,6 +180,51 @@ describe("la vista previa del editor", () => {
     expect(compositor.peticiones[1]?.entrada).toEqual({ texto: "[[id:n2]]", enlaces: mapa });
   });
 
+  it("compone con las páginas de la papelera cuando llegan, y otra vez cuando cambian (antes, sin ellas)", async () => {
+    const { reloj, compositor, control, escribir } = montarConEnlaces();
+    escribir("[[id:b]]");
+    reloj.cumplir();
+    expect(compositor.peticiones[0]?.entrada).toEqual({ texto: "[[id:b]]", enlaces: {} });
+    compositor.peticiones[0]?.ok(vacia(""));
+    await asentar();
+    control.cambiaronLasBorradas({ b: "La borrada" });
+    reloj.cumplir();
+    expect(compositor.peticiones[1]?.entrada).toEqual({
+      texto: "[[id:b]]",
+      enlaces: {},
+      borradas: { b: "La borrada" },
+    });
+    compositor.peticiones[1]?.ok(vacia(""));
+    await asentar();
+    // Restaurada: ya no está en la papelera, y se compone otra vez sin ella.
+    control.cambiaronLasBorradas({});
+    reloj.cumplir();
+    expect(compositor.peticiones[2]?.entrada).toEqual({ texto: "[[id:b]]", enlaces: {} });
+  });
+
+  it("compone con los adjuntos del nodo cuando llegan, y otra vez al llegar (antes, sin ellos)", async () => {
+    const { reloj, compositor, control, escribir } = montarConEnlaces();
+    escribir("[[attachment:a.png]]");
+    reloj.cumplir();
+    expect(compositor.peticiones[0]?.entrada).toEqual({
+      texto: "[[attachment:a.png]]",
+      enlaces: {},
+    });
+    compositor.peticiones[0]?.ok(vacia(""));
+    await asentar();
+    const adjuntos = {
+      kb: "k",
+      lista: [{ name: "a.png", sha256: "a".repeat(64), media_type: "image/png" }],
+    };
+    control.cambiaronLosAdjuntos(adjuntos);
+    reloj.cumplir();
+    expect(compositor.peticiones[1]?.entrada).toEqual({
+      texto: "[[attachment:a.png]]",
+      enlaces: {},
+      adjuntos,
+    });
+  });
+
   it("dice qué avisos dio mae-org, una vez cada uno", async () => {
     const { reloj, compositor, estados, escribir } = montarConEnlaces();
     escribir("{{{time(%Y)}}}");
@@ -235,8 +280,35 @@ describe("adónde lleva un clic en un enlace de la vista previa", () => {
     expect(destinoDelClic(" \n#fn-1 ", base)).toEqual({ tipo: "dentro", id: "fn-1" });
     expect(destinoDelClic("#h-%C3%B1", base)).toEqual({ tipo: "dentro", id: "h-ñ" });
   });
+  it("una ruta de la app en este origen (otra página, el índice…), a ella en esta pestaña: ruta, consulta y ancla", () => {
+    expect(destinoDelClic("/_/editor/demo/nodo/n2?editor=editor-a#h-uno", base)).toEqual({
+      tipo: "app",
+      url: "/_/editor/demo/nodo/n2?editor=editor-a#h-uno",
+    });
+    expect(destinoDelClic("http://localhost:5179/_/editor/demo/", base)).toEqual({
+      tipo: "app",
+      url: "/_/editor/demo/",
+    });
+    expect(destinoDelClic("../../otra/nodo/x", base)).toEqual({
+      tipo: "app",
+      url: "/_/editor/otra/nodo/x",
+    });
+  });
+  it("la misma ruta en otro origen, o lo que no es una ruta de la app, a otra pestaña", () => {
+    const casos: [string, string][] = [
+      ["https://ejemplo.org/_/editor/demo/nodo/n2", "https://ejemplo.org/_/editor/demo/nodo/n2"],
+      ["//ejemplo.org/_/editor/demo/nodo/n2", "http://ejemplo.org/_/editor/demo/nodo/n2"],
+      [
+        "http://localhost:5180/_/editor/demo/nodo/n2",
+        "http://localhost:5180/_/editor/demo/nodo/n2",
+      ],
+      ["/_/editor/Demo/nodo/n2", "http://localhost:5179/_/editor/Demo/nodo/n2"],
+      ["/n2", "http://localhost:5179/n2"],
+    ];
+    for (const [h, url] of casos)
+      expect(destinoDelClic(h, base), h).toEqual({ tipo: "fuera", url });
+  });
   it("http(s), a otra pestaña, con la URL entera", () => {
-    expect(destinoDelClic("/n2", base)).toEqual({ tipo: "fuera", url: "http://localhost:5179/n2" });
     expect(destinoDelClic("https://ejemplo.org/a", base)).toEqual({
       tipo: "fuera",
       url: "https://ejemplo.org/a",
@@ -308,5 +380,17 @@ describe("el mapa de enlaces de una KB", () => {
         { id: "a.b", titulo: "Con punto" },
       ]),
     ).toEqual({ "a.b": { href: "/a.b", title: "Con punto" } });
+  });
+  it("con la URL que da quien compone (la app: la ruta de la página), y sin «.» ni «..» igual", () => {
+    expect(
+      mapaDeEnlaces(
+        [
+          { id: "n1", titulo: "Uno" },
+          { id: ".", titulo: "Punto" },
+          { id: "..", titulo: "Dos" },
+        ],
+        (id) => `/_/editor/demo/nodo/${encodeURIComponent(id)}`,
+      ),
+    ).toEqual({ n1: { href: "/_/editor/demo/nodo/n1", title: "Uno" } });
   });
 });

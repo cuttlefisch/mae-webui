@@ -12,6 +12,7 @@ import { docColeccion, estadoBase64 } from "../../src/demonio/kb.ts";
 import { leerColeccion } from "../../src/editor/proveedor.ts";
 import {
   compararComoMae,
+  EncarnacionCambiada,
   leerPaginaUnion,
   paginasMaximas,
   peticionUnion,
@@ -368,5 +369,69 @@ describe("kb/join por páginas", () => {
         new UnionImposible("kb/join sin estado de la colección"),
       );
     }
+  });
+});
+
+describe("la encarnación de la KB en kb/join (MAE, desde 0.14.339)", () => {
+  const base = { collection_state: estadoBase64(coleccion(["n1"])), principal: HB };
+  const leer = (incarnation: unknown) =>
+    leerPaginaUnion(incarnation === undefined ? base : { ...base, incarnation }, HB, undefined);
+
+  it("se lee como u64 en decimal; sin ella (un demonio de antes), 0n", () => {
+    expect(leer(undefined).encarnacion).toBe(0n);
+    expect(leer("0").encarnacion).toBe(0n);
+    expect(leer("123").encarnacion).toBe(123n);
+    expect(leer("18446744073709551615").encarnacion).toBe((1n << 64n) - 1n);
+  });
+
+  it("otra cosa no se adivina: UnionImposible", () => {
+    for (const v of [
+      0,
+      7,
+      null,
+      "",
+      "01",
+      "-1",
+      "1e3",
+      " 1",
+      "18446744073709551616",
+      "1".repeat(21),
+    ])
+      expect(() => leer(v), JSON.stringify(v)).toThrow(UnionImposible);
+  });
+
+  it("se aplica con cada página; si cambia entre páginas (una restauración a mitad), no se une", async () => {
+    const d = demonio(["a", "b", "c"], 1);
+    const conEncarnacion = (inc: (n: number) => string) => {
+      let n = 0;
+      return async (p: Record<string, unknown>) => ({
+        ...((await d.pedir(p)) as Record<string, unknown>),
+        incarnation: inc(n++),
+      });
+    };
+    const vistas: bigint[] = [];
+    const r = await unirsePorPaginas({
+      kb: "kb1",
+      huella: HB,
+      pedir: conEncarnacion(() => "9"),
+      aplicar: (_e, inc) => vistas.push(inc),
+      sigue: () => true,
+    });
+    expect(r).toBe(true);
+    expect(vistas).toStrictEqual([9n, 9n, 9n]);
+
+    const aplicadas: bigint[] = [];
+    await expect(
+      unirsePorPaginas({
+        kb: "kb1",
+        huella: HB,
+        pedir: conEncarnacion((n) => (n === 0 ? "9" : "10")),
+        aplicar: (_e, inc) => aplicadas.push(inc),
+        sigue: () => true,
+      }),
+    ).rejects.toThrow(EncarnacionCambiada);
+    // La primera página se aplicó; la de la otra encarnación, no. Y no es UnionImposible (que termina
+    // la sesión): quien llama vuelve a conectar.
+    expect(aplicadas).toStrictEqual([9n]);
   });
 });

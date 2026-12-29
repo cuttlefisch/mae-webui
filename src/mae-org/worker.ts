@@ -2,28 +2,23 @@
 // Worker de mae-org: compone (vista previa), resalta y da el formato fuera del hilo de la interfaz (ADR-0003).
 // mae-org se carga una vez, con su huella comprobada, en la primera petición.
 import wasmUrl from "../../vendor/mae-org/mae_org_wasm.wasm?url";
+import { unaVez } from "../comun/una-vez.ts";
 import { cargarMaeOrg, HuellaIncorrecta } from "./cargar";
 import { componer } from "./componer";
 import { formato } from "./formato";
 import type { Peticion, Respuesta } from "./protocolo";
 import { resaltar, ResaltadoPorSeccion } from "./resaltado";
 
-let maeOrg: ReturnType<typeof cargarMaeOrg> | undefined;
-
-function cargar(): ReturnType<typeof cargarMaeOrg> {
-  maeOrg ??= fetch(wasmUrl)
-    .then(async (r) => {
+const cargar = unaVez(
+  () =>
+    fetch(wasmUrl).then(async (r) => {
       if (!r.ok) throw new Error(`no se pudo descargar el WASM de mae-org (${String(r.status)})`);
       return cargarMaeOrg(await r.arrayBuffer());
-    })
-    .catch((e: unknown) => {
-      // Un fallo de red es pasajero: la siguiente petición vuelve a intentarlo. Una huella incorrecta
-      // no: el fichero servido no es el fijado y reintentar no lo arregla.
-      if (!(e instanceof HuellaIncorrecta)) maeOrg = undefined;
-      throw e;
-    });
-  return maeOrg;
-}
+    }),
+  // Un fallo de red es pasajero: la siguiente petición vuelve a intentarlo. Una huella incorrecta
+  // no: el fichero servido no es el fijado y reintentar no lo arregla.
+  (e) => e instanceof HuellaIncorrecta,
+);
 
 // El resaltado por sección de cada documento abierto: guarda las secciones de su último
 // análisis. Como mucho unos pocos (una pestaña tiene uno; los que se cierran sin olvidar, el más

@@ -202,6 +202,10 @@
   font-size: 0.8rem;
   cursor: pointer;
 }
+/* A quien solo lee no le sale (papel-kb.ts): su display ganaría al del atributo. */
+.nueva-pagina[hidden] {
+  display: none;
+}
 .nueva-pagina > svg {
   width: 14px;
   height: 14px;

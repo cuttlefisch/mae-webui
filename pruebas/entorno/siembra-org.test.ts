@@ -6,10 +6,12 @@
 // vuelta (exportar y comparar con N(F), byte a byte) la hace entorno.sh después, con el demonio
 // parado. Y el lector, que entorno.sh da de alta como viewer (kb member, MAE #887, 0.14.150), la lee
 // con kb/query.list y get: cada nodo, compuesto con sus campos, es N(F) de su vector. Y editor-a,
-// editora: cambia títulos con el editor de verdad (por C), y la vuelta comprueba lo que
+// editora: cambia títulos, campos y cuerpos con el editor de verdad (por C), y la vuelta comprueba lo que
 // exporta MAE de esos nodos contra lo esperado (cambios.json), sacado de N(F) a mano.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { collab, getSyncedVersion, sendableUpdates } from "@codemirror/collab";
+import { EditorState } from "@codemirror/state";
 import { afterAll, describe, expect, it } from "vitest";
 import { abrirComo } from "../../desarrollo/entorno.ts";
 import { arrancarPasarela } from "../../desarrollo/pasarela-c.ts";
@@ -249,6 +251,50 @@ describe.skipIf(!dir)("la siembra de MAE con los vectores de org-literal-v1", ()
         v01.ponerPropiedad("ID", null);
       }).toThrow(CampoInvalido);
       return [v02, v05, v01];
+    });
+  });
+
+  /** Cambia el cuerpo de un nodo como una pestaña: un CodeMirror con collab, y lo empuja. */
+  function cambiarCuerpo(n: NodoCompartido, busca: string, pon: string): void {
+    const doc = n.autoridad.texto;
+    const desde = doc.indexOf(busca);
+    expect(desde, `«${busca}» en el cuerpo`).toBeGreaterThanOrEqual(0);
+    const estado = EditorState.create({
+      doc,
+      extensions: [
+        collab({ startVersion: n.autoridad.version, clientID: "vuelta" }),
+        EditorState.lineSeparator.of("\n"),
+      ],
+    }).update({ changes: { from: desde, to: desde + busca.length, insert: pon } }).state;
+    n.empujar(getSyncedVersion(estado), sendableUpdates(estado));
+    expect(n.autoridad.texto).toBe(doc.replace(busca, () => pon));
+  }
+
+  it("editor-a cambia el cuerpo (una sección nueva con enlace, tabla, bloque y caracteres de fuera del BMP; y un texto sin salto final): al exportar sale ese texto, byte a byte, y nada más cambia", async () => {
+    await conEditor(async (abrir) => {
+      // v01: se sustituye un párrafo por texto, una sección con lo que se escribe de verdad, y nada más.
+      const v01 = await abrir(0);
+      const nuevo = [
+        "Texto cambiado.",
+        "",
+        "** Una sección nueva 𝄞",
+        "Un [[id:0f000000-0000-4000-8000-000000000102][enlace]] y *negrita*.  ",
+        "",
+        "| a | ñ |",
+        "|---+---|",
+        "| 1 | € |",
+        "",
+        "#+begin_src sh",
+        "\techo 'con tabulador' $HOME $& $1",
+        "#+end_src",
+      ].join("\n");
+      cambiarCuerpo(v01, "Texto.", nuevo);
+      esperar(0, (t) => t.replace("* Ñandú\nTexto.\n", () => `* Ñandú\n${nuevo}\n`));
+      // v02: sin salto de línea al final, y así tiene que seguir.
+      const v02 = await abrir(1);
+      cambiarCuerpo(v02, "😀", "😀, y más");
+      esperar(1, (t) => t.replace(/😀$/u, "😀, y más"));
+      return [v01, v02];
     });
   });
 

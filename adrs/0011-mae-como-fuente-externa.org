@@ -1,4 +1,5 @@
 #+title: ADR-0011 — MAE como fuente externa
+#+ESTADO_ADR: Aceptada
 
 * Estado
 

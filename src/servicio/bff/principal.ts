@@ -11,6 +11,7 @@
 // Al registro, solo líneas de estado: nada de la configuración que sea secreto, nada de una petición.
 import { ConfiguracionInvalida, leerConfiguracion, leerConTope, resumen } from "./configuracion.ts";
 import { crearParada } from "./parada.ts";
+import { createServer } from "node:http";
 import { crearServidor } from "./servidor.ts";
 
 function arrancar(): void {
@@ -30,14 +31,26 @@ function arrancar(): void {
     console.error(`servidor: no arranca: ${e instanceof Error ? e.message : "error"}`);
     process.exit(2);
   }
-  const { servidor, cerrar, cuentasFinales } = creado;
+  const { servidor, cerrar, cuentasFinales, atenderInterno } = creado;
   servidor.on("error", (e: NodeJS.ErrnoException) => {
     console.error(`servidor: no se puede escuchar: ${e.code ?? e.name}`);
     process.exit(1);
   });
-  servidor.listen(c.escucha.puerto, c.escucha.direccion, () => {
-    console.log(resumen(c));
-  });
+  // El puerto interno (la salud y las métricas), y después el público. Si el interno no se puede abrir,
+  // sale con 1: una plataforma que vigila un puerto que no está daría al servidor por caído.
+  const escucharPublico = () => {
+    servidor.listen(c.escucha.puerto, c.escucha.direccion, () => {
+      console.log(resumen(c));
+    });
+  };
+  if (c.interno !== undefined && atenderInterno !== null) {
+    const interno = createServer(atenderInterno);
+    interno.on("error", (e: NodeJS.ErrnoException) => {
+      console.error(`servidor: no se puede escuchar (interno): ${e.code ?? e.name}`);
+      process.exit(1);
+    });
+    interno.listen(c.interno.puerto, c.interno.direccion, escucharPublico);
+  } else escucharPublico();
   const parar = crearParada(servidor, cerrar, {
     salir: (codigo) => {
       cuentasFinales();

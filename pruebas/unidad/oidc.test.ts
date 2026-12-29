@@ -13,9 +13,11 @@ import {
   base64url,
   basica,
   comprobarConfiguracion,
+  ErrorDeToken,
   MENSAJE_SIN_SEGUNDO_FACTOR,
   MENSAJE_TERMINADA,
   reclamaciones,
+  ProveedorSinRespuesta,
   retoS256,
   SesionOidc,
   SinSesion,
@@ -39,6 +41,83 @@ async function dentro(p: Proveedor = new Proveedor()): Promise<{ p: Proveedor; s
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("un proveedor que no contesta no es una entrada negada (ProveedorSinRespuesta)", () => {
+  it("la red, o un 5xx, al descubrimiento o al canje: ProveedorSinRespuesta; un 4xx del canje, no", async () => {
+    const intento = async (p: Proveedor) => {
+      const s = p.sesion();
+      const vuelta = p.autorizar(await s.iniciar());
+      return s.completar(vuelta).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    };
+    // El canje: la red, y un 5xx.
+    let p = new Proveedor();
+    const bien = p.pedir;
+    let falla = false;
+    p.pedir = (u, i) =>
+      falla && u.includes("token") ? Promise.reject(new TypeError("fetch failed")) : bien(u, i);
+    const s0 = p.sesion();
+    const v0 = p.autorizar(await s0.iniciar());
+    falla = true;
+    expect(
+      await s0.completar(v0).then(
+        () => undefined,
+        (e: unknown) => e,
+      ),
+    ).toBeInstanceOf(ProveedorSinRespuesta);
+    p = new Proveedor();
+    p.errorToken = { estado: 502, error: "x" };
+    expect(await intento(p)).toBeInstanceOf(ProveedorSinRespuesta);
+    // Que no da abasto (429, 408): tampoco es una negativa.
+    for (const estado of [429, 408]) {
+      p = new Proveedor();
+      p.errorToken = { estado, error: "x" };
+      expect(await intento(p), String(estado)).toBeInstanceOf(ProveedorSinRespuesta);
+    }
+    // Un corte a mitad del cuerpo del punto de token.
+    p = new Proveedor();
+    const entero = p.pedir;
+    p.pedir = async (u, i) => {
+      const r = await entero(u, i);
+      return u.includes("token")
+        ? { status: r.status, text: () => Promise.reject(new TypeError("terminated")) }
+        : r;
+    };
+    expect(await intento(p)).toBeInstanceOf(ProveedorSinRespuesta);
+    // Un 4xx: el proveedor contestó y dijo que no.
+    p = new Proveedor();
+    p.errorToken = { estado: 400, error: "invalid_grant" };
+    const negado = await intento(p);
+    expect(negado).toBeInstanceOf(ErrorDeToken);
+    expect(negado).not.toBeInstanceOf(ProveedorSinRespuesta);
+    // Un código que no es ASCII imprimible (con un NUL, authentik contesta 500): no se
+    // canjea, es una negativa, y el punto de token no se entera.
+    for (const code of ["a\u0000b", "\u0000", "ñ", "a".repeat(2049)]) {
+      p = new Proveedor();
+      const delProveedor = p.pedir;
+      let alToken = 0;
+      p.pedir = (u, i) => {
+        if (u.includes("token")) alToken++;
+        return delProveedor(u, i);
+      };
+      const s1 = p.sesion();
+      const v1 = p.autorizar(await s1.iniciar());
+      const e1 = await s1.completar({ ...v1, code }).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e1, JSON.stringify(code.slice(0, 5))).toBeInstanceOf(Error);
+      expect(e1).not.toBeInstanceOf(ProveedorSinRespuesta);
+      expect(alToken).toBe(0);
+    }
+    // El descubrimiento, que no contesta: ya al empezar.
+    p = new Proveedor();
+    p.pedir = () => Promise.reject(new TypeError("fetch failed"));
+    await expect(p.sesion().iniciar()).rejects.toBeInstanceOf(ProveedorSinRespuesta);
+  });
 });
 
 describe("PKCE (RFC 7636)", () => {
@@ -315,6 +394,21 @@ describe("token(): cada token, una vez; los siguientes, renovados", () => {
     expect(await s.token()).toBe(p.dados[1]);
   });
 
+  it("una renovación con un 5xx, aunque diga invalid_grant, no termina la sesión: el proveedor no contestó bien (antes, sí la terminaba)", async () => {
+    const { p, s } = await dentro();
+    await s.token();
+    p.errorToken = { estado: 503, error: "invalid_grant" };
+    const e = await s.token().then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(ProveedorSinRespuesta);
+    expect(e).not.toBeInstanceOf(SinSesion);
+    expect(s.estado.estado).toBe("dentro");
+    p.errorToken = undefined;
+    expect(await s.token()).toBe(p.dados[1]);
+  });
+
   it("un token renovado de otra persona (otro sub): fuera, nunca se sigue como otro", async () => {
     const { p, s } = await dentro();
     await s.token();
@@ -502,15 +596,18 @@ describe("nunca se guardan ni salen", () => {
     expect(tocado).toEqual([]);
   });
 
-  it("el único almacenamiento del SharedWorker es el de la copia recordada (copias-dispositivo.ts), y solo guarda la copia", () => {
+  it("el único almacenamiento del SharedWorker es el de la clave de este dispositivo (clave-dispositivo.ts), y solo guarda el registro envuelto", () => {
     const texto = readFileSync(
-      new URL("../../src/editor/copias-dispositivo.ts", import.meta.url),
+      new URL("../../src/editor/clave-dispositivo.ts", import.meta.url),
       "utf8",
-    );
+    )
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*"))
+      .join("\n");
     expect(texto).not.toMatch(/localStorage|sessionStorage|document\.cookie|caches\.|cookieStore/);
-    // Lo que se pone en la base: la huella y la copia, nada más.
+    // Lo que se pone en la base: solo los campos del registro (soloElRegistro), nada más.
     expect(texto.match(/\.put\(/g)?.length).toBe(1);
-    expect(texto).toContain("t.put({ huella: c.huella, copia: c.copia }, cuenta)");
+    expect(texto).toContain("t.put(soloElRegistro(r), r.huella)");
   });
 
   it("el código de oidc.ts y de sesion.ts no nombra ningún almacenamiento", () => {

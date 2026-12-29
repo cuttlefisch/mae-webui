@@ -1,4 +1,5 @@
 #+title: ADR-0001 — Alcance: una KB nativa de MAE
+#+ESTADO_ADR: Propuesta
 
 * Estado
 

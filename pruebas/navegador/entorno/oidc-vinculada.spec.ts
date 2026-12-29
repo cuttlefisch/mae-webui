@@ -44,6 +44,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
 } from "../../../src/demonio/kb.ts";
 import { aBase64 } from "../../../src/comun/base64.ts";
 import { ALCANCES } from "../../../src/editor/oidc.ts";
@@ -62,7 +63,9 @@ import {
 const TOPE_S = TOPE_SESION_S.pruebas;
 const AVISO_S = 60;
 
-test.describe.configure({ mode: "serial", timeout: 240_000 });
+// Cada prueba se prepara sola (vincula, desvincula, entra): una que falla no deja sin correr a las
+// demás. De una en una lo hace la configuración (workers: 1 con OIDC), no el modo.
+test.describe.configure({ mode: "default", timeout: 240_000 });
 
 const kb = `vinculada-${randomBytes(4).toString("hex")}`;
 const CLAVE = "editor-c" as const;
@@ -74,13 +77,14 @@ async function crearKb(nombre: string): Promise<void> {
   try {
     const id = idClienteKb(huellaEditor("editor-a"), 0n);
     const nodo = { id: "n1", titulo: "Uno", cuerpo: "* Uno\n", creado: "0" };
-    await a.pedir("kb/share", {
+    const compartida = await a.pedir("kb/share", {
       kb_id: nombre,
       name: nombre,
       creator: "editor-a",
       collection_state: estadoBase64(docColeccion(nombre, "editor-a", [nodo], id)),
       nodes: [{ id: "n1", state: estadoBase64(docNodo(nodo, id)) }],
     });
+    await comprobarSembrados((m, p) => a.pedir(m, p), nombre, ["n1"], compartida);
     await a.pedir("kb/add_member", {
       kb_id: nombre,
       member: HUELLA(),
@@ -194,7 +198,7 @@ async function anaEnLaPrueba(browser: Browser): Promise<CuentaProveedor> {
   return usuario1;
 }
 
-test("sin navegador, vinculada: hello con la huella vinculada y el plazo del tope; edita; renovar mueve el plazo (una firma cambiada, no); quien no renueva, 4401 al tope; desvinculada, 4403 al renovar", async ({
+test("sin navegador, vinculada: hello con la huella vinculada y el plazo del tope; edita; renovar mueve el plazo (una firma cambiada, no); quien no renueva, 4401 al tope; desvinculada, 4410 (revocada) al renovar", async ({
   browser,
   browserName,
 }) => {
@@ -299,12 +303,13 @@ test("sin navegador, vinculada: hello con la huella vinculada y el plazo del top
       .poll(() => enElDemonio(nombre, "n1"), { timeout: 30_000 })
       .toContain("tras renovar. ");
 
-    // Desvinculada, la renovación siguiente cierra la sesión: 4403 (principal_changed).
+    // Desvinculada, la clave queda revocada (MAE v0.14.309, ADR-098 enmienda 5): el demonio cierra la
+    // sesión en la trama siguiente, 4410 (key_revoked). Antes de 309, 4403 (principal_changed).
     await desvincular(cuenta);
     const cierreA = await A.s.cierre((TOPE_S + 15) * 1000);
     renovando = false;
     await renovaciones;
-    expect(cierreA.codigo).toBe(4403);
+    expect(cierreA.codigo).toBe(4410);
   } finally {
     A.s.cerrar();
     B.s.cerrar();
@@ -384,6 +389,22 @@ test("sin navegador, sin vincular: 403 identity_not_bound en /ws/ticket, y kb/qu
     200,
     { kbs: [] },
   ]);
+  // El control: la misma pregunta, vinculada a una clave editora de una KB, sí la lista.
+  await vincular(cuenta, CLAVE);
+  const nombre = `${kb}-control`;
+  await crearKb(nombre);
+  try {
+    const v = await postJson("/", await cuenta.acceso(), {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "kb/query.my_kbs",
+      params: {},
+    });
+    const kbs = (JSON.parse(v.cuerpo) as { result?: { kbs?: { kb_id?: unknown }[] } }).result?.kbs;
+    expect(kbs?.map((k) => k.kb_id)).toContain(nombre);
+  } finally {
+    await desvincular(cuenta);
+  }
 });
 
 test("sin navegador, fuera del grupo del demonio (usuario3): 403 group_required en /ws/ticket, en kb/query.* y en /identity/challenge", async ({

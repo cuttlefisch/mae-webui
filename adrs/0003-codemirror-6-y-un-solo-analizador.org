@@ -1,4 +1,5 @@
 #+title: ADR-0003 — Editor CodeMirror 6, con el analizador de MAE como única gramática
+#+ESTADO_ADR: Aceptada
 
 * Estado
 

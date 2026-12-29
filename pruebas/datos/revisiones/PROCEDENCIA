@@ -1,39 +1,75 @@
 Procedencia de los ficheros de esta carpeta: los ejemplos de la API de revisión de MAE (ADR-113,
-enmienda 4, E12), copiados byte a byte, sin tocar. No se editan aquí: si MAE los cambia, se vuelven a
+enmienda 4), copiados byte a byte, sin tocar. No se editan aquí: si MAE los cambia, se vuelven a
 copiar de su commit y se cambian juntos esta nota y sus huellas. La prueba
 pruebas/unidad/revisiones-datos.test.ts comprueba que cada fichero tiene su huella y que no hay otro.
 
 Repositorio: https://github.com/cuttlefisch/mae.git
-Rama: main (con PR-5, cuttlefisch/mae#1035)
-Commit: 92bfeab0e0831efb79074b8ca5aaedf1e75d3d4a
+Rama: main (la etiqueta v0.14.346)
+Commit: 8ec8fe1b8053ed851c58cbfc9b1d8ce18f76eb45
 Ruta: docs/verification/fixtures/review-api/
-Copiados: 2026-11-26. Los 23 son los de este commit. Frente a los anteriores (03d4087a y
-e2b5f4f2) cambiaron act, events, pending, query_get_revision, request y status, y hay uno nuevo,
-query_published (la vista publicada de kb/query.get y list).
+Copiados: 2026-11-26, el 2026-12-05 de cf71d804 (v0.14.260), el 2026-12-08 de 9c72c6e4 (v0.14.278), el
+2026-12-08 de 38670593 (v0.14.282) y el 2026-12-08 de e0d14521 (v0.14.283, el demonio fijado): los 28 de
+este commit. Frente a 38670593 hay uno nuevo, my_pending (kb/review.my_pending: lo que espera a quien
+pregunta en todas sus KB, ADR-117). Los demás, idénticos byte a byte. En 343c1dd6 (v0.14.289, el
+demonio fijado desde el 2026-12-08) los 28 son los mismos bytes que en e0d14521: no se copió nada. En
+afc20b42 (v0.14.291, el demonio fijado desde el 2026-12-08), también.
+El 2026-12-09, de 9c77257e (v0.14.296, el demonio fijado desde el 2026-12-09): query_search_published
+(la búsqueda por palabras de #1237: matched, next_offset y highlight en cada resultado; las capacidades
+de quien solo lee, con floor_map false, #1238) y reader_view (la búsqueda de quien lee lista matched y
+next_offset). Los otros 26, los mismos bytes.
+El 2026-12-13, de a0546fa8 (v0.14.299, el demonio fijado desde el 2026-12-13): query_search_published
+(sus capacidades dicen también read_only, false, y seed, null). Los otros 27, los
+mismos bytes.
+En db64a2cf (v0.14.303, el demonio fijado desde el 2026-12-14) los 28 son los mismos bytes que en
+a0546fa8: no se copió nada. En 62a325b4 (v0.14.304, fijado el 2026-12-14), también.
+El 2026-12-15, de f259bbfe (v0.14.309): query_published y reader_view (targets y targets_truncated,
+#1255) y query_search_published (highlight_languages en sus capacidades, #1258). Solo añaden
+campos. Los otros 25, los mismos bytes.
+En 165f8379 (v0.14.314, el demonio fijado desde el 2026-12-15) los 28 son los mismos bytes que en
+f259bbfe: no se copió nada. En de598db0 (v0.14.326, fijado el 2026-12-16), también. En df182486
+(v0.14.330, fijado el 2026-12-21), también.
+El 2026-12-28, con el pin en 676fbfd9 (v0.14.345): los 28, iguales byte a byte a los de 3249a006
+(comparados por su sha256), así que no se copia ninguno.
+El 2026-12-28, con el pin en 8ec8fe1b (v0.14.346): los 28, iguales byte a byte otra vez.
+
+El 2026-12-23, de 66fd6b79 (v0.14.339; 16a8922f, v0.14.340, los da iguales): policy y set_policy (forbid_self_approval, MAE #1318) y
+reader_view (un campo más); los demás, idénticos byte a byte a los de df182486. En 16a8922f (v0.14.340), los mismos que en 66fd6b79.
+
+El 2026-12-25, de 3249a006 (v0.14.343): act y approve (acknowledgeable en las negativas de la
+autoaprobación y, con forbid_self_approval, policy; approve con tres casos nuevos, MAE #1330), policy y
+set_policy (los campos de la clasificación de la enmienda 7: classification_key,
+classification_required, classification_lowering_acts y vocabulary_node, MAE #1325, v0.14.341; set_policy
+con agent_forbidden para un agente que los pone) y request (classification_missing). Los otros 23, los
+mismos bytes que en 16a8922f.
 
 SHA-256 de cada fichero (el formato de sha256sum: «sha256sum -c» lo comprueba desde esta carpeta,
 con las líneas que siguen):
 
-cab46b77cdbae4970c0288d418e8372dbd77dd10c31b400d7451d99219d63cbd  act.json
+228b135d338c7bb736e9ade92e541556634eda7eb916a4cd086a7d41dec91a46  act.json
 dce5b57c57d2e213e7d306724627454f2c6adff2f932c94aebb94d6d738484c5  annul_attachment.json
-fda352dfab6accddaca6e4d3aa573384748bf54278da7b99872f4464389d9891  approve.json
+5fe773f25f7be768e1252f0b66fd955b1d165594c25973f25d4cfa216278ca01  approve.json
 f391c83b778146ad3a58863bce7b50052b320a4e3a938f884363ebfb74aacf06  attach_controlled_copy.json
 baa65253291810eaf4b837ec304b8ce046e8b0b67a534e1b25677b4e80fa8309  attach_rendered_pdf.json
 67507e0ae6ed2fe738fa5aa908cbf8ca15ffdb8605765ad0a8dcdfca9b94d7f6  attach_signed_pdf.json
 e6bb96e9cf71256e14cadd491b7ea39fa7c9c9f658f15af727d46f3e882569c7  blob_upload.json
+76b663f083ce4b989ea3b539303076e790c017f703b453f39b406d0fe1af0aeb  by_code.json
 3b8408adcd7f8fda8383881a0dde0bae4965675a5a3a1e622b8b5021ae8a1ede  cli_import.json
 3443c5d29e0144d39e69c35a6e3877d07305697699f9bc8544abaa76ca6234d6  delete_attachment.json
 7b4fedbc29184273ed1a95b9bd1cab36247fd783b4b608a6c00dba511ccd79e9  derogate.json
 068e01509426e7376972800564c1d9a930a5603e185d2480b3695385f2defe72  enter_into_force.json
 82256d9fa774791c265f1bf04bb60d03fccf3323e076e034f91a2e574174400b  events.json
 2a15bef13c59e4c3f9777a14bdc48cd99a81044cf4fe48bb68032168f36e0046  in_force.json
+bf639fd15e43d54fa87d851585171669123456f18c66c0d9b80490ea6f961878  my_pending.json
 482df5679fe65a1b769c8179eed8cfca832e546bf4093e00bc01bcc4d82415de  other_surface_refusals.json
 56f498d2fbeebacf2ef0833227d280c86febee30a6b60d57ae61b522ebd2fa21  pending.json
+9ca26570df63fcf8b14b4ff1cae1f20ff1f82fa73b3348d220ea09625aecb03f  policy.json
 843b78eb5b309c860e830792646b0a9101b055506b1720ac0375b9e6fcc7defb  query_get_revision.json
-40c208fc8ab0941d0903ccefe38c1788a728eb89e7afb1c5e95b1534b641c021  query_published.json
+48ea12933acdaa19888084dbf865443c69bbbd6361ff4001a3b4f606bf0927a8  query_published.json
+cc596c2fdfde3099c04d99ab73c53924df0622775b84353fdccd313f278daa4d  query_search_published.json
+6a6b948cbbdde03d7dfc7f2b8a08b5e30a50f01cda5d83a77898b5267bc963bb  reader_view.json
 e4a876cfa176780176506bdb90e7bd58898d003ab51c51fa3e61e1380607062c  reject.json
-670efc429cce06ea87bff68dd2705de1c730499a3086df2f91c8f668adf7bd34  request.json
+1e1301f3e6f2e87faa3cd33bdda7e27531ca468a92544a6fd1d7fa1dd3cf7b1f  request.json
 2d5ce7b43f1e709cd2ca5a644353ba7c5a3615c118ea198e5f4da5d13aa50453  set_code.json
-7b5345c53361407570727fa83217be4ab5c289173ba3313fe60bde09202f582e  set_policy.json
+4b28602f471bd3fa753a3c8e1c7d774c3edd335d214859cdf6e9d793fe3905f8  set_policy.json
 211391145d37ca45d4049a5f4f36e3ac35208cfeeb04adf2a83aa36c06f59428  status.json
 bd89c0f5d956a0c6eab7606e371e0725c8073308d89996ff9bec2057c0cb322a  withdraw.json

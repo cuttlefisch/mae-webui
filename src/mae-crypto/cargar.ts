@@ -6,27 +6,16 @@
 // las opciones de prueba del cargador. La construcción de producción no las nombra
 // (pruebas/unidad/construccion-clave.test.ts lo comprueba en lo construido).
 import { instantiate, type MaeCrypto } from "mae-crypto";
+import { checkWasmDigest, HuellaIncorrecta } from "../comun/huella-wasm.ts";
 import { WASM_SHA256 } from "./huella.ts";
 
-export class HuellaIncorrecta extends Error {
-  override readonly name = "HuellaIncorrecta";
-}
-
-async function sha256(bytes: ArrayBuffer): Promise<string> {
-  const resumen = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(resumen), (b) => b.toString(16).padStart(2, "0")).join("");
-}
+export { HuellaIncorrecta };
 
 /** Una instancia nueva de mae-crypto, de una copia de `bytes` con la huella fijada. */
 export async function cargarMaeCrypto(bytes: ArrayBuffer): Promise<MaeCrypto> {
   // Se compruebe y se instancie la misma copia: quien pasó los bytes no puede cambiarlos entre las dos
   // cosas.
   const copia = bytes.slice(0);
-  const huella = await sha256(copia);
-  if (huella !== WASM_SHA256) {
-    throw new HuellaIncorrecta(
-      `el WASM de mae-crypto tiene la huella ${huella}, no la fijada ${WASM_SHA256}`,
-    );
-  }
+  await checkWasmDigest(copia, WASM_SHA256, "mae-crypto");
   return instantiate(copia);
 }

@@ -33,6 +33,9 @@ export interface PageText {
   /** The rendered page (the sandboxed frame) and its state line. */
   renderedRegion: string;
   frameTitle: string;
+  /** The «copy link» button on a heading with an ID: its name, and once copied. */
+  copySectionLink: string;
+  sectionLinkCopied: string;
   upToDate: string;
   upToDateWarns: (kinds: string) => string;
   updating: string;
@@ -41,6 +44,20 @@ export interface PageText {
   saveCopy: string;
   backToIndex: string;
   couldNotOpen: (page: string, why: string) => string;
+  /** What the page says when it can't be edited (estado-conexion.ts, textoDeModo). */
+  readOnly: string;
+  pageRemoved: string;
+  /** The KB became read-only while the page was open (MAE kb_read_only): what is typed isn't saved. */
+  kbNowReadOnly: string;
+  /** MAE went back to an earlier copy while the page was open: what is on screen may not be saved. */
+  pageRestored: string;
+  /** Al abrir una página que no está en la KB (borrada, en la papelera, o una dirección mal escrita). */
+  notInKb: string;
+  pageStopped: (message: string) => string;
+  /** Who else is on the page, by name (a list already joined). */
+  present: (names: string) => string;
+  /** Names sort in this locale. */
+  locale: string;
 }
 
 const es: PageText = {
@@ -66,6 +83,8 @@ const es: PageText = {
   previewHint: "La página como la verá el lector, al lado",
   renderedRegion: "La página",
   frameTitle: "vista previa",
+  copySectionLink: "Copiar el enlace de este apartado",
+  sectionLinkCopied: "Enlace copiado",
   upToDate: "al día",
   upToDateWarns: (k) => `al día; mae-org avisa: ${k}`,
   updating: "actualizando…",
@@ -73,6 +92,16 @@ const es: PageText = {
   saveCopy: "Guardar una copia",
   backToIndex: "Volver al índice",
   couldNotOpen: (p, why) => `no se pudo abrir ${p}: ${why}`,
+  readOnly: "Solo lectura: puedes leerla, no cambiarla.",
+  pageRemoved: "Esta página ya no está en la KB.",
+  kbNowReadOnly:
+    "Esta KB ya es de solo lectura: los cambios de esta página no se guardan. Lo que escribiste, con «Guardar una copia».",
+  pageRestored:
+    "La KB ha vuelto a una copia anterior, y parte de lo que ves aquí ya no está guardado. Copia lo que necesites y vuelve a abrir la página para seguir.",
+  notInKb: "Esta página no está en la KB: puede que se haya borrado (o que la dirección esté mal).",
+  pageStopped: (m) => `Esta página está parada: ${m}`,
+  present: (n) => `En esta página: ${n}`,
+  locale: "es-ES",
 };
 
 const en: PageText = {
@@ -98,6 +127,8 @@ const en: PageText = {
   previewHint: "The page as readers will see it, alongside",
   renderedRegion: "The page",
   frameTitle: "preview",
+  copySectionLink: "Copy this section's link",
+  sectionLinkCopied: "Link copied",
   upToDate: "up to date",
   upToDateWarns: (k) => `up to date; mae-org warns: ${k}`,
   updating: "updating…",
@@ -105,6 +136,16 @@ const en: PageText = {
   saveCopy: "Save a copy",
   backToIndex: "Back to the index",
   couldNotOpen: (p, why) => `could not open ${p}: ${why}`,
+  readOnly: "Read only: you can read this page, not change it.",
+  pageRemoved: "This page is no longer in the KB.",
+  kbNowReadOnly:
+    "This KB is now read-only: changes to this page aren't saved. Keep what you wrote with “Save a copy”.",
+  pageRestored:
+    "The KB has gone back to an earlier copy, and some of what you see here is no longer saved. Copy what you need, then open the page again to go on.",
+  notInKb: "This page isn't in the KB: it may have been deleted (or the address is wrong).",
+  pageStopped: (m) => `This page has stopped: ${m}`,
+  present: (n) => `On this page: ${n}`,
+  locale: "en-GB",
 };
 
 export const PAGE_TEXT: Readonly<Record<Language, PageText>> = { es, en };

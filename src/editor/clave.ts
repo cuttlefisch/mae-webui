@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La clave de miembro en la página de la clave (ADR-0017): generarla, vincularla a la cuenta del
-// proveedor por prueba de posesión, guardar su copia cifrada y olvidarla. Sin DOM: la página
-// (clave-vista.ts) pinta lo que esto dice.
+// La clave de miembro en la página de la clave (ADR-0017, enmienda del 2026-12-04): crearla, guardarla
+// envuelta en este dispositivo, vincularla a la cuenta del proveedor por prueba de posesión, hacer su
+// copia cifrada y abrir una copia. Sin DOM: la página (clave-vista.ts) pinta lo que esto dice.
 //
-// - La clave vive solo aquí, en la memoria de esta página: en una instancia de mae-crypto propia, que
-//   nace con la clave y se retira (dispose: su memoria entera a cero) al olvidarla. Nunca se escribe
-//   en localStorage, sessionStorage, IndexedDB, cookies ni ningún otro almacén, y su semilla nunca sale
-//   del módulo (no se llama a exportSeed ni a importSeed): solo cifrada, en la copia (backupSeal).
+// - La clave vive en la memoria de esta página solo mientras dura cada paso, en una instancia de
+//   mae-crypto propia, que nace con ella y se retira (dispose: su memoria entera a cero) al olvidarla.
+//   Su semilla sale del módulo (exportSeed) solo para envolverla (clave-dispositivo.ts: AES-GCM-256 con
+//   una clave de WebCrypto no extraíble) y entra (importSeed) solo desde ahí: sus bytes, a cero en
+//   cuanto se usan. Nunca se escribe en claro en ningún almacén, ni va a ninguna parte: al
+//   SharedWorker, que la guarda en IndexedDB, solo va la clave envuelta.
 // - El reto se firma con lo que dice la sesión, nunca con lo que dice el reto: la audiencia (el
 //   canonical_resource_uri del demonio), el emisor y el sujeto, los de la sesión del servidor (/_/yo),
 //   que da el SharedWorker con el reto. Sin audiencia, no se vincula. mae-crypto se niega a firmar un
 //   reto que no los nombra byte a byte.
-// - La copia: el sobre v1 de mae-crypto (argon2id, XChaCha20-Poly1305, la huella en los datos
-//   asociados), con una frase de al menos MINIMO_FRASE caracteres, y confirmada.
+// - La copia (opcional): el sobre v1 de mae-crypto (argon2id, XChaCha20-Poly1305, la huella en los
+//   datos asociados), con una frase de al menos MINIMO_FRASE caracteres.
 // - Los errores, por su código: nunca el texto de un error, que podría llevar cualquier cosa.
 // - Olvidar no espera a nada: cancela lo que esté en curso (vincular, que puede colgarse). Y la clave
 //   se olvida sola en cada salida de la página y tras INACTIVIDAD_MS sin actividad (vigilarSalidas).
@@ -21,6 +23,8 @@
 //   tiempo) pudo hacerse: la vista lo dice (vinculacionIncierta), y la página también.
 import { TEXTOS_CLAVE } from "./textos-clave.ts";
 import { MaeCryptoError, type KeyInfo, type MaeCrypto } from "mae-crypto";
+import { aBase64, deBase64 } from "../comun/base64.ts";
+import { type ClaveEnvuelta, desenvolver, envolver } from "./clave-dispositivo.ts";
 import {
   ErrorDelDemonio,
   SinRespuesta,
@@ -38,7 +42,15 @@ export const MINIMO_FRASE = 12;
 /** Lo que se usa de mae-crypto (las pruebas ponen lo suyo). */
 export type Cripto = Pick<
   MaeCrypto,
-  "generate" | "signChallenge" | "backupSeal" | "backupOpen" | "backupParams" | "forget" | "dispose"
+  | "generate"
+  | "signChallenge"
+  | "backupSeal"
+  | "backupOpen"
+  | "backupParams"
+  | "exportSeed"
+  | "importSeed"
+  | "forget"
+  | "dispose"
 >;
 
 /**
@@ -50,7 +62,6 @@ export interface Vinculador {
   vincular(cuerpo: CuerpoVincular, senal?: AbortSignal): Promise<Vinculacion>;
 }
 
-export const HUELLA = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const ETIQUETA = /^[A-Za-z0-9._-]{1,64}$/;
 const CLAVE_PUBLICA = /^[A-Za-z0-9+/]{43}=$/;
 
@@ -120,6 +131,7 @@ const MENSAJES_CRIPTO: Partial<Record<string, string>> = {
 const MENSAJES_DEMONIO: Partial<Record<string, string>> = {
   identity_not_bound: "Tu cuenta no está vinculada a una clave de MAE.",
   binding_conflict: "Ya hay una vinculación: la tiene que quitar un administrador antes.",
+  key_revoked: "Esa clave se sustituyó y ya no vale: no se puede volver a vincular.",
   challenge_invalid: "El reto ya no vale (caducó o ya se usó). Vuelve a vincular.",
   challenge_mismatch:
     "El reto se dio para otra cuenta u otro demonio (audiencia): el demonio no lo acepta.",
@@ -166,7 +178,8 @@ export function mensajeDeError(e: unknown): string {
   return `No se pudo hacer (${e instanceof Error ? e.name : typeof e}).`;
 }
 
-export type Origen = "generada" | "abierta";
+/** De dónde salió: generada aquí, de una copia, o de la guardada en este dispositivo. */
+export type Origen = "generada" | "abierta" | "dispositivo";
 
 /** Lo que la página enseña de la clave que tiene: nada secreto. */
 export interface VistaDeClave {
@@ -174,10 +187,8 @@ export interface VistaDeClave {
   publica: string;
   etiqueta: string;
   origen: Origen;
-  /** La copia se descargó (en esta página) o la clave salió de una copia. */
-  copiaHecha: boolean;
-  /** Quien la usa confirmó que guardó la copia (o la clave salió de una). */
-  guardada: boolean;
+  /** Está guardada (envuelta) en este dispositivo. */
+  enDispositivo: boolean;
   vinculada?: Vinculacion;
   /**
    * La prueba se presentó y no se supo si el demonio vinculó (no contestó a tiempo, o se canceló al
@@ -275,8 +286,7 @@ export class ClaveEnMemoria {
           publica: formaPublica(info.public_key, etiqueta),
           etiqueta,
           origen: "generada",
-          copiaHecha: false,
-          guardada: false,
+          enDispositivo: false,
         };
         this.tenida = { cripto, info, vista };
         return { ...vista };
@@ -343,36 +353,63 @@ export class ClaveEnMemoria {
       const problema = problemaDeFrase(frase, confirmacion);
       if (problema !== undefined) throw new FalloDeClave(problema);
       const texto = t.cripto.backupSeal({ key: t.info.key, passphrase: frase });
-      t.vista.copiaHecha = true;
       return { nombre: `clave-mae-${t.vista.etiqueta}.json`, texto };
     });
   }
 
-  /** Quien la usa confirma que guardó la copia: solo después de descargarla. */
-  confirmarGuardada(): void {
-    const t = this.tiene();
-    if (!t.vista.copiaHecha) throw new FalloDeClave("Descarga antes la copia.");
-    t.vista.guardada = true;
+  /**
+   * Guarda la clave en este dispositivo: su semilla (exportSeed), envuelta (clave-dispositivo.ts,
+   * envolver: AES-GCM-256 con una clave no extraíble nueva), y sus bytes a cero en seguida; a `guardar`
+   * (el SharedWorker) solo va la clave envuelta.
+   */
+  guardarEnDispositivo(guardar: (c: ClaveEnvuelta) => Promise<void>): Promise<VistaDeClave> {
+    return this.turno(async () => {
+      const t = this.tiene();
+      const semilla = deBase64(t.cripto.exportSeed(t.info.key));
+      let envuelta: ClaveEnvuelta;
+      try {
+        envuelta = await envolver(t.info.fingerprint, semilla);
+      } finally {
+        semilla.fill(0);
+      }
+      if (this.tenida !== t) throw new FalloDeClave("La clave se olvidó mientras se guardaba.");
+      await guardar(envuelta);
+      if (this.tenida !== t) throw new FalloDeClave("La clave se olvidó mientras se guardaba.");
+      t.vista.enDispositivo = true;
+      return { ...t.vista };
+    });
   }
 
   /**
-   * Olvida la clave cuando lo pide quien la usa: una generada aquí, solo con la copia guardada; o, con
-   * `sinCopia`, si no está vinculada (descartarla). No espera a lo que esté en curso: lo cancela. Da
-   * la vista de la clave olvidada (vinculacionIncierta: si una vinculación pudo hacerse).
+   * Abre la clave de huella `huella` guardada en este dispositivo (su clave envuelta, que da el
+   * SharedWorker): solo si es de esa huella (desenvolver), y la que importa mae-crypto tiene que ser
+   * esa. Los bytes de la semilla, a cero en cuanto se importan.
    */
-  olvidar(op: { sinCopia?: boolean } = {}): VistaDeClave | undefined {
-    const t = this.tiene();
-    if (!t.vista.guardada) {
-      if (op.sinCopia !== true) {
-        throw new FalloDeClave("Confirma antes que guardaste la copia de la clave.");
+  abrirDeDispositivo(c: ClaveEnvuelta, huella: string): Promise<VistaDeClave> {
+    return this.turno(async () => {
+      this.libre();
+      const semilla = await desenvolver(c, huella);
+      try {
+        return await this.conInstancia((cripto) => {
+          const info = cripto.importSeed(aBase64(semilla));
+          if (info.fingerprint !== huella) {
+            cripto.forget(info.key);
+            throw new FalloDeClave("La clave de este dispositivo no es la que dice su registro.");
+          }
+          const vista: VistaDeClave = {
+            huella: info.fingerprint,
+            publica: formaPublica(info.public_key, "mae-web"),
+            etiqueta: "mae-web",
+            origen: "dispositivo",
+            enDispositivo: true,
+          };
+          this.tenida = { cripto, info, vista };
+          return { ...vista };
+        });
+      } finally {
+        semilla.fill(0);
       }
-      if (t.vista.vinculada !== undefined) {
-        throw new FalloDeClave(
-          "Esta clave ya está vinculada a tu cuenta: guarda su copia antes de olvidarla.",
-        );
-      }
-    }
-    return this.olvidarYa();
+    });
   }
 
   /**
@@ -406,7 +443,7 @@ export class ClaveEnMemoria {
     return t === undefined ? undefined : { ...t.vista };
   }
 
-  /** Abre una copia: la clave queda en esta página (para firmar después; todavía nada). */
+  /** Abre una copia: la clave queda en esta página (para guardarla en este dispositivo). */
   abrir(texto: string, frase: string): Promise<VistaDeClave> {
     return this.turno(() => {
       this.libre();
@@ -421,8 +458,7 @@ export class ClaveEnMemoria {
           publica: formaPublica(info.public_key, "copia"),
           etiqueta: "copia",
           origen: "abierta",
-          copiaHecha: true,
-          guardada: true,
+          enDispositivo: false,
         };
         this.tenida = { cripto, info, vista };
         return { ...vista };
@@ -433,10 +469,10 @@ export class ClaveEnMemoria {
 
 /**
  * Lo más que la clave se queda en la página sin que nadie la use (ADR-0017, «Las salidas»): diez
- * minutos. El flujo entero (generar, vincular, escribir la frase dos veces, descargar y confirmar) son
- * un par de minutos, y diez dejan ir a por dónde guardar la copia o a apuntar la frase; más, y una
- * pestaña olvidada abierta tiene la clave durante horas. Por debajo del tope de inactividad de NIST SP
- * 800-63B para el nivel más alto (AAL3: 15 minutos), que una prueba compara.
+ * minutos. Desde la enmienda del 2026-12-04 la página solo la tiene mientras dura un paso (crearla y
+ * vincularla, o hacer su copia: segundos), y la olvida al acabarlo; esto es el tope por si un paso se
+ * queda a medias. Por debajo del tope de inactividad de NIST SP 800-63B para el nivel más alto (AAL3:
+ * 15 minutos), que una prueba compara.
  */
 export const INACTIVIDAD_MS = 10 * 60_000;
 

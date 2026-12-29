@@ -24,10 +24,12 @@ import { request as pedirHttp, type IncomingMessage, type ServerResponse } from 
 import { request as pedirHttps } from "node:https";
 import type { Duplex } from "node:stream";
 import {
+  actividadDe,
   alDemonio,
   Cubos,
   desdeElEditor,
   responderJson,
+  seFue,
   type FuenteDeSesiones,
 } from "./guardas.ts";
 import type { Quien } from "../../editor/oidc.ts";
@@ -35,9 +37,10 @@ import {
   dichoDemonio,
   SIN_RESPUESTA,
   type DichoDemonio,
+  resultadoDeEstado,
   type Registro,
-  type Resultado,
 } from "./registro.ts";
+import { esIdentificadorMae } from "../../comun/ids.ts";
 
 export type { FuenteDeSesiones } from "./guardas.ts";
 
@@ -94,9 +97,8 @@ export interface OpcionesWs {
 /** PLAZO_CIERRE_MS: lo que se espera al navegador tras la trama de cierre. */
 export const PLAZO_CIERRE_MS = 2_000;
 
-/** El resultado de un estado que se manda, para el registro. */
-const resultadoDe = (estado: number): Resultado =>
-  estado < 400 ? "ok" : estado >= 500 ? "error" : "denegado";
+/** El resultado de un estado que se manda, para el registro: la regla de todos los eventos (registro.ts). */
+const resultadoDe = resultadoDeEstado;
 
 /**
  * De una negativa del demonio a /ws/ticket, solo su tipo (kind, o error), y solo si es un identificador:
@@ -106,7 +108,7 @@ export function tipoDeNegativa(cuerpo: Buffer): { kind: string } | undefined {
   try {
     const o = JSON.parse(cuerpo.toString("utf8")) as Record<string, unknown> | null;
     const k = typeof o?.["kind"] === "string" ? o["kind"] : o?.["error"];
-    return typeof k === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(k) ? { kind: k } : undefined;
+    return typeof k === "string" && esIdentificadorMae(k) ? { kind: k } : undefined;
   } catch {
     return undefined;
   }
@@ -146,6 +148,8 @@ export function crearWs(o: OpcionesWs): {
   /** La subida a /ws. */
   subida(req: IncomingMessage, socket: Duplex, cabeza: Buffer): void;
   cerrarTodo(): void;
+  /** Las conexiones con el demonio abiertas ahora (las métricas; interno.ts). */
+  readonly abiertas: number;
 } {
   if (o.demonio.protocol !== "https:" && o.demonio.protocol !== "http:")
     throw new Error("el demonio tiene que ser http(s)");
@@ -182,19 +186,26 @@ export function crearWs(o: OpcionesWs): {
     let vista: { id: string; quien: Quien } | null = null;
     /** Lo que contestó el demonio, desde que se le pidió el ticket. */
     let dicho: DichoDemonio | null = null;
-    /** Contesta (una vez) y lo anota: el estado que se manda, nunca el cuerpo (el ticket). */
-    const contestar = (estado: number, cuerpo?: unknown) => {
-      if (res.headersSent) return;
-      responderJson(res, estado, cuerpo);
+    /** A la línea del registro: el estado que se mandó, o null si no se mandó nada. */
+    const anotar = (estado: number | null) => {
       o.registro?.anotar({
         evento: "edicion_ticket",
         req,
         sesion: vista?.id ?? null,
         quien: vista?.quien ?? null,
-        resultado: resultadoDe(estado),
+        resultado: estado === null ? "error" : resultadoDe(estado),
         estado,
         demonio: dicho,
       });
+    };
+    /** Contesta (una vez) y lo anota: el estado que se manda, nunca el cuerpo (el ticket). */
+    const contestar = (estado: number, cuerpo?: unknown) => {
+      if (res.headersSent) return;
+      // Si el navegador ya se fue (también con dos en tubería y la conexión cortada), no le llega: la
+      // línea, sin estado.
+      const llega = !seFue(res);
+      responderJson(res, estado, cuerpo);
+      anotar(llega ? estado : null);
     };
     if (req.method !== "POST") {
       contestar(405);
@@ -206,7 +217,7 @@ export function crearWs(o: OpcionesWs): {
       return true;
     }
     const id = o.idDeSesion(req);
-    const sesion = o.sesiones.de(id);
+    const sesion = o.sesiones.de(id, actividadDe(req));
     if (sesion === null || id === null) {
       contestar(401);
       return true;
@@ -219,6 +230,11 @@ export function crearWs(o: OpcionesWs): {
     }
     void (async () => {
       const token = await sesion.token();
+      // El navegador se fue mientras: no se pide un ticket que nadie va a recibir.
+      if (seFue(res)) {
+        anotar(null);
+        return;
+      }
       if (token === null) {
         contestar(401);
         return;
@@ -342,7 +358,9 @@ export function crearWs(o: OpcionesWs): {
       return;
     }
     const id = o.idDeSesion(req);
-    const sesion = o.sesiones.de(id);
+    // Nunca cuenta como actividad: la abre el SharedWorker solo (también al reconectar), con un ticket,
+    // y un WebSocket del navegador no puede poner cabeceras.
+    const sesion = o.sesiones.de(id, { actividad: false });
     if (sesion === null || id === null) {
       negarla(401);
       return;
@@ -428,7 +446,7 @@ export function crearWs(o: OpcionesWs): {
       }
       // La sesión se miró antes de preguntar al demonio; si acabó mientras (salir en otra pestaña, o
       // caducó), su aviso llegó sin nadie que lo oyera: se mira otra vez, y sin ella no hay tubería.
-      if (o.sesiones.de(id) === null) {
+      if (o.sesiones.de(id, { actividad: false }) === null) {
         otro.destroy();
         negarla(401);
         return;
@@ -437,7 +455,6 @@ export function crearWs(o: OpcionesWs): {
       const suyos = porPersona.get(sub) ?? new Set<Duplex>();
       suyos.add(socket);
       porPersona.set(sub, suyos);
-      const bytes = cubosBytes.de(sub);
       let cortado = false;
       const cortar = (codigo: number) => {
         if (cortado) return;
@@ -506,7 +523,7 @@ export function crearWs(o: OpcionesWs): {
       // Del navegador al demonio, con el tope de bytes de la persona; del demonio al navegador, tal cual.
       const delNavegador = (t: Buffer) => {
         if (cortado) return;
-        if (!bytes.tomar(t.length)) {
+        if (!cubosBytes.de(sub).tomar(t.length)) {
           cortar(CIERRE_TOPE);
           return;
         }
@@ -525,6 +542,9 @@ export function crearWs(o: OpcionesWs): {
   return {
     ticket,
     subida,
+    get abiertas() {
+      return todos.size;
+    },
     cerrarTodo() {
       cerrando = true;
       for (const a of [...aMedias]) a.destroy(new Error("el servidor para"));

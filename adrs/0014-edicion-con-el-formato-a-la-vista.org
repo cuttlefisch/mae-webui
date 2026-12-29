@@ -1,4 +1,5 @@
 #+title: ADR-0014 — Edición con el formato a la vista, sobre el mismo texto
+#+ESTADO_ADR: Propuesta
 
 * Estado
 

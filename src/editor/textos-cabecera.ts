@@ -21,6 +21,8 @@ export interface HeaderText {
   actions: string;
   view: string;
   viewTitle: string;
+  /** The «what's new» link's title (its text is the news page's own title). */
+  newsTitle: string;
   review: string;
   floors: string;
   yourKey: string;
@@ -37,12 +39,23 @@ export interface HeaderText {
   /** The status chip's short words (the whole sentence stays in #estado and the chip's title). */
   offlinePending: string;
   keyNeeded: string;
+  /** A save that failed for a passing reason: being retried, or given up (the chip's short words). */
+  retrying: string;
+  notSaved: string;
+  retryingChip: string;
+  notSavedChip: string;
+  /** A read-only KB (a mirror of a publication repository): nothing is written, nothing to save. */
+  readOnly: string;
   /** «Saved …», like a shared document. */
   savedJustNow: string;
   savedMinutesAgo: (minutes: number) => string;
   savedHoursAgo: (hours: number) => string;
   /** An address that is not an editor view. */
   notAnEditorView: string;
+  /** A KB name in the address that isn't valid. */
+  invalidKb: string;
+  /** The skip link, first on the page (keyboard and screen readers). */
+  skipToContent: string;
 }
 
 const es: HeaderText = {
@@ -56,6 +69,7 @@ const es: HeaderText = {
   actions: "Acciones de la KB",
   view: "Ver",
   viewTitle: "Abrir la versión publicada",
+  newsTitle: "Lo último que ha cambiado en esta KB",
   review: "Revisión",
   floors: "Plantas",
   yourKey: "Tu clave de MAE",
@@ -76,10 +90,17 @@ const es: HeaderText = {
   openKey: "Abre tu clave para guardar",
   offlinePending: "Sin conexión · pendiente",
   keyNeeded: "Falta tu clave",
+  retrying: "MAE no pudo guardar: reintentando",
+  notSaved: "MAE sigue sin poder guardar: se dejó de reintentar; guarda una copia",
+  retryingChip: "Reintentando…",
+  notSavedChip: "Sin guardar",
+  readOnly: "Solo lectura",
   savedJustNow: "Guardado hace un momento",
   savedMinutesAgo: (m) => `Guardado hace ${String(m)} min`,
   savedHoursAgo: (h) => `Guardado hace ${String(h)} h`,
   notAnEditorView: "esta dirección no es una vista del editor: revisa el enlace",
+  invalidKb: "KB no válida: revisa el enlace (solo minúsculas, cifras y «-»)",
+  skipToContent: "Ir al contenido",
 };
 
 const en: HeaderText = {
@@ -93,6 +114,7 @@ const en: HeaderText = {
   actions: "KB actions",
   view: "View",
   viewTitle: "Open the published version",
+  newsTitle: "What has changed lately in this KB",
   review: "Review",
   floors: "Floors",
   yourKey: "Your MAE key",
@@ -113,10 +135,17 @@ const en: HeaderText = {
   openKey: "Open your key to save",
   offlinePending: "Offline · pending",
   keyNeeded: "Key needed",
+  retrying: "MAE couldn't save: retrying",
+  notSaved: "MAE still can't save: no longer retrying; save a copy",
+  retryingChip: "Retrying…",
+  notSavedChip: "Not saved",
+  readOnly: "Read only",
   savedJustNow: "Saved just now",
   savedMinutesAgo: (m) => `Saved ${String(m)} min ago`,
   savedHoursAgo: (h) => `Saved ${String(h)} h ago`,
   notAnEditorView: "this address isn't an editor view: check the link",
+  invalidKb: "Invalid KB: check the link (lowercase letters, digits and «-» only)",
+  skipToContent: "Skip to content",
 };
 
 export const HEADER_TEXT: Readonly<Record<Language, HeaderText>> = { es, en };

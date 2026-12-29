@@ -3,9 +3,11 @@
 // omisión; el español, a elección de cada persona). Solo la interfaz: el contenido de las páginas va en
 // su idioma.
 //
-// Por ahora, lo elegido en este navegador (la clave de abajo), y si no, inglés. El selector en el menú
-// de la cuenta, el idioma de la cuenta y el de la instancia (los pasos 2 y 6 de la propuesta) vienen con
-// el mecanismo entero; las vistas nuevas ya leen sus textos de un catálogo con los dos idiomas.
+// Por ahora, lo elegido en este navegador (la clave de abajo; lo escribe selector-idioma.ts), y si no,
+// inglés. El idioma de la cuenta y el de la instancia (punto 2 de ADR-0022) están por hacer; las vistas
+// nuevas ya leen sus textos de un catálogo con los dos idiomas.
+
+import { readStorage, storageOrNone } from "./almacen-navegador.ts";
 
 export type Language = "en" | "es";
 
@@ -16,19 +18,10 @@ export const LANGUAGE_KEY = "mae-web-idioma";
 export function uiLanguage(
   storage: Pick<Storage, "getItem"> | undefined = defaultStorage(),
 ): Language {
-  let chosen: string | null = null;
-  try {
-    chosen = storage?.getItem(LANGUAGE_KEY) ?? null;
-  } catch {
-    // Sin almacenamiento (privado, bloqueado): el de omisión.
-  }
-  return chosen === "es" ? "es" : "en";
+  // Sin almacenamiento (privado, bloqueado): el de omisión.
+  return readStorage(storage, LANGUAGE_KEY) === "es" ? "es" : "en";
 }
 
 function defaultStorage(): Pick<Storage, "getItem"> | undefined {
-  try {
-    return typeof localStorage === "undefined" ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
+  return storageOrNone(() => localStorage);
 }

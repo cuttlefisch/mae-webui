@@ -47,18 +47,24 @@ suspensivos, entero en su title).
 
 * Flujo 3 — Abrir la clave y editar en una KB que firma
 
-Para: editar donde cada cambio sale firmado por quien lo hace.
+Para: editar donde cada cambio sale firmado por quien lo hace, también en un navegador que aún no
+tiene la clave.
 
-1. Abrir una página de la KB que firma → en la cabecera, «Clave cerrada».
-2. Escribir sin la clave → no se guarda; la cabecera dice «Abre tu clave para guardar».
-3. Abrir el desplegable de la clave → «Abrir mi clave para editar»; elegir la copia y escribir la
-   frase → «Clave abierta»; lo escrito sale firmado y la cabecera dice «todo guardado».
-4. «Olvidar mi clave» → «Clave cerrada»; lo siguiente que se escriba espera.
+1. Abrir una página de la KB que firma en un navegador sin la clave → en la cabecera, «Clave
+   ausente».
+2. Escribir → no se guarda; la cabecera dice que falta la clave.
+3. Abrir el desplegable de la clave → «Abrir mi clave con su copia», o crearla en la página de la
+   clave; elegir la copia y escribir la frase → «Clave lista»: se guarda en este navegador, y lo
+   escrito sale firmado y la cabecera dice «todo guardado».
+4. Otro día (la página otra vez) → editar basta: la clave se abre sola, sin preguntar nada.
+5. En la página de la clave, «Forget the key on this browser» → un aviso que hay que confirmar
+   (sin copia no se recupera); la edición siguiente vuelve a pedir la clave.
 
-Estados: una frase que no es (el desplegable abierto, con el porqué); la copia de otra cuenta («Esta
-clave no es la de tu cuenta», con la huella de la vinculada y qué hacer); un fichero que no es una
-copia (una clave PGP, otro JSON: se dice qué fichero es el bueno, =clave-mae-….json=); 15 minutos sin
-editar («Clave olvidada tras 15 minutos sin editar»).
+Estados: una frase que no es (el desplegable abierto, con el porqué; el fichero se queda); la copia
+de otra cuenta («Esta clave no es la de tu cuenta», con la huella de la vinculada y qué hacer); un
+fichero que no es una copia (una clave PGP, otro JSON: se dice qué fichero es el bueno,
+=clave-mae-….json=); un fichero demasiado grande (se dice, sin leerlo). 15 minutos sin editar solo
+quitan la clave de la memoria: la edición siguiente la vuelve a abrir sola.
 
 * Flujo 4 — Sin conexión y de vuelta
 
@@ -78,6 +84,9 @@ editar («Clave olvidada tras 15 minutos sin editar»).
 1. Con algo sin mandar, la sesión del servidor acaba → la cabecera lo dice; «Entrar» con cambios sin
    mandar abre una ventana aparte (esta pestaña no se va) y, al entrar, la cierra; lo escrito sale.
 2. Sin cambios sin mandar → «Entrar» va al proveedor en la misma pestaña y vuelve a la página.
+3. Con texto escrito en un formulario y sin mandar (el título de una página nueva, un comentario o un
+   motivo de revisión, una ficha o una propiedad nueva), aunque el cuerpo esté mandado → «Entrar» abre
+   también una ventana aparte, y el texto sigue en su campo al volver.
 
 * Flujo 7 — Del lector al editor y de vuelta
 
@@ -120,23 +129,26 @@ no), una URL del sitio como =[[id:…]]=, el enlace como el que se escribe a man
 
 Para: quien entra por primera vez donde se firma, dejar su cuenta lista sin saber nada de claves.
 
-1. Abrir una KB que firma sin clave vinculada → arriba, «Termina de preparar tu cuenta», con el
-   porqué en una frase y «Preparar mi clave», que lleva a «Tu clave de MAE».
-2. En «Tu clave de MAE» → para qué es la clave (firma lo que escribes: se sabe que es tuyo), los
-   pasos en orden y el aviso de guardar la copia y su frase.
-3. Crear la clave → el paso siguiente es guardar su copia; vincular, aún no (y se dice por qué).
-4. La frase (obligatoria, con su mínimo a la vista) dos veces y descargar → la copia se descarga, con
-   su nombre (=clave-mae-<etiqueta>.json=) y dónde guardarla.
-5. Confirmar que se guardó → ahora, vincular.
-6. Vincularla → hecho, y qué falta para editar (que el propietario de la KB te dé de alta) y cómo
-   abrirla en el editor.
+1. Abrir una KB que firma sin clave vinculada → la app va sola a «Tu clave de MAE», que la crea, la
+   guarda en este navegador y la vincula a la cuenta, sin pulsar nada («Preparando este navegador
+   para firmar tus cambios…»; ADR-0017, enmienda del 2026-12-14). Solo cuando el demonio dijo que la
+   cuenta no tiene clave, y nunca a quien lee la KB por un grupo del directorio.
+2. La página espera el acceso («Waiting for access to <KB>…», con la huella y la copia, opcional, a
+   mano). Las otras pestañas de la KB vuelven a conectar sin cerrarlas.
+3. Si no se pudo crear sola (sin Web Locks, otra pestaña creándola, el demonio dijo que no): la página
+   queda con su botón, «Create my key», que hace lo mismo; y en la KB, una vez por pestaña,
+   «Termina de preparar tu cuenta», con «Crear mi clave».
+4. El alta llega → la página vuelve sola a la KB (cada 10 s lo mira; tras cinco
+   minutos, «Check again»), que dice «Tu clave está lista», con la copia (opcional) y «Ahora no».
+5. Escribir → se firma sin preguntar nada (la clave se abre sola del navegador) y llega.
 
 Estados: la cuenta ya vinculada a otra clave (se dice, y que la tiene que desvincular un
-administrador); sin sesión (no se vincula, y se dice).
+administrador); sin sesión (no se crea, y se dice); el demonio dice que no (la clave no se queda en
+el navegador) o no responde (se queda: podría estar vinculada).
 
-Otro día, en este navegador: la copia recordada (si se pidió), y basta con la frase (ADR-0017, enmienda
-del 2026-11-28; el flujo 3). Lo que falta (siguiente cambio): con la pertenencia en vivo de MAE, editar
-con la clave nueva al acabar, sin volver a entrar.
+Otro día, en este navegador: nada que hacer, la clave se abre sola (ADR-0017, enmienda del
+2026-12-04; el flujo 3). En otro navegador: con la copia, si se descargó; si no, otra clave y un
+administrador desvincula la anterior.
 
 * Flujo 14 — Crear, renombrar y borrar una página
 
@@ -144,7 +156,9 @@ Para: tener una página nueva en la KB, cambiarle el nombre y quitarla, sin sali
 
 1. En el índice (o desde cualquier página), «Nueva página» → un diálogo pide su título (obligatorio:
    sin él, se dice).
-2. Con su título, «Crear» → se va a la página nueva, ya en la lista de la KB.
+2. Con su título, «Crear» → se va a la página nueva, ya en la lista de la KB. En una KB sembrada de
+   ficheros org (org-literal-v1), la página nace como las sembradas (su :ID:, sin TODO ni
+   prioridad), para que MAE pueda escribirla en el repositorio de la KB.
 3. Escribir → se guarda como cualquier página.
 4. Cambiar su título → la lista de la KB lo sigue (tras una pausa).
 5. «Borrar esta página» (en su columna derecha), con su confirmación → de vuelta al índice, y ya no
@@ -159,16 +173,18 @@ de documentos (no se borra: se deroga, y se dice).
 Para: ver el mapa de la KB por plantas (ADR-122 de MAE) y, de un elemento, qué hay debajo y encima y
 qué documentos lo cubren.
 
-1. «Plantas» (en la cabecera o en el menú) → se lee el mapa de la KB (su nodo «floor-model») y se dice
-   cuántas plantas y elementos tiene.
+1. «Plantas» (en la cabecera o en el menú) → se lee el mapa de la KB y se dice cuántas plantas y
+   elementos tiene. El mapa es su página «floor-model» si la tiene (un mapa escrito en la KB); si no, el
+   que MAE deriva de su tipo de mapa («:MAP: in») y de sus páginas (kb/query.floor_model, MAE 0.14.260).
 2. En pantalla ancha, las plantas una sobre otra (el módulo de MAE); arrastrar las gira.
 3. Elegir una planta en su lista → se enfoca (lo de las demás, atenuado).
 4. Elegir un elemento → lo suyo (su columna, en lo que descansa y lo que lo enlaza), opaco en todas las
    plantas; al lado, su página y los documentos que lo cubren o enlazan con él.
 5. En el teléfono, una planta cada vez: se elige en la lista y salen sus elementos con sus documentos.
 
-Estados: la KB sin mapa («Esta KB aún no tiene el mapa de sus plantas.»); un mapa que no se puede leer entero o
-de un esquema que no es floor_model/1 (no se dibuja nada, y se dice por qué).
+Estados: un mapa que no se puede leer entero o de un esquema que no es floor_model/1, o una KB sin
+página del mapa de la que MAE no puede derivar uno (sin tipo «:MAP: in», más elementos o puertos de los que
+sirve): no se dibuja nada, y se dice por qué (con la razón de MAE).
 
 * Flujo 16 — El grafo y los retroenlaces de una página
 
@@ -187,3 +203,16 @@ Para: ver, desde una página, con qué está enlazada en la KB, e ir a las pági
 Estados: nadie enlaza con ella («No page links here yet.»); la KB tiene más enlaces de los que MAE da
 en una lectura (se ve una parte, y se dice); una KB cifrada de extremo a extremo (MAE no puede leer sus
 enlaces, y se dice); la lectura falla (se dice, con lo que dijo MAE).
+
+* Flujo 17 — Leer un documento desde su enlace /kb/ en una KB con revisión
+
+Para: quien solo lee abre el enlace de un documento que le mandaron y lee su
+versión en vigor (ADR-0023).
+
+1. El enlace =/kb/<kb>/<id>= → la app, en la página de ese documento, con su versión en vigor (la
+   banda: código, título, revisión, estado, en vigor desde).
+2. El de la portada, =/kb/<kb>/= → el índice de los documentos en vigor.
+
+Estados: el documento no tiene revisión en vigor (derogado o nunca aprobado: «No revision in force»,
+y nada dice que esté en vigor); la KB no tiene ninguno («There are no documents in force in this
+KB.»).

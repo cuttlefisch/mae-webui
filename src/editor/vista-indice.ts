@@ -17,6 +17,64 @@ export function pagesWithTag(nodes: readonly PageRef[], tag: string): PageRef[] 
   return nodes.filter((n) => (n.etiquetas ?? []).some((e) => e.toLowerCase() === t));
 }
 
+/**
+ * Las filas de una lista (la publicada, o la de trabajo de una KB de solo lectura) con la etiqueta
+ * `tag`, por pagesWithTag; sin etiqueta, todas. En el orden en que llegan.
+ */
+export function rowsWithTag<T extends { node_id: string; tags: readonly string[] }>(
+  rows: readonly T[],
+  tag: string | undefined,
+): readonly T[] {
+  if (tag === undefined) return rows;
+  const pages = rows.map((r) => ({ id: r.node_id, titulo: "", etiquetas: r.tags }));
+  const ids = new Set(pagesWithTag(pages, tag).map((p) => p.id));
+  return rows.filter((r) => ids.has(r.node_id));
+}
+
+/** La etiqueta de una dirección del índice (?etiqueta=…): la página de esa etiqueta. */
+export function etiquetaDe(u: { search: string }): string | undefined {
+  const t = new URLSearchParams(u.search).get("etiqueta")?.trim();
+  return t === undefined || t === "" ? undefined : t;
+}
+
+/** Lo que reciben los índices de quien solo lee: con etiqueta, ella y el camino al entero. */
+export function tagParams(
+  tag: string | undefined,
+  allHref: string,
+): { tag?: string; allHref?: string } {
+  return tag === undefined ? {} : { tag, allHref };
+}
+
+/** El camino de la página de una etiqueta de vuelta al índice entero. */
+export function allPagesLink(href: string, text: LeftText): HTMLAnchorElement {
+  const a = document.createElement("a");
+  a.className = "indice-todas";
+  a.href = href;
+  a.textContent = text.allPages;
+  return a;
+}
+
+/** Lo que se sabe de la lista de páginas mientras no llega: el estado de la sesión y si falló. */
+export interface ListState {
+  /** El estado del proveedor (EstadoProveedor) y su detalle, como los dice la cabecera. */
+  estado: string;
+  detalle?: string;
+  /** Por qué no llega la lista (kb/query.list falló), si falló. */
+  failure?: string;
+}
+
+/**
+ * Lo que dice el índice donde irían sus páginas mientras la lista no ha llegado: que se carga, o por
+ * qué no llega (un fallo de la lista, sin conexión, la sesión terminada), con el motivo. Antes, el
+ * centro se quedaba con el título y nada más, y el porqué solo estaba en la cabecera.
+ */
+export function waitingNotice(s: ListState, text: LeftText): string {
+  if (s.estado === "bloqueado" || s.estado === "cerrado") return text.listUnavailable(s.detalle);
+  if (s.failure !== undefined) return text.listFailed(s.failure);
+  if (s.estado === "sin-conexion") return text.listOffline(s.detalle);
+  return text.listLoading;
+}
+
 /** Cuántas carpetas tiene la KB entera (para la línea de la cuenta). */
 export function countFolders(nodes: readonly PageRef[], kinds: KindLabels = {}): number {
   const names = new Set<string>();
@@ -92,6 +150,8 @@ export function mountIndexView(
     tag?: string;
     /** El índice entero (sin la etiqueta). */
     allHref?: string;
+    /** Lo que se sabe de la lista mientras no llega (lo llama ya con lo último); cómo dejarlo. */
+    onListState?: (f: (s: ListState) => void) => () => void;
   },
 ): () => void {
   const { text } = deps;
@@ -106,15 +166,16 @@ export function mountIndexView(
   // En la de una etiqueta, el camino de vuelta al índice entero.
   let back: HTMLAnchorElement | undefined;
   if (tag !== undefined && deps.allHref !== undefined) {
-    back = document.createElement("a");
-    back.className = "indice-todas";
-    back.href = deps.allHref;
-    back.textContent = text.allPages;
+    back = allPagesLink(deps.allHref, text);
     summary.after(back);
   }
   let nodes: readonly PageRef[] | undefined;
+  let listState: ListState = { estado: "conectando" };
   const paint = () => {
-    if (nodes === undefined) return;
+    if (nodes === undefined) {
+      notice.textContent = waitingNotice(listState, text);
+      return;
+    }
     const these = tag === undefined ? nodes : pagesWithTag(nodes, tag);
     const g = groupPages(these, deps.filter.text(), deps.text.kinds, deps.text.otherPages);
     pages.replaceChildren(...renderGroups(g, deps.hrefOf, text));
@@ -127,6 +188,12 @@ export function mountIndexView(
           ? text.noMatch
           : "";
   };
+  const offList =
+    deps.onListState?.((s) => {
+      listState = s;
+      if (nodes === undefined) paint();
+    }) ?? (() => undefined);
+  paint();
   const offFilter = deps.filter.subscribe(paint);
   const offIndex = deps.onIndex((n) => {
     nodes = n;
@@ -145,5 +212,6 @@ export function mountIndexView(
     back?.remove();
     offFilter();
     offIndex();
+    offList();
   };
 }

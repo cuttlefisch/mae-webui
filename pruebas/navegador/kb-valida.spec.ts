@@ -4,7 +4,7 @@
 // existe» al unirse y la página enseñaba otro estado, que confundía.
 import { expect, test } from "@playwright/test";
 
-const MALA = "0eecc885-b0f2-49e0-982d-e3918374cded.";
+const MALA = "7c1d4e2a-93b5-4f60-8a1e-5b2c9d0f6e34.";
 
 // Con las rutas del editor (ADR-0020), la KB va en la ruta: una que no es un kb-id no es una ruta del
 // editor, y ni el servidor ni Vite dan la carcasa ni la página de la clave (src/servicio/bff/estaticos.ts,

@@ -4,7 +4,15 @@
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { hrefNodo, tieneUrl } from "../../src/mae-org/enlaces.ts";
-import type { Temporizador } from "../../src/editor/vista-previa.ts";
+import { destinoDelClic, type Temporizador } from "../../src/editor/vista-previa.ts";
+import {
+  conConsulta,
+  consultaDe,
+  enlacePagina,
+  type Parametros,
+} from "../../src/editor/parametros.ts";
+import { hrefSeguro } from "../../src/mae-org/lista-cerrada.ts";
+import { FLOOR_MODEL_NODE, leerRuta } from "../../src/editor/rutas.ts";
 import {
   inlineText,
   MAX_LINE_CHARS,
@@ -27,30 +35,75 @@ const graphemes = (s: string): number =>
   [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)].length;
 
 describe("el enlace de una página de la KB", () => {
-  it("es el que escribe hrefNodo, con o sin ancla: su id, de vuelta", () => {
+  const kbId = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,62}$/);
+  const parametros = (kb: string, editor: string): Parametros => ({
+    editor,
+    kb,
+    url: "",
+    consulta: editor === "" ? "" : `?editor=${editor}`,
+  });
+  it("el que escribe la app (enlacePagina, sin consulta) pasa la lista cerrada de mae-org y lleva a esa página: es una ruta de la app, un clic se queda en ella, y el globo es de esa página", () => {
+    const base = "https://mae.ejemplo/_/editor/otra/nodo/x";
     fc.assert(
       fc.property(
+        kbId,
         fc.string({ minLength: 1 }).filter(tieneUrl),
-        fc.option(fc.string(), { nil: undefined }),
-        (id, ancla) => {
-          const href = hrefNodo(id) + (ancla === undefined ? "" : `#${ancla}`);
-          expect(pageIdOfHref(href)).toBe(id);
+        fc.constantFrom("", "editor-a"),
+        (kb, id, editor) => {
+          // Como en la app (app.ts, paginaHref): la consulta de la vista no va en el href. Tampoco un
+          // ancla: mae-org da el href del mapa tal cual, también para [[id:X::#h]].
+          const href = enlacePagina({ ...parametros(kb, editor), consulta: "" }, id);
+          // Si no la pasa, mae-org no compone la página entera (FueraDeLista).
+          expect(hrefSeguro(href)).toBe(true);
+          const d = destinoDelClic(href, base);
+          expect(d?.tipo).toBe("app");
+          const ruta = leerRuta(new URL(d?.tipo === "app" ? d.url : "", base).pathname);
+          if (id === FLOOR_MODEL_NODE) {
+            // El mapa de las plantas se ve en las plantas (vistaDePagina): sin globo.
+            expect(ruta).toEqual({ vista: "plantas", kb });
+            expect(pageIdOfHref(href)).toBeUndefined();
+          } else {
+            expect(ruta).toEqual({ vista: "nodo", kb, nodo: id });
+            expect(pageIdOfHref(href)).toBe(id);
+          }
         },
       ),
     );
   });
-  it("lo demás no: otro sitio, más tramos, una consulta, un ancla sola, «.» y «..», o mal codificado", () => {
+  it("al ir, la consulta de la vista (el editor de pruebas) se pone delante del ancla; sin ella, nada", () => {
+    expect(conConsulta("/_/editor/d/nodo/n2", consultaDe("?editor=editor-b&x=1"))).toBe(
+      "/_/editor/d/nodo/n2?editor=editor-b",
+    );
+    expect(conConsulta("/_/editor/d/nodo/n2#h-uno", "?editor=editor-b")).toBe(
+      "/_/editor/d/nodo/n2?editor=editor-b#h-uno",
+    );
+    expect(conConsulta("/_/editor/d/nodo/n2#h-uno", consultaDe(""))).toBe(
+      "/_/editor/d/nodo/n2#h-uno",
+    );
+    // Una que ya lleva consulta se queda como está.
+    expect(conConsulta("/_/editor/d/nodo/n2?revision=r1", "?editor=editor-b")).toBe(
+      "/_/editor/d/nodo/n2?revision=r1",
+    );
+    // Un «?» del ancla no es una consulta.
+    expect(conConsulta("/_/editor/d/nodo/n2#a?b", "?editor=e")).toBe(
+      "/_/editor/d/nodo/n2?editor=e#a?b",
+    );
+  });
+  it("lo demás no: otro sitio, otra ruta, un ancla sola, el /<id> de antes, o mal codificado", () => {
     for (const href of [
-      "https://example.org/x",
-      "//otro.example/x",
-      "/a/b",
+      "https://example.org/_/editor/demo/nodo/x",
+      "//otro.example/_/editor/demo/nodo/x",
+      "/\\otro.example/_/editor/demo/nodo/x",
+      "/_/editor/demo/",
+      "/_/editor/demo/revisiones",
+      "/_/editor/demo/nodo/x/y",
+      "/_/editor/Demo/nodo/x",
+      "/_/editor/demo/nodo/%E0%A4%A",
+      "/_/editor/demo/nodo/",
+      hrefNodo("x"),
       "/x?y=1",
       "#h-uno",
       "/",
-      "/.",
-      "/..",
-      "/%2E",
-      "/%E0%A4%A",
       "",
       null,
       undefined,

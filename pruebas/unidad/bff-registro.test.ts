@@ -34,6 +34,7 @@ import {
   VENTANA_ANONIMAS_MS,
   type DichoDemonio,
   type Evento,
+  type TipoDeActo,
 } from "../../src/servicio/bff/registro.ts";
 import { MAX_POR_PERSONA as MAX_WS_POR_PERSONA } from "../../src/servicio/bff/ws.ts";
 import { crearServidor } from "../../src/servicio/bff/servidor.ts";
@@ -180,7 +181,18 @@ describe("el registro (registro.ts)", () => {
       ],
       [
         { evento: "acto", acto: "approve", kb: "k", objeto: "r1", idActo: "a-1" },
-        { acto: "approve", id_acto: "a-1" },
+        { acto: "approve", id_acto: "a-1", tipo: null },
+      ],
+      [
+        {
+          evento: "acto",
+          acto: "approve",
+          kb: "k",
+          objeto: "r1",
+          idActo: null,
+          tipo: "mfa_required" as TipoDeActo,
+        },
+        { acto: "approve", id_acto: null, tipo: "mfa_required" },
       ],
       [{ evento: "vinculacion" }, {}],
       [{ evento: "edicion_ticket" }, {}],
@@ -584,17 +596,22 @@ interface Montado {
   servidor: Server;
   cerrar: () => void;
   demonio: Server;
+  /** Cuántas peticiones le llegaron al demonio de prueba. */
+  llegadas: { n: number };
   sesiones: Sesiones;
   p: Proveedor;
   puerto: number;
   lineas: string[];
   /** Lo que contesta el demonio a una página. */
-  pagina: { modo: "ok" | "no" | "grupo" | "401" | "mal" };
+  pagina: { modo: "ok" | "no" | "grupo" | "401" | "mal" | "revision" | "ajena" };
   /** El estado de /identity/bind en el demonio. */
   bind: { estado: number };
   tickets: Set<string>;
-  /** Lo que contesta el demonio a /ws/ticket (200: un ticket). */
-  ticketDemonio: { estado: number };
+  /**
+   * Lo que contesta el demonio a /ws/ticket (200: un ticket). Con `llegada` y `espera`: avisa al
+   * pedírselo y no lo da hasta que se cumple.
+   */
+  ticketDemonio: { estado: number; llegada?: () => void; espera?: Promise<void> };
   /** Lo que contesta el demonio a la subida: el estado, o cortar sin contestar. */
   subidaDemonio: { modo: "ok" | "cortar" | number };
   cuentasFinales: () => void;
@@ -609,7 +626,13 @@ interface Montado {
 let montados: Montado[] = [];
 
 async function montar(
-  o: { proxies?: number; perder?: boolean; sinEditor?: boolean } = {},
+  o: {
+    proxies?: number;
+    perder?: boolean;
+    sinEditor?: boolean;
+    contacto?: string;
+    esperaAlta?: number;
+  } = {},
 ): Promise<Montado> {
   const p = new Proveedor();
   p.secreto = SECRETO;
@@ -621,12 +644,14 @@ async function montar(
   const pagina: Montado["pagina"] = { modo: "ok" };
   const bind = { estado: 200 };
   const tickets = new Set<string>();
-  const ticketDemonio = { estado: 200 };
+  const ticketDemonio: Montado["ticketDemonio"] = { estado: 200 };
   const subidaDemonio: Montado["subidaDemonio"] = { modo: "ok" };
   const avisos: string[] = [];
   const secretos = new Set<string>([SECRETO]);
   const idDemonio: Montado["idDemonio"] = { valor: ID_DEMONIO };
+  const llegadas = { n: 0 };
   const demonio = createServer((req, res) => {
+    llegadas.n++;
     // Como el demonio: su id en toda respuesta a un token que validó, nunca en un 401.
     const escribir = res.writeHead.bind(res);
     res.writeHead = (estado: number, ...resto: unknown[]) => {
@@ -648,8 +673,24 @@ async function montar(
       const t = randomBytes(32).toString("base64url");
       tickets.add(t);
       secretos.add(t);
+      ticketDemonio.llegada?.();
+      void (ticketDemonio.espera ?? Promise.resolve()).then(() => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: t, expires_in: 30 }));
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/identity/unbind") {
+      req.resume();
+      res.writeHead(bind.estado, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(bind.estado === 200 ? { unbound: "x", revoked: true } : { kind: "no" }),
+      );
+      return;
+    }
+    if (req.method === "GET" && req.url === "/identity/binding") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ticket: t, expires_in: 30 }));
+      res.end(JSON.stringify({ fingerprint: "x" }));
       return;
     }
     if (req.method === "POST" && req.url === "/identity/bind") {
@@ -668,6 +709,34 @@ async function montar(
         res.end(json ? "{}" : "<main>página</main>");
         return;
       case "no":
+        res.writeHead(404, { ...DE_PAGINA, "Content-Type": "text/html" });
+        res.end("no");
+        return;
+      // Una KB con la revisión encendida: el sitio, «no existe»; my_kbs la dice con review_enabled.
+      case "revision":
+        if (req.method === "POST" && req.url === "/") {
+          req.resume();
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: { kbs: [{ kb_id: "k", role: "viewer", review_enabled: true }] },
+            }),
+          );
+          return;
+        }
+        res.writeHead(404, { ...DE_PAGINA, "Content-Type": "text/html" });
+        res.end("no");
+        return;
+      // Una KB de la que la persona no es: el sitio, «no existe»; my_kbs, sin ninguna KB.
+      case "ajena":
+        if (req.method === "POST" && req.url === "/") {
+          req.resume();
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { kbs: [] } }));
+          return;
+        }
         res.writeHead(404, { ...DE_PAGINA, "Content-Type": "text/html" });
         res.end("no");
         return;
@@ -724,6 +793,8 @@ async function montar(
       dependencias: { pedir: p.pedir, ahora: () => p.ahora },
     },
     ...(o.sinEditor === true ? {} : { editor: { origenes: [ORIGEN] } }),
+    ...(o.contacto === undefined ? {} : { contactoAcceso: o.contacto }),
+    ...(o.esperaAlta === undefined ? {} : { esperaAltaMin: o.esperaAlta }),
     registro: {
       version: VERSION,
       proxies: o.proxies ?? 0,
@@ -747,6 +818,7 @@ async function montar(
     cerrar: s.cerrar,
     cuentasFinales: s.cuentasFinales,
     demonio,
+    llegadas,
     sesiones: s.sesiones,
     p,
     puerto: (s.servidor.address() as AddressInfo).port,
@@ -926,6 +998,31 @@ describe("la sesión: entrada, entrada_fallida, salida, sesion_caducada, renovac
     expect((await vuelta(`code=codigo-falso&state=${e.state}`, e.entrada)).estado).toBe(400);
     expect(leidas(m).at(-1)).toStrictEqual(fallida("token"));
 
+    // Un código con un NUL (authentik contestaría 500): no se canjea; «token», denegado, como cualquier
+    // código que no vale.
+    e = await empezar(m);
+    expect((await vuelta(`code=a%00b&state=${e.state}`, e.entrada)).estado).toBe(400);
+    expect(leidas(m).at(-1)).toStrictEqual(fallida("token"));
+
+    // El proveedor que no contesta bien al canje (un 5xx): no es una entrada negada. «error», con 502.
+    m.p.errorToken = { estado: 503, error: "temporarily_unavailable" };
+    e = await empezar(m);
+    expect((await vuelta(`code=${e.code}&state=${e.state}`, e.entrada)).estado).toBe(502);
+    expect(leidas(m).at(-1)).toStrictEqual(
+      linea(m, "entrada_fallida", {
+        motivo: "proveedor_sin_respuesta",
+        resultado: "error",
+        estado: 502,
+        ip: "127.0.0.1",
+      }),
+    );
+    // Y uno que niega el canje (un 4xx): «token», denegado, como siempre.
+    m.p.errorToken = { estado: 400, error: "invalid_grant" };
+    e = await empezar(m);
+    expect((await vuelta(`code=${e.code}&state=${e.state}`, e.entrada)).estado).toBe(400);
+    expect(leidas(m).at(-1)).toStrictEqual(fallida("token"));
+    m.p.errorToken = undefined;
+
     e = await empezar(m);
     m.p.ahora += ENTRADA_MS + 1;
     expect((await vuelta(`code=${e.code}&state=${e.state}`, e.entrada)).estado).toBe(400);
@@ -942,8 +1039,9 @@ describe("la sesión: entrada, entrada_fallida, salida, sesion_caducada, renovac
       nombre: "usuario1",
     });
 
-    expect(m.lineas).toHaveLength(6);
+    expect(m.lineas).toHaveLength(9);
     expect(m.lineas.join("")).not.toContain("access_denied");
+    expect(m.lineas.join("")).not.toContain("temporarily_unavailable");
   });
 
   it("salida: quién y la huella de la sesión que se cierra", async () => {
@@ -993,7 +1091,11 @@ describe("la sesión: entrada, entrada_fallida, salida, sesion_caducada, renovac
       m.lineas.length = 0;
       expect((await pedir(m, "/_/salir", peticion)).estado).toBe(estado);
       expect(leidas(m)).toStrictEqual([
-        linea(m, "salida", { resultado: "denegado", estado, ip: "127.0.0.1" }),
+        linea(m, "salida", {
+          resultado: estado === 405 ? "rechazado" : "denegado",
+          estado,
+          ip: "127.0.0.1",
+        }),
       ]);
     }
     expect(m.sesiones.cuantas).toBe(1);
@@ -1118,6 +1220,48 @@ describe("la sesión: entrada, entrada_fallida, salida, sesion_caducada, renovac
   });
 });
 
+describe("tras una renovación con error, ninguna petición de esa sesión se sirve hasta que una renueve", () => {
+  it("con un 503 que dice invalid_grant: la página, el ticket, la consulta y la revisión, 502, y al demonio no llega nada; la sesión sigue, y al volver el proveedor, sirve", async () => {
+    const m = await montar();
+    const id = await entrar(m);
+    // El token de la entrada ya no vale para otra petición: la siguiente renueva.
+    m.p.ahora += 14 * 60_000;
+    m.p.errorToken = { estado: 503, error: "invalid_grant" };
+    const antes = m.llegadas.n;
+    const consulta = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "kb/query.my_kbs",
+      params: {},
+    });
+    const revision = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "kb/review.policy",
+      params: { kb_id: "k" },
+    });
+    expect((await pedir(m, "/kb/k/n", { headers: conSesion(id) })).estado).toBe(502);
+    expect(
+      (await pedir(m, "/_/ws/ticket", { metodo: "POST", headers: delEditor(id) })).estado,
+    ).toBe(502);
+    expect(
+      (await pedir(m, "/_/kb/query", { metodo: "POST", headers: delEditor(id), cuerpo: consulta }))
+        .estado,
+    ).toBe(502);
+    expect(
+      (await pedir(m, "/_/kb/review", { metodo: "POST", headers: delEditor(id), cuerpo: revision }))
+        .estado,
+    ).toBe(502);
+    expect(m.llegadas.n - antes, "nada llegó al demonio").toBe(0);
+    expect(m.sesiones.cuantas).toBe(1);
+    expect(de(m, "renovacion_fallida").every((l) => l["resultado"] === "error")).toBe(true);
+    // El proveedor vuelve: la misma sesión sirve otra vez.
+    m.p.errorToken = undefined;
+    expect((await pedir(m, "/kb/k/n", { headers: conSesion(id) })).estado).toBe(200);
+    expect(m.llegadas.n - antes).toBeGreaterThan(0);
+  });
+});
+
 describe("lectura: cada página pedida al demonio con el token de la persona", () => {
   it("cada tipo de página: la KB, el id solo del nodo, y nunca la consulta ni el nombre de la etiqueta", async () => {
     const m = await montar();
@@ -1166,15 +1310,25 @@ describe("lectura: cada página pedida al demonio con el token de la persona", (
     const id = await entrar(m);
     // El 401, sin id: el demonio no lo dice sin un token que valide.
     const SIN_ID = { demonio: "contesto", sesion_demonio: null };
-    for (const [modo, resultado, estado, dicho] of [
+    for (const [modo, resultado, estado, dicho, navega] of [
       ["no", "no_existe", 404, CONTESTO],
+      // El sitio no sirve una KB con la revisión encendida: a la app (ADR-0023).
+      ["revision", "no_existe", 302, CONTESTO],
+      // Navegando, una KB de la persona: a la app sin pedir la página (ADR-0023, paso 2). Lo que dijo
+      // el demonio es lo de my_kbs.
+      ["revision", "ok", 302, CONTESTO, true],
       ["grupo", "denegado", 404, CONTESTO],
+      ["grupo", "denegado", 404, CONTESTO, true],
       ["mal", "error", 502, CONTESTO],
       ["401", "denegado", 302, SIN_ID],
     ] as const) {
       m.pagina.modo = modo;
       m.lineas.length = 0;
-      expect((await pedir(m, "/kb/k/n", { headers: conSesion(id) })).estado).toBe(estado);
+      const headers = {
+        ...conSesion(id),
+        ...(navega === true ? { "Sec-Fetch-Mode": "navigate" } : {}),
+      };
+      expect((await pedir(m, "/kb/k/n", { headers })).estado).toBe(estado);
       expect(leidas(m)).toStrictEqual([
         linea(m, "lectura", {
           ...persona(id),
@@ -1190,6 +1344,38 @@ describe("lectura: cada página pedida al demonio con el token de la persona", (
     }
   });
 
+  it("la 404 de quien no es de la KB: con el buzón de MAE_WEB_CONTACTO_ACCESO, si lo hay (y con el editor)", async () => {
+    for (const [o, buzon, pista] of [
+      [{ contacto: "acceso@empresa.example" }, true, true],
+      [{}, false, true],
+      [{ contacto: "acceso@empresa.example", sinEditor: true }, false, false],
+    ] as const) {
+      const m = await montar(o);
+      const id = await entrar(m);
+      m.pagina.modo = "ajena";
+      const r = await pedir(m, "/kb/k/n", { headers: conSesion(id) });
+      expect(r.estado, JSON.stringify(o)).toBe(404);
+      expect(r.cuerpo.includes("mailto:acceso@empresa.example"), JSON.stringify(o)).toBe(buzon);
+      expect(r.cuerpo.includes("vincula tu clave"), JSON.stringify(o)).toBe(pista);
+    }
+  });
+
+  it("/_/yo lleva la espera del alta y el buzón del servidor (para la página de la clave)", async () => {
+    const m = await montar({ contacto: "acceso@empresa.example", esperaAlta: 20 });
+    const id = await entrar(m);
+    const r = await pedir(m, "/_/yo", { headers: { ...conSesion(id), "X-Mae-Web": "1" } });
+    expect(r.estado).toBe(200);
+    expect(JSON.parse(r.cuerpo)).toMatchObject({
+      contactoAcceso: "acceso@empresa.example",
+      esperaAltaMin: 20,
+    });
+    const sin = await montar();
+    const otro = await entrar(sin);
+    const s = await pedir(sin, "/_/yo", { headers: { ...conSesion(otro), "X-Mae-Web": "1" } });
+    expect(Object.keys(JSON.parse(s.cuerpo) as object)).not.toContain("esperaAltaMin");
+    expect(Object.keys(JSON.parse(s.cuerpo) as object)).not.toContain("contactoAcceso");
+  });
+
   it("sin sesión, una ruta que no es de página o una hoja: ninguna lectura", async () => {
     const m = await montar();
     const id = await entrar(m);
@@ -1203,20 +1389,56 @@ describe("lectura: cada página pedida al demonio con el token de la persona", (
 });
 
 describe("el editor: vinculacion y edicion_conexion", () => {
+  it("desvinculacion: cada /_/identity/unbind, con su resultado y quién; leer la vinculación no va al registro", async () => {
+    const m = await montar();
+    const id = await entrar(m);
+    for (const [estadoDemonio, resultado] of [
+      [200, "ok"],
+      [403, "denegado"],
+    ] as const) {
+      m.bind.estado = estadoDemonio;
+      m.lineas.length = 0;
+      const r = await pedir(m, "/_/identity/unbind", {
+        metodo: "POST",
+        headers: delEditor(id),
+        cuerpo: '{"fingerprint":"SHA256:huella-de-prueba"}',
+      });
+      expect(r.estado).toBe(estadoDemonio);
+      expect(leidas(m)).toStrictEqual([
+        linea(m, "desvinculacion", {
+          ...persona(id),
+          resultado,
+          estado: estadoDemonio,
+          ip: "127.0.0.1",
+          ...CONTESTO,
+        }),
+      ]);
+      expect(m.lineas[0]).not.toContain("huella-de-prueba");
+    }
+    m.lineas.length = 0;
+    const b = await pedir(m, "/_/identity/binding", {
+      metodo: "POST",
+      headers: delEditor(id),
+      cuerpo: "{}",
+    });
+    expect(b.estado).toBe(200);
+    expect(m.lineas).toHaveLength(0);
+  });
+
   it("vinculacion: el resultado del demonio, con quién; sin sesión, la negativa sin persona", async () => {
     const m = await montar();
     const id = await entrar(m);
     for (const [estadoDemonio, resultado] of [
       [200, "ok"],
       [403, "denegado"],
-      [400, "error"],
+      [400, "rechazado"],
     ] as const) {
       m.bind.estado = estadoDemonio;
       m.lineas.length = 0;
       const r = await pedir(m, "/_/identity/bind", {
         metodo: "POST",
         headers: delEditor(id),
-        cuerpo: '{"fingerprint":"SHA256:huella-de-prueba"}',
+        cuerpo: '{"challenge_id":"reto","public_key":"clave","signature":"firma"}',
       });
       expect(r.estado).toBe(estadoDemonio);
       expect(leidas(m)).toStrictEqual([
@@ -1257,7 +1479,7 @@ describe("el editor: vinculacion y edicion_conexion", () => {
     await pedir(m, "/_/identity/bind", { metodo: "GET", headers: delEditor(id) });
     expect(leidas(m).map((l) => [l["evento"], l["resultado"], l["estado"]])).toEqual([
       ["vinculacion", "denegado", 403],
-      ["vinculacion", "error", 405],
+      ["vinculacion", "rechazado", 405],
     ]);
     m.lineas.length = 0;
     // El reto no es una vinculación.
@@ -1365,7 +1587,11 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
       m.lineas.length = 0;
       expect((await pedirTicket(m, headers, metodo)).estado).toBe(estado);
       expect(leidas(m)).toStrictEqual([
-        linea(m, "edicion_ticket", { resultado: "denegado", estado, ip }),
+        linea(m, "edicion_ticket", {
+          resultado: estado === 405 ? "rechazado" : "denegado",
+          estado,
+          ip,
+        }),
       ]);
     }
     // El tope de tickets por persona: 429, con quién.
@@ -1374,10 +1600,55 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
     for (let i = 0; i < 100 && r.estado === 200; i++) r = await pedirTicket(m, delEditor(id));
     expect(r.estado).toBe(429);
     expect(leidas(m).at(-1)).toStrictEqual(
-      linea(m, "edicion_ticket", { ...persona(id), resultado: "denegado", estado: 429, ip }),
+      linea(m, "edicion_ticket", { ...persona(id), resultado: "rechazado", estado: 429, ip }),
     );
     expect(m.tickets.size).toBeGreaterThan(0);
     for (const t of m.tickets) expect(m.lineas.join("")).not.toContain(t);
+  });
+
+  it("edicion_ticket: un ticket que el navegador ya no recibe (se fue antes), sin estado", async () => {
+    const m = await montar();
+    const id = await entrar(m);
+    m.lineas.length = 0;
+    let soltar = (): void => undefined;
+    const llegada = new Promise<void>((ok) => {
+      m.ticketDemonio.llegada = ok;
+    });
+    m.ticketDemonio.espera = new Promise<void>((ok) => {
+      soltar = ok;
+    });
+    const q = request({
+      host: "127.0.0.1",
+      port: m.puerto,
+      path: "/_/ws/ticket",
+      method: "POST",
+      agent: false,
+      headers: delEditor(id),
+    });
+    q.on("error", () => undefined);
+    // El cierre que cuenta es el del socket en el servidor: se espera a él antes de soltar el ticket.
+    const cerradoEnElServidor = new Promise<void>((ok) => {
+      m.servidor.once("connection", (sk: { once: (e: string, f: () => void) => void }) => {
+        sk.once("close", () => {
+          ok();
+        });
+      });
+    });
+    q.end();
+    await llegada;
+    q.destroy();
+    await cerradoEnElServidor;
+    soltar();
+    await vi.waitFor(() => {
+      expect(leidas(m)).toHaveLength(1);
+    });
+    expect(leidas(m)[0]).toMatchObject({
+      evento: "edicion_ticket",
+      resultado: "error",
+      estado: null,
+    });
+    delete m.ticketDemonio.espera;
+    delete m.ticketDemonio.llegada;
   });
 
   /** Una subida a mano: el estado con que se contesta (101 si se abre). */
@@ -1438,9 +1709,9 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
       boolean,
       Dicho,
     ][] = [
-      [{ ruta: "/otra", origen: ORIGEN, id }, "ok", 404, "denegado", false, NADA],
+      [{ ruta: "/otra", origen: ORIGEN, id }, "ok", 404, "no_existe", false, NADA],
       [{ origen: "https://otro.example", id }, "ok", 403, "denegado", false, NADA],
-      [{ origen: ORIGEN, id, protocolos: "mae.v1" }, "ok", 400, "denegado", false, NADA],
+      [{ origen: ORIGEN, id, protocolos: "mae.v1" }, "ok", 400, "rechazado", false, NADA],
       [{ origen: ORIGEN, id: sinSesion }, "ok", 401, "denegado", false, NADA],
       // Lo que dice el demonio (un ticket que no conoce: 401, sin id), o que no contesta.
       [{ origen: ORIGEN, id }, "ok", 401, "denegado", true, SIN_ID],
@@ -1478,7 +1749,7 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
     }
     m.lineas.length = 0;
     expect(await subir(m, { origen: ORIGEN, id })).toBe(429);
-    expect(leidas(m)).toStrictEqual([rechazada(429, "denegado", true, NADA)]);
+    expect(leidas(m)).toStrictEqual([rechazada(429, "rechazado", true, NADA)]);
     for (const ws of abiertos) ws.terminate();
   });
 
@@ -1488,7 +1759,7 @@ describe("el editor: lo que no llega a abrirse (edicion_ticket, edicion_conexion
     m.lineas.length = 0;
     expect(await subir(m, { origen: ORIGEN, id })).toBe(404);
     expect(leidas(m)).toStrictEqual([
-      linea(m, "edicion_conexion", { resultado: "denegado", estado: 404, ip, fase: "rechazada" }),
+      linea(m, "edicion_conexion", { resultado: "no_existe", estado: 404, ip, fase: "rechazada" }),
     ]);
   });
 });

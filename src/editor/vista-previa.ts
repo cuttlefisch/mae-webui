@@ -15,11 +15,17 @@
 //
 // La lógica está en ControlVistaPrevia, sin DOM (la prueban las pruebas de Node).
 import { htmlDeVistaPrevia } from "./confianza.ts";
+import { irA as irAPagina } from "./ir.ts";
+import { conConsulta, consultaDe } from "./parametros.ts";
+import { leerRuta } from "./rutas.ts";
 import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { uiLanguage } from "./idioma.ts";
 import { afterCollapseAll, collapseAllAction, countWords } from "./modo-pagina.ts";
 import { PAGE_TEXT } from "./textos-pagina.ts";
+import { anclaDeSeccion, seccionDeAncla } from "./ancla.ts";
+import type { Adjuntos } from "../mae-org/adjuntos.ts";
 import type { Composicion, Destino, EntradaComposicion } from "../mae-org/componer.ts";
+import { esKbId } from "../comun/ids.ts";
 
 export type Componedor = (entrada: EntradaComposicion) => Promise<Composicion>;
 
@@ -58,6 +64,12 @@ export class ControlVistaPrevia {
   private readonly espera: number;
   private readonly reloj: Temporizador;
   private enlaces: Record<string, Destino> = {};
+  /** Las páginas de la KB en su papelera (identificador → el título que tenían): llegan aparte del
+   * índice, y sin ellas se compone igual (un enlace a una sale sin resolver). */
+  private borradas: Record<string, string> = {};
+  // Los adjuntos del nodo, cuando llegan (kb/query.get). Sin ellos se compone igual: un
+  // [[attachment:…]] sale sin resolver hasta que llegan, y entonces se vuelve a componer.
+  private adjuntos: Adjuntos | undefined;
   // Sin las dos entradas, lo compuesto no sería la página: no se compone, y dice "actualizando".
   private conTexto = false;
   private conEnlaces = false;
@@ -93,6 +105,18 @@ export class ControlVistaPrevia {
     this.marcar();
   }
 
+  /** Las páginas de la KB en su papelera cambiaron (kb/query.titles, tras cada índice). */
+  cambiaronLasBorradas(borradas: Record<string, string>): void {
+    this.borradas = borradas;
+    this.marcar();
+  }
+
+  /** Los adjuntos del nodo llegaron (o cambiaron). */
+  cambiaronLosAdjuntos(adjuntos: Adjuntos): void {
+    this.adjuntos = adjuntos;
+    this.marcar();
+  }
+
   /**
    * Para del todo (la vista se desmonta, ADR-0020): quita el plazo pendiente, no compone más, y lo que
    * estaba componiéndose no se pinta.
@@ -120,7 +144,12 @@ export class ControlVistaPrevia {
     if (!this.conTexto || !this.conEnlaces) return;
     this.pidiendo = true;
     this.sucio = false;
-    const entrada: EntradaComposicion = { texto: this.leerTexto(), enlaces: this.enlaces };
+    const entrada: EntradaComposicion = {
+      texto: this.leerTexto(),
+      enlaces: this.enlaces,
+      ...(Object.keys(this.borradas).length === 0 ? {} : { borradas: this.borradas }),
+      ...(this.adjuntos === undefined ? {} : { adjuntos: this.adjuntos }),
+    };
     this.componer(entrada)
       .then((c) => {
         if (this.parado) return;
@@ -170,6 +199,28 @@ export function avisarCambiosDeTexto(alCambiar: () => void) {
  */
 export const CSP_MARCO =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+
+/**
+ * De dónde puede sacar imágenes el marco de una página de la KB `kb`: solo de la ruta de sus adjuntos
+ * en este servidor (src/mae-org/adjuntos.ts), con el origen de la página (una fuente con ruta lo
+ * necesita: 'self' no lleva ruta). undefined si `origen` o `kb` no tienen su forma: entonces, ninguna.
+ */
+export function fuenteDeImagenes(origen: string, kb: string): string | undefined {
+  if (!esKbId(kb)) return undefined;
+  let u: URL;
+  try {
+    u = new URL(origen);
+  } catch {
+    return undefined;
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.origin !== origen) return undefined;
+  return `${origen}/_/kb/${kb}/blobs/`;
+}
+
+/** La CSP del marco: CSP_MARCO y, con `imagenes` (fuenteDeImagenes), img-src solo para ella. */
+export function cspDelMarco(imagenes?: string): string {
+  return imagenes === undefined ? CSP_MARCO : `${CSP_MARCO}; img-src ${imagenes}`;
+}
 
 /**
  * Los colores del tema de la página que lleva el marco: sus variables (las del editor, resueltas) se
@@ -240,6 +291,18 @@ img { max-width: 100%; }
 .plegar:focus-visible { outline: 2px solid var(--marco-enlace, #0645ad); outline-offset: 1px; }
 .plegar + :is(h1, h2, h3, h4, h5, h6) { cursor: pointer; }
 section[data-plegada] > :not(.plegar, .plegar + *) { display: none; }
+.copiar-apartado { display: inline-flex; align-items: center; justify-content: center;
+  vertical-align: middle; width: 1.5rem; min-width: 24px; height: 1.5rem; min-height: 24px;
+  margin-left: 0.4rem; padding: 0; border: 1px solid transparent; border-radius: 4px;
+  background: none; color: var(--marco-apagado, #666); font: inherit; font-size: 0.8rem;
+  cursor: pointer; opacity: 0; }
+.copiar-apartado::before { content: "#"; }
+.copiar-apartado[data-copiado]::before { content: "\\2713"; }
+:is(h1, h2, h3, h4, h5, h6):hover > .copiar-apartado, .copiar-apartado:focus-visible,
+.copiar-apartado[data-copiado] { opacity: 1; }
+.copiar-apartado:hover { color: var(--marco-enlace, inherit); border-color: var(--marco-panel, #ccc); }
+.copiar-apartado:focus-visible { outline: 2px solid var(--marco-enlace, #0645ad); outline-offset: 1px; }
+@media (hover: none) { .copiar-apartado { opacity: 0.6; } }
 `;
 
 /** Copia el tema de esta página (sus variables, resueltas) en la raíz del documento del marco. */
@@ -261,10 +324,10 @@ export function temaDelMarco(
  * clics en enlaces los lleva la página (pintorDeMarco). Sin <base>: el marco srcdoc hereda la CSP de
  * la página que sirve el servidor (base-uri 'none').
  */
-export function documentoVistaPrevia(): string {
+export function documentoVistaPrevia(imagenes?: string): string {
   return (
     `<!doctype html><html lang="es"><head><meta charset="utf-8">` +
-    `<meta http-equiv="Content-Security-Policy" content="${CSP_MARCO}">` +
+    `<meta http-equiv="Content-Security-Policy" content="${cspDelMarco(imagenes)}">` +
     `<style>${ESTILO_MARCO}</style></head><body></body></html>`
   );
 }
@@ -278,11 +341,14 @@ export function documentoVistaPrevia(): string {
  */
 export const SANDBOX_MARCO = "allow-same-origin";
 
-export type DestinoDelClic = { tipo: "dentro"; id: string } | { tipo: "fuera"; url: string };
+export type DestinoDelClic =
+  { tipo: "dentro"; id: string } | { tipo: "app"; url: string } | { tipo: "fuera"; url: string };
 
 /**
  * Adónde lleva un clic en un enlace del marco: "#…" (notas al pie, encabezados), dentro del marco;
- * http(s), a otra pestaña; cualquier otra cosa (javascript:, data:…), a ninguna parte.
+ * una ruta de la app en el mismo origen que `base` (rutas.ts: otra página de la KB, su índice…), a
+ * ella en la misma pestaña (`url`: la ruta, su consulta y su ancla); otro http(s), a otra pestaña;
+ * cualquier otra cosa (javascript:, data:…), a ninguna parte.
  */
 export function destinoDelClic(enlace: string | null, base: string): DestinoDelClic | undefined {
   // Como el navegador: los espacios de los extremos no cuentan.
@@ -301,9 +367,16 @@ export function destinoDelClic(enlace: string | null, base: string): DestinoDelC
   } catch {
     return undefined;
   }
-  return url.protocol === "http:" || url.protocol === "https:"
-    ? { tipo: "fuera", url: url.href }
-    : undefined;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  let origen: string;
+  try {
+    origen = new URL(base).origin;
+  } catch {
+    origen = "";
+  }
+  if (url.origin === origen && leerRuta(url.pathname) !== null)
+    return { tipo: "app", url: `${url.pathname}${url.search}${url.hash}` };
+  return { tipo: "fuera", url: url.href };
 }
 
 const XLINK = "http://www.w3.org/1999/xlink";
@@ -357,27 +430,38 @@ function encabezadoDe(seccion: Element): Element | undefined {
  * Leyendo (`leer(true)`), el marco crece con la página: su alto es el de su documento, medido cada
  * vez que se pinta, se pliega algo o cambia su ancho. Cada apartado lleva su botón de plegar (creado
  * con createElement en el documento del marco, sin HTML de un texto), y lo plegado sigue plegado
- * cuando la página se vuelve a componer. `alPintar`, con lo pintado, tras cada cambio.
+ * cuando la página se vuelve a componer. `alPintar`, con lo pintado, tras cada cambio. `destroy()`, al
+ * desmontar la vista: suelta lo que observa y escucha fuera del marco.
  */
 export function pintorDeMarco(
   contenedor: HTMLElement,
   elEstado: HTMLElement,
   alPintar: (p: LoPintado) => void = () => undefined,
+  kb?: string,
 ): PintorVistaPrevia & {
   html(): string | undefined;
   leer(activa: boolean): void;
   plegarTodo(): void;
   irAlApartado(n: number): void;
+  irAlAncla(ancla: string): void;
+  copiarApartados(f: (ancla: string, boton: HTMLButtonElement) => void): void;
   trasPintar(f: (doc: Document) => void): void;
+  destroy(): void;
 } {
   const t = PAGE_TEXT[uiLanguage()];
   const marco = document.createElement("iframe");
   marco.title = t.frameTitle;
   marco.setAttribute("sandbox", SANDBOX_MARCO);
   marco.setAttribute("referrerpolicy", "no-referrer");
-  marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia());
+  // Las imágenes de la página: solo los adjuntos de su KB (cspDelMarco).
+  const imagenes = kb === undefined ? undefined : fuenteDeImagenes(location.origin, kb);
+  marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia(imagenes));
   let ultimo: string | undefined;
   let leyendo = false;
+  // El apartado al que ir con el próximo pintado (ancla.ts): una vez, y luego nada.
+  let ancla: string | null = null;
+  // Copiar el enlace de un apartado con :ID:: con esto, cada uno lleva su botón.
+  let copiarApartado: ((ancla: string, boton: HTMLButtonElement) => void) | undefined;
   // Los apartados plegados, por el id de su encabezado (o su orden, si no lo tiene).
   let plegados = new Set<string>();
   // Lo que se hace en el documento tras cada pintado (las ayudas de lectura:
@@ -411,12 +495,13 @@ export function pintorDeMarco(
   // Con otro ancho, otras líneas: se vuelve a medir. Solo el ancho (el alto lo pone medir) y en el
   // fotograma siguiente, no dentro del aviso (sería un bucle de ResizeObserver).
   let ancho = -1;
-  new ResizeObserver((cambios) => {
+  const tamano = new ResizeObserver((cambios) => {
     const w = cambios[0]?.contentRect.width ?? ancho;
     if (w === ancho) return;
     ancho = w;
     requestAnimationFrame(medir);
-  }).observe(marco);
+  });
+  tamano.observe(marco);
   const avisar = (doc: Document) => {
     const claves = secciones(doc).map((s) => s.clave);
     alPintar({
@@ -451,14 +536,20 @@ export function pintorDeMarco(
     if (doc) temaDelMarco(doc.documentElement);
     medir();
   };
-  new MutationObserver(retemar).observe(document.documentElement, { attributes: true });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retemar);
+  const atributos = new MutationObserver(retemar);
+  atributos.observe(document.documentElement, { attributes: true });
+  const alSoltar = new AbortController();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", retemar, {
+    signal: alSoltar.signal,
+  });
   // Mientras el documento se carga, ya es el suyo pero aún sin cuerpo: entonces se espera a su load.
   const escribir = () => {
     const doc = suyo();
     const cuerpo = doc?.body as HTMLElement | null | undefined;
     if (!doc || !cuerpo || ultimo === undefined) return;
     cuerpo.innerHTML = htmlDeVistaPrevia(ultimo);
+    // Ya está escrito en el marco (no antes de su load): lo mira el rastreo de lo servido.
+    marco.dataset["painted"] = "1";
     // Las palabras, antes de los botones (que no tienen texto, pero así no depende de ello).
     for (const { seccion, encabezado, clave } of secciones(doc)) {
       const b = doc.createElement("button");
@@ -468,15 +559,35 @@ export function pintorDeMarco(
       b.setAttribute("aria-label", encabezado.textContent);
       seccion.insertBefore(b, encabezado);
     }
+    // El botón de copiar el enlace, dentro del encabezado de cada apartado con :ID: (sin texto: no
+    // cuenta en las palabras ni en el nombre del de plegar; el signo lo pone la hoja).
+    if (copiarApartado !== undefined)
+      for (const { seccion, encabezado } of secciones(doc)) {
+        const a = anclaDeSeccion(seccion);
+        if (a === null) continue;
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = "copiar-apartado";
+        b.dataset["ancla"] = a;
+        b.setAttribute("aria-label", t.copySectionLink);
+        b.title = t.copySectionLink;
+        encabezado.append(b);
+      }
     for (const f of trasPintar) f(doc);
     plegar(doc);
+    if (ancla !== null) {
+      const s = seccionDeAncla(doc, ancla);
+      ancla = null;
+      if (s) irA(doc, encabezadoDe(s) ?? s);
+    }
   };
   // Cada carga: si no es la suya, vuelve a su documento; si lo es, se llevan sus clics y vuelve a
   // tener lo último.
   marco.addEventListener("load", () => {
     const doc = suyo();
     if (!doc) {
-      marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia());
+      delete marco.dataset["painted"];
+      marco.srcdoc = htmlDeVistaPrevia(documentoVistaPrevia(imagenes));
       return;
     }
     temaDelMarco(doc.documentElement);
@@ -487,12 +598,34 @@ export function pintorDeMarco(
       ev.preventDefault();
       const d = destinoDelClic(enlace.href, location.href);
       if (d?.tipo === "dentro") irA(doc, doc.getElementById(d.id));
+      // Una página de la app, en esta pestaña y sin recargar, como un enlace del explorador; con Ctrl,
+      // ⌘ o Mayús, en otra, como haría el navegador con un enlace de la página.
+      // La consulta de la vista (en desarrollo, el editor de pruebas) va con ella: el href no la lleva.
+      else if (d?.tipo === "app") {
+        const url = conConsulta(d.url, consultaDe(location.search));
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey)
+          window.open(url, "_blank", "noopener,noreferrer");
+        else irAPagina(url);
+      }
       // Sin opener ni referer: la pestaña nueva no llega a esta página.
-      else if (d?.tipo === "fuera") window.open(d.url, "_blank", "noopener,noreferrer");
+      else if (d !== undefined) window.open(d.url, "_blank", "noopener,noreferrer");
     };
     // El botón central no pasa por aquí: el navegador abre otra pestaña por su cuenta, también sin
     // opener ni sandbox, y no la abre para javascript: ni data: (lo fija vista-previa.spec.ts).
     doc.addEventListener("click", llevar, true);
+    // Copiar el enlace de un apartado: antes que plegar (el botón está dentro del encabezado).
+    doc.addEventListener(
+      "click",
+      (ev) => {
+        const b = (ev.target as Element | null)?.closest(".copiar-apartado");
+        const a = b?.getAttribute("data-ancla");
+        if (!b || !a || copiarApartado === undefined) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        copiarApartado(a, b as HTMLButtonElement);
+      },
+      true,
+    );
     // Plegar un apartado: su botón, o su encabezado (fuera de un enlace).
     doc.addEventListener("click", (ev) => {
       const objetivo = ev.target as Element | null;
@@ -515,6 +648,11 @@ export function pintorDeMarco(
       escribir();
     },
     html: () => ultimo,
+    destroy() {
+      atributos.disconnect();
+      tamano.disconnect();
+      alSoltar.abort();
+    },
     trasPintar(f) {
       trasPintar.push(f);
     },
@@ -530,6 +668,13 @@ export function pintorDeMarco(
     irAlApartado(n) {
       const doc = suyo();
       if (doc) irA(doc, secciones(doc)[n]?.encabezado);
+    },
+    irAlAncla(a) {
+      ancla = a;
+    },
+    copiarApartados(f) {
+      copiarApartado = f;
+      escribir();
     },
     plegarTodo() {
       const doc = suyo();

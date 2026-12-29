@@ -5,6 +5,7 @@
 // vista en la esquina, para volver. Se recuerda por pestaña (sessionStorage), no en el navegador
 // entero: es una forma de leer ahora, no una preferencia.
 import { crearIcono } from "../componentes/iconos.ts";
+import { readStorage, removeStorage, storageOrNone, writeStorage } from "./almacen-navegador.ts";
 import { uiLanguage } from "./idioma.ts";
 import { SEARCH_TEXT } from "./textos-buscar.ts";
 
@@ -17,30 +18,19 @@ export const READER_KEY = "mae-web-modo-lector";
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 function sessionStore(): Store | undefined {
-  try {
-    return typeof sessionStorage === "undefined" ? undefined : sessionStorage;
-  } catch {
-    return undefined;
-  }
+  return storageOrNone(() => sessionStorage);
 }
 
 /** Si esta pestaña tenía puesto el modo lector. Sin almacenamiento (privado, bloqueado), no. */
 export function readerRemembered(store: Store | undefined = sessionStore()): boolean {
-  try {
-    return store?.getItem(READER_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readStorage(store, READER_KEY) === "1";
 }
 
 /** Recuerda el modo lector en esta pestaña (o lo olvida); sin almacenamiento, solo esta vez. */
 export function rememberReader(on: boolean, store: Store | undefined = sessionStore()): void {
-  try {
-    if (on) store?.setItem(READER_KEY, "1");
-    else store?.removeItem(READER_KEY);
-  } catch {
-    // Sin almacenamiento: solo esta vez.
-  }
+  // Sin almacenamiento: solo esta vez.
+  if (on) writeStorage(store, READER_KEY, "1");
+  else removeStorage(store, READER_KEY);
 }
 
 export interface ReaderMode {

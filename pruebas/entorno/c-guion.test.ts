@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// El guion de tramas de C (pruebas/datos/c-script-v3.json) contra el demonio de verdad (MAE 67a1f550): el
+// El guion de tramas de C (pruebas/datos/c-script-v4.json) contra el demonio de verdad (MAE 67a1f550): el
 // de usar y tirar de `npm run test:entorno`, por su escucha HTTPS, con el certificado del entorno
 // fijado y tokens de las identidades del entorno. Lo mismo que hace MAE con este guion
 // (daemon/tests/ws_client_script_e2e.rs), desde este lado: cada escenario, con las peticiones como las
@@ -32,6 +32,7 @@ import {
   docNodo,
   estadoBase64,
   idClienteKb,
+  comprobarSembrados,
 } from "../../src/demonio/kb.ts";
 import { MAX_RECIBIDO } from "../../src/demonio/marcos.ts";
 import { type Comprobacion, diferencias, type Sustituciones } from "../comun/plantilla.ts";
@@ -53,7 +54,7 @@ interface Escenario {
   steps: Obj[];
 }
 const guion = JSON.parse(
-  readFileSync(new URL("../datos/c-script-v3.json", import.meta.url), "utf-8"),
+  readFileSync(new URL("../datos/c-script-v4.json", import.meta.url), "utf-8"),
 ) as { format: string; scenarios: Escenario[] };
 
 function escenario(nombre: string): Escenario {
@@ -188,6 +189,16 @@ async function compartir(
     })),
   });
   expect(r["error"], mostrar(r)).toBeUndefined();
+  await comprobarSembrados(
+    async (m, p) => {
+      const x = await s.llamar(m, p);
+      if (x["error"] !== undefined) throw new Error(mostrar(x));
+      return x["result"];
+    },
+    kb,
+    nodos.map(([n]) => n),
+    r["result"],
+  );
 }
 
 /**
@@ -718,7 +729,7 @@ const SOLO = "two documents on one socket; one slow";
 
 describe("el guion de C contra el demonio (MAE 67a1f550)", () => {
   it("cada escenario del guion tiene su prueba, y nada corre fuera del guion", () => {
-    expect(guion.format).toBe("c-script-v3");
+    expect(guion.format).toBe("c-script-v4");
     expect(guion.scenarios.map((e) => e.name)).toEqual(ESCENARIOS.map(([n]) => n));
   });
 

@@ -35,7 +35,9 @@ import { CSP_DEMONIO } from "../../../src/servicio/bff/cabeceras.ts";
 import { COOKIE_ENTRADA, COOKIE_SESION } from "../../../src/servicio/sesion/rutas.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
-test.describe.configure({ mode: "serial", timeout: 120_000 });
+// Cada prueba se prepara sola (vincula, desvincula, entra): una que falla no deja sin correr a las
+// demás. De una en una lo hace la configuración (workers: 1 con OIDC), no el modo.
+test.describe.configure({ mode: "default", timeout: 120_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
 test.use({ ignoreHTTPSErrors: true });
 
@@ -181,11 +183,10 @@ test("salir revoca la renovación en authentik, cierra su sesión, y la cookie d
   expect(vieja).toBeDefined();
 
   await page.getByRole("button", { name: "Salir" }).click();
-  // authentik cierra su sesión y vuelve al lector, que, sin sesión, enseña su página de entrar.
-  await expect(page.getByRole("link", { name: "Entrar con tu cuenta de producción" })).toBeVisible({
-    timeout: 30_000,
-  });
-  expect(page.url().startsWith(`${ORIGEN}/`)).toBe(true);
+  // authentik cierra su sesión y vuelve al lector, que, sin sesión, lleva derecho a entrar otra vez:
+  // el formulario del proveedor, con su sesión ya cerrada (pide el usuario de nuevo).
+  await expect(page.locator('input[name="uidField"]').first()).toBeVisible({ timeout: 30_000 });
+  expect(page.url().startsWith(`${ORIGEN}/`)).toBe(false);
   // Salir la revoca: ninguna renovación nueva sigue viva (ni la de esta sesión).
   expect(await nuevasVivas("usuario1", antes)).toEqual([]);
   expect((await cookiesDelLector(context)).map((c) => c.name)).not.toContain(COOKIE_SESION);
@@ -195,9 +196,9 @@ test("salir revoca la renovación en authentik, cierra su sesión, y la cookie d
     headers: { Cookie: `${COOKIE_SESION}=${vieja ?? ""}` },
     maxRedirects: 0,
   });
-  // Sin sesión: la página de entrar, no la de la sesión.
-  expect(r.status()).toBe(200);
-  expect(await r.text()).toContain('href="/_/entrar"');
+  // Sin sesión: derecho a entrar, no la página de la sesión.
+  expect(r.status()).toBe(302);
+  expect(r.headers()["location"]).toBe("/_/entrar");
 });
 
 test("usuario2, fuera de grupo-prueba-editores, no pasa la puerta de authentik: no hay sesión", async ({
@@ -370,10 +371,16 @@ test("usuario1 sin vincular: su token vale, pero la página es la misma 404 que 
   await entrar(page, "usuario1");
   await expect(page).toHaveURL(`${ORIGEN}/_/`, { timeout: 30_000 });
   const referencia = await noExiste(context);
+  // El control (una ausencia que se da por buena tiene que poder fallar): vinculada, la misma
+  // petición da la página. Si el lector no diera nada a nadie, la 404 de abajo no probaría nada.
+  const antes = await context.request.get(pagina(PAGINAS_LECTOR.portada.id), { maxRedirects: 0 });
+  expect(antes.status()).toBe(200);
+  expect(await antes.text()).toContain(PAGINAS_LECTOR.portada.titulo);
   await desvincular(elDemonio(), await cuenta("usuario1"));
   const r = await context.request.get(pagina(PAGINAS_LECTOR.portada.id), { maxRedirects: 0 });
   expect(r.status()).toBe(404);
   expect(await r.text()).toBe(referencia);
+  expect(await r.text()).not.toContain(PAGINAS_LECTOR.portada.titulo);
 });
 
 test("usuario3, vinculada pero fuera del grupo del demonio: la misma 404, no un fallo", async ({

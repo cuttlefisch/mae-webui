@@ -25,7 +25,9 @@ import { RAIZ } from "../../../desarrollo/entorno.ts";
 import { CSP_DEMONIO } from "../../../src/servicio/bff/cabeceras.ts";
 import { AUTHENTIK, irAEntrar, rellenarEntrada } from "./oidc-comun.ts";
 
-test.describe.configure({ mode: "serial", timeout: 120_000 });
+// Cada prueba se prepara sola (vincula, desvincula, entra): una que falla no deja sin correr a las
+// demás. De una en una lo hace la configuración (workers: 1 con OIDC), no el modo.
+test.describe.configure({ mode: "default", timeout: 120_000 });
 // El certificado del servidor es autofirmado, nuevo en cada arranque.
 test.use({ ignoreHTTPSErrors: true });
 

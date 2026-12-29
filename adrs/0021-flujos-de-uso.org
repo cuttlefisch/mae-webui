@@ -1,4 +1,5 @@
 #+title: ADR-0021 — Los flujos de uso: definidos, probados en local en una matriz y revisados en capturas
+#+ESTADO_ADR: Decidida
 
 * Estado
 

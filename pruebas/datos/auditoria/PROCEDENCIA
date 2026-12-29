@@ -1,0 +1,5 @@
+npm-audit.json: la salida de `npm audit --json --package-lock-only` (npm 10.9.7) sobre el
+package-lock.json de mae-web de antes de subir cross-spawn a 7.1.2, el 13/12/2026.
+Lo público de los avisos de GitHub, nada del entorno. Un aviso crítico (cross-spawn), uno alto (ws)
+y nueve moderados. Las pruebas (pruebas/unidad/auditar-dependencias.test.ts) comprueban su huella.
+sha256 0c61af8a18757aeffc302cc1284b8f52778e56cc754b15c4016d16cc58e279e5

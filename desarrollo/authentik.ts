@@ -14,7 +14,7 @@
 //   el compose los monta fichero a fichero. Después, este usuario ya no los lee (no le hace falta).
 // - usuarios.json (0600): la contraseña y la semilla TOTP de cada usuario de prueba (usuario1, en
 //   grupo-prueba-editores y en grupo-prueba-demonio; usuario2, en ninguno; usuario3, solo en
-//   grupo-prueba-editores). Llegan a authentik por la entrada estándar de `ak shell` en el
+//   grupo-prueba-editores; dora, como usuario1 y en grupo-prueba-aprobadores; eva, como usuario1). Llegan a authentik por la entrada estándar de `ak shell` en el
 //   trabajador; las pruebas los leen de aquí para entrar. Un usuario nuevo en la lista se añade al fichero sin tocar los que ya estaban.
 // - secretos/cliente-lector (0600, de este usuario): el secreto del cliente confidencial del lector
 //   (CLIENTE_LECTOR; desarrollo/bff.ts). Llega a authentik igual, por la entrada estándar de `ak shell`.
@@ -50,9 +50,11 @@ export const IMAGEN_AUTHENTIK =
 /**
  * Los usuarios de prueba (desarrollo/authentik/mae-web.yaml): usuario1 pasa las dos puertas (la de authentik
  * y la del demonio); usuario2, ninguna; usuario3, la de authentik y no la del demonio (la prueba de
- * group_required).
+ * group_required); dora, las dos, como usuario1: otra persona, la que aprueba lo que usuario1 pide en la revisión
+ * (pruebas/navegador/entorno/oidc-revision.spec.ts), la única de GRUPO_APROBADORES; eva, como usuario1: una
+ * tercera persona, la que revisa (pruebas/navegador/entorno/oidc-revision-practica.spec.ts).
  */
-export const USUARIOS = ["usuario1", "usuario2", "usuario3"] as const;
+export const USUARIOS = ["usuario1", "usuario2", "usuario3", "dora", "eva"] as const;
 export type Usuario = (typeof USUARIOS)[number];
 
 /** El slug de la aplicación y el client_id del blueprint. */
@@ -90,6 +92,12 @@ export const GRUPO_APLICACION = "grupo-prueba-editores";
  * authentik y no esta).
  */
 export const GRUPO_DEMONIO = "grupo-prueba-demonio";
+/**
+ * El grupo de quienes aprueban en la revisión de punta a punta, con dora sola: una KB del demonio es de
+ * una organización y su política nombra solo grupos del directorio (ADR-113 enmienda 6 de MAE,
+ * group_performer_required); el demonio lee el grupo de la reclamación «groups» de cada petición.
+ */
+export const GRUPO_APROBADORES = "grupo-prueba-aprobadores";
 
 /**
  * Lo que dura como mucho una sesión de /ws con un token del proveedor (oauth.ws_max_idp_session_secs,
@@ -330,8 +338,9 @@ export function pasoTotp(ahoraMs = Date.now()): number {
  * anterior al último usado (TOTPDevice.last_t). Siempre el del paso de ahora: si ya se usó, se espera
  * al siguiente (hasta 30 s). El último paso usado de cada usuario se apunta en .cache/authentik (con
  * un cerrojo en el fichero: varias pruebas a la vez).
+ * Con su paso TOTP, para decir, si authentik no lo acepta, en qué paso se hizo.
  */
-export async function codigoNuevo(u: Usuario): Promise<string> {
+export async function codigoYPasoNuevos(u: Usuario): Promise<{ codigo: string; paso: number }> {
   const ruta = join(DIR_AUTHENTIK, `ultimo-paso-${u}`);
   const cerrojo = `${ruta}.cerrojo`;
   for (let i = 0; ; i++) {
@@ -351,7 +360,7 @@ export async function codigoNuevo(u: Usuario): Promise<string> {
     while (pasoTotp() <= ultimo) await new Promise((r) => setTimeout(r, 500));
     const paso = pasoTotp();
     writeFileSync(ruta, String(paso));
-    return codigoTotp(secretosDe(u).totp, paso);
+    return { codigo: codigoTotp(secretosDe(u).totp, paso), paso };
   } finally {
     // Sin el cerrojo, aunque falle.
     rmSync(cerrojo, { force: true });
@@ -633,6 +642,48 @@ export async function esperar(plazoMs = 300_000): Promise<void> {
 /** Corre `ak shell` en el trabajador con `guion` por la entrada estándar (las pruebas). */
 export function akShell(guion: string): Promise<string> {
   return trabajadorDocker().shell(guion);
+}
+
+/** Los grupos de prueba que una prueba puede cambiar: los dos del blueprint, ninguno más. */
+const GRUPOS_DE_PRUEBA: readonly string[] = [GRUPO_APLICACION, GRUPO_DEMONIO];
+
+/**
+ * El guion de `ak shell` que mete a `u` en `grupo` (`dentro`) o lo saca, y después lo lee: dice
+ * «grupo: dentro» o «grupo: fuera» según lo que haya en la base, no según lo que se pidió. Solo los
+ * usuarios y los grupos de prueba (se comprueba: van dentro de un literal de Python).
+ */
+export function guionGrupo(u: Usuario, grupo: string, dentro: boolean): string {
+  if (!(USUARIOS as readonly string[]).includes(u))
+    throw new Error(`no es un usuario de prueba: ${u}`);
+  if (!GRUPOS_DE_PRUEBA.includes(grupo)) throw new Error(`no es un grupo de prueba: ${grupo}`);
+  return [
+    "from authentik.core.models import Group, User",
+    `u = User.objects.get(username='${u}', path='mae-web-pruebas')`,
+    `g = Group.objects.get(name='${grupo}')`,
+    dentro ? "g.users.add(u)" : "g.users.remove(u)",
+    "print('grupo: ' + ('dentro' if g.users.filter(pk=u.pk).exists() else 'fuera'))",
+    "",
+  ].join("\n");
+}
+
+/** Lo que dijo el guion de guionGrupo: «dentro», «fuera», o null si no lo dijo. */
+export function leerGrupo(salida: string): "dentro" | "fuera" | null {
+  const m = /^grupo: (dentro|fuera)$/m.exec(salida);
+  return m?.[1] === "dentro" || m?.[1] === "fuera" ? m[1] : null;
+}
+
+/**
+ * Mete a `u` en `grupo` o lo saca, en el authentik de las pruebas, y comprueba en la base que quedó
+ * así. Para las pruebas que cambian quién está en un grupo (oidc-revocacion.spec.ts): las de OIDC
+ * corren de una en una (playwright.config.ts), y cada una deja el grupo como estaba.
+ */
+export async function ponerEnGrupo(u: Usuario, grupo: string, dentro: boolean): Promise<void> {
+  const quedo = leerGrupo(await akShell(guionGrupo(u, grupo, dentro)));
+  if (quedo !== (dentro ? "dentro" : "fuera")) {
+    throw new Error(
+      `${u} no quedó ${dentro ? "dentro de" : "fuera de"} ${grupo} (ak shell: ${quedo ?? "?"})`,
+    );
+  }
 }
 
 if (process.argv[1] && import.meta.filename === process.argv[1]) {

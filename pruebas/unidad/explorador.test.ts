@@ -12,10 +12,17 @@ import {
   groupPages,
   openFolders,
   plain,
+  relEdges,
   type PageRef,
 } from "../../src/editor/explorador.ts";
 import { debounce, pageForEnter, shortVersion } from "../../src/editor/columna-izquierda.ts";
-import { countFolders, pagesWithTag } from "../../src/editor/vista-indice.ts";
+import {
+  countFolders,
+  mountIndexView,
+  pagesWithTag,
+  waitingNotice,
+  type ListState,
+} from "../../src/editor/vista-indice.ts";
 import { ACCENT_IDS, LEFT_TEXT } from "../../src/editor/textos-izquierda.ts";
 
 const p = (id: string, titulo: string): PageRef => ({ id, titulo });
@@ -297,5 +304,129 @@ describe("shortVersion (el pie de la columna)", () => {
     expect(shortVersion("5edc66ea737ea3385a2520dfe3ff3e380c551844")).toBe("5edc66ea");
     expect(shortVersion(" desarrollo ")).toBe("desarrollo");
     expect(shortVersion("v1.2.3")).toBe("v1.2.3");
+  });
+});
+
+describe("waitingNotice (el índice mientras no llega la lista)", () => {
+  for (const lang of ["en", "es"] as const) {
+    const t = LEFT_TEXT[lang];
+    it(`${lang}: cargando, el fallo con su motivo, sin conexión, y la sesión terminada`, () => {
+      expect(waitingNotice({ estado: "conectando" }, t)).toBe(t.listLoading);
+      expect(waitingNotice({ estado: "en-linea" }, t)).toBe(t.listLoading);
+      // Un fallo de la lista dice el motivo de MAE, aunque la sesión esté en línea.
+      const fallo = waitingNotice(
+        { estado: "en-linea", failure: "kb/query.list no contestó a tiempo" },
+        t,
+      );
+      expect(fallo).toContain("kb/query.list no contestó a tiempo");
+      expect(fallo).not.toBe(t.listLoading);
+      const sin = waitingNotice(
+        { estado: "sin-conexion", detalle: "kb/join no contestó a tiempo" },
+        t,
+      );
+      expect(sin).toContain("kb/join no contestó a tiempo");
+      expect(sin).not.toBe(t.listLoading);
+      // La sesión terminada manda sobre un fallo anterior de la lista: no se reintenta.
+      const fin = waitingNotice(
+        { estado: "bloqueado", detalle: "esta identidad ya no es miembro de la KB", failure: "x" },
+        t,
+      );
+      expect(fin).toContain("esta identidad ya no es miembro de la KB");
+      expect(fin).not.toContain("(x)");
+      // Cada caso, un texto distinto.
+      expect(
+        new Set([t.listLoading, t.listFailed("m"), t.listOffline("m"), t.listUnavailable("m")])
+          .size,
+      ).toBe(4);
+    });
+  }
+});
+
+describe("mountIndexView mientras no llega la lista", () => {
+  /** Lo que la vista toca de cada elemento de t-indice, sin DOM. */
+  const elemento = () => ({
+    textContent: "",
+    setAttribute: () => undefined,
+    after: () => undefined,
+    replaceChildren: () => undefined,
+  });
+  it("el centro dice que se carga, después por qué no llega, y al llegar (vacía) que no hay páginas", () => {
+    const t = LEFT_TEXT.en;
+    const els = {
+      "#titulo-vista": elemento(),
+      "#indice-resumen": elemento(),
+      "#indice-paginas": elemento(),
+      "#indice-aviso": elemento(),
+    };
+    const root = { querySelector: (sel: keyof typeof els) => els[sel] } as unknown as ParentNode;
+    let alIndice: ((n: readonly PageRef[]) => void) | undefined;
+    let alLista: ((s: ListState) => void) | undefined;
+    mountIndexView(root, {
+      onIndex: (f) => {
+        alIndice = f;
+        return () => undefined;
+      },
+      onListState: (f) => {
+        alLista = f;
+        return () => undefined;
+      },
+      filter: { text: () => "", subscribe: () => () => undefined },
+      hrefOf: (id) => id,
+      text: t,
+      ready: () => undefined,
+    });
+    const aviso = els["#indice-aviso"];
+    expect(aviso.textContent).toBe(t.listLoading);
+    alLista?.({ estado: "en-linea", failure: "kb/query.list no contestó a tiempo" });
+    expect(aviso.textContent).toBe(t.listFailed("kb/query.list no contestó a tiempo"));
+    alIndice?.([]);
+    expect(aviso.textContent).toBe(t.noPages);
+    // Con la lista ya en el centro, un fallo posterior no la tapa (la de antes sigue valiendo).
+    alLista?.({ estado: "en-linea", failure: "otra vez" });
+    expect(aviso.textContent).toBe(t.noPages);
+  });
+});
+
+describe("las carpetas de :PART_OF: (ADR-0008)", () => {
+  it("relEdges: solo las aristas con relación; un par sin ella no cuenta; el tope, dicho", () => {
+    expect(
+      relEdges({
+        edges: [
+          ["a", "i", "part_of", "property"],
+          ["a", "b"],
+          ["a", 3, "part_of", "property"],
+          ["b", "i", "also_part_of"],
+          "x",
+        ],
+        edges_truncated: true,
+      }),
+    ).toEqual({
+      edges: [
+        ["a", "i", "part_of", "property"],
+        ["b", "i", "also_part_of", ""],
+      ],
+      truncated: true,
+    });
+    expect(relEdges({ edges: [], nodes_truncated: true }).truncated).toBe(true);
+    expect(relEdges(null)).toEqual({ edges: [], truncated: false });
+    expect(relEdges({ edges: "no" })).toEqual({ edges: [], truncated: false });
+  });
+
+  it("groupPages con placeOf: dos carpetas del mismo título no se juntan (la clave es el id)", () => {
+    const ps: PageRef[] = [
+      { id: "p1", titulo: "Uno" },
+      { id: "p2", titulo: "Dos" },
+      { id: "p3", titulo: "Tres" },
+    ];
+    const padre: Record<string, { key: string; name: string }> = {
+      p1: { key: "proc-a", name: "Procedimientos" },
+      p2: { key: "proc-b", name: "Procedimientos" },
+    };
+    const g = groupPages(ps, "", {}, undefined, (p) => padre[p.id]);
+    expect(g.folders.map((f) => [f.key, f.name, f.pages.map((p) => p.id)])).toEqual([
+      ["proc-a", "Procedimientos", ["p1"]],
+      ["proc-b", "Procedimientos", ["p2"]],
+    ]);
+    expect(g.loose.map((p) => p.id)).toEqual(["p3"]);
   });
 });

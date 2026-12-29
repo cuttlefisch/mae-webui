@@ -1,0 +1,20 @@
+Procedencia de los ficheros de esta carpeta: lo que da MAE a quien pide algo de una KB que su operador
+retiró (`mae-daemon kb withdraw`), copiado byte a byte, sin tocar. No se edita aquí: si MAE lo
+cambia, se vuelve a copiar de su commit y se cambian juntos esta nota y sus huellas.
+
+member_refused.json: a un miembro (o a quien la posee): kb/query.get por HTTPS, kb/join y
+kb/node_fetch por /ws, y un adjunto (GET), todos negados con kind kb_withdrawn; el sitio, 404.
+stranger_unchanged.json: a quien no es miembro, lo mismo que antes de retirarla (not_member): si una
+KB está retirada solo se le dice a quien la KB admite.
+
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: v0.14.303 (commit db64a2cfa85293d42550e9b5119f95071539f8f1)
+Ruta: docs/verification/fixtures/kb-withdraw/
+Copiados: 2026-12-14.
+
+SHA-256 de cada fichero:
+51897dc5a98c4408e364365129ecfb15a171b2b465a326dc0634c75c32fc192e  member_refused.json
+4a8fd9a0b1965a6d593ecba8161009a525a50cd8135711260d15d164a407ce5d  stranger_unchanged.json
+
+En 62a325b4 (v0.14.304, fijado el 2026-12-14), los dos, los mismos bytes.
+En f259bbfe (v0.14.309), también.

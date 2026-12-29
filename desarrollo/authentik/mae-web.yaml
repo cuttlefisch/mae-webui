@@ -28,8 +28,10 @@
 #   client_id; el alcance «mae-daemon» añade el del demonio (authentik da a las reclamaciones de los
 #   alcances la última palabra, también sobre «aud»). El cliente lo pide, y comprueba que no haya otra
 #   audiencia.
-# - Tres usuarios de prueba: usuario1 (en los dos grupos), usuario2 (en ninguno) y usuario3 (solo en
-#   grupo-prueba-editores). Sin contraseña aquí: la contraseña y la semilla TOTP las genera
+# - Cinco usuarios de prueba: usuario1 (en los dos grupos), usuario2 (en ninguno), usuario3 (solo en
+#   grupo-prueba-editores), dora (en los dos y en grupo-prueba-aprobadores, ella sola: otra persona que usuario1, la que
+#   aprueba en la revisión; una KB del demonio nombra solo grupos, ADR-113 enmienda 6 de MAE) y eva (en los dos,
+#   como usuario1: una tercera persona, la que revisa cuando usuario1 pide y dora aprueba; oidc-revision-practica). Sin contraseña aquí: la contraseña y la semilla TOTP las genera
 #   desarrollo/authentik.ts en .cache (0600) y las pone con `ak shell` por la entrada estándar. Nunca en
 #   este fichero, en el entorno de un contenedor ni en argumentos.
 # - Una entrada sin segundo factor (mae-web-pruebas-sin-segundo-factor), SOLO para la prueba que
@@ -49,6 +51,10 @@ entries:
     id: grupo-demonio
     identifiers:
       name: grupo-prueba-demonio
+  - model: authentik_core.group
+    id: grupo-aprobadores
+    identifiers:
+      name: grupo-prueba-aprobadores
   - model: authentik_core.user
     identifiers:
       username: usuario1
@@ -76,6 +82,27 @@ entries:
       is_active: true
       groups:
         - !KeyOf grupo
+  - model: authentik_core.user
+    identifiers:
+      username: dora
+    attrs:
+      name: Dora (pruebas)
+      path: mae-web-pruebas
+      is_active: true
+      groups:
+        - !KeyOf grupo
+        - !KeyOf grupo-demonio
+        - !KeyOf grupo-aprobadores
+  - model: authentik_core.user
+    identifiers:
+      username: eva
+    attrs:
+      name: Eva (pruebas)
+      path: mae-web-pruebas
+      is_active: true
+      groups:
+        - !KeyOf grupo
+        - !KeyOf grupo-demonio
 
   # --- la entrada con segundo factor obligatorio ---
   - model: authentik_stages_identification.identificationstage

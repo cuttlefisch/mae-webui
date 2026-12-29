@@ -57,3 +57,35 @@ describe("SessionGate", () => {
     expect([a, b]).toEqual([0, 1]);
   });
 });
+
+describe("SessionGate.settled: en cuanto se sabe si hay sesión", () => {
+  /** Como play, con settled: lo que se le dijo cada vez que corrió. */
+  const told = (states: readonly string[]): boolean[] => {
+    const [first = "conectando", ...rest] = states;
+    const gate = new SessionGate({ estado: first });
+    const said: boolean[] = [];
+    const cancel = gate.settled((session) => said.push(session));
+    for (const s of rest) {
+      if (s === "cerrar") cancel();
+      else gate.update({ estado: s });
+    }
+    return said;
+  };
+
+  it("conectando no corre; sin sesión (bloqueado, sin conexión, cerrado) corre una vez y lo dice", () => {
+    expect(told(["conectando"])).toEqual([]);
+    for (const s of ["bloqueado", "sin-conexion", "cerrado"]) {
+      expect(told(["conectando", s, "en-linea"])).toEqual([false]);
+      expect(told([s])).toEqual([false]);
+    }
+  });
+
+  it("con sesión, una vez y lo dice", () => {
+    expect(told(["en-linea", "sin-conexion"])).toEqual([true]);
+    expect(told(["conectando", "sincronizando", "en-linea"])).toEqual([true]);
+  });
+
+  it("cancelada antes de saberse, no corre", () => {
+    expect(told(["conectando", "cerrar", "bloqueado"])).toEqual([]);
+  });
+});

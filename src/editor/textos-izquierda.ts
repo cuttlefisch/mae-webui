@@ -43,6 +43,18 @@ export interface LeftText {
   indexListLabel: string;
   indexSummary: (pages: number, folders: number) => string;
   otherPages: string;
+  /** Las carpetas salen de :PART_OF: y MAE no dio todas las aristas (su tope): el árbol puede faltar. */
+  treeCut: string;
+  /** El nombre de las migas (las carpetas de la página, encima de su título). */
+  trailLabel: string;
+  /**
+   * The index while the list of pages has not arrived (vista-indice.ts, waitingNotice): loading, the
+   * list failed (with MAE's reason; it is retried), no connection, or the session ended.
+   */
+  listLoading: string;
+  listFailed: (why: string) => string;
+  listOffline: (why: string | undefined) => string;
+  listUnavailable: (why: string | undefined) => string;
   /** The explorer's folder for each kind (:KIND:), while MAE gives no file path. */
   kinds: Readonly<Record<string, string>>;
   /** A tag's page (?etiqueta=…): its title, its count line, the way back, and when no page has it. */
@@ -84,6 +96,14 @@ const es: LeftText = {
     `${String(p)} ${p === 1 ? "página" : "páginas"}` +
     (f === 0 ? "." : `, ${String(f)} ${f === 1 ? "carpeta" : "carpetas"}.`),
   otherPages: "Otras páginas",
+  trailLabel: "Carpetas de la página",
+  treeCut:
+    "MAE no dio todos los enlaces de esta KB (su tope de una lectura): alguna página puede no estar en su carpeta.",
+  listLoading: "Cargando la lista de páginas…",
+  listFailed: (why) => `No se pudo cargar la lista de páginas (${why}). Se vuelve a intentar sola.`,
+  listOffline: (why) =>
+    `Sin conexión con MAE: la lista de páginas llegará al volver la conexión${why ? ` (${why})` : ""}.`,
+  listUnavailable: (why) => `La lista de páginas no se puede cargar${why ? `: ${why}` : "."}`,
   kinds: {
     procedure: "Procedimientos",
     step: "Pasos",
@@ -144,6 +164,14 @@ const en: LeftText = {
     `${String(p)} ${p === 1 ? "page" : "pages"}` +
     (f === 0 ? "." : `, ${String(f)} ${f === 1 ? "folder" : "folders"}.`),
   otherPages: "Other pages",
+  trailLabel: "The page's folders",
+  treeCut:
+    "MAE didn't return every link in this KB (its limit for one read): some pages may not be in their folder.",
+  listLoading: "Loading the list of pages…",
+  listFailed: (why) => `The list of pages could not be loaded (${why}). It is retried on its own.`,
+  listOffline: (why) =>
+    `No connection with MAE: the list of pages arrives when it is back${why ? ` (${why})` : ""}.`,
+  listUnavailable: (why) => `The list of pages can't be loaded${why ? `: ${why}` : "."}`,
   kinds: {
     procedure: "Procedures",
     step: "Steps",

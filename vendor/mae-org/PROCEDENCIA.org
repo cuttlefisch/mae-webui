@@ -29,7 +29,43 @@ versión, junto con =fijado.env=.
 
 La huella que fija =fijado.env= es la canónica: la de la toolchain oficial de Rust que registra la CI
 de MAE, con el número de ejecución (la de una rustc de distribución va aparte y rotulada).
-=v0.2.0=, =v0.3.0=, =v0.5.0=, =v0.5.1= y =v0.10.0= la traen en el mensaje de la etiqueta; =v0.4.0= no.
+=v0.2.0=, =v0.3.0=, =v0.5.0=, =v0.5.1=, =v0.10.0=, =v0.14.0= y =v0.15.0= la traen en el mensaje de la
+etiqueta; =v0.4.0= no.
+
+Para =v0.15.0= (commit =2a2597c6=, la fusión de #1230, que sale en v0.14.291 de MAE; objeto de
+etiqueta =91e0fd66=, firmada con SSH, =git verify-tag= bien): 997159 bytes y sha256
+=f4fd0453…3f7bcdb=, rustc 1.98.0, ejecución 48077860803 (trabajo «mae-org WASM», sobre =2a2597c6=
+mismo; dos compilaciones iguales). =scripts/construir-mae-org.sh= da esos mismos bytes con la imagen
+fijada (comprobado el 2026-12-08). De =v0.14.0= a =v0.15.0=: =resolver.deleted= (ADR-125 de MAE, B3),
+id de un nodo de la papelera de la KB → el último título que tuvo (de =kb/query.titles=, =deleted=,
+desde MAE v0.14.291). Un enlace =id:= a uno de ellos que no está en =targets= se compone
+=<span class="org-unresolved" data-state="deleted">=, con su descripción o, sin ella, ese título.
+Lo único nuevo en la salida es el valor =deleted= de =data-state= (=DATA_STATES= de mae-org: los
+cuatro de un adjunto y =deleted=); la lista cerrada admite exactamente esos cinco. Un mapa mal formado
+es un error, no un mapa vacío. El presupuesto de tamaño del WASM (1000000 bytes) deja 2841 bytes.
+Aquí aún no se da =resolver.deleted=: llega con el fijado de MAE v0.14.291.
+
+Para =v0.14.0= (commit =cfe71985=, la subida de versión tras la fusión de =976a9912=, v0.14.247 de
+MAE; objeto de etiqueta =97e921b1=, firmada con SSH): 995739 bytes y sha256 =7f4b6df5…6632458e=,
+rustc 1.98.0, ejecución 46321136911 (trabajo «mae-org WASM», sobre =cfe71985= mismo; dos
+compilaciones iguales). =scripts/construir-mae-org.sh= da esos mismos bytes con la imagen fijada
+(comprobado el 2026-12-07). =v0.12.0= no se etiquetó; =v0.13.0= la incluye. De =v0.10.0= a
+=v0.14.0= el contrato crece así:
+- =v0.11.0=: =resolver.attachments= (ADR-115 de MAE, enmienda 1): el destino de un enlace
+  =attachment:= o de tipo =file=, tal como lo da =links[].target= de la semántica, → un
+  =AttachmentState=. =resolved= (con =url=, =media_type= y, si se saben, =width= y =height=) da
+  =<img src alt>= (con =width= y =height= si los hay) para un enlace sin descripción a una extensión
+  de imagen, y =<a class="org-link" href>= para los demás; =missing=, =forbidden=, =too_large= y
+  =unsupported= dan =<span class="org-attachment" data-state="…">= con el mismo texto. Un destino
+  que no está en el mapa se compone como antes (=org-unresolved=). La =url= se valida como un =href=
+  del mapa de enlaces. En la semántica, =attach_dir= y =attach_id= de cada enlace. Son los únicos
+  atributos y la única clase nuevos de la salida (=img= =src=, =width=, =height=; =span=
+  =data-state=; =org-attachment=); la lista cerrada (=src/mae-org/lista-cerrada.ts=) solo los
+  admite con la forma de un adjunto de la KB que se compone (sin un mapa de adjuntos, ningún =src=).
+- =v0.12.0=: =valueSpan= en cada propiedad de =headlineProperties=. Nada aquí lo usa.
+- =v0.13.0=: la vista de tablas (ADR-121), sin nada en el WASM todavía.
+- =v0.14.0=: =SemanticNode::continuation= (el texto de un elemento tras su cuerpo que no cubre ningún
+  nodo anidado); solo de lectura, en Rust. La salida de =renderHtml= no cambia.
 
 Para =v0.10.0= (commit =c34485f3=, la fusión de #974; objeto de etiqueta =cd788bf1=, firmada con SSH):
 979745 bytes y sha256 =f996a2a4…d2a178d7=, rustc 1.98.0, ejecución 45054956186 (trabajo «mae-org

@@ -10,16 +10,18 @@
 // ellos, nunca el token).
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page, type Request, type Response } from "@playwright/test";
 import {
   akShell,
   CLIENTE,
-  codigoNuevo,
+  codigoYPasoNuevos,
   emisor,
+  pasoTotp,
   puertoAuthentik,
   secretosDe,
   type Usuario,
 } from "../../../desarrollo/authentik.ts";
+import { causaDelFallo } from "../../../desarrollo/demonio-lector.ts";
 import { huellaEditor, type Identidad } from "../../../desarrollo/entorno.ts";
 import { origenVite } from "../../../desarrollo/ws.ts";
 import { ALCANCES } from "../../../src/editor/oidc.ts";
@@ -30,13 +32,9 @@ export const AUTHENTIK = `http://localhost:${String(puertoAuthentik())}`;
 export const campo = (p: Page, nombre: string) =>
   p.locator(`input.pf-c-form-control[name="${nombre}"]`);
 
-/**
- * Va a entrar por el servidor de `origen`: su página de entrar (/_/ sin sesión), y su botón, que lleva
- * al proveedor (por /_/entrar).
- */
+/** Va a entrar por el servidor de `origen`: /_/ sin sesión lleva derecho al proveedor (por /_/entrar). */
 export async function irAEntrar(p: Page, origen: string): Promise<void> {
   await p.goto(`${origen}/_/`);
-  await p.getByRole("link", { name: "Entrar con tu cuenta de producción" }).click();
 }
 
 /** Rellena la entrada de authentik en `p` (la ventana): usuario, contraseña y, si `totp`, el código. */
@@ -48,16 +46,107 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
   await campo(p, "password").press("Enter");
   if (totp) {
     const codigo = campo(p, "code");
-    await codigo.fill(await codigoNuevo(u));
-    // Con el botón, no con Enter (que a veces no llega al formulario), y hasta que la etapa del código
-    // ya no está: si sigue, se dice en qué etapa del flujo se quedó (etapaDelFlujo).
-    await p.getByRole("button", { name: "Continue" }).click();
+    let { codigo: valor, paso: pasoDelCodigo } = await codigoYPasoNuevos(u);
+    // Lo que contestó authentik al código (si llegó a mandarse): su etapa y sus errores, sin el resto
+    // de la respuesta. Para saber, si se queda en la etapa del código, si se negó o no se mandó; y
+    // cuántas veces se mandó (la petición, no la respuesta: una sin contestar también cuenta).
+    const respuesta: { valor?: string } = {};
+    const delFlujo = (r: Request) =>
+      r.method() === "POST" && /\/api\/v3\/flows\/executor\//.test(r.url());
+    // Solo las que llevan el código: la etapa manda otras sola (al pintarse, con un solo dispositivo,
+    // elige su reto: contarlas hacía creer que el código ya había salido y no
+    // se pulsaba). Lo que contestó authentik, también solo a esas.
+    const conCodigo = (r: Request) => {
+      if (!delFlujo(r)) return false;
+      try {
+        const j: unknown = r.postDataJSON();
+        return typeof j === "object" && j !== null && Object.hasOwn(j, "code");
+      } catch {
+        return false;
+      }
+    };
+    let mandados = 0;
+    const alPedir = (r: Request) => {
+      if (conCodigo(r)) mandados++;
+    };
+    const alResponder = (r: Response) => {
+      if (!conCodigo(r.request())) return;
+      void r
+        .json()
+        .then((j: Record<string, unknown>) => {
+          respuesta.valor = JSON.stringify({
+            estado: r.status(),
+            component: j["component"],
+            errores: j["response_errors"] ?? null,
+          }).slice(0, 400);
+        })
+        .catch(() => {
+          respuesta.valor = `estado ${String(r.status())}, sin JSON`;
+        });
+    };
+    p.on("request", alPedir);
+    p.on("response", alResponder);
+    // Con el botón, no con Enter (que a veces no llega al formulario), con el código ya en el campo
+    // (se compara, sin ponerlo en ningún mensaje). authentik puede mandarlo solo al llenarse el campo
+    // (28/12: la entrada siguió y el campo ya no estaba): si ya salió una petición, no se pulsa, y que
+    // el campo ya no esté no es un fallo.
+    const mandar = async () => {
+      const antes = mandados;
+      await codigo.fill(valor);
+      await expect
+        .poll(
+          async () =>
+            mandados > antes ||
+            (await codigo.inputValue({ timeout: 1_000 }).catch(() => "")) === valor,
+          { timeout: 5_000 },
+        )
+        .toBe(true);
+      if (mandados === antes)
+        // Si el formulario se manda solo a la vez que el clic, el botón se va: no es un fallo (lo dice
+        // después mandados).
+        await p
+          .getByRole("button", { name: "Continue" })
+          .click({ timeout: 10_000 })
+          .catch(() => undefined);
+      return pasoTotp();
+    };
+    let pasoAlMandar: number | undefined;
+    let reenvio = "";
     try {
+      pasoAlMandar = await mandar();
+      // Un clic que no mandó nada (28/12, Firefox: la etapa del código siguió sin ninguna petición):
+      // otra vez, una sola, y dicho. Un código que no se mandó no se gastó: el mismo si sigue su paso.
+      // Uno que se mandó nunca se manda otra vez (authentik no acepta un paso dos veces).
+      try {
+        await expect.poll(() => mandados, { timeout: 10_000 }).toBeGreaterThan(0);
+      } catch {
+        const largo = (await codigo.inputValue().catch(() => "")).length;
+        const valido = await codigo
+          .evaluate((e) => (e as HTMLInputElement).checkValidity())
+          .catch(() => "?");
+        reenvio = `el primer clic no mandó el código (el campo, con ${String(largo)} caracteres, válido: ${String(valido)}), y se mandó otra vez; `;
+        console.warn(`rellenarEntrada (${u}): ${reenvio}`);
+        if (pasoTotp() !== pasoDelCodigo)
+          ({ codigo: valor, paso: pasoDelCodigo } = await codigoYPasoNuevos(u));
+        pasoAlMandar = await mandar();
+      }
+      // Hasta que la etapa del código ya no está: si sigue, se dice en qué etapa del flujo se quedó
+      // (etapaDelFlujo), qué contestó authentik al código, cuántas veces se mandó y en qué paso TOTP se
+      // hizo y se mandó (sin el código).
       await codigo.waitFor({ state: "detached", timeout: 30_000 });
-    } catch {
+    } catch (e) {
+      // Con lo que falló de verdad (su primera línea): que no se diga «se quedó» de otra cosa.
+      const causa = (e instanceof Error ? e.message : String(e)).split("\n")[0] ?? "";
       throw new Error(
-        `la entrada de ${u} se quedó en la etapa del código: ${await etapaDelFlujo(p)}`,
+        `la entrada de ${u} se quedó en la etapa del código: ${await etapaDelFlujo(p)}; ${reenvio}` +
+          `al código, authentik contestó: ${respuesta.valor ?? `nada (peticiones mandadas: ${String(mandados)})`}; ` +
+          `paso del código ${String(pasoDelCodigo)}, al mandarlo ${String(pasoAlMandar)}; ` +
+          `falló: ${causa.slice(0, 200)}; en ${new URL(p.url()).pathname}`,
+        { cause: e },
       );
+    } finally {
+      p.off("request", alPedir);
+      p.off("response", alResponder);
     }
   }
 }
@@ -257,7 +346,12 @@ function maeDaemon(args: string[]): Promise<string> {
   ];
   return new Promise((bien, mal) => {
     execFile("docker", orden, { timeout: 30_000 }, (error, salida, avisos) => {
-      if (error) mal(new Error(`mae-daemon ${args.slice(0, 2).join(" ")}: ${avisos.trim()}`));
+      if (error)
+        mal(
+          new Error(
+            `mae-daemon ${args.slice(0, 2).join(" ")}: ${causaDelFallo(error, avisos, 30_000)}`,
+          ),
+        );
       else bien(salida);
     });
   });
@@ -275,6 +369,15 @@ export async function vinculaciones(): Promise<
     const [issuer = "", subject = "", fingerprint = "", , bound_by = ""] = l.split("\t");
     return { issuer, subject, fingerprint, bound_by };
   });
+}
+
+/** Si `huella` está entre las claves revocadas del demonio (`binding revoked`, con su cabecera). */
+export async function revocada(huella: string): Promise<boolean> {
+  const lineas = (await maeDaemon(["binding", "revoked"])).trim().split("\n");
+  if (lineas[0] !== "fingerprint\tissuer\tsubject\trevoked_at") {
+    throw new Error("binding revoked no empieza por su cabecera");
+  }
+  return lineas.slice(1).some((l) => l.split("\t")[0] === huella);
 }
 
 /** Quita la vinculación de `c` (si la hay) y comprueba, leyendo la tabla, que ya no está. */
@@ -301,6 +404,10 @@ export async function vincular(
   if ((await vinculaciones()).some((v) => v.fingerprint === huella)) {
     await maeDaemon(["binding", "unbind", "--fingerprint", huella]);
   }
+  // Desde MAE v0.14.309 (ADR-098, enmienda 5), desvincular una clave la revoca: no se vincula otra
+  // vez (409 key_revoked) hasta que la CLI la «unrevoke». Aquí la misma clave vuelve a la cuenta.
+  if (await revocada(huella)) await maeDaemon(["binding", "unrevoke", "--fingerprint", huella]);
+  expect(await revocada(huella)).toBe(false);
   await maeDaemon([
     "binding",
     "bind",

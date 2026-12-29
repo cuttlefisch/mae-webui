@@ -1,4 +1,5 @@
 #+title: ADR-0020 — Las rutas del editor: una carcasa y un enrutador
+#+ESTADO_ADR: Decidida
 
 * Estado
 
@@ -84,3 +85,22 @@ cuando este termina: cada paso obligaría además a volver a abrir la copia.
   cambio con MAE.
 - *Un marco de SPA*: el editor no tiene marco (TypeScript sin dependencias de interfaz, ADR-0019), y
   el enrutador son unas decenas de líneas.
+
+* Enmienda 2026-12-08: «Plantas» desde una KB sin mapa /(hecha)/
+
+«Plantas» es una vista de cada KB (=/_/editor/<kb>/plantas=), pero el mapa está en una sola: la que
+tiene un tipo con =:MAP: in= (ADR-121 de MAE, D16). Desde las demás, el enlace de la cabecera llevaba a
+«Elige la que lo tiene en el menú de las KB», un menú de identificadores donde nada dice cuál es.
+
+- Con =no_map_type=, la vista pregunta a las demás KB de quien lee (=kb/query.my_kbs=, en su orden)
+  por su mapa derivado, una a una, y va a la primera que lo da (=location.replace=: «Atrás» no vuelve a
+  la que no tiene). Al llegar, una línea dice de cuál se venía. Solo una respuesta con mapa lleva a
+  otra KB, así que nunca se va y se vuelve.
+- La encontrada se recuerda en el navegador (una comodidad) y la próxima vez se va a ella sin
+  preguntar, si sigue entre las de quien lee; si allí ya no hay mapa, se olvida.
+- Si ninguna lo tiene, se dice; las que no se pudieron mirar salen como enlaces a sus plantas.
+- *Límite*: se pregunta por el mapa derivado, porque MAE no dice qué KB tiene mapa sin derivarlo (y
+  para derivar lee la KB entera). Una KB cuyo mapa es solo la página =floor-model= no se encuentra
+  buscando. Lo barato sería que MAE lo dijera (=kb/query.capabilities=); pedido.
+- Pruebas: =plantas-otra-kb.test.ts= (la búsqueda, lo recordado, la línea de llegada); el flujo 15,
+  por los dos caminos (buscando y recordada).

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Flujo 3 — Abrir la clave y editar en una KB que firma (docs/flujos.org; ADR-0021). Quien ya tiene
-// su clave vinculada y su copia guardada (clave-prueba.ts: una clave de verdad, editora de la KB) entra,
-// escribe (lo escrito espera a la clave y se dice), abre la clave con su copia y su frase desde la
-// cabecera, y lo escrito se firma y llega. En la matriz, con las invariantes y la captura de cada paso.
+// Flujo 3 — Abrir la clave y editar en una KB que firma (docs/flujos.org; ADR-0021; ADR-0017, enmienda
+// del 2026-12-04). Quien ya tiene su clave vinculada y su copia (clave-prueba.ts: una clave de verdad,
+// editora de la KB) entra en un navegador que no la tiene: escribe (lo escrito espera a la clave y se
+// dice), la abre con su copia y su frase desde la cabecera (que la guarda en este navegador), y lo
+// escrito se firma y llega. Otro día (la página otra vez), editar basta: la clave se abre sola, sin preguntar
+// nada. Olvidada en la página de la clave, la edición siguiente vuelve a pedirla. En la matriz, con las
+// invariantes y la captura de cada paso.
 import { expect, test, type Page } from "@playwright/test";
 import { origenLector } from "../../../../desarrollo/bff.ts";
 import {
@@ -14,7 +17,7 @@ import {
 } from "../../../../desarrollo/demonio-lector.ts";
 import { ABRE_TU_CLAVE, TODO_GUARDADO } from "../../../../src/editor/estado-conexion.ts";
 import { MENSAJE_OTRA_CUENTA } from "../../../../src/editor/llavero.ts";
-import { huellaCorta, TEXTOS_CLAVE } from "../../../../src/editor/textos-clave.ts";
+import { huellaCorta, KEY_PAGE_TEXT, TEXTOS_CLAVE } from "../../../../src/editor/textos-clave.ts";
 import { clavePrueba, ficheroPrueba, type ClavePrueba } from "../../../flujos/clave-prueba.ts";
 import { probarFlujo } from "../../../flujos/flujo.ts";
 import { botonEditar, editar } from "../../editar.ts";
@@ -31,7 +34,7 @@ let entorno: EntornoServidor | undefined;
 let clave: ClavePrueba | undefined;
 /** La copia de otra clave (no vinculada a nadie), con la misma frase. */
 let otra: ClavePrueba | undefined;
-/** Un fichero que no es una copia: lo que se probó en la instancia de pruebas el 28/11, una clave PGP. */
+/** Un fichero que no es una copia: por ejemplo, una clave PGP. */
 let asc = "";
 /** Un JSON enorme (más que MAX_COPIA): no se lee. */
 let enorme = "";
@@ -80,6 +83,22 @@ const enElLector = async (page: Page) => {
 /** Lo que escribe cada combinación: distinto en cada una (comparten el demonio). */
 interface Estado {
   texto: string;
+  /** Lo que escribe otro día (la página otra vez), y tras olvidar la clave. */
+  otroDia: string;
+  tras: string;
+}
+
+/** La cabecera de la clave, en el idioma de la carcasa (el del catálogo): «Key ready» o «Key missing». */
+const resumen = (page: Page) => page.locator("#clave-resumen");
+const LISTA = `${TEXTOS_CLAVE.prefijo}${TEXTOS_CLAVE.palabraLista}`;
+const AUSENTE = `${TEXTOS_CLAVE.prefijo}${TEXTOS_CLAVE.palabraFalta}`;
+const abrirBoton = (page: Page) => page.locator("#clave-formulario button[type=submit]");
+
+/** Escribe `texto` al final de la página abierta (en modo editar). */
+async function escribir(page: Page, texto: string): Promise<void> {
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(texto);
 }
 
 probarFlujo<Estado>({
@@ -87,13 +106,16 @@ probarFlujo<Estado>({
   titulo: "Abrir la clave y editar en una KB que firma",
   preparar: async ({ page, context, combinacion }) => {
     await entrarComo(page, context, "usuario1", ORIGEN);
+    const quien = `${test.info().project.name} ${String(combinacion.ancho)} ${combinacion.modo}`;
     return {
-      texto: ` Flujo 3 ${test.info().project.name} ${String(combinacion.ancho)} ${combinacion.modo}.`,
+      texto: ` Flujo 3 ${quien}.`,
+      otroDia: ` Flujo 3, otro día, ${quien}.`,
+      tras: ` Flujo 3, sin la clave, ${quien}.`,
     };
   },
   pasos: [
     {
-      nombre: "la página, con la clave cerrada",
+      nombre: "la página, sin la clave en este navegador",
       hacer: async ({ page }) => {
         await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${PAGINA.id}`);
       },
@@ -101,22 +123,21 @@ probarFlujo<Estado>({
         // Se abre leyendo: «Edit», para escribir en el paso siguiente.
         await expect(botonEditar(page)).toBeEnabled({ timeout: 30_000 });
         await expect(page.locator("#clave-editar")).toBeVisible();
-        const resumen = page.locator("#clave-resumen");
-        await expect(resumen).toHaveText("Clave cerrada");
-        // Lo que se ve se lee entero: en el teléfono, el candado y «Cerrada»; nunca «Clave cerr…».
-        expect(await resumen.innerText()).toBe(
-          combinacion.ancho <= 760 ? "Cerrada" : "Clave cerrada",
+        await expect(resumen(page)).toHaveText(AUSENTE);
+        await expect(page.locator("#clave-editar")).toHaveAttribute("data-estado", "falta");
+        // Lo que se ve se lee entero: en el teléfono, el candado y la palabra; nunca cortada («Key mis…»).
+        // (En el teléfono, con mayúscula por el estilo: «Missing».)
+        expect((await resumen(page).innerText()).toLowerCase()).toBe(
+          (combinacion.ancho <= 760 ? TEXTOS_CLAVE.palabraFalta : AUSENTE).toLowerCase(),
         );
-        expect(await resumen.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+        expect(await resumen(page).evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
       },
     },
     {
       nombre: "escribir: espera a la clave, y lo dice",
       hacer: async ({ page, estado }) => {
         await editar(page);
-        await page.locator(".cm-content").click();
-        await page.keyboard.press("ControlOrMeta+End");
-        await page.keyboard.insertText(estado.texto);
+        await escribir(page, estado.texto);
       },
       esperar: async ({ page, estado }) => {
         await expect(page.locator("#estado")).toHaveText(ABRE_TU_CLAVE, { timeout: 30_000 });
@@ -124,12 +145,19 @@ probarFlujo<Estado>({
       },
     },
     {
-      nombre: "el desplegable de la clave",
+      nombre:
+        "el desplegable de la clave: abrirla con su copia, o crearla en la página de la clave",
       hacer: async ({ page }) => {
-        await page.locator("#clave-resumen").click();
+        await resumen(page).click();
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-abrir")).toBeVisible();
+        await expect(page.locator("#clave-abrir")).toHaveText(TEXTOS_CLAVE.abrirDeCopia);
+        await expect(page.locator("#clave-a-pagina")).toBeVisible();
+        await expect(page.locator("#clave-a-pagina")).toHaveAttribute(
+          "href",
+          new RegExp(`/_/editor/${KB_LECTOR}/clave\\?volver=`),
+        );
       },
     },
     {
@@ -149,6 +177,7 @@ probarFlujo<Estado>({
         );
         await expect(page.locator("#clave-copia-ayuda")).toHaveText(TEXTOS_CLAVE.ayudaCopia);
         await expect(page.locator("#clave-formulario .obligatorio")).toHaveCount(2);
+        await expect(abrirBoton(page)).toHaveText(TEXTOS_CLAVE.abrir);
       },
     },
     {
@@ -156,12 +185,12 @@ probarFlujo<Estado>({
       hacer: async ({ page }) => {
         await page.locator("#clave-copia").setInputFiles(asc);
         await page.locator("#clave-frase").fill(FRASE);
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+        await abrirBoton(page).click();
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-error")).toHaveText(TEXTOS_CLAVE.noEsCopia);
         await expect(page.locator("#clave-copia-elegir")).toBeFocused();
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
+        await expect(resumen(page)).toHaveText(AUSENTE);
       },
     },
     {
@@ -169,11 +198,11 @@ probarFlujo<Estado>({
       hacer: async ({ page }) => {
         await page.locator("#clave-copia").setInputFiles(enorme);
         await page.locator("#clave-frase").fill(FRASE);
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+        await abrirBoton(page).click();
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-error")).toHaveText(TEXTOS_CLAVE.demasiadoGrande);
-        await expect(page.getByRole("button", { name: "Abrir", exact: true })).toBeEnabled();
+        await expect(abrirBoton(page)).toBeEnabled();
       },
     },
     {
@@ -181,7 +210,7 @@ probarFlujo<Estado>({
       hacer: async ({ page }) => {
         await page.locator("#clave-copia").setInputFiles(laClave().fichero);
         await page.locator("#clave-frase").fill("");
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+        await abrirBoton(page).click();
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-error")).toHaveText(TEXTOS_CLAVE.faltaFrase);
@@ -192,7 +221,7 @@ probarFlujo<Estado>({
       nombre: "una frase que no es: se dice; el fichero se queda",
       hacer: async ({ page }) => {
         await page.locator("#clave-frase").fill("no es la frase de esta copia");
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+        await abrirBoton(page).click();
       },
       esperar: async ({ page }) => {
         await expect(page.locator("#clave-error")).toHaveText(TEXTOS_CLAVE.fraseNoAbre, {
@@ -205,45 +234,33 @@ probarFlujo<Estado>({
       },
     },
     {
-      nombre: "la copia de otra clave: se dice cuál es la vinculada",
+      nombre: "la copia de otra clave: se dice cuál es la vinculada, y no se guarda",
       hacer: async ({ page }) => {
         await page.locator("#clave-copia").setInputFiles(laOtra().fichero);
         await page.locator("#clave-frase").fill(FRASE);
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+        await abrirBoton(page).click();
       },
       esperar: async ({ page }) => {
         const error = page.locator("#clave-error");
         await expect(error).toContainText(MENSAJE_OTRA_CUENTA, { timeout: 30_000 });
         await expect(error).toContainText(huellaCorta(laOtra().huella));
         await expect(error).toContainText(huellaCorta(laClave().huella));
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
+        await expect(resumen(page)).toHaveText(AUSENTE);
       },
     },
     {
-      nombre: "la copia y su frase; recordarla viene marcado, y su ayuda dice cuándo desmarcarlo",
+      nombre:
+        "la copia y su frase: se abre, se guarda en este navegador, y lo escrito se firma y llega",
       hacer: async ({ page }) => {
         await page.locator("#clave-copia").setInputFiles(laClave().fichero);
         await page.locator("#clave-frase").fill(FRASE);
-      },
-      esperar: async ({ page }) => {
-        await expect(page.locator("#clave-frase")).toHaveValue(FRASE);
-        // Marcado por omisión (se elige desmarcarlo): cambiarlo es una decisión, y esta prueba lo dice.
-        await expect(page.getByLabel(TEXTOS_CLAVE.recordar)).toBeChecked();
-        await expect(page.locator("#clave-recordar-ayuda")).toHaveText(TEXTOS_CLAVE.ayudaRecordar);
-        await expect(page.locator("#clave-recordar-ayuda")).toContainText(
-          "Untick it if this computer is shared",
-        );
-      },
-    },
-    {
-      nombre: "abrirla: lo escrito se firma y llega",
-      hacer: async ({ page }) => {
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
+        await abrirBoton(page).click();
       },
       esperar: async ({ page, estado }) => {
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave abierta", {
-          timeout: 30_000,
-        });
+        await expect(resumen(page)).toHaveText(LISTA, { timeout: 30_000 });
+        await expect(page.locator("#clave-editar")).toHaveAttribute("data-estado", "lista");
+        await expect(page.locator("#clave-formulario")).toBeHidden();
+        await expect(page.locator("#clave-frase")).toHaveValue("");
         await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO, { timeout: 30_000 });
         await expect
           .poll(() => enElLector(page), { timeout: 30_000 })
@@ -251,51 +268,67 @@ probarFlujo<Estado>({
       },
     },
     {
-      nombre: "olvidar la clave (al acabar el día)",
-      hacer: async ({ page }) => {
-        await page.locator("#clave-resumen").click();
-        await page.locator("#clave-olvidar").click();
+      nombre:
+        "otro día (la página otra vez): editar basta, la clave se abre sola sin preguntar nada",
+      hacer: async ({ page, estado }) => {
+        // La página otra vez, desde su enlace (leyendo: recargar conservaría ?modo=editar).
+        await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${PAGINA.id}`);
+        await expect(botonEditar(page)).toBeEnabled({ timeout: 30_000 });
+        await editar(page);
+        await escribir(page, estado.otroDia);
       },
-      esperar: async ({ page }) => {
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
+      esperar: async ({ page, estado }) => {
+        await expect(page.locator("#estado")).toHaveText(TODO_GUARDADO, { timeout: 30_000 });
+        await expect
+          .poll(() => enElLector(page), { timeout: 30_000 })
+          .toContain(estado.otroDia.trim());
+        await expect(resumen(page)).toHaveText(LISTA);
+        // Ni el formulario ni la frase: nada que preguntar.
+        await expect(page.locator("#clave-formulario")).toBeHidden();
+        await expect(page.locator("#clave-error")).toBeHidden();
       },
     },
     {
-      nombre: "otro día: este navegador recuerda la copia; basta la frase",
+      nombre:
+        "olvidar la clave de este navegador, en la página de la clave: un aviso que hay que confirmar",
       hacer: async ({ page }) => {
-        await page.locator("#clave-abrir").click();
-      },
-      esperar: async ({ page }) => {
-        await expect(page.locator("#clave-con-recordada")).toHaveText(TEXTOS_CLAVE.abrirConFrase);
-        await expect(page.locator("#clave-copia-elegir")).toBeHidden();
-        await expect(page.locator("#clave-frase")).toBeFocused();
-      },
-    },
-    {
-      nombre: "abrirla con la frase sola",
-      hacer: async ({ page }) => {
-        await page.locator("#clave-frase").fill(FRASE);
-        await page.getByRole("button", { name: "Abrir", exact: true }).click();
-      },
-      esperar: async ({ page }) => {
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave abierta", {
+        await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/clave`);
+        await expect(page.locator("#clave")).toHaveAttribute("data-fase", "lista", {
           timeout: 30_000,
         });
+        await page
+          .getByRole("button", { name: "Forget the key on this browser", exact: true })
+          .click();
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("#clave-olvidar-aviso")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
       },
     },
     {
-      nombre: "olvidar la copia en este navegador: vuelve el fichero",
+      nombre: "olvidada: ya no está en este navegador",
       hacer: async ({ page }) => {
-        await page.locator("#clave-resumen").click();
-        await page.locator("#clave-olvidar").click();
-        await expect(page.locator("#clave-resumen")).toHaveText("Clave cerrada");
-        await page.locator("#clave-abrir").click();
-        await page.locator("#clave-olvidar-copia").click();
+        await page.getByRole("button", { name: "Yes, forget it", exact: true }).click();
       },
       esperar: async ({ page }) => {
-        await expect(page.locator("#clave-copia-elegir")).toBeVisible();
-        await expect(page.locator("#clave-con-recordada")).toBeHidden();
-        await expect(page.locator("#clave-olvidar-copia")).toBeHidden();
+        await expect(page.getByRole("status")).toHaveText(KEY_PAGE_TEXT.en.forgottenHere);
+        // Vinculada a la cuenta, y sin ella aquí: lo dice, y abrir la copia sigue a mano.
+        await expect(page.locator("#clave")).toHaveAttribute("data-fase", "en-otro");
+        await expect(page.locator("#clave-otra")).toBeVisible();
+      },
+    },
+    {
+      nombre: "la edición siguiente vuelve a pedir la clave",
+      hacer: async ({ page, estado }) => {
+        await page.goto(`${ORIGEN}/_/editor/${KB_LECTOR}/nodo/${PAGINA.id}`);
+        await expect(botonEditar(page)).toBeEnabled({ timeout: 30_000 });
+        await editar(page);
+        await escribir(page, estado.tras);
+      },
+      esperar: async ({ page, estado }) => {
+        await expect(page.locator("#estado")).toHaveText(ABRE_TU_CLAVE, { timeout: 30_000 });
+        await expect(resumen(page)).toHaveText(AUSENTE);
+        expect(await enElLector(page)).not.toContain(estado.tras.trim());
       },
     },
   ],

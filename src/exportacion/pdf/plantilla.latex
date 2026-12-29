@@ -1,0 +1,62 @@
+% SPDX-License-Identifier: GPL-3.0-or-later
+% La plantilla general del PDF de un documento (pdf.ts). Neutra:
+% el título, la página n/N, la marca de borrador y unos textos de cabecera y pie que pone quien
+% despliega (RenderConfig.furniture). Lo de un documento llega como metadatos (-M), que pandoc escapa;
+% solo lo del servidor (fonts, style, size, geometry, language, draft) como variable. Un comentario no
+% nombra una variable entre dólares: pandoc la sustituye también ahí.
+% Lo que necesita lo que escribe pandoc (booktabs, calc, \tightlist, sin números en los apartados)
+% va aquí, no en el estilo de la casa: así vale cualquiera.
+\documentclass[$size$]{article}
+\usepackage{fontspec}
+\setmainfont{NotoSans}[Path=$fonts$/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-BoldItalic]
+\setmonofont{NotoSansMono}[Path=$fonts$/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold]
+\usepackage[$geometry$,headheight=14pt]{geometry}
+% El idioma por su nombre de babel (english, spanish…). provide=* lo carga de su .ini: vale
+% para cualquiera, y no cambia las listas (como es-nolists, que con otro idioma es un error). Sin
+% atajos («"», «<», «~»): el texto sale como se escribió.
+\usepackage[shorthands=off,$language$,provide=*]{babel}
+% Con qué reglas se parte: si un idioma que no es el inglés tiene las del inglés, faltan sus patrones
+% (babel lo deja en \language0 sin avisar). Lo lee checkLog; sin esta línea, el PDF no sale.
+\makeatletter
+\typeout{mae-render-hyphenation:\ifnum\language=\l@english english\else own\fi}
+\makeatother
+\usepackage{booktabs,calc,longtable,graphicx}
+% Lo que escribe pandoc para una imagen: \pandocbounded la encoge hasta que quepa (la de la plantilla de
+% pandoc 3); si el estilo ya la da, la suya.
+\makeatletter
+\ifdefined\pandocbounded\else
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{%
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi}
+\fi
+\makeatother
+\usepackage{$style$}
+% Por si el estilo de la casa no los carga: la cabecera, el pie y los metadatos del PDF los necesitan.
+\usepackage{fancyhdr,hyperref}
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\setcounter{secnumdepth}{-\maxdimen}
+\newcommand{\maewebfurniture}{%
+  \fancyhf{}%
+  \fancyhead[L]{\small $header-left$}%
+  \fancyhead[R]{\small $header-right$}%
+  \fancyfoot[L]{\scriptsize $footer-left$}%
+  \fancyfoot[R]{\small \thepage/\pageref{maeweb-last}}%
+$if(draft)$
+  \fancyhead[C]{\small\textbf{$draft-mark$}}%
+$endif$
+}
+\pagestyle{fancy}\maewebfurniture
+\fancypagestyle{plain}{\maewebfurniture}
+\title{$title$}
+\hypersetup{pdftitle={$title$},pdfcreator={mae-web},pdfproducer={mae-web}}
+\begin{document}
+\maketitle
+$body$
+\label{maeweb-last}
+\end{document}

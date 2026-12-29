@@ -1,0 +1,45 @@
+% SPDX-License-Identifier: GPL-3.0-or-later
+% El estilo de la casa por omisión del PDF de un documento. Un despliegue puede dar el suyo
+% (configuración: su ruta y su SHA-256; pdf.ts); este es el de mae-web, neutro. Lo que se le pide a
+% cualquier estilo de la casa, y este cumple:
+% - el código en línea conserva sus espacios y se parte en / \ - . (url y xurl);
+% - los bloques de código se parten con una marca de continuación, sin marcar los espacios;
+% - una columna L{fracción} de texto sin justificar, y filas alternas sombreadas;
+% - → como una flecha (Noto Sans no la tiene);
+% - el título, compacto y a la izquierda; las tablas largas, un punto menores.
+% La cabecera, el pie, la página y la marca de borrador los pone la plantilla, después de este estilo.
+\ProvidesPackage{casa-por-omision}
+\PassOptionsToPackage{obeyspaces,spaces}{url}
+\RequirePackage{array,longtable,etoolbox}
+\RequirePackage[table]{xcolor}
+\RequirePackage{enumitem}
+\RequirePackage{fancyhdr}
+\RequirePackage[colorlinks=true,linkcolor=black,urlcolor=blue!60!black]{hyperref}
+\RequirePackage{xurl}
+\urlstyle{tt}
+\RequirePackage{listings}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  breakatwhitespace=false,
+  upquote=true,
+  showstringspaces=false,
+  postbreak=\mbox{\ensuremath{\hookrightarrow}\,},
+}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6\baselineskip}
+\setlist{itemsep=0.15em,topsep=0.25em,leftmargin=1.5em}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+\AtBeginDocument{\rowcolors{2}{white}{gray!8}}
+\AtBeginEnvironment{longtable}{\small}
+\catcode`→=\active
+\protected\def→{\ensuremath{\to}}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\makeatletter
+\renewcommand{\maketitle}{%
+  \begin{flushleft}\Large\textbf{\@title}\end{flushleft}\par\vspace{0.2\baselineskip}}
+\makeatother

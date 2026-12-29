@@ -98,9 +98,13 @@ const configuracion = {
     // pruebas/comun/casos.ts.
     setupFiles: ["pruebas/comun/casos.ts"],
     // Con FC_VECES, cada propiedad saca n veces más casos y tarda n veces más: el plazo de una prueba
-    // (un tope contra cuelgues) crece igual. Sin FC_VECES, el de siempre.
+    // (un tope contra cuelgues, no una medida de rapidez) crece igual. Sin FC_VECES, el de siempre.
+    // 20 s por cada vez: con FC_VECES=5 (la puerta), 100 s. Medido sin carga: la más lenta,
+    // 6,3 s (bff-registro, «ni la cookie…»); la pasada entera, 28 s. Con 5 s por vez (25 s) cayó por
+    // plazo con la máquina llena por otra ejecución (la unidad, 251 s). Un cuelgue de verdad sigue
+    // fallando.
     ...(process.env["FC_VECES"] !== undefined && process.env["MAE_WEB_ENTORNO"] !== "1"
-      ? { testTimeout: 5_000 * Math.max(1, Math.floor(Number(process.env["FC_VECES"])) || 1) }
+      ? { testTimeout: 20_000 * Math.max(1, Math.floor(Number(process.env["FC_VECES"])) || 1) }
       : {}),
     ...(process.env["MAE_WEB_ENTORNO"] === "1" ? { testTimeout: 60_000, hookTimeout: 60_000 } : {}),
   },

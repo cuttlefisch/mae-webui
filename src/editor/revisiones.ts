@@ -8,6 +8,10 @@
 // Las respuestas se leen campo a campo: lo que falta o tiene otro tipo es un error (FormaInvalida),
 // y lo que sobra se ignora (MAE puede añadir campos sin romper esto). Las formas son las de los
 // ejemplos de MAE (pruebas/datos/revisiones/, con su PROCEDENCIA) y de la tabla de ADR-113 E9.
+import { FormaInvalida } from "./forma-invalida.ts";
+import { readRpcResponse, rpcErrorKind, rpcRequest } from "./rpc.ts";
+import { noteNoSession } from "./no-session.ts";
+import { esIdentificadorMae, esKbId, IDENTIFICADOR_MAE } from "../comun/ids.ts";
 
 /** Por dónde van los métodos kb/review.* (pasarela-revisiones.ts). */
 export const RUTA_REVISION_SERVIDOR = "/_/kb/review";
@@ -32,8 +36,10 @@ export type EstadoRevision = (typeof ESTADOS)[number];
 export type RegistroAprobacion = "act" | "signed_pdf";
 
 /**
- * Las 40 negativas de ADR-113 E11. Un kind que no esté aquí también se lee (ErrorRevision.kind):
- * MAE puede añadir otros, y la interfaz los trata como un error sin más.
+ * Las 41 negativas de ADR-113 E11 (con classification_missing, de su enmienda 7), y las dos que traen después los ejemplos de MAE (v0.14.282):
+ * unknown_code (kb/review.by_code: ningún documento tiene ese código) y published_view_only (a quien
+ * solo lee, lo que no es la vista publicada; enmienda 5), y kb_read_only. Un kind que no esté aquí también se lee
+ * (ErrorRevision.kind): MAE puede añadir otros, y la interfaz los trata como un error sin más.
  */
 export const TIPOS_ERROR: ReadonlySet<string> = new Set([
   "invalid_params",
@@ -44,6 +50,8 @@ export const TIPOS_ERROR: ReadonlySet<string> = new Set([
   "node_not_in_kb",
   "unknown_request",
   "unknown_revision",
+  "unknown_code",
+  "published_view_only",
   "stale_version",
   "invalid_transition",
   "set_incomplete",
@@ -57,6 +65,8 @@ export const TIPOS_ERROR: ReadonlySet<string> = new Set([
   "performer_not_satisfied",
   "act_out_of_order",
   "vocabulary_violation",
+  // MAE #1325, desde 0.14.341 (ADR-113 enmienda 7).
+  "classification_missing",
   "mfa_required",
   "reauthentication_required",
   "second_factor_unconfigured",
@@ -76,16 +86,31 @@ export const TIPOS_ERROR: ReadonlySet<string> = new Set([
   "blob_hash_mismatch",
   "import_overlap",
   "manifest_mismatch",
+  // Subir un PDF a una KB de solo lectura (el ejemplo de MAE, kb-writers/upload_read_only.json).
+  "kb_read_only",
 ]);
 
 /** El kind de una negativa sin data.kind (o con uno que no es un identificador). */
 export const TIPO_DESCONOCIDO = "desconocido";
+
+/** JSON-RPC «Method not found»: el demonio no tiene ese método (sin data.kind). */
+export const METODO_NO_ENCONTRADO = -32601;
 
 /** Quién tiene que actuar: un grupo, una etiqueta o un miembro (nunca los miembros de un grupo). */
 export interface Ejecutor {
   group?: string;
   label?: string;
   member?: string;
+}
+
+/**
+ * Cómo se dice quién tiene que actuar: su etiqueta, su grupo o el miembro, el primero que no esté
+ * vacío. Una etiqueta vacía no es un nombre: MAE ya no guarda la clave de un miembro como su etiqueta
+ * (MAE #1198), y la deja vacía; entonces, el grupo o el miembro.
+ */
+export function textoDeEjecutor(e: Ejecutor): string {
+  for (const v of [e.label, e.group, e.member]) if (v !== undefined && v !== "") return v;
+  return "";
 }
 
 /** Lo que falta para que una revisión avance. */
@@ -99,19 +124,51 @@ export interface Espera {
   revision_id?: string;
 }
 
-/** La política de revisión de una KB (kb/review.set_policy). */
+/**
+ * Quién está en una lista de la política (kb/review.policy y set_policy): un grupo o un miembro. A quien
+ * no es el propietario, MAE no le dice cuál (ADR-117 D1): `group` o `member` llega nulo, con la
+ * etiqueta de la entrada si la tiene. Sin etiqueta, el cliente lo dice en su idioma.
+ */
+export interface EntradaPolitica {
+  group?: string | null;
+  member?: string | null;
+  label?: string;
+}
+
+/** La política de revisión de una KB (kb/review.policy, kb/review.set_policy). */
 export interface Politica {
   review_enabled: boolean;
   in_force_on_approval: boolean;
   required_acts: string[];
-  reviewers: Ejecutor[];
-  approvers: Ejecutor[];
+  reviewers: EntradaPolitica[];
+  approvers: EntradaPolitica[];
+  /**
+   * Quién lee borradores sin ser editor (ADR-113 enmienda 6): grupos, o miembros que son personas. Un
+   * demonio de antes de la enmienda no lo manda.
+   */
+  draft_readers?: EntradaPolitica[];
+  /** El nombre que ven los demás en lugar de cada grupo; solo al propietario. */
+  group_labels?: Record<string, string>;
   approval_requires_mfa: boolean;
   approval_requires_rendered_pdf: boolean;
   approval_record: RegistroAprobacion;
   reauth_max_age_secs: number | null;
   attachment_retention_days: number | null;
   code_prefixes: string[];
+  /**
+   * El autor no aprueba nunca su revisión, sin excepción (MAE #1318, interruptor por KB; lo enciende el
+   * operador). Un demonio de antes no lo manda: entonces vale la regla suave.
+   */
+  forbid_self_approval?: boolean;
+  /**
+   * La clasificación (ADR-113 enmienda 7; MAE #1325, desde 0.14.341): la propiedad del nodo que la
+   * lleva (null: desactivada), si se exige, los actos que añade rebajarla y el nodo cuya revisión
+   * aprobada declara los valores. Un demonio anterior no los manda.
+   */
+  classification_key?: string | null;
+  classification_required?: boolean;
+  classification_lowering_acts?: string[];
+  vocabulary_node?: string | null;
 }
 
 /** Paginado con un cursor opaco: next_cursor es null en la última página. */
@@ -196,11 +253,20 @@ export interface ParametrosRevision {
   "kb/review.pending": Pagina;
   "kb/review.in_force": Pagina;
   "kb/review.events": Pagina;
+  "kb/review.policy": { kb_id: string };
   "kb/review.set_policy": { kb_id: string; reason?: string } & Partial<Politica>;
   "kb/review.set_code": { kb_id: string; node_id: string; doc_code: string };
+  /**
+   * Lo que espera a quien pregunta, en todas sus KB (ADR-117, MAE v0.14.283): sin kb_id, el único.
+   * `limit` cuenta solicitudes; `cursor`, el next_cursor de la página de antes.
+   */
+  "kb/review.my_pending": { limit?: number; cursor?: string };
 }
 
 export type MetodoRevision = keyof ParametrosRevision;
+
+/** Los métodos que no son de una KB (no llevan kb_id): solo kb/review.my_pending. */
+export const SIN_KB: ReadonlySet<MetodoRevision> = new Set(["kb/review.my_pending"]);
 
 /** Lo que tiene que llevar cada método: sin ello, el editor no lo manda. */
 const REQUERIDOS: { readonly [M in MetodoRevision]: readonly string[] } = {
@@ -218,8 +284,10 @@ const REQUERIDOS: { readonly [M in MetodoRevision]: readonly string[] } = {
   "kb/review.pending": ["kb_id"],
   "kb/review.in_force": ["kb_id"],
   "kb/review.events": ["kb_id"],
+  "kb/review.policy": ["kb_id"],
   "kb/review.set_policy": ["kb_id"],
   "kb/review.set_code": ["kb_id", "node_id", "doc_code"],
+  "kb/review.my_pending": [],
 };
 
 /** Los métodos que el editor puede pedir: los mismos que deja pasar el servidor. */
@@ -264,6 +332,12 @@ export interface Revision {
 export const ESPERAS_APROBADA = ["set", "signed_pdf", "enter_into_force"] as const;
 export type EsperaAprobada = (typeof ESPERAS_APROBADA)[number];
 
+/**
+ * El campo de kb/review.status con cuántas notas de las que depende la página han cambiado. Es el
+ * nombre de trabajo de MAE (ADR-127 M2): lo confirmará su PR.
+ */
+export const CAMPO_REVISAR = "needs_review";
+
 export interface EstadoDocumento {
   kb_id: string;
   node_id: string;
@@ -300,6 +374,8 @@ export interface EstadoDocumento {
     signed_pdf_sha256: string | null;
   } | null;
   revisions: Revision[];
+  /** Cuántas notas de las que depende han cambiado; sin él (undefined): MAE no lo da. */
+  [CAMPO_REVISAR]: number | undefined;
 }
 
 export interface Solicitud {
@@ -382,8 +458,122 @@ export interface ResultadosRevision {
     head: { type: "head"; canonical: string; sig: string } | null;
     next_cursor: string | null;
   };
-  "kb/review.set_policy": { event_id: string; policy: Politica };
+  /**
+   * Leer la política (cualquier miembro; no es un acto ni se registra). `you`: lo que puede quien
+   * mira, decidido como en cada puerta. Si la revisión está encendida lo dice policy.review_enabled;
+   * `capacities` vacío no lo dice (un miembro sin lista tampoco tiene ninguna).
+   */
+  "kb/review.policy": {
+    kb_id: string;
+    owner_kind: "daemon" | "person";
+    policy: Politica;
+    you: { owner: boolean; may_set_policy: boolean; capacities: string[] };
+  };
+  /** event_id es null si nada cambió (una llamada con solo kb_id). */
+  "kb/review.set_policy": { event_id: string | null; policy: Politica };
   "kb/review.set_code": { event_id: string; doc_code: string };
+  "kb/review.my_pending": MisPendientes;
+}
+
+// --- Lo que espera a quien pregunta (kb/review.my_pending) ----------------------------------------
+
+/** Una revisión de una entrada de kb/review.my_pending que es de la solicitud entera. */
+export interface RevisionPendiente {
+  revision_id: string;
+  node_id: string;
+  doc_code: string | null;
+  title: string;
+}
+
+/** Por qué le toca: la política le nombra, o un grupo que lleva su token (con la etiqueta del dueño). */
+export type PorQue = { via: "named" } | { via: "group"; group: string; label: string | null };
+
+/**
+ * Lo común de una entrada de to_act y de blocked, como lo da MAE. Una entrada es de una revisión
+ * (revision_id, node_id y title con valor), o de la solicitud entera (poner en vigor con
+ * kb/review.enter_into_force: esos cuatro nulos y `revisions` con todas).
+ */
+export interface EntradaPendiente {
+  kb_id: string;
+  kb_title: string;
+  request_id: string;
+  set_name: string | null;
+  revision_id: string | null;
+  node_id: string | null;
+  doc_code: string | null;
+  title: string | null;
+  revisions?: RevisionPendiente[];
+  /** review, approve o publish (MAE añadirá otros, como accept). */
+  capacity: string;
+  /** El método que hace el acto. */
+  method: string;
+  because: PorQue;
+  requested_at: string;
+}
+
+/** Un acto que puede hacer ya. */
+export interface ParaHacer extends EntradaPendiente {
+  /** Desde cuándo le toca. */
+  turn_since: string;
+}
+
+/** Un acto de su lista que todavía no puede hacer, con el motivo (el primero que aplica). */
+export interface Bloqueada extends EntradaPendiente {
+  /** agent_forbidden, already_acted, author_of_revision, … (MAE puede añadir otros). */
+  reason: string;
+  /** El parámetro que deja hacerlo igual con un motivo (acknowledge_self_approval…), o null. */
+  acknowledge: string | null;
+  /** Solo con awaiting_prior_act: los actos que faltan antes. */
+  awaiting?: string[];
+}
+
+/**
+ * Quién tiene que hacer un acto que espera, como lo nombra la política: un grupo (su id solo al dueño
+ * de la KB, si no null; su etiqueta) o un miembro (su huella solo al dueño, si no null). Nunca los
+ * miembros de un grupo.
+ */
+export type QuienEspera =
+  { group: string | null; label: string | null } | { member: string | null };
+
+/** Un acto que falta en una revisión de quien pregunta. */
+export interface ActoQueFalta {
+  capacity: string;
+  performers: QuienEspera[];
+  /** Desde cuándo toca; null mientras falta otro antes. */
+  since: string | null;
+}
+
+/** Una revisión de quien pregunta (la pidió o la escribió) que espera a otros. */
+export interface EsperaAOtros {
+  kb_id: string;
+  kb_title: string;
+  request_id: string;
+  set_name: string | null;
+  revision_id: string;
+  node_id: string;
+  doc_code: string | null;
+  title: string;
+  /** requester (la pidió) o author (la escribió y no la pidió). */
+  as: "requester" | "author";
+  requested_at: string;
+  waiting_for: ActoQueFalta[];
+}
+
+/** kb/review.my_pending: una página, y las cuentas de todas. */
+export interface MisPendientes {
+  /** agent: su to_act viene vacío, y lo suyo, en blocked con agent_forbidden. */
+  kind: "person" | "agent";
+  to_act: ParaHacer[];
+  blocked: Bloqueada[];
+  waiting_on_others: EsperaAOtros[];
+  /** De todas las páginas, no de esta. blocked_by_reason no trae los motivos sin ninguna. */
+  totals: {
+    to_act: number;
+    blocked: number;
+    waiting_on_others: number;
+    blocked_by_reason: Record<string, number>;
+  };
+  next_cursor: string | null;
 }
 
 /** La respuesta de una subida (POST /kb/<kb>/blobs): la huella de lo guardado. */
@@ -449,15 +639,8 @@ export interface RevisionConsultada {
 
 // --- Los errores --------------------------------------------------------------------------------
 
-/** Una respuesta con otra forma de la esperada: `ruta` dice dónde (nunca el valor). */
-export class FormaInvalida extends Error {
-  readonly ruta: string;
-  constructor(ruta: string) {
-    super(`respuesta de revisión con otra forma: ${ruta}`);
-    this.name = "FormaInvalida";
-    this.ruta = ruta;
-  }
-}
+/** Una respuesta con otra forma de la esperada (forma-invalida.ts: la misma para todos los lectores). */
+export { FormaInvalida };
 
 /**
  * Una negativa del demonio (o del servidor): `kind` es lo único por lo que decide la interfaz. El
@@ -502,7 +685,6 @@ const esObjeto = (v: unknown): v is Obj => typeof v === "object" && v !== null &
 const HEX64 = /^[0-9a-f]{64}$/;
 const HORA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-const TIPO = /^[a-z][a-z0-9_]{0,63}$/;
 
 function obj(v: unknown, ruta: string): Obj {
   if (!esObjeto(v)) throw new FormaInvalida(ruta);
@@ -536,6 +718,10 @@ function enteroONulo(o: Obj, k: string, ruta: string): number | null {
 /** Un booleano que puede faltar (la clave ausente; null no vale). */
 function optionalBoolean(o: Obj, k: string, ruta: string): boolean | undefined {
   return Object.hasOwn(o, k) ? booleano(o, k, ruta) : undefined;
+}
+/** Un entero no negativo que puede faltar (la clave ausente; null no vale). */
+function optionalInteger(o: Obj, k: string, ruta: string): number | undefined {
+  return Object.hasOwn(o, k) ? entero(o, k, ruta) : undefined;
 }
 function booleano(o: Obj, k: string, ruta: string): boolean {
   const v = o[k];
@@ -585,6 +771,21 @@ function ejecutor(v: unknown, ruta: string): Ejecutor {
   const e: Ejecutor = {};
   for (const k of ["group", "label", "member"] as const) if (k in o) e[k] = texto(o, k, ruta);
   if (Object.keys(e).length === 0) throw new FormaInvalida(ruta);
+  return e;
+}
+/**
+ * Quien pidió una revisión (kb/review.pending): como un ejecutor, pero cada campo puede venir nulo, y
+ * todos. MAE 0.14.260 contesta siempre `{ "label": null }` (review/reads.rs): no dice quién, aunque
+ * su ejemplo (pending.json) traiga una etiqueta. Nulo es «no lo dice», nunca un texto vacío.
+ */
+function solicitante(v: unknown, ruta: string): Ejecutor {
+  const o = obj(v, ruta);
+  const e: Ejecutor = {};
+  for (const k of ["group", "label", "member"] as const) {
+    if (!(k in o)) continue;
+    const t = textoONulo(o, k, ruta);
+    if (t !== null) e[k] = t;
+  }
   return e;
 }
 function espera(v: unknown, ruta: string): Espera {
@@ -684,6 +885,7 @@ function estadoDocumento(v: unknown, ruta: string): EstadoDocumento {
     approved: aprobada,
     in_force: enVigor,
     revisions: lista(o, "revisions", ruta, revision),
+    [CAMPO_REVISAR]: optionalInteger(o, CAMPO_REVISAR, ruta),
   };
 }
 
@@ -693,7 +895,7 @@ function solicitud(v: unknown, ruta: string): Solicitud {
     request_id: texto(o, "request_id", ruta),
     set_name: textoONulo(o, "set_name", ruta),
     state: estado(o, "state", ruta),
-    requested_by: ejecutor(o["requested_by"], `${ruta}.requested_by`),
+    requested_by: solicitante(o["requested_by"], `${ruta}.requested_by`),
     requested_at: hora(o, "requested_at", ruta),
     reason: textoONulo(o, "reason", ruta),
     in_force_on_approval: booleano(o, "in_force_on_approval", ruta),
@@ -731,20 +933,54 @@ function filaEnVigor(v: unknown, ruta: string): FilaEnVigor {
   return f;
 }
 
+/** Una entrada de una lista de la política: grupo o miembro (nulos, a quien no es el propietario). */
+function entradaPolitica(v: unknown, ruta: string): EntradaPolitica {
+  const o = obj(v, ruta);
+  const e: EntradaPolitica = {};
+  for (const k of ["group", "member"] as const) if (k in o) e[k] = textoONulo(o, k, ruta);
+  if ("label" in o) e.label = texto(o, "label", ruta);
+  if (!("group" in e) && !("member" in e)) throw new FormaInvalida(ruta);
+  return e;
+}
+
+function etiquetasDeGrupo(o: Obj, k: string, ruta: string): Record<string, string> {
+  const m = obj(o[k], `${ruta}.${k}`);
+  const r: Record<string, string> = {};
+  for (const g of Object.keys(m)) r[g] = texto(m, g, `${ruta}.${k}`);
+  return r;
+}
+
 function politica(v: unknown, ruta: string): Politica {
   const o = obj(v, ruta);
   return {
     review_enabled: booleano(o, "review_enabled", ruta),
     in_force_on_approval: booleano(o, "in_force_on_approval", ruta),
     required_acts: textos(o, "required_acts", ruta),
-    reviewers: lista(o, "reviewers", ruta, ejecutor),
-    approvers: lista(o, "approvers", ruta, ejecutor),
+    reviewers: lista(o, "reviewers", ruta, entradaPolitica),
+    approvers: lista(o, "approvers", ruta, entradaPolitica),
+    ...("draft_readers" in o
+      ? { draft_readers: lista(o, "draft_readers", ruta, entradaPolitica) }
+      : {}),
+    ...("group_labels" in o ? { group_labels: etiquetasDeGrupo(o, "group_labels", ruta) } : {}),
     approval_requires_mfa: booleano(o, "approval_requires_mfa", ruta),
     approval_requires_rendered_pdf: booleano(o, "approval_requires_rendered_pdf", ruta),
     approval_record: registroAprobacion(o, "approval_record", ruta),
     reauth_max_age_secs: enteroONulo(o, "reauth_max_age_secs", ruta),
     attachment_retention_days: enteroONulo(o, "attachment_retention_days", ruta),
     code_prefixes: textos(o, "code_prefixes", ruta),
+    ...("forbid_self_approval" in o
+      ? { forbid_self_approval: booleano(o, "forbid_self_approval", ruta) }
+      : {}),
+    ...("classification_key" in o
+      ? { classification_key: textoONulo(o, "classification_key", ruta) }
+      : {}),
+    ...("classification_required" in o
+      ? { classification_required: booleano(o, "classification_required", ruta) }
+      : {}),
+    ...("classification_lowering_acts" in o
+      ? { classification_lowering_acts: textos(o, "classification_lowering_acts", ruta) }
+      : {}),
+    ...("vocabulary_node" in o ? { vocabulary_node: textoONulo(o, "vocabulary_node", ruta) } : {}),
   };
 }
 
@@ -825,7 +1061,7 @@ function revisionConsultada(v: unknown, ruta: string): RevisionConsultada {
         };
       }
       return {
-        kind: forma(a, "kind", r, TIPO),
+        kind: forma(a, "kind", r, IDENTIFICADOR_MAE),
         sha256: hex(a, "sha256", r),
         size: entero(a, "size", r),
         content_type: texto(a, "content_type", r),
@@ -837,6 +1073,123 @@ function revisionConsultada(v: unknown, ruta: string): RevisionConsultada {
 }
 
 /** Cómo se lee el resultado de cada método. */
+function revisionPendiente(v: unknown, ruta: string): RevisionPendiente {
+  const o = obj(v, ruta);
+  return {
+    revision_id: texto(o, "revision_id", ruta),
+    node_id: texto(o, "node_id", ruta),
+    doc_code: textoONulo(o, "doc_code", ruta),
+    title: texto(o, "title", ruta),
+  };
+}
+function porQue(v: unknown, ruta: string): PorQue {
+  const o = obj(v, ruta);
+  const via = uno(o, "via", ruta, ["named", "group"] as const);
+  return via === "named"
+    ? { via }
+    : { via, group: texto(o, "group", ruta), label: textoONulo(o, "label", ruta) };
+}
+/** Exactamente null (presente): lo de una revisión en una entrada de la solicitud entera. */
+function nulo(o: Obj, k: string, ruta: string): null {
+  if (o[k] !== null) throw new FormaInvalida(`${ruta}.${k}`);
+  return null;
+}
+/** Una entrada de to_act o de blocked: de una revisión, o de la solicitud entera (con `revisions`). */
+function entradaPendiente(o: Obj, ruta: string): EntradaPendiente {
+  const comun = {
+    kb_id: texto(o, "kb_id", ruta),
+    kb_title: texto(o, "kb_title", ruta),
+    request_id: texto(o, "request_id", ruta),
+    set_name: textoONulo(o, "set_name", ruta),
+  };
+  const acto = {
+    capacity: texto(o, "capacity", ruta),
+    method: texto(o, "method", ruta),
+    because: porQue(o["because"], `${ruta}.because`),
+    requested_at: hora(o, "requested_at", ruta),
+  };
+  if ("revisions" in o) {
+    const revisions = lista(o, "revisions", ruta, revisionPendiente);
+    if (revisions.length === 0) throw new FormaInvalida(`${ruta}.revisions`);
+    return {
+      ...comun,
+      revision_id: nulo(o, "revision_id", ruta),
+      node_id: nulo(o, "node_id", ruta),
+      doc_code: nulo(o, "doc_code", ruta),
+      title: nulo(o, "title", ruta),
+      revisions,
+      ...acto,
+    };
+  }
+  return { ...comun, ...revisionPendiente(o, ruta), ...acto };
+}
+function paraHacer(v: unknown, ruta: string): ParaHacer {
+  const o = obj(v, ruta);
+  return { ...entradaPendiente(o, ruta), turn_since: hora(o, "turn_since", ruta) };
+}
+function bloqueada(v: unknown, ruta: string): Bloqueada {
+  const o = obj(v, ruta);
+  const reason = texto(o, "reason", ruta);
+  const b: Bloqueada = {
+    ...entradaPendiente(o, ruta),
+    reason,
+    acknowledge: textoONulo(o, "acknowledge", ruta),
+  };
+  if (reason === "awaiting_prior_act" || "awaiting" in o) b.awaiting = textos(o, "awaiting", ruta);
+  return b;
+}
+function quienEspera(v: unknown, ruta: string): QuienEspera {
+  const o = obj(v, ruta);
+  if ("member" in o) {
+    if ("group" in o || "label" in o) throw new FormaInvalida(ruta);
+    return { member: textoONulo(o, "member", ruta) };
+  }
+  return { group: textoONulo(o, "group", ruta), label: textoONulo(o, "label", ruta) };
+}
+function actoQueFalta(v: unknown, ruta: string): ActoQueFalta {
+  const o = obj(v, ruta);
+  return {
+    capacity: texto(o, "capacity", ruta),
+    performers: lista(o, "performers", ruta, quienEspera),
+    since: horaONula(o, "since", ruta),
+  };
+}
+function esperaAOtros(v: unknown, ruta: string): EsperaAOtros {
+  const o = obj(v, ruta);
+  return {
+    kb_id: texto(o, "kb_id", ruta),
+    kb_title: texto(o, "kb_title", ruta),
+    request_id: texto(o, "request_id", ruta),
+    set_name: textoONulo(o, "set_name", ruta),
+    ...revisionPendiente(o, ruta),
+    as: uno(o, "as", ruta, ["requester", "author"] as const),
+    requested_at: hora(o, "requested_at", ruta),
+    waiting_for: lista(o, "waiting_for", ruta, actoQueFalta),
+  };
+}
+function misPendientes(v: unknown, ruta: string): MisPendientes {
+  const o = obj(v, ruta);
+  const rt = `${ruta}.totals`;
+  const t = obj(o["totals"], rt);
+  const rb = `${rt}.blocked_by_reason`;
+  const b = obj(t["blocked_by_reason"], rb);
+  const porMotivo: Record<string, number> = {};
+  for (const k of Object.keys(b)) porMotivo[k] = entero(b, k, rb);
+  return {
+    kind: uno(o, "kind", ruta, ["person", "agent"] as const),
+    to_act: lista(o, "to_act", ruta, paraHacer),
+    blocked: lista(o, "blocked", ruta, bloqueada),
+    waiting_on_others: lista(o, "waiting_on_others", ruta, esperaAOtros),
+    totals: {
+      to_act: entero(t, "to_act", rt),
+      blocked: entero(t, "blocked", rt),
+      waiting_on_others: entero(t, "waiting_on_others", rt),
+      blocked_by_reason: porMotivo,
+    },
+    next_cursor: textoONulo(o, "next_cursor", ruta),
+  };
+}
+
 const LECTORES: {
   readonly [M in MetodoRevision]: (v: unknown, ruta: string) => ResultadosRevision[M];
 } = {
@@ -892,10 +1245,27 @@ const LECTORES: {
     return { ...pagina(o, ruta), rows: lista(o, "rows", ruta, filaEnVigor) };
   },
   "kb/review.events": eventos,
+  "kb/review.policy": (v, ruta) => {
+    const o = obj(v, ruta);
+    const ry = `${ruta}.you`;
+    const y = obj(o["you"], ry);
+    const k = texto(o, "owner_kind", ruta);
+    if (k !== "daemon" && k !== "person") throw new FormaInvalida(`${ruta}.owner_kind`);
+    return {
+      kb_id: texto(o, "kb_id", ruta),
+      owner_kind: k,
+      policy: politica(o["policy"], `${ruta}.policy`),
+      you: {
+        owner: booleano(y, "owner", ry),
+        may_set_policy: booleano(y, "may_set_policy", ry),
+        capacities: textos(y, "capacities", ry),
+      },
+    };
+  },
   "kb/review.set_policy": (v, ruta) => {
     const o = obj(v, ruta);
     return {
-      event_id: texto(o, "event_id", ruta),
+      event_id: textoONulo(o, "event_id", ruta),
       policy: politica(o["policy"], `${ruta}.policy`),
     };
   },
@@ -903,6 +1273,7 @@ const LECTORES: {
     const o = obj(v, ruta);
     return { event_id: texto(o, "event_id", ruta), doc_code: texto(o, "doc_code", ruta) };
   },
+  "kb/review.my_pending": misPendientes,
 };
 
 // --- Peticiones y respuestas ---------------------------------------------------------------------
@@ -913,9 +1284,6 @@ export interface PeticionRevision<M extends MetodoRevision> {
   method: M;
   params: ParametrosRevision[M];
 }
-
-/** El kb_id que acepta el demonio (src/servicio/bff/rutas.ts). */
-const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /**
  * La petición JSON-RPC de `metodo`. Lanza si falta algo que el método exige o el kb_id no vale: eso
@@ -935,21 +1303,56 @@ export function peticionRevision<M extends MetodoRevision>(
       (Array.isArray(p[k]) && p[k].length === 0)
     )
       throw new TypeError(`${metodo}: falta ${k}`);
-  if (typeof p["kb_id"] !== "string" || !KB_ID.test(p["kb_id"]))
+  if (SIN_KB.has(metodo)) {
+    // De quien pregunta, en todas sus KB: nada de una KB, y solo limit y cursor.
+    for (const k of Object.keys(p))
+      if (k !== "limit" && k !== "cursor") throw new TypeError(`${metodo}: no lleva ${k}`);
+    if (
+      p["limit"] !== undefined &&
+      !(Number.isSafeInteger(p["limit"]) && (p["limit"] as number) >= 1)
+    )
+      throw new TypeError(`${metodo}: limit no vale`);
+    if (p["cursor"] !== undefined && (typeof p["cursor"] !== "string" || p["cursor"] === ""))
+      throw new TypeError(`${metodo}: cursor no vale`);
+  } else if (typeof p["kb_id"] !== "string" || !esKbId(p["kb_id"]))
     throw new TypeError(`${metodo}: kb_id no vale`);
-  return { jsonrpc: "2.0", id, method: metodo, params };
+  return rpcRequest(metodo, params, id);
+}
+
+/**
+ * Una negativa de MAE con su kind: repetirla daría lo mismo, así que tras seguir con un motivo ya no se
+ * ofrece «hacerlo igual». Cualquier kind, también uno que no se conoce. No:
+ * sin kind (TIPO_DESCONOCIDO: una caída, una respuesta que no se entiende) o un 5xx del servidor; esas
+ * se pueden intentar otra vez. Los frenos (esBloqueoSuave) los trata antes quien llama.
+ */
+export function negativaDelDemonio(e: unknown): e is ErrorRevision {
+  return (
+    e instanceof ErrorRevision &&
+    e.kind !== TIPO_DESCONOCIDO &&
+    (e.estado === null || e.estado < 500)
+  );
 }
 
 /** Una negativa JSON-RPC (un objeto `error`) como ErrorRevision. */
 export function errorDe(contexto: string, error: unknown): ErrorRevision {
   const e = esObjeto(error) ? error : {};
   const datos = esObjeto(e["data"]) ? e["data"] : {};
-  const k = datos["kind"];
   const codigo = e["code"];
-  return new ErrorRevision(contexto, typeof k === "string" && TIPO.test(k) ? k : TIPO_DESCONOCIDO, {
+  return new ErrorRevision(contexto, rpcErrorKind(error) ?? TIPO_DESCONOCIDO, {
     codigo: typeof codigo === "number" && Number.isSafeInteger(codigo) ? codigo : null,
     datos,
   });
+}
+
+/**
+ * El `result` de una respuesta JSON-RPC de `method`, sin mirar su forma: ErrorRevision si es una
+ * negativa, FormaInvalida si no es una respuesta.
+ */
+export function unwrapResponse(response: unknown, method: string): unknown {
+  const r = readRpcResponse(response);
+  if (r.status === "error") throw errorDe(method, r.error);
+  if (r.status === "invalid") throw new FormaInvalida(`${method}${r.at}`);
+  return r.result;
 }
 
 /**
@@ -960,11 +1363,7 @@ export function leerRespuesta<M extends MetodoRevision>(
   metodo: M,
   respuesta: unknown,
 ): ResultadosRevision[M] {
-  const o = obj(respuesta, metodo);
-  if (o["jsonrpc"] !== "2.0") throw new FormaInvalida(`${metodo}.jsonrpc`);
-  if ("error" in o) throw errorDe(metodo, o["error"]);
-  if (!("result" in o)) throw new FormaInvalida(`${metodo}.result`);
-  return LECTORES[metodo](o["result"], `${metodo}.result`);
+  return LECTORES[metodo](unwrapResponse(respuesta, metodo), `${metodo}.result`);
 }
 
 /** El método de la lectura de una revisión (no es de kb/review.*: va por RUTA_CONSULTA_REVISION). */
@@ -976,12 +1375,30 @@ const CONSULTA_GET = "kb/query.get";
  * forma.
  */
 export function leerConsultaRevision(respuesta: unknown): RevisionConsultada {
-  const o = obj(respuesta, CONSULTA_GET);
-  if (o["jsonrpc"] !== "2.0") throw new FormaInvalida(`${CONSULTA_GET}.jsonrpc`);
-  if ("error" in o) throw errorDe(CONSULTA_GET, o["error"]);
-  if (!("result" in o)) throw new FormaInvalida(`${CONSULTA_GET}.result`);
+  return leerConsultaRevisionEntera(respuesta).revision;
+}
+
+/** Como leerConsultaRevision, y además el resultado entero (el texto congelado: pre-export.ts). */
+export function leerConsultaRevisionEntera(respuesta: unknown): {
+  revision: RevisionConsultada;
+  result: Record<string, unknown>;
+} {
+  const value = unwrapResponse(respuesta, CONSULTA_GET);
   const ruta = `${CONSULTA_GET}.result`;
-  return revisionConsultada(obj(o["result"], ruta)["revision"], `${ruta}.revision`);
+  const result = obj(value, ruta);
+  return { revision: revisionConsultada(result["revision"], `${ruta}.revision`), result };
+}
+
+/**
+ * El título congelado de la revisión pedida (result.title de la misma respuesta de kb/query.get); la
+ * respuesta de otra revisión es FormaInvalida.
+ */
+export function leerTituloDeRevision(respuesta: unknown, revision_id: string): string {
+  const r = leerConsultaRevision(respuesta);
+  if (r.revision_id !== revision_id)
+    throw new FormaInvalida(`${CONSULTA_GET}.result.revision.revision_id`);
+  const ruta = `${CONSULTA_GET}.result`;
+  return texto(obj(obj(respuesta, CONSULTA_GET)["result"], ruta), "title", ruta);
 }
 
 /**
@@ -1003,7 +1420,7 @@ export function leerSubida(estado: number, cuerpo: unknown): Subida {
   for (const [c, v] of Object.entries(o)) if (c !== "error_description") datos[c] = v;
   throw new ErrorRevision(
     "subida",
-    typeof k === "string" && TIPO.test(k) ? k : `http_${String(estado)}`,
+    typeof k === "string" && esIdentificadorMae(k) ? k : `http_${String(estado)}`,
     { datos, estado },
   );
 }
@@ -1022,6 +1439,28 @@ async function json(r: Response): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Un POST por el servidor, como va todo. Con un 401 (la sesión se acabó) se avisa: la página lo dice y
+ * da el camino para entrar; quien lo pidió falla como siempre.
+ */
+async function enviar(
+  pedir: Pedir,
+  ruta: string,
+  cabeceras: Readonly<Record<string, string>>,
+  body: string | Uint8Array<ArrayBuffer>,
+): Promise<Response> {
+  const r = await pedir(ruta, {
+    method: "POST",
+    headers: { ...CABECERAS, ...cabeceras },
+    body,
+    cache: "no-store",
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  if (r.status === 401) noteNoSession();
+  return r;
 }
 
 /**
@@ -1047,20 +1486,18 @@ export async function llamarRevision<M extends MetodoRevision>(
  * JSON-RPC (un 200, o una negativa con su `error`). Una negativa que no es de JSON-RPC (401 sin
  * sesión, 403, 429, 502…) es un ErrorRevision con kind http_<estado> y su `estado`.
  */
-async function postRpc(
+export async function postRpc(
   ruta: string,
   contexto: string,
   peticion: unknown,
   pedir: Pedir,
 ): Promise<unknown> {
-  const r = await pedir(ruta, {
-    method: "POST",
-    headers: { ...CABECERAS, "Content-Type": "application/json" },
-    body: JSON.stringify(peticion),
-    cache: "no-store",
-    credentials: "same-origin",
-    redirect: "error",
-  });
+  const r = await enviar(
+    pedir,
+    ruta,
+    { "Content-Type": "application/json" },
+    JSON.stringify(peticion),
+  );
   const cuerpo = await json(r);
   const rpc = esObjeto(cuerpo) && cuerpo["jsonrpc"] === "2.0";
   if (r.status === 200 || (rpc && "error" in cuerpo)) return cuerpo;
@@ -1069,7 +1506,7 @@ async function postRpc(
   const k = esObjeto(cuerpo) ? cuerpo["kind"] : undefined;
   throw new ErrorRevision(
     contexto,
-    typeof k === "string" && TIPO.test(k) ? k : `http_${String(r.status)}`,
+    typeof k === "string" && esIdentificadorMae(k) ? k : `http_${String(r.status)}`,
     { estado: r.status },
   );
 }
@@ -1085,21 +1522,46 @@ export async function llamarConsultaRevision(
   revision_id: string,
   pedir: Pedir = (u, i) => fetch(u, i),
 ): Promise<RevisionConsultada> {
-  if (!KB_ID.test(kb_id)) throw new TypeError(`${CONSULTA_GET}: kb_id no vale`);
+  return (await llamarConsultaRevisionEntera(kb_id, node_id, revision_id, pedir)).revision;
+}
+
+/**
+ * Como llamarConsultaRevision, con el resultado entero: el texto congelado de la revisión que se pidió
+ * (la revisión previa al PDF, pre-export.ts). Si el demonio contesta otra, FormaInvalida.
+ */
+export async function llamarConsultaRevisionEntera(
+  kb_id: string,
+  node_id: string,
+  revision_id: string,
+  pedir: Pedir = (u, i) => fetch(u, i),
+): Promise<{ revision: RevisionConsultada; result: Record<string, unknown> }> {
+  if (!esKbId(kb_id)) throw new TypeError(`${CONSULTA_GET}: kb_id no vale`);
   if (node_id === "") throw new TypeError(`${CONSULTA_GET}: falta node_id`);
   if (revision_id === "") throw new TypeError(`${CONSULTA_GET}: falta revision`);
-  const peticion = {
-    jsonrpc: "2.0",
-    id: 1,
-    method: CONSULTA_GET,
-    params: { kb_id, node_id, revision: revision_id },
-  };
-  const r = leerConsultaRevision(
+  const peticion = rpcRequest(CONSULTA_GET, { kb_id, node_id, revision: revision_id });
+  const r = leerConsultaRevisionEntera(
     await postRpc(RUTA_CONSULTA_REVISION, CONSULTA_GET, peticion, pedir),
   );
-  if (r.revision_id !== revision_id)
+  if (r.revision.revision_id !== revision_id)
     throw new FormaInvalida(`${CONSULTA_GET}.result.revision.revision_id`);
   return r;
+}
+
+/** El título de la revisión `revision_id` del nodo `node_id` (leerTituloDeRevision). */
+export async function llamarTituloRevision(
+  kb_id: string,
+  node_id: string,
+  revision_id: string,
+  pedir: Pedir = (u, i) => fetch(u, i),
+): Promise<string> {
+  if (!esKbId(kb_id)) throw new TypeError(`${CONSULTA_GET}: kb_id no vale`);
+  if (node_id === "") throw new TypeError(`${CONSULTA_GET}: falta node_id`);
+  if (revision_id === "") throw new TypeError(`${CONSULTA_GET}: falta revision`);
+  const peticion = rpcRequest(CONSULTA_GET, { kb_id, node_id, revision: revision_id });
+  return leerTituloDeRevision(
+    await postRpc(RUTA_CONSULTA_REVISION, CONSULTA_GET, peticion, pedir),
+    revision_id,
+  );
 }
 
 /** Content-Digest de `bytes` (RFC 9530, sha-256): lo que el demonio comprueba al recibirlos. */
@@ -1119,19 +1581,13 @@ export async function subirPdf(
   bytes: Uint8Array<ArrayBuffer>,
   pedir: Pedir = (u, i) => fetch(u, i),
 ): Promise<Subida> {
-  if (!KB_ID.test(kb)) throw new TypeError("subirPdf: kb no vale");
-  const r = await pedir(rutaBlobs(kb), {
-    method: "POST",
-    headers: {
-      ...CABECERAS,
-      "Content-Type": "application/pdf",
-      "Content-Digest": await contentDigest(bytes),
-    },
-    body: bytes,
-    cache: "no-store",
-    credentials: "same-origin",
-    redirect: "error",
-  });
+  if (!esKbId(kb)) throw new TypeError("subirPdf: kb no vale");
+  const r = await enviar(
+    pedir,
+    rutaBlobs(kb),
+    { "Content-Type": "application/pdf", "Content-Digest": await contentDigest(bytes) },
+    bytes,
+  );
   return leerSubida(r.status, await json(r));
 }
 

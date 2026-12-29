@@ -31,8 +31,11 @@ let retenerSubida: (() => void) | null = null;
 const subidasRetenidas: Duplex[] = [];
 /** Si está, el demonio avisa al llegarle una página y no contesta hasta `soltar`. */
 let retenerPagina: { llegada: () => void; soltar: Promise<void> } | null = null;
+/** Las líneas del registro de actividad del servidor. */
+let lineasRegistro: Record<string, unknown>[] = [];
 
 beforeEach(async () => {
+  lineasRegistro = [];
   p = new Proveedor();
   p.secreto = SECRETO;
   p.vuelta = `${ORIGEN}/_/vuelta`;
@@ -86,6 +89,14 @@ beforeEach(async () => {
       dependencias: { pedir: p.pedir, ahora: () => p.ahora },
     },
     editor: { origenes: [ORIGEN] },
+    registro: {
+      version: "v",
+      proxies: 0,
+      escribir: (l: string) => {
+        lineasRegistro.push(JSON.parse(l) as Record<string, unknown>);
+        return true;
+      },
+    },
   });
   servidor = s.servidor;
   cerrar = s.cerrar;
@@ -253,6 +264,57 @@ it("cerrar() con una petición a medias en una conexión keep-alive: acaba, con 
     await cerrado;
   } finally {
     agente.destroy();
+  }
+});
+
+// Un acto que se pasó al demonio y no acabó cuando la parada corta las conexiones: su línea se escribe
+// al cerrarse el servidor, antes de salir, como pasado y sin saber qué hizo. Un acto
+// en el demonio sin su línea no puede quedar.
+it("cerrar() con un acto pasado al demonio que no acaba: su línea, antes de salir", async () => {
+  const sesion = await entrar();
+  let soltar: () => void = () => undefined;
+  const llegada = new Promise<void>((ok) => {
+    retenerPagina = {
+      llegada: ok,
+      soltar: new Promise<void>((s) => {
+        soltar = s;
+      }),
+    };
+  });
+  const cuerpo = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "kb/review.approve",
+    params: { kb_id: "demo", revision_id: "rv-1" },
+  });
+  const q = request({
+    host: "127.0.0.1",
+    port: puerto,
+    path: "/_/kb/review",
+    method: "POST",
+    agent: false,
+    headers: {
+      Origin: ORIGEN,
+      "X-Mae-Web": "1",
+      "Content-Type": "application/json",
+      "Content-Length": String(Buffer.byteLength(cuerpo)),
+      Cookie: sesion,
+    },
+  });
+  q.on("error", () => undefined);
+  q.end(cuerpo);
+  try {
+    await llegada;
+    cerrar();
+    // El fin de la gracia de la parada: se cortan las conexiones con el navegador.
+    servidor.closeAllConnections();
+    await cerrado;
+    const actos = lineasRegistro.filter((l) => l["evento"] === "acto");
+    expect(actos.map((l) => [l["acto"], l["resultado"], l["estado"], l["demonio"]])).toEqual([
+      ["approve", "error", null, "sin_respuesta"],
+    ]);
+  } finally {
+    soltar();
   }
 });
 

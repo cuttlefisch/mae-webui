@@ -5,13 +5,13 @@ quartz-chord-graph: su entrada =mount()= (el mismo marcado y el mismo dibujo que
 Quartz, sin Quartz) y su hoja, copiados byte a byte de =dist/= en el commit de fijado.env. No se editan aquí: un
 cambio se hace en el paquete y se vuelve a copiar entero.
 
-Licencia: GPL-3.0-or-later (LICENSE, el texto de la GPL v3; desde la versión menor, antes MIT). Lo de terceros que va dentro, en THIRD-PARTY.md.
+Licencia: GPL-3.0-or-later (LICENSE, el texto de la GPL v3; antes MIT). Lo de terceros que va dentro, en THIRD-PARTY.md.
 
 * Las huellas (sha256)
 
-- =mount.js= =da24be1324595021c81b4c0f6b30c6212e8d126840044521b48c32837cc1c200=
+- =mount.js= =0931365f37abeba256c424bfe5f1bc76fc8160711c0a8f431a8c7f58b615bc1e=
 - =mount.d.ts= =6373735752605370f5e347e832e8b88d212dae22e02f1805cde0a276da7cf07e=
 - =types.d.ts= =929ecf3c00d235d31c88829a65e883a9dc33610319cc5f71bce649588e544014=
-- =styles.css= =3d3fe88696876b6b5b5c44d1764b58202a0346ed253b343d3bfd6164544028b7=
+- =styles.css= =9dc493f23ef8cac8d6dd4099438ea3ed28077ebc26963f70699806a875b6125d=
 - =LICENSE= =fc82ca8b6fdb18d4e3e85cfd8ab58d1bcd3f1b29abe782895abd91d64763f8e7=
 - =THIRD-PARTY.md= =456d1948ac7954c8a38c785aa010a5b8b7ec203c1279197ae84f95a50d67dfef=

@@ -1,0 +1,126 @@
+#+title: ADR-0023 — Una sola superficie de lectura: los enlaces /kb/ llevan a la app
+#+ESTADO_ADR: Decidida
+
+* Estado
+
+Decidida (2026-12-04). Este ADR recoge la decisión, su primer paso (2026-12-06) y el segundo
+(2026-12-07); los siguientes se añaden aquí cuando se hagan.
+
+Enmienda del 2026-12-28: las etiquetas se abren en la app (abajo).
+
+* Contexto
+
+Hoy hay dos sitios donde leer una KB:
+
+- el lector (=/kb/<kb-id>/…=): el sitio que pinta el demonio de MAE, servido a través del
+  servidor con el token de la persona;
+- la app (=/_/editor/<kb-id>/…=, ADR-0020): el índice, cada página, el grafo, los retroenlaces, la
+  búsqueda.
+
+El lector se queda corto frente a la app (sin grafo, sin explorador por etiquetas, sin índice de
+encabezados), así que hay una sola superficie: los enlaces =/kb/= abren la app en modo de
+lectura; quien solo lee ve la versión en vigor y quien edita puede cambiar a la copia de trabajo. El
+lector de MAE queda para las exportaciones y el sitio en ficheros.
+
+Hay además un caso que el lector no cubre: el sitio de MAE no sirve *ninguna* página de una KB con la
+revisión de documentos encendida (ADR-119 D8 de MAE: sus páginas son la copia de trabajo, borradores
+incluidos; el mismo «no existe» que cualquier negativa hasta que el sitio derive la vista publicada).
+Un enlace =/kb/= a una KB así sería un «no existe». La app ya da a quien solo lee la versión en vigor
+(vista-publicada.ts, la pasarela con la vista publicada y respuestaPermitida).
+
+* Decisión
+
+** Paso 1 (2026-12-06): una KB con la revisión encendida
+
+Cuando el sitio de MAE contesta «no existe» (su 404, con las cabeceras de sus páginas) a la portada o
+a una página de una KB, el servidor pregunta a =kb/query.my_kbs=, con el token de la persona, y si esa
+KB sale con =review_enabled= exactamente =true=, redirige (302) a la misma lectura en la app:
+
+| Lector                 | App                                   |
+|------------------------+---------------------------------------|
+| =/kb/<kb>/=            | =/_/editor/<kb>/= (el índice)         |
+| =/kb/<kb>/<id>=        | =/_/editor/<kb>/nodo/<id>= (su página) |
+
+La app da a cada uno su vista: a quien solo lee, la versión en vigor (con «Sin revisión en vigor» si
+no la hay); a quien edita, la de siempre.
+
+Por qué así:
+
+- *Solo tras el «no existe» del sitio.* Una página que el sitio sirve se sirve como antes, sin otra
+  pregunta al demonio; y lo que el sitio no sirve de una KB sin revisión sigue siendo la 404 de
+  siempre.
+- *Con =my_kbs= y el token de la persona.* La redirección dice solo lo que la persona ya sabe (que
+  tiene esa KB y que lleva la revisión encendida). A quien no la tiene, la misma 404 que para lo que
+  no existe: ni la redirección ni su ausencia dicen si una página existe. La app, después,
+  contesta lo mismo para un nodo que no existe y para uno sin revisión en vigor (MAE, =node_not_in_kb=).
+- *Solo la portada y las páginas.* Las etiquetas, el explorador (JSON del sitio) y las páginas de un
+  componente no tienen aún la suya en la app: siguen siendo la 404. (Las etiquetas ya la tienen: ver
+  la enmienda del 2026-12-28.)
+- *Solo con el editor.* Un servidor que no sirve la app no redirige (como la pista de la clave).
+- *La puerta de grupo no redirige*: quien no pasa del demonio no llega a ninguna KB.
+- El registro: la =lectura= es =no_existe= (lo que dijo el demonio) con =estado= 302 (lo que se mandó).
+
+** Paso 2 (2026-12-07): toda KB de la persona, al navegar
+
+Quien entra por =/kb/= espera la app: el lector, sin cabecera de la app ni camino a las plantas, no
+cumple la decisión de una sola superficie. Lo que el paso 1 dejaba para después
+(las etiquetas en la app, el índice de encabezados) no frena el resto: la app ya tiene el índice con
+las etiquetas de cada página y el esquema de la página (columna derecha).
+
+Cuando una *navegación* del navegador (=Sec-Fetch-Mode: navigate=) pide la portada o una página de una
+KB, el servidor pregunta antes a =kb/query.my_kbs=, con el token de la persona, y si esa KB sale (con
+cualquier papel, con la revisión o sin ella), redirige (302) a la misma lectura en la app, sin pedir la
+página del sitio. Si no sale, o =my_kbs= no contesta con su forma, todo sigue como en el paso 1 (y
+=my_kbs= no se pregunta otra vez para la pista de la 404).
+
+Por qué así:
+
+- *Solo una navegación.* Es una persona que abre un enlace. Lo que no navega (un programa, una
+  exportación, el enrutador del propio sitio, que pide sus páginas con =fetch=) sigue recibiendo la
+  página del sitio: el lector de MAE queda para eso. La cabecera la pone el navegador; quien la falsea
+  solo elige entre dos vistas que ya puede leer (las dos con su token, y el demonio decide).
+- *Con =my_kbs= y el token de la persona*, como en el paso 1: la redirección dice solo lo que ella ya
+  sabe (que es de esa KB). A quien no es de la KB, lo mismo que antes; ni la redirección ni su ausencia
+  dicen si una página existe (la app contesta igual para un nodo que no existe).
+- *La puerta de grupo*: el demonio la aplica al validar el token, también en =my_kbs= (oauth.rs,
+  =check_allowed_groups= en =validate_bearer_token=): quien no pasa no recibe la lista y no va a la app.
+- *Las etiquetas, el explorador y las páginas de un componente*, como en el paso 1: el sitio. Un enlace
+  desde una página de etiqueta lo sigue el enrutador del sitio (no es una navegación) y se queda en él.
+  (Para las etiquetas, ver la enmienda del 2026-12-28.)
+- El registro: la =lectura= es =ok= con =estado= 302 y, en =demonio=, lo que contestó =my_kbs=.
+
+** Pasos siguientes (por hacer)
+
+- Que un enlace del sitio lleve a la app.
+- El cambio, para quien edita, entre la versión en vigor y la copia de trabajo.
+- Que la vista publicada no pase antes por la de trabajo al abrir (hoy se sabe tras =kb/join=).
+
+* Consecuencias
+
+- Un enlace =/kb/<kb>/<id>= a una KB con la revisión encendida funciona: quien la usa puede mandar
+  esos enlaces, y los de la app (=/_/editor/…=) también.
+- Si un día el sitio de MAE sirve la vista publicada, deja de contestar «no existe» y el lector
+  vuelve a servir esas páginas sin cambiar nada aquí; el paso de «todas las KB» lo decide igual.
+- Depende de dos cosas de MAE que sus pruebas fijan: el sitio no sirve una KB con revisión (site.rs,
+  =review_off=, ADR-119 D8) y =my_kbs= dice =review_enabled= en cada KB
+  (=my_kbs_reports_whether_review_is_on=). Las comprueba también el flujo 17, contra el demonio de
+  verdad: si cambia una, el flujo falla.
+
+* Enmienda 2026-12-28: las etiquetas, en la app
+
+Quien solo lee ya tiene en la app la página de una etiqueta: el índice publicado, y el de una KB de
+solo lectura, filtran por =?etiqueta=. Por eso las etiquetas del lector llevan ya a la app:
+
+| Lector                              | App                           |
+|-------------------------------------+-------------------------------|
+| =/kb/<kb>/tags=, =/kb/<kb>/tags/=   | =/_/editor/<kb>/= (el índice) |
+| =/kb/<kb>/tags/<t>=                 | =/_/editor/<kb>/?etiqueta=<t>= |
+
+- *Con las mismas condiciones que las páginas*: tras la 404 del sitio en una KB con la revisión
+  encendida (paso 1), y en la navegación de quien es de la KB, lleve revisión o no (paso 2). Esto
+  último cambia lo que veía un miembro en una KB sin revisión: antes, la página de etiqueta del sitio.
+- A quien no es de la KB, lo mismo que para una página: sin redirección.
+- Lo que no es una navegación sigue recibiendo la página del sitio. =/kb/<kb>/tags/=, con la barra,
+  se pide al demonio como =/kb/<kb>/tags=.
+- El explorador y las páginas de un componente siguen como estaban.
+

@@ -7,81 +7,54 @@
 // ofrece puede negarse, y la negativa se muestra siempre con su kind (textoDeError).
 import {
   condicionDe,
-  condicionDelDocumento,
   ErrorRevision,
   FormaInvalida,
+  METODO_NO_ENCONTRADO,
+  TIPO_DESCONOCIDO,
   type Adjunto,
   type Condicion,
   type Ejecutor,
-  type Espera,
-  type EsperaAprobada,
   type EstadoDocumento,
   type EstadoRevision,
   type EventoExportado,
   type FilaEnVigor,
   type ParametrosRevision,
   type Politica,
-  type RegistroAprobacion,
   type RevisionConsultada,
   type Solicitud,
+  textoDeEjecutor,
 } from "./revisiones.ts";
+import { waitText } from "./fila-revision.ts";
+import type { HistoryAct, RequestProblem, RevisionText } from "./textos-revision.ts";
 
-// --- Las etiquetas -------------------------------------------------------------------------------
-
-/** El texto de cada condición (condicionDe, condicionDelDocumento). */
-export const ETIQUETAS_CONDICION: { readonly [C in Condicion]: string } = {
-  borrador: "Borrador",
-  en_revision: "En revisión",
-  aprobada: "Aprobada",
-  aprobada_sin_pdf: "Aprobada, sin el PDF firmado",
-  en_vigor: "En vigor",
-  historica: "Histórica",
-  rechazada: "Rechazada",
-  retirada: "Retirada",
-  derogada: "Derogada",
-};
-
-/** Las capacidades que se conocen; otra se muestra tal cual. */
-export const CAPACIDADES: ReadonlyMap<string, string> = new Map([
-  ["approve", "aprobar"],
-  ["review", "revisar"],
-]);
+// --- Las etiquetas ------------------------------------------------------------------------------
+// Los textos (condiciones, capacidades, esperas, acciones…) son del catálogo (textos-revision.ts).
 
 /**
  * Quién tiene que actuar: su etiqueta, su grupo o el miembro, en ese orden. Nunca los miembros de un
  * grupo: el demonio no los da.
  */
 export function textoEjecutor(e: Ejecutor): string {
-  return e.label ?? e.group ?? e.member ?? "";
+  return textoDeEjecutor(e);
 }
 
-/** «capacidad: quién», p. ej. «aprobar: quality-approvers». */
-export function textoEspera(e: Espera): string {
-  // Todos los que pueden (MAE PR-5), «o» entre ellos; sin la lista, el de siempre.
-  const quienes = (e.performers.length > 0 ? e.performers : [e.performer]).map(textoEjecutor);
-  return `${CAPACIDADES.get(e.capacity) ?? e.capacity}: ${quienes.join(" o ")}`;
-}
-
-/** A qué espera una revisión aprobada para entrar en vigor (EstadoDocumento.approved.waiting_for). */
-export const ESPERAS_APROBADA_TEXTO: { readonly [E in EsperaAprobada]: string } = {
-  set: "a que se apruebe el resto del conjunto",
-  signed_pdf: "a su PDF firmado",
-  enter_into_force: "a su entrada en vigor",
-};
+/** «capacidad: quién», p. ej. «aprobar: quality-approvers» (la de la fila: fila-revision.ts). */
+export const textoEspera = waitText;
 
 // --- Las solicitudes pendientes ------------------------------------------------------------------
 
 /** Lo que se puede intentar sobre una solicitud pendiente. */
-export type Accion = "revisado" | "aprobar" | "rechazar" | "retirar";
+export type Accion = "revisado" | "aprobar" | "rechazar" | "retirar" | "publicar";
 
-/** Cómo se presenta cada acción: su texto y si pide un motivo (obligatorio) o un comentario. */
+/** Si cada acción pide un motivo (obligatorio) o un comentario (su texto es del catálogo). */
 export const ACCIONES: {
-  readonly [A in Accion]: { texto: string; entrada: "motivo" | "comentario" | null };
+  readonly [A in Accion]: { entrada: "motivo" | "comentario" | null };
 } = {
-  revisado: { texto: "Revisado", entrada: "comentario" },
-  aprobar: { texto: "Aprobar", entrada: null },
-  rechazar: { texto: "Rechazar", entrada: "motivo" },
-  retirar: { texto: "Retirar", entrada: "motivo" },
+  revisado: { entrada: "comentario" },
+  aprobar: { entrada: null },
+  rechazar: { entrada: "motivo" },
+  retirar: { entrada: "motivo" },
+  publicar: { entrada: null },
 };
 
 /** Una revisión de una solicitud, como se muestra. */
@@ -119,13 +92,6 @@ export interface VistaSolicitud {
  */
 export type AccionAdjunto = "pdf_revision" | "pdf_firmado" | "anular";
 
-/** El texto de cada acción sobre los PDF. */
-export const ACCIONES_ADJUNTO: { readonly [A in AccionAdjunto]: string } = {
-  pdf_revision: "Adjuntar el PDF de la revisión",
-  pdf_firmado: "Subir el PDF firmado",
-  anular: "Anular un adjunto",
-};
-
 /**
  * Qué se ofrece sobre los PDF de una revisión, por su estado: en revisión, adjuntar el PDF de la
  * revisión; aprobada, subir el firmado; en las dos, anular uno puesto por error.
@@ -141,17 +107,20 @@ const RETIRABLE: ReadonlySet<EstadoRevision> = new Set(["in_review", "approved"]
 
 /**
  * Lo que muestra una solicitud pendiente y lo que ofrece. Sobre cada revisión en revisión: aprobar,
- * rechazar (acaba la solicitud entera) y, solo si la política de la KB pide el acto «reviewed»,
- * revisado (sin política conocida, no se ofrece). Sobre la solicitud: retirar, mientras no esté en
- * vigor.
+ * rechazar (acaba la solicitud entera) y, solo si MAE dice que esa revisión espera una revisión
+ * (waiting_for, capacity «review», con su revision_id), revisado. MAE lo calcula de la política del
+ * momento: el acto «reviewed» de required_acts y, desde #1325 (ADR-113 enmienda 7), el que pide
+ * rebajar la clasificación de esa revisión (reads.rs, waiting_for). Así no depende de la política que
+ * la página leyó (puede ser de antes, o no haberse podido leer). Sobre la solicitud: retirar, mientras
+ * no esté en vigor.
  */
-export function vistaSolicitud(s: Solicitud, politica: Politica | null): VistaSolicitud {
-  const conRevisado = politica?.required_acts.includes("reviewed") === true;
+export function vistaSolicitud(s: Solicitud, t: RevisionText): VistaSolicitud {
   const filas = s.revisions.map((r): FilaSolicitud => {
     const condicion = condicionDe(r);
     const acciones: Accion[] = [];
     if (r.state === "in_review") {
-      if (conRevisado) acciones.push("revisado");
+      if (s.waiting_for.some((e) => e.revision_id === r.revision_id && e.capacity === "review"))
+        acciones.push("revisado");
       acciones.push("aprobar", "rechazar");
     }
     return {
@@ -159,8 +128,10 @@ export function vistaSolicitud(s: Solicitud, politica: Politica | null): VistaSo
       node_id: r.node_id,
       codigo: r.doc_code,
       condicion,
-      etiqueta: ETIQUETAS_CONDICION[condicion],
-      espera: s.waiting_for.filter((e) => e.revision_id === r.revision_id).map(textoEspera),
+      etiqueta: t.conditions[condicion],
+      espera: s.waiting_for
+        .filter((e) => e.revision_id === r.revision_id)
+        .map((e) => textoEspera(e, t)),
       acciones,
       adjuntos: adjuntosDe(r.state),
     };
@@ -172,8 +143,11 @@ export function vistaSolicitud(s: Solicitud, politica: Politica | null): VistaSo
     solicitada: s.requested_at,
     motivo: s.reason,
     filas,
-    espera: s.waiting_for.filter((e) => e.revision_id === undefined).map(textoEspera),
-    acciones: RETIRABLE.has(s.state) ? ["retirar"] : [],
+    espera: s.waiting_for.filter((e) => e.revision_id === undefined).map((e) => textoEspera(e, t)),
+    // Como MAE al retirar (methods.rs, OPEN_STATES): solo si toda revisión sigue abierta. El estado de la
+    // solicitud no basta: MAE 0.14.260 no la cierra al entrar en vigor y la sigue dando «in_review».
+    acciones:
+      RETIRABLE.has(s.state) && s.revisions.every((r) => RETIRABLE.has(r.state)) ? ["retirar"] : [],
   };
 }
 
@@ -203,13 +177,21 @@ export type ActoPedido =
   | { metodo: "kb/review.act"; params: ParametrosRevision["kb/review.act"] }
   | { metodo: "kb/review.approve"; params: ParametrosRevision["kb/review.approve"] }
   | { metodo: "kb/review.reject"; params: ParametrosRevision["kb/review.reject"] }
-  | { metodo: "kb/review.withdraw"; params: ParametrosRevision["kb/review.withdraw"] };
+  | { metodo: "kb/review.withdraw"; params: ParametrosRevision["kb/review.withdraw"] }
+  | { metodo: "kb/review.derogate"; params: ParametrosRevision["kb/review.derogate"] }
+  | {
+      metodo: "kb/review.enter_into_force";
+      params: ParametrosRevision["kb/review.enter_into_force"];
+    };
 
 /**
  * El acto de `accion` sobre la solicitud `request_id` (y la revisión `revision_id`, salvo retirar),
  * con el texto que escribió la persona. Rechazar y retirar piden un motivo: sin él (vacío tras quitar
  * los blancos), null, y no se manda. En revisado el comentario es opcional: vacío, no va. Aprobar
- * lleva la huella del PDF de la revisión si se le da (nunca escrita a mano: la de kb/query.get).
+ * lleva la huella del PDF de la revisión si se le da (nunca escrita a mano: la de kb/query.get). Al poner
+ * en vigor (la solicitud entera), con efecto `ahora`, el momento en que se confirma: nunca otra fecha,
+ * como al derogar (derogacionDe); una entrada en vigor con fecha anterior diría que estuvo en vigor
+ * antes de aprobarse.
  */
 export function actoDe(
   accion: Accion,
@@ -219,12 +201,19 @@ export function actoDe(
   texto = "",
   /** Al aprobar: la huella del PDF de la revisión que se aprueba (huellaParaAprobar), si lo hay. */
   rendered_pdf_sha256: string | null = null,
+  ahora: Date = new Date(),
 ): ActoPedido | null {
   const motivo = motivoValido(texto);
   if (accion === "retirar") {
     return motivo === null
       ? null
       : { metodo: "kb/review.withdraw", params: { kb_id, request_id, reason: motivo } };
+  }
+  if (accion === "publicar") {
+    return {
+      metodo: "kb/review.enter_into_force",
+      params: { kb_id, request_id, effective_at: ahora.toISOString() },
+    };
   }
   if (revision_id === null) return null;
   switch (accion) {
@@ -257,16 +246,77 @@ export function actoDe(
   }
 }
 
+/**
+ * Si una solicitud pendiente puede estar esperando su entrada en vigor: abierta y con toda revisión
+ * aprobada. Lo confirma kb/review.status (esperaEntradaEnVigor) de cada documento.
+ */
+export function todoAprobado(s: Pick<Solicitud, "state" | "revisions">): boolean {
+  return (
+    RETIRABLE.has(s.state) &&
+    s.revisions.length > 0 &&
+    s.revisions.every((r) => r.state === "approved")
+  );
+}
+
+/** Si el documento espera, en la solicitud `request_id`, solo su acto de entrada en vigor. */
+export function esperaEntradaEnVigor(
+  e: Pick<EstadoDocumento, "approved">,
+  request_id: string,
+): boolean {
+  return e.approved?.request_id === request_id && e.approved.waiting_for === "enter_into_force";
+}
+
+// --- El código de un documento ---------------------------------------------------------------------
+
+/**
+ * El código escrito (un prefijo de la lista de la KB, un guion y un número, como PRO-2), sin los
+ * blancos de los extremos; null si no tiene esa forma o su prefijo no es de la lista. Sin lista, solo
+ * la forma. Que el número no esté usado lo dice el demonio (doc_code_taken).
+ */
+export function codigoValido(texto: string, prefijos: readonly string[]): string | null {
+  const m = /^(\S+)-\d+$/.exec(texto.trim());
+  if (m === null) return null;
+  if (prefijos.length > 0 && !prefijos.includes(m[1] ?? "")) return null;
+  return m[0];
+}
+
+/** kb/review.set_code del documento `node_id`; null si el código no vale (codigoValido). */
+export function codigoDe(
+  kb_id: string,
+  node_id: string,
+  texto: string,
+  prefijos: readonly string[],
+): ParametrosRevision["kb/review.set_code"] | null {
+  const doc_code = codigoValido(texto, prefijos);
+  return doc_code === null ? null : { kb_id, node_id, doc_code };
+}
+
+/**
+ * La derogación del documento `node_id` (kb/review.derogate), con su motivo (obligatorio: sin él,
+ * null, y no se manda). Con efecto `ahora`, el momento en que se confirma: nunca otra fecha
+ * (una fecha anterior al acto diría que se derogó antes de hacerlo; si se decidió antes, lo dice
+ * el motivo). Al volver a mandarla tras un bloqueo suave, se compone otra vez,
+ * con la hora de ese momento.
+ */
+export function derogacionDe(
+  kb_id: string,
+  node_id: string,
+  texto: string,
+  ahora: Date,
+): Extract<ActoPedido, { metodo: "kb/review.derogate" }> | null {
+  const reason = motivoValido(texto);
+  return reason === null
+    ? null
+    : {
+        metodo: "kb/review.derogate",
+        params: { kb_id, node_id, effective_at: ahora.toISOString(), reason },
+      };
+}
+
 // --- Los PDF de una revisión ---------------------------------------------------------------------
 
 /** Los dos adjuntos que pone el editor: el PDF de la revisión y el firmado. */
 export type TipoAdjuntoEditor = ParametrosRevision["kb/review.annul_attachment"]["kind"];
-
-/** Cómo se nombra cada uno (en el selector de «Anular un adjunto»). */
-export const TIPOS_ADJUNTO: { readonly [K in TipoAdjuntoEditor]: string } = {
-  rendered_pdf: "PDF de la revisión",
-  signed_pdf: "PDF firmado",
-};
 
 /**
  * El adjunto vigente de tipo `kind`: el más reciente (los adjuntos llegan en el orden en que se
@@ -289,19 +339,17 @@ export function huellaParaAprobar(r: Pick<RevisionConsultada, "attachments">): s
 }
 
 /** Lo que dice la confirmación de «Aprobar»: qué PDF se aprueba, o que no hay ninguno. */
-export function textoAprobacion(huella: string | null): string {
-  return huella === null
-    ? "La revisión no tiene PDF adjunto: se aprueba sin él."
-    : `Se aprueba el PDF ${huellaCorta(huella)}`;
+export function textoAprobacion(huella: string | null, t: RevisionText): string {
+  return huella === null ? t.page.noPdfToApprove : t.page.approvesPdf(huellaCorta(huella));
 }
 
 /** Lo más que sube un PDF: lo mismo que admite el servidor (pasarela-revisiones.ts, MAX_PDF). */
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 /** Por qué no se sube un fichero de `bytes` bytes (vacío, o más de MAX_PDF_BYTES), o null si vale. */
-export function errorDePdf(bytes: number): string | null {
-  if (bytes === 0) return "El fichero está vacío.";
-  if (bytes > MAX_PDF_BYTES) return "El PDF pasa de 10 MiB: no se sube.";
+export function errorDePdf(bytes: number, t: RevisionText): string | null {
+  if (bytes === 0) return t.page.pdfEmpty;
+  if (bytes > MAX_PDF_BYTES) return t.page.pdfTooBig;
   return null;
 }
 
@@ -329,7 +377,7 @@ export function anulacionDe(
 
 // --- El bloqueo suave: actuar siendo autor, o sin autores conocidos --------------------------------
 
-/** Las negativas que se pueden pasar reconociéndolas (MAE PR-5), y el reconocimiento de cada una. */
+/** Las negativas que se pueden pasar reconociéndolas (de MAE), y el reconocimiento de cada una. */
 export const BLOQUEOS_SUAVES = {
   author_cannot_approve: "acknowledge_self_approval",
   authors_unknown: "acknowledge_unknown_authors",
@@ -340,15 +388,45 @@ export type BloqueoSuave = keyof typeof BLOQUEOS_SUAVES;
 export const esBloqueoSuave = (kind: string): kind is BloqueoSuave =>
   Object.hasOwn(BLOQUEOS_SUAVES, kind);
 
-/** Lo que se dice antes de pasar cada bloqueo: qué pasa y que queda registrado. */
-export const AVISOS_BLOQUEO: { readonly [B in BloqueoSuave]: string } = {
-  author_cannot_approve:
-    "Eres autor de alguna revisión de este conjunto. Puedes hacerlo igual si dices por qué: " +
-    "quedará registrado como autoaprobación.",
-  authors_unknown:
-    "No se sabe quién escribió alguna revisión de este conjunto. Puedes hacerlo igual si dices por " +
-    "qué: quedará registrado.",
-};
+/**
+ * Si se ofrece hacerlo igual con un motivo tras un bloqueo suave del acto `a`. No, si la KB tiene
+ * encendido forbid_self_approval (MAE #1318): el demonio niega entonces aprobar, revisar y poner en vigor
+ * al autor (y sin autores conocidos) aunque se reconozca, y ofrecerlo sería una salida que no lleva a
+ * ninguna parte. Derogar se trata igual. Rechazar sigue con la regla suave. Sin la política (no se pudo leer), se ofrece, como
+ * antes: el demonio decide de todos modos.
+ */
+export function excepcionPosible(
+  a: Accion | "derogar",
+  politica: Pick<Politica, "forbid_self_approval"> | null,
+): boolean {
+  if (a === "retirar") return false;
+  // forbid_self_approval ata los actos que aprueban (ADR-124 D5), nunca rechazar ni derogar: los dos paran
+  // un documento, la dirección segura (MAE 676fbfd9, review/acts.rs: author_gate(…, false, …) en los dos).
+  if (politica?.forbid_self_approval === true && a !== "rechazar" && a !== "derogar") return false;
+  return true;
+}
+
+/**
+ * Lo que dice la negativa misma, si lo dice: `acknowledgeable` en error.data (MAE #1330):
+ * true si el mismo acto con su reconocimiento y un motivo pasa, false si la política lo prohíbe. Un
+ * demonio de antes no lo manda: undefined, y se decide por la política (excepcionPosible).
+ */
+export function reconocibleSegunMae(datos: Readonly<Record<string, unknown>>): boolean | undefined {
+  const r = datos["acknowledgeable"];
+  return typeof r === "boolean" ? r : undefined;
+}
+
+/**
+ * Si tras la negativa (su error.data, `datos`) del acto `a` se ofrece hacerlo igual: lo que diga ella
+ * (reconocibleSegunMae), y solo si no lo dice, la política, que se lee entonces.
+ */
+export async function seOfreceExcepcion(
+  datos: Readonly<Record<string, unknown>>,
+  a: Accion | "derogar",
+  leerPolitica: () => Promise<Pick<Politica, "forbid_self_approval"> | null>,
+): Promise<boolean> {
+  return reconocibleSegunMae(datos) ?? excepcionPosible(a, await leerPolitica());
+}
 
 /** El motivo de una excepción: como mucho 2048 bytes de UTF-8 (MAE). */
 export const MAX_MOTIVO_EXCEPCION_BYTES = 2048;
@@ -361,16 +439,14 @@ export function conReconocimiento(
   pedido: ActoPedido,
   bloqueos: ReadonlySet<BloqueoSuave>,
   motivo: string,
+  t: RevisionText,
 ): { ok: true; pedido: ActoPedido } | { ok: false; error: string } {
   if (pedido.metodo === "kb/review.withdraw")
-    return { ok: false, error: "Retirar no necesita reconocer nada." };
+    return { ok: false, error: t.page.withdrawNeedsNoAck };
   const m = motivoValido(motivo);
-  if (m === null) return { ok: false, error: "Falta el motivo." };
+  if (m === null) return { ok: false, error: t.page.missingReason };
   if (bytesUtf8(m) > MAX_MOTIVO_EXCEPCION_BYTES)
-    return {
-      ok: false,
-      error: `El motivo es demasiado largo (${String(MAX_MOTIVO_EXCEPCION_BYTES)} bytes).`,
-    };
+    return { ok: false, error: t.page.overrideTooLong(MAX_MOTIVO_EXCEPCION_BYTES) };
   const extra = {
     ...(bloqueos.has("author_cannot_approve") ? { acknowledge_self_approval: true as const } : {}),
     ...(bloqueos.has("authors_unknown") ? { acknowledge_unknown_authors: true as const } : {}),
@@ -392,10 +468,20 @@ export function conReconocimiento(
         ok: true,
         pedido: { metodo: pedido.metodo, params: { ...pedido.params, ...extra } },
       };
+    case "kb/review.derogate":
+      return {
+        ok: true,
+        pedido: { metodo: pedido.metodo, params: { ...pedido.params, ...extra } },
+      };
+    case "kb/review.enter_into_force":
+      return {
+        ok: true,
+        pedido: { metodo: pedido.metodo, params: { ...pedido.params, ...extra } },
+      };
   }
 }
 
-// --- La tira del estado de un documento ----------------------------------------------------------
+// --- Huellas abreviadas -------------------------------------------------------------------------
 
 /** Cuántas cifras de una huella se muestran (la entera va en el title). */
 export const CIFRAS_HUELLA = 12;
@@ -403,49 +489,6 @@ export const CIFRAS_HUELLA = 12;
 /** Una huella sha-256 abreviada: sus primeras CIFRAS_HUELLA cifras y «…». */
 export function huellaCorta(h: string): string {
   return h.length > CIFRAS_HUELLA ? `${h.slice(0, CIFRAS_HUELLA)}…` : h;
-}
-
-export interface VistaEstado {
-  codigo: string | null;
-  condicion: Condicion;
-  etiqueta: string;
-  /** A qué espera la revisión aprobada para entrar en vigor (texto), o null si no hay una. */
-  esperaAprobada: string | null;
-  /** A qué espera la revisión en revisión: «capacidad: quién». */
-  esperaRevision: string[];
-  /** La revisión en vigor, o null si no hay. */
-  enVigor: {
-    rev: number;
-    desde: string;
-    /** La huella del PDF firmado, abreviada y entera (para el title); null sin PDF. */
-    pdfCorto: string | null;
-    pdf: string | null;
-  } | null;
-  /** Si va «Subir el PDF firmado»: la aprobada espera su PDF firmado. */
-  subirPdf: boolean;
-}
-
-/** Lo que muestra la tira del estado de un documento (kb/review.status). */
-export function vistaEstado(e: EstadoDocumento): VistaEstado {
-  const condicion = condicionDelDocumento(e);
-  const v = e.in_force;
-  return {
-    codigo: e.doc_code,
-    condicion,
-    etiqueta: ETIQUETAS_CONDICION[condicion],
-    esperaAprobada: e.approved === null ? null : ESPERAS_APROBADA_TEXTO[e.approved.waiting_for],
-    esperaRevision: e.in_review === null ? [] : e.in_review.waiting_for.map(textoEspera),
-    enVigor:
-      v === null
-        ? null
-        : {
-            rev: v.rev,
-            desde: v.since,
-            pdfCorto: v.signed_pdf_sha256 === null ? null : huellaCorta(v.signed_pdf_sha256),
-            pdf: v.signed_pdf_sha256,
-          },
-    subirPdf: e.approved?.waiting_for === "signed_pdf",
-  };
 }
 
 // --- Pedir la revisión de un conjunto ------------------------------------------------------------
@@ -456,7 +499,7 @@ export interface NodoElegido {
   version: string;
 }
 
-/** Los topes de kb/review.request (MAE, PR-4): más, y el demonio contesta invalid_params. */
+/** Los topes de kb/review.request (de MAE): más, y el demonio contesta invalid_params. */
 export const MAX_NODOS_CONJUNTO = 50;
 /** En bytes de UTF-8, no en caracteres (como los cuenta MAE). */
 export const MAX_MOTIVO_BYTES = 2048;
@@ -466,7 +509,9 @@ export const MAX_NOMBRE_CONJUNTO_BYTES = 200;
 export const bytesUtf8 = (t: string): number => new TextEncoder().encode(t).length;
 
 export type PedidoConjunto =
-  { ok: true; params: ParametrosRevision["kb/review.request"] } | { ok: false; error: string };
+  | { ok: true; params: ParametrosRevision["kb/review.request"] }
+  /** `problema`: por qué no, para decirlo en el idioma de la interfaz (textos-revision.ts). */
+  | { ok: false; problema: RequestProblem };
 
 /**
  * Los parámetros de kb/review.request para los nodos `nodos` (en su orden), con el nombre del conjunto
@@ -480,32 +525,20 @@ export function pedidoDeConjunto(
   set_name: string,
   reason: string,
 ): PedidoConjunto {
-  if (nodos.length === 0) return { ok: false, error: "Elige al menos un documento." };
-  if (nodos.length > MAX_NODOS_CONJUNTO)
-    return {
-      ok: false,
-      error: `Como mucho ${String(MAX_NODOS_CONJUNTO)} documentos por solicitud.`,
-    };
+  if (nodos.length === 0) return { ok: false, problema: "no_documents" };
+  if (nodos.length > MAX_NODOS_CONJUNTO) return { ok: false, problema: "too_many" };
   const vistos = new Set<string>();
   for (const n of nodos) {
-    if (n.node_id === "" || n.version === "")
-      return { ok: false, error: "Falta el nodo o su versión." };
-    if (vistos.has(n.node_id)) return { ok: false, error: "Un documento está dos veces." };
+    if (n.node_id === "" || n.version === "") return { ok: false, problema: "missing_version" };
+    if (vistos.has(n.node_id)) return { ok: false, problema: "repeated" };
     vistos.add(n.node_id);
   }
   const motivo = motivoValido(reason);
-  if (motivo === null) return { ok: false, error: "Falta el motivo." };
-  if (bytesUtf8(motivo) > MAX_MOTIVO_BYTES)
-    return {
-      ok: false,
-      error: `El motivo es demasiado largo (${String(MAX_MOTIVO_BYTES)} bytes).`,
-    };
+  if (motivo === null) return { ok: false, problema: "no_reason" };
+  if (bytesUtf8(motivo) > MAX_MOTIVO_BYTES) return { ok: false, problema: "reason_too_long" };
   const nombre = set_name.trim();
   if (bytesUtf8(nombre) > MAX_NOMBRE_CONJUNTO_BYTES)
-    return {
-      ok: false,
-      error: `El nombre del conjunto es demasiado largo (${String(MAX_NOMBRE_CONJUNTO_BYTES)} bytes).`,
-    };
+    return { ok: false, problema: "name_too_long" };
   return {
     ok: true,
     params: {
@@ -519,61 +552,6 @@ export function pedidoDeConjunto(
 
 // --- Los errores ---------------------------------------------------------------------------------
 
-/** El texto de cada negativa de ADR-113 (TIPOS_ERROR). */
-export const TEXTOS_ERROR: ReadonlyMap<string, string> = new Map([
-  ["invalid_params", "La petición no es válida."],
-  ["not_member", "No eres miembro de esta KB."],
-  ["role_forbidden", "Tu papel en esta KB no permite hacerlo."],
-  ["review_not_enabled", "La revisión no está activada en esta KB."],
-  ["e2e_unsupported", "La revisión solo funciona en las KB sin cifrar."],
-  ["node_not_in_kb", "Ese documento no está en esta KB."],
-  ["unknown_request", "Esa solicitud no existe en esta KB."],
-  ["unknown_revision", "Esa revisión no existe en esta KB."],
-  ["stale_version", "El documento ha cambiado desde la versión que viste."],
-  ["invalid_transition", "La revisión ya no está en un estado que lo admita."],
-  ["set_incomplete", "Antes hay que aprobar todo el conjunto."],
-  ["doc_code_taken", "Ese código ya lo tiene otro documento."],
-  ["not_reviewer", "No estás en la lista de revisores de esta KB."],
-  ["not_approver", "No estás en la lista de aprobadores de esta KB."],
-  ["author_cannot_approve", "Quien es autor de una revisión no puede actuar sobre ella."],
-  ["authors_unknown", "No se sabe quiénes son los autores de esta revisión."],
-  ["agent_forbidden", "Un agente no puede actuar en una revisión."],
-  ["performer_not_person", "Quien actúa tiene que ser una persona vinculada."],
-  ["performer_not_satisfied", "Este acto le toca a un grupo al que no perteneces."],
-  ["act_out_of_order", "Falta un acto anterior."],
-  ["vocabulary_violation", "Un valor del documento no está en el vocabulario aprobado."],
-  ["mfa_required", "Este acto pide haber entrado con un segundo factor."],
-  ["reauthentication_required", "Este acto pide haber entrado hace poco."],
-  [
-    "second_factor_unconfigured",
-    "No hay segundo factor configurado: los actos controlados no se pueden hacer.",
-  ],
-  ["rendered_pdf_required", "Para aprobar hace falta el PDF de la revisión, adjunto."],
-  ["signed_pdf_required", "Falta el PDF firmado de alguna revisión."],
-  ["rendered_pdf_mismatch", "Ese no es el PDF generado de esta revisión."],
-  ["source_mismatch", "Ese no es el texto congelado de esta revisión."],
-  ["attachment_exists", "Esta revisión ya tiene ese adjunto."],
-  ["attachment_type", "Ese fichero no es del tipo que pide el adjunto."],
-  ["blob_missing", "Ese fichero no está subido a esta KB."],
-  ["controlled_copy_mismatch", "La copia oficial no corresponde al PDF de esta revisión."],
-  ["retention_below_floor", "El plazo de conservación es menor que el mínimo."],
-  ["retention_not_elapsed", "Aún no ha pasado el plazo de conservación."],
-  ["agents_not_assessed", "Los agentes no pueden escribir en una KB con revisión."],
-  ["quota_exceeded", "El fichero pasa del tamaño máximo."],
-  ["tenant_quota_exceeded", "No queda espacio de almacenamiento."],
-  ["blob_hash_mismatch", "Lo que llegó no coincide con su huella."],
-  ["import_overlap", "El documento ya tiene una revisión posterior a la importada."],
-  ["manifest_mismatch", "Un fichero no coincide con su línea del manifiesto."],
-]);
-
-/** Las negativas del servidor sin kind del demonio (ErrorRevision con kind http_<estado>). */
-export const TEXTOS_HTTP: ReadonlyMap<string, string> = new Map([
-  ["http_401", "No hay sesión: vuelve a entrar."],
-  ["http_403", "El servidor no deja hacerlo desde aquí."],
-  ["http_429", "Demasiadas peticiones: espera un momento."],
-  ["http_502", "El demonio no contestó bien."],
-]);
-
 /** Un error como se muestra: su texto y lo que va en <code> (el kind, o dónde falló). */
 export interface TextoError {
   texto: string;
@@ -582,18 +560,24 @@ export interface TextoError {
 
 /**
  * El texto de cualquier error de una llamada: una negativa por su kind (uno que no se conoce, con un
- * texto genérico que lo nombra); una respuesta con otra forma, con su ruta; otro error (la red), con
+ * texto genérico que lo nombra; agent_forbidden, con el buzón `contacto` si se da); una respuesta con otra forma, con su ruta; otro error (la red), con
  * su mensaje.
  */
-export function textoDeError(e: unknown): TextoError {
+export function textoDeError(e: unknown, t: RevisionText, contacto?: string): TextoError {
   if (e instanceof ErrorRevision) {
-    const t = TEXTOS_ERROR.get(e.kind) ?? TEXTOS_HTTP.get(e.kind);
-    return { texto: t ?? `No se pudo hacer (${e.kind}).`, codigo: e.kind };
+    // Una clave aún sin confirmar como de una persona: a quién pedirlo (el buzón, si se sabe).
+    if (e.kind === "agent_forbidden")
+      return { texto: t.page.agentForbidden(contacto), codigo: e.kind };
+    // Un método que este MAE no tiene (JSON-RPC -32601, sin data.kind): no es una negativa, es que aún
+    // no lo ofrece (MAE 0.14.260 no sirve kb/review.in_force, aunque su ejemplo lo traiga).
+    if (e.kind === TIPO_DESCONOCIDO && e.codigo === METODO_NO_ENCONTRADO)
+      return { texto: t.page.notOffered, codigo: String(METODO_NO_ENCONTRADO) };
+    const texto = Object.hasOwn(t.page.errors, e.kind) ? t.page.errors[e.kind] : undefined;
+    return { texto: texto ?? t.page.errorUnknown(e.kind), codigo: e.kind };
   }
-  if (e instanceof FormaInvalida)
-    return { texto: "La respuesta del demonio no tiene la forma esperada.", codigo: e.ruta };
+  if (e instanceof FormaInvalida) return { texto: t.page.badShape, codigo: e.ruta };
   return {
-    texto: "No se pudo hablar con el servidor.",
+    texto: t.page.noServer,
     codigo: e instanceof Error ? e.message : String(e),
   };
 }
@@ -638,24 +622,6 @@ export const MAX_PAGINAS = 50;
 /** Lo que va donde no hay valor (sin aprobador, sin PDF firmado). */
 export const SIN_VALOR = "—";
 
-/** Cómo se registró la aprobación. */
-export const REGISTROS_APROBACION: { readonly [R in RegistroAprobacion]: string } = {
-  act: "acto en el sistema",
-  signed_pdf: "PDF firmado",
-};
-
-/** Las columnas de la lista maestra, en la tabla y en el CSV. */
-export const COLUMNAS_LISTA_MAESTRA = [
-  "Código",
-  "Título",
-  "Revisión",
-  "Estado",
-  "En vigor desde",
-  "Aprobado por",
-  "Registro de aprobación",
-  "Huella del PDF firmado (SHA-256)",
-] as const;
-
 /** Un documento de la lista maestra, como se muestra (todo texto, en el orden de las columnas). */
 export interface FilaMaestra {
   node_id: string;
@@ -671,35 +637,66 @@ export interface FilaMaestra {
   registro: string;
   /** La huella entera del PDF firmado, o SIN_VALOR. */
   huella: string;
+  /** La clasificación registrada al aprobar (`marking`; MAE #1325, desde 0.14.341), o null. */
+  clasificacion: string | null;
 }
 
 /** Una fila de la lista maestra por documento, en el orden en que llegaron. */
-export function filasListaMaestra(rows: readonly FilaEnVigor[]): FilaMaestra[] {
+export function filasListaMaestra(rows: readonly FilaEnVigor[], t: RevisionText): FilaMaestra[] {
   return rows.map((r) => {
     const aprobador = r.approver ?? SIN_VALOR;
     return {
       node_id: r.node_id,
       revision_id: r.revision_id,
-      codigo: r.code ?? "sin código",
+      codigo: r.code ?? t.page.noCode,
       titulo: r.title,
       rev: String(r.rev),
-      estado: ETIQUETAS_CONDICION[condicionDe(r)],
+      estado: t.conditions[condicionDe(r)],
       desde: r.since,
-      aprobadoPor: r.imported ? `${aprobador} (importada)` : aprobador,
-      registro: REGISTROS_APROBACION[r.approval_record],
+      aprobadoPor: r.imported ? t.inForce.imported(aprobador) : aprobador,
+      registro: t.inForce.records[r.approval_record],
       huella: r.signed_pdf_sha256 ?? SIN_VALOR,
+      clasificacion: r.marking,
     };
   });
 }
 
-/** Los valores de una fila de la lista maestra, en el orden de COLUMNAS_LISTA_MAESTRA. */
-export function celdasListaMaestra(f: FilaMaestra): string[] {
-  return [f.codigo, f.titulo, f.rev, f.estado, f.desde, f.aprobadoPor, f.registro, f.huella];
+/** Si la lista lleva la columna de la clasificación: solo si alguna fila la tiene. */
+const conClasificacion = (filas: readonly FilaMaestra[]): boolean =>
+  filas.some((f) => f.clasificacion !== null);
+
+/**
+ * Las columnas de la lista maestra (textos-revision.ts, inForce.columns) y, si alguna fila tiene
+ * clasificación, la suya al final.
+ */
+export function columnasListaMaestra(
+  filas: readonly FilaMaestra[],
+  t: RevisionText,
+): readonly string[] {
+  return conClasificacion(filas)
+    ? [...t.inForce.columns, t.inForce.classification]
+    : t.inForce.columns;
+}
+
+/** Los valores de cada fila de la lista maestra, en el orden de columnasListaMaestra. */
+export function celdasListaMaestra(filas: readonly FilaMaestra[]): string[][] {
+  const con = conClasificacion(filas);
+  return filas.map((f) => [
+    f.codigo,
+    f.titulo,
+    f.rev,
+    f.estado,
+    f.desde,
+    f.aprobadoPor,
+    f.registro,
+    f.huella,
+    ...(con ? [f.clasificacion ?? SIN_VALOR] : []),
+  ]);
 }
 
 /** La lista maestra en CSV: la cabecera y una línea por documento. */
-export function csvListaMaestra(filas: readonly FilaMaestra[]): string {
-  return csv([COLUMNAS_LISTA_MAESTRA, ...filas.map(celdasListaMaestra)]);
+export function csvListaMaestra(filas: readonly FilaMaestra[], t: RevisionText): string {
+  return csv([columnasListaMaestra(filas, t), ...celdasListaMaestra(filas)]);
 }
 
 /**
@@ -745,42 +742,19 @@ export function eventoDeLinea(e: EventoExportado): Obj | null {
   }
 }
 
-/** Los actos que se conocen (kind del evento, o «act» y su acto); otro se muestra tal cual. */
-export const ACTOS_HISTORIA: ReadonlyMap<string, string> = new Map([
-  ["request", "Solicitud"],
-  ["act:reviewed", "Revisado"],
-  ["approve", "Aprobación"],
-  ["reject", "Rechazo"],
-  ["withdraw", "Retirada"],
-  ["enter_into_force", "Entrada en vigor"],
-  ["attach_rendered_pdf", "PDF de la revisión"],
-  ["attach_signed_pdf", "PDF firmado"],
-  ["annul_attachment", "Adjunto anulado"],
-  ["authorship_attested", "Autoría atestiguada por el operador"],
-]);
-
 /**
  * Lo que se añade al nombre de un acto hecho pasando el bloqueo suave (su `override`): quien actuó era
  * autor (self_approval), o no se sabía quiénes eran los autores (unknown_authors).
  */
-export function marcaDeExcepcion(override: unknown): string {
+export function marcaDeExcepcion(override: unknown, t: RevisionText): string {
   if (!esObj(override)) return "";
   const marcas: string[] = [];
   if (Array.isArray(override["self_approval"]) && override["self_approval"].length > 0)
-    marcas.push("autoaprobación");
+    marcas.push(t.history.selfApproval);
   if (Array.isArray(override["unknown_authors"]) && override["unknown_authors"].length > 0)
-    marcas.push("autores no establecidos");
+    marcas.push(t.history.unknownAuthors);
   return marcas.length === 0 ? "" : ` (${marcas.join(", ")})`;
 }
-
-/** Las columnas de la historia de una solicitud, en la tabla y en el CSV. */
-export const COLUMNAS_HISTORIA = [
-  "Hora (UTC)",
-  "Acto",
-  "Quién",
-  "Revisión u objeto",
-  "Detalle",
-] as const;
 
 /** Un evento de la historia de una solicitud, como se muestra. */
 export interface FilaHistoria {
@@ -806,17 +780,28 @@ export interface HistoriaSolicitud {
   omitidos: number;
 }
 
+/** El nombre de un acto de la historia; uno que no se conoce, tal cual. */
+function nombreDeActo(clave: string, t: RevisionText): string {
+  return Object.hasOwn(t.history.acts, clave) ? t.history.acts[clave as HistoryAct] : clave;
+}
+
+/** Una línea de la cadena ya leída: su número, su evento y su payload ({} si no es un objeto). */
+interface EventoLeido {
+  seq: number;
+  ev: Obj;
+  payload: Obj;
+}
+
 /**
- * Los eventos de la solicitud `request_id`, en el orden de la cadena: los que la nombran
- * (payload.request_id) y los que actúan sobre una de sus revisiones (payload.revision_id, de las que
- * nombra su evento «request»).
+ * Las líneas de la cadena que se leen (su evento, su kind y su hora), en el orden de la cadena, y
+ * cuántas no.
  */
-export function historiaDeSolicitud(
-  eventos: readonly EventoExportado[],
-  request_id: string,
-): HistoriaSolicitud {
+function leerCadena(eventos: readonly EventoExportado[]): {
+  leidos: EventoLeido[];
+  omitidos: number;
+} {
   let omitidos = 0;
-  const leidos: { seq: number; ev: Obj; payload: Obj }[] = [];
+  const leidos: EventoLeido[] = [];
   for (const e of eventos) {
     const ev = eventoDeLinea(e);
     if (ev === null || textoDe(ev, "kind") === null || textoDe(ev, "at") === null) {
@@ -827,24 +812,88 @@ export function historiaDeSolicitud(
     leidos.push({ seq: e.seq, ev, payload: esObj(p) ? p : {} });
   }
   leidos.sort((a, b) => a.seq - b.seq);
+  return { leidos, omitidos };
+}
+
+/**
+ * La fila de un evento. Su objeto es la revisión sobre la que actúa, o las de su solicitud; vacío si
+ * no nombra ninguna (quien llama pone entonces otra cosa).
+ */
+function filaDeEvento({ seq, ev, payload }: EventoLeido, t: RevisionText): FilaHistoria {
+  const kind = textoDe(ev, "kind") ?? "";
+  const acto = textoDe(payload, "act");
+  const clave = kind === "act" && acto !== null ? `act:${acto}` : kind;
+  const actor = ev["actor"];
+  const principal = esObj(actor) ? textoDe(actor, "principal") : null;
+  let objeto = textoDe(payload, "revision_id");
+  if (objeto === null && Array.isArray(payload["revisions"]))
+    objeto = (payload["revisions"] as unknown[])
+      .map((r) => (esObj(r) ? textoDe(r, "revision_id") : null))
+      .filter((r) => r !== null)
+      .join(", ");
+  return {
+    seq,
+    hora: textoDe(ev, "at") ?? "",
+    acto: `${nombreDeActo(clave, t)}${marcaDeExcepcion(payload["override"], t)}`,
+    quien: principal ?? SIN_VALOR,
+    objeto: objeto ?? "",
+    detalle:
+      kind === "authorship_attested"
+        ? [
+            textoDe(payload, "author") === null
+              ? null
+              : t.history.author(String(textoDe(payload, "author"))),
+            textoDe(payload, "commit") === null
+              ? null
+              : t.history.commit(String(textoDe(payload, "commit"))),
+          ]
+            .filter((x) => x !== null)
+            .join(", ")
+        : [
+            textoDe(payload, "reason") ?? textoDe(payload, "comment"),
+            esObj(payload["override"]) ? textoDe(payload["override"], "reason") : null,
+            kind === "derogate" && textoDe(payload, "effective_at") !== null
+              ? t.history.effective(String(textoDe(payload, "effective_at")))
+              : null,
+          ]
+            .filter((x) => x !== null && x !== "")
+            .join(" — "),
+  };
+}
+
+/**
+ * Los eventos de la solicitud `request_id`, en el orden de la cadena: los que la nombran
+ * (payload.request_id) y los que actúan sobre una de sus revisiones (payload.revision_id, de las que
+ * nombra su evento «request»).
+ */
+export function historiaDeSolicitud(
+  eventos: readonly EventoExportado[],
+  request_id: string,
+  t: RevisionText,
+): HistoriaSolicitud {
+  const { leidos, omitidos } = leerCadena(eventos);
 
   const revisiones = new Set<string>();
   // Los nodos de la solicitud: la autoría atestiguada de cada uno (authorship_attested) es de su
   // historia, aunque el evento no nombre la solicitud.
-  const nodos = new Set<string>();
-  for (const { payload } of leidos) {
+  // Cada nodo, con el evento que lo nombró primero (el de la solicitud): ahí va su fila «sin autor
+  // atestiguado» si ningún authorship_attested lo nombra.
+  const nodos = new Map<string, { seq: number; hora: string }>();
+  for (const { seq, ev, payload } of leidos) {
     if (payload["request_id"] !== request_id || !Array.isArray(payload["revisions"])) continue;
     for (const r of payload["revisions"] as unknown[]) {
       if (esObj(r) && typeof r["revision_id"] === "string") revisiones.add(r["revision_id"]);
-      if (esObj(r) && typeof r["node_id"] === "string") nodos.add(r["node_id"]);
+      if (esObj(r) && typeof r["node_id"] === "string" && !nodos.has(r["node_id"]))
+        nodos.set(r["node_id"], { seq, hora: textoDe(ev, "at") ?? "" });
     }
   }
+  const atestiguados = new Set<string>();
 
   const filas: FilaHistoria[] = [];
-  for (const { seq, ev, payload } of leidos) {
+  for (const leido of leidos) {
+    const { ev, payload } = leido;
     const revision = textoDe(payload, "revision_id");
-    const kind = textoDe(ev, "kind") ?? "";
-    const atestiguada = kind === "authorship_attested";
+    const atestiguada = textoDe(ev, "kind") === "authorship_attested";
     const nodo = textoDe(payload, "node_id");
     if (
       atestiguada
@@ -852,45 +901,49 @@ export function historiaDeSolicitud(
         : payload["request_id"] !== request_id && (revision === null || !revisiones.has(revision))
     )
       continue;
-    const acto = textoDe(payload, "act");
-    const clave = kind === "act" && acto !== null ? `act:${acto}` : kind;
-    const actor = ev["actor"];
-    const principal = esObj(actor) ? textoDe(actor, "principal") : null;
-    let objeto = revision;
-    if (objeto === null && Array.isArray(payload["revisions"]))
-      objeto = (payload["revisions"] as unknown[])
-        .map((r) => (esObj(r) ? textoDe(r, "revision_id") : null))
-        .filter((r) => r !== null)
-        .join(", ");
+    if (atestiguada && nodo !== null && textoDe(payload, "author") !== null) atestiguados.add(nodo);
+    const fila = filaDeEvento(leido, t);
     filas.push({
-      seq,
-      hora: textoDe(ev, "at") ?? "",
-      acto: `${ACTOS_HISTORIA.get(clave) ?? clave}${marcaDeExcepcion(payload["override"])}`,
-      quien: principal ?? SIN_VALOR,
-      objeto: atestiguada
-        ? (nodo ?? request_id)
-        : objeto === null || objeto === ""
-          ? request_id
-          : objeto,
-      detalle: atestiguada
-        ? [
-            textoDe(payload, "author") === null
-              ? null
-              : `autor ${String(textoDe(payload, "author"))}`,
-            textoDe(payload, "commit") === null
-              ? null
-              : `commit ${String(textoDe(payload, "commit"))}`,
-          ]
-            .filter((x) => x !== null)
-            .join(", ")
-        : [
-            textoDe(payload, "reason") ?? textoDe(payload, "comment"),
-            esObj(payload["override"]) ? textoDe(payload["override"], "reason") : null,
-          ]
-            .filter((x) => x !== null && x !== "")
-            .join(" — "),
+      ...fila,
+      objeto: atestiguada ? (nodo ?? request_id) : fila.objeto || request_id,
     });
   }
+  // Un nodo de la solicitud sin autoría atestiguada lo dice con una fila, tras la del evento que lo
+  // nombró: quien comprueba la historia antes de aprobar ve la falta, no una celda vacía. La cadena
+  // se lee desde el principio, así que si se leyó la solicitud se leyó también lo atestiguado antes.
+  for (const [nodo, donde] of nodos) {
+    if (atestiguados.has(nodo)) continue;
+    filas.push({
+      seq: donde.seq,
+      hora: donde.hora,
+      acto: t.history.noAttestedAuthor,
+      quien: SIN_VALOR,
+      objeto: nodo,
+      detalle: t.history.noAttestedAuthorDetail,
+    });
+  }
+  filas.sort((a, b) => a.seq - b.seq);
+  return { filas, omitidos };
+}
+
+/**
+ * El registro entero de la KB: una fila por cada evento que se lee, en el orden de la cadena. Sin las
+ * filas «sin autor atestiguado», que son de una solicitud.
+ */
+export function registroDeLaKb(
+  eventos: readonly EventoExportado[],
+  t: RevisionText,
+): HistoriaSolicitud {
+  const { leidos, omitidos } = leerCadena(eventos);
+  const filas = leidos.map((leido) => {
+    const fila = filaDeEvento(leido, t);
+    const { payload } = leido;
+    return {
+      ...fila,
+      objeto:
+        fila.objeto || textoDe(payload, "request_id") || textoDe(payload, "node_id") || SIN_VALOR,
+    };
+  });
   return { filas, omitidos };
 }
 
@@ -899,7 +952,7 @@ export function celdasHistoria(f: FilaHistoria): string[] {
   return [f.hora, f.acto, f.quien, f.objeto, f.detalle];
 }
 
-/** La historia de una solicitud en CSV: la cabecera y una línea por evento. */
-export function csvHistoria(filas: readonly FilaHistoria[]): string {
-  return csv([COLUMNAS_HISTORIA, ...filas.map(celdasHistoria)]);
+/** La historia de una solicitud, o el registro entero, en CSV: la cabecera y una línea por evento. */
+export function csvHistoria(filas: readonly FilaHistoria[], t: RevisionText): string {
+  return csv([t.history.columns, ...filas.map(celdasHistoria)]);
 }

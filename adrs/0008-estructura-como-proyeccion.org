@@ -1,8 +1,12 @@
 #+title: ADR-0008 — La estructura es una proyección, nunca un lugar
+#+ESTADO_ADR: Aceptada en parte
 
 * Estado
 
 Propuesta, 2026-11-07. Se afina tras un estudio de la estructura de las KB.
+
+*Aceptada en parte:* la capa escrita, el 2026-12-08 (enmienda de ese día): las carpetas salen de
+=part_of= y la carpeta es su página índice. Las capas derivada y sugerida siguen en propuesta.
 
 * Contexto
 
@@ -52,4 +56,122 @@ para recuperar).
 
 * Qué la haría revisar
 
-- Que el estudio no encuentre deriva ni hubs naturales.
+- Que el estudio no encuentre deriva ni hubs naturales en las KB.
+
+* Enmienda 2026-12-08: primero la capa escrita, y la navegación por carpetas /(aceptada)/
+
+** Por qué ahora
+
+Se compararon la navegación, la búsqueda y el grafo de mae-web con los de un sitio estático hecho con
+Quartz, sobre la misma KB grande. El sitio se usa mejor, y no por el aspecto:
+
+- Sus carpetas están pensadas para quien lee, en varios niveles, y se parten cuando una crece
+  demasiado.
+- Cada carpeta es una página: un índice generado con su título, una frase que dice qué hay y lo que
+  tiene, en orden. Pulsar una carpeta lleva a esa página.
+- Cada página dice dónde está (las migas) y sube un nivel con un clic.
+- Las carpetas fechadas van de lo más reciente a lo más antiguo.
+- Los anillos del grafo tienen la profundidad del árbol, así que se ve cuánto pesa cada parte.
+
+mae-web agrupa el explorador por el tipo de cada página: un solo nivel, con cientos de páginas en un
+mismo grupo, sin página de carpeta ni migas, y los anillos del grafo salen casi planos. Agrupar por
+tipo es lo que MAE rechaza para su propia aplicación (ADR-119 de MAE, G1: en la mayoría de las KB casi
+todo es =note=). Y las carpetas de verdad no son la salida: una KB nativa no tiene ficheros (ADR-119
+de MAE, B1), que es lo que este ADR ya decía.
+
+** Decisión
+
+1. *La capa escrita, primero.* Una página dice dónde está con =:PART_OF:= en su cajón, la forma de
+   propiedad de los enlaces tipados de MAE (ADR-121 de MAE): cada enlace es una arista con
+   relación =part_of= y origen =property=. =:PART_OF:= lleva *un solo enlace, el padre primario*; otros
+   padres, si hacen falta, van en =:ALSO_PART_OF:= (relación =also_part_of=). (Corregido el 2026-12-08,
+   antes de construir nada: «el primario es el primero escrito» no se puede leer, porque MAE da las
+   aristas de una página ordenadas por destino, =node_edges= de =shared/kb/src/store.rs=.) Las capas
+   derivada y sugerida vienen después.
+2. *La carpeta es su página índice.* Un padre primario es una página de tipo =index=. Su título es el
+   nombre de la carpeta y su texto, la frase que la explica. No hay otro objeto «carpeta», ni rutas:
+   mover una página es cambiar su =:PART_OF:=, firmado como cualquier cambio, y sus direcciones no
+   cambian (van por su id).
+3. *Las carpetas virtuales*, por precedencia: el padre primario, si es un índice (o la portada); si
+   no, el primero por id de =:ALSO_PART_OF:= que lo sea; si no hay ninguno, la página queda arriba, en
+   la raíz del árbol, como lo suelto en un sitio estático (no en una carpeta «Sin
+   clasificar»). Las carpetas que cuelgan de la portada se ven arriba, y la portada, como una página
+   más. El hub escrito y la comunidad de la precedencia de arriba llegan con la capa derivada.
+4. *La proyección la hace mae-web*, determinista, de las aristas que da MAE (=src/editor/carpetas.ts=):
+   - quien edita: =kb/query.graph= con ="reading": "all"=, fijado a mano (desde MAE 0.14.248; el de
+     omisión, ="declared"=, cambiará de sentido cuando se puedan fijar tipos), que trae cada arista
+     como =[src, dst, rel, origin]=; la misma lectura que el grafo, una sola;
+   - quien solo lee la versión publicada, a quien MAE no da el grafo: las propiedades del texto
+     aprobado que trae cada fila de la lista publicada (=properties=, desde MAE 0.14.204), con la regla
+     de MAE (=org_ingest::property_rel=: la clave en minúsculas, sin el =+= del final; solo los enlaces
+     =id:=). Así el árbol de quien lee es el del texto en vigor, nunca el de los borradores.
+   Con el tope de MAE (=edges_truncated=, o la lista publicada sin acabar), se dice bajo el árbol. Con
+   solo la capa escrita, la proyección es una función pura de las aristas, así que es estable sin
+   tabla; la tabla persistida y versionada (con histéresis) llega con la capa derivada.
+5. *Los conflictos* se listan para quien edita, y nunca esconden una página: más de un enlace en
+   =:PART_OF:= (se toma, siempre el mismo, el de id menor que vale), un ciclo de padres, un padre que
+   no es un índice, un padre que no existe o no se puede leer. Una página en conflicto se ve bajo el
+   padre que vale, si queda alguno, o en la raíz.
+
+** La navegación (lo que se prueba)
+
+| # | Regla |
+|---+-------|
+| N1 | El explorador es el árbol de carpetas virtuales: cada índice es una carpeta, con su título, y sus páginas dentro. |
+| N2 | Pulsar una carpeta abre su índice y la despliega. |
+| N3 | Un índice enseña, debajo de su texto, la lista generada de sus subcarpetas y sus páginas, en orden. |
+| N4 | Migas en cada página que no es la portada: la cadena de padres primarios, cada uno un enlace. |
+| N5 | Orden por título, numérico («2» antes que «10»). Un índice puede pedir de lo más reciente a lo más antiguo, con una propiedad suya. |
+| N6 | Al llegar a una página, su carpeta está desplegada y la página, marcada. |
+| N7 | Quien edita mueve una página eligiendo otro índice: cambia su =:PART_OF:= y nada más. |
+| N8 | La portada de la KB es su nodo de inicio (=home_node= de =kb/query.capabilities=, MAE ADR-119 B3). |
+| N9 | Los anillos, las cuerdas y los globos del grafo agrupan por el árbol de carpetas virtuales, en todos sus niveles. |
+| N10 | El tipo de página sigue a la vista, como color o filtro, nunca como carpeta. |
+
+Las pruebas, en su nivel: la proyección, los conflictos y el orden (N1, N3, N5, N9), con funciones
+puras y unitarias; N2, N4, N6 y N7, con pocas pruebas de navegador, cada una con su nombre.
+
+** Lo que ya está (2026-12-08) y lo que falta
+
+Hecho: la proyección y sus conflictos, el árbol del explorador (N1, N5, N6), las migas (N4), para
+quien edita y para quien solo lee; pruebas unitarias de la proyección y una de navegador con su
+nombre (flujo 16, «las carpetas de :PART_OF:»). La portada (N8) es por ahora la página de id
+=index=, como en el resto de mae-web; =home_node= llega con N8.
+
+Falta: la lista de los conflictos para quien edita (hoy se calculan y no se enseñan), N2 probado, N3,
+N7, N8 y N9 (el grafo aún agrupa por tipo).
+
+** Cómo se da por buena
+
+Con un método de usabilidad, el mismo para las dos:
+
+- *Métricas de estructura, en cada cambio*: las páginas a las que se llega desde la portada y a
+  cuántos clics, las páginas que no enlazan a ninguna, los títulos repetidos y la carpeta más grande.
+- *Rondas de lectores*: un banco de preguntas, cada una con las páginas que la contestan, con una
+  parte reservada que nunca se usa para afinar. Se hacen una vez antes de construir (la línea base) y
+  otra al acabar.
+- *Se da por buena* cuando mae-web no contesta peor que el sitio estático (el intervalo de la
+  diferencia no queda entero por debajo de cero) y sus métricas de estructura son iguales o mejores.
+
+** Lo que pone el contenido
+
+Cada página escribe su =:PART_OF:=, y cada carpeta tiene su índice de tipo =index=. Una KB que se
+prepara desde carpetas en disco puede escribirlo desde ellas, pero eso lo hace la herramienta que
+prepara las páginas, no mae-web.
+
+** Alternativas descartadas en esta enmienda
+
+- *La ruta de la siembra* (MAE la guarda para cada página sembrada): daría el árbol de la siembra, pero solo
+  vale para la siembra inicial, no deja mover una página desde mae-web y crea dos verdades.
+- *Una propiedad «carpeta»*, con la ruta: renombrar una carpeta toca todas sus páginas. MAE la rechazó
+  (ADR-119 de MAE, B1).
+- *Un solo campo =parent=*: ya descartado arriba; =part_of= admite varios.
+- *Seguir agrupando por tipo*: un nivel, y lo que MAE rechaza para su aplicación.
+- *Por etiquetas*: no forman un árbol, y MAE no las lee como carpetas (B1).
+
+** Qué la haría revisar
+
+- Que la ronda de cierre no alcance la línea base del sitio estático.
+- Que las KB nativas no escriban =:PART_OF:= (muchas páginas en «Sin clasificar»): entonces se adelanta
+  la capa derivada.
+

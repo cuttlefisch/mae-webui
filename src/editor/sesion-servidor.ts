@@ -10,9 +10,10 @@
 // - Salir: la pestaña manda el formulario de /_/salir con el token anti-CSRF (sesion.ts).
 // - Lo del demonio por HTTP va por /_/ (sesion.ts, sin token); el WebSocket, con los tickets del
 //   servidor (transporte-c.ts, ticketsDelServidor).
-import { cuentaDe } from "./copias-dispositivo.ts";
-import type { Estado, Quien } from "./oidc.ts";
+import { cuentaDe } from "./clave-dispositivo.ts";
+import type { Alta, Estado, Quien } from "./oidc.ts";
 import type { SesionDelTrabajador } from "./sesion.ts";
+import { esKbId } from "../comun/ids.ts";
 
 /** Quién es la sesión (src/servicio/bff/pasarela.ts). */
 export const RUTA_YO = "/_/yo";
@@ -46,7 +47,18 @@ export interface Yo {
    * campo (un servidor que no lo dice), no se sabe: se firma en todas.
    */
   firmar?: string[];
+  /** Para la página de la clave (MAE_WEB_ESPERA_ALTA_MIN, MAE_WEB_CONTACTO_ACCESO del servidor). */
+  alta: Alta;
 }
+
+/**
+ * Un buzón (MAE_WEB_CONTACTO_ACCESO): la misma forma que admite el servidor (configuracion.ts, CORREO;
+ * una prueba lo comprueba), hasta 254 caracteres.
+ */
+export const BUZON =
+  /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+/** Los minutos de espera del alta que se admiten (los TOPES del servidor: configuracion.ts). */
+export const ESPERA_ALTA_MIN = { min: 1, max: 240 } as const;
 
 /**
  * Un emisor o una audiencia: https, o http solo en el propio puesto (localhost o 127.0.0.1, como la
@@ -57,6 +69,70 @@ const URL_DE_CONFIANZA =
 
 const textoCorto = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= 256;
+
+/**
+ * Si se firma en una KB: lo que dijo el demonio al conectar (session/hello, content_ops.signed) y lo que
+ * dice el servidor (/_/yo, «firmar»; undefined: aún no se sabe). El demonio solo puede añadir firma:
+ * «required» firma aunque la configuración no lo diga (una KB que falta en MAE_WEB_FIRMAR_KBS); su
+ * silencio, o «optional», deja lo del servidor tal cual, nunca lo apaga.
+ */
+export function firmaEfectiva(
+  requeridaPorElDemonio: boolean,
+  delServidor: boolean | undefined,
+): boolean | undefined {
+  return requeridaPorElDemonio ? true : delServidor;
+}
+
+/**
+ * Lo que dijo el demonio de la firma al conectar (session/hello): una por SharedWorker, porque
+ * require_signed_content_ops vale para todas las KB del demonio. Lo usan `debe` del proveedor y la barra
+ * de la clave (trabajador-compartido.ts), los dos con firmaEfectiva.
+ */
+export class FirmaDelDemonio {
+  private requerida = false;
+
+  /** Lo de una conexión nueva (alFirmaRequerida). true si cambió: hay que avisar a las pestañas. */
+  poner(requerida: boolean): boolean {
+    if (requerida === this.requerida) return false;
+    this.requerida = requerida;
+    return true;
+  }
+
+  /** Si sale firmado lo que se escribe en una KB: sin saberlo el servidor, que sí. */
+  debe(delServidor: boolean | undefined): boolean {
+    return firmaEfectiva(this.requerida, delServidor) ?? true;
+  }
+
+  /** Para la barra de la clave: si se firma en la KB (undefined: aún no se sabe). */
+  enKb(delServidor: boolean | undefined): boolean | undefined {
+    return firmaEfectiva(this.requerida, delServidor);
+  }
+}
+
+/**
+ * Si el editor firma en `kb`, preguntándolo a /_/yo desde la página (la clave sola, auto-key.ts): sin
+ * «firmar», en todas (pasarela.ts). null si no se sabe: sin sesión, un fallo, otra forma. Nunca lanza.
+ */
+export async function signsInKb(
+  kb: string,
+  pedir: PedirYo = (u, i) => fetch(u, i),
+  origen: string = location.origin,
+): Promise<boolean | null> {
+  try {
+    const r = await pedir(new URL(RUTA_YO, origen).href, {
+      method: "GET",
+      headers: { "X-Mae-Web": "1" },
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+    });
+    if (r.status !== 200) return null;
+    const yo = leerYo(await r.text());
+    return yo.firmar === undefined ? true : yo.firmar.includes(kb);
+  } catch {
+    return null;
+  }
+}
 
 /** El cuerpo de /_/yo, o un error si no tiene su forma. */
 export function leerYo(texto: string): Yo {
@@ -73,6 +149,8 @@ export function leerYo(texto: string): Yo {
   const nombre = o?.["nombre"];
   const usuario = o?.["usuario"];
   const firmar = o?.["firmar"];
+  const esperaMin = o?.["esperaAltaMin"];
+  const contacto = o?.["contactoAcceso"];
   if (
     typeof iss !== "string" ||
     !URL_DE_CONFIANZA.test(iss) ||
@@ -84,8 +162,14 @@ export function leerYo(texto: string): Yo {
     (nombre !== undefined && !textoCorto(nombre)) ||
     (usuario !== undefined && !textoCorto(usuario)) ||
     (firmar !== undefined &&
-      (!Array.isArray(firmar) ||
-        !firmar.every((k) => typeof k === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(k))))
+      (!Array.isArray(firmar) || !firmar.every((k) => typeof k === "string" && esKbId(k)))) ||
+    (esperaMin !== undefined &&
+      (typeof esperaMin !== "number" ||
+        !Number.isInteger(esperaMin) ||
+        esperaMin < ESPERA_ALTA_MIN.min ||
+        esperaMin > ESPERA_ALTA_MIN.max)) ||
+    (contacto !== undefined &&
+      (typeof contacto !== "string" || contacto.length > 254 || !BUZON.test(contacto)))
   ) {
     throw new Error("/_/yo no tiene su forma");
   }
@@ -94,6 +178,10 @@ export function leerYo(texto: string): Yo {
     aud,
     csrf,
     ...(firmar === undefined ? {} : { firmar: firmar as string[] }),
+    alta: {
+      ...(esperaMin === undefined ? {} : { esperaMin }),
+      ...(contacto === undefined ? {} : { contacto }),
+    },
     quien: {
       sub,
       grupos: [],
@@ -126,8 +214,8 @@ export class SesionDelServidor implements SesionDelTrabajador {
     return this.yo?.aud;
   }
   /**
-   * La cuenta de la sesión (el emisor y el sujeto, cuentaDe), o undefined fuera de ella: la clave de la
-   * copia recordada en este dispositivo (copias-dispositivo.ts).
+   * La cuenta de la sesión (el emisor y el sujeto, cuentaDe), o undefined fuera de ella: la cuenta de la
+   * clave guardada en este dispositivo (clave-dispositivo.ts).
    */
   get cuenta(): string | undefined {
     return this.yo === undefined || this.actual.estado !== "dentro"
@@ -165,20 +253,23 @@ export class SesionDelServidor implements SesionDelTrabajador {
     for (const f of this.oyentes) f(e);
   }
 
-  /** Mira /_/yo. Varias a la vez (varias pestañas que saludan) comparten la misma petición. */
-  refrescar(): Promise<void> {
-    this.enCurso ??= this.mirar().finally(() => {
+  /**
+   * Mira /_/yo. Varias a la vez (varias pestañas que saludan) comparten la misma petición. Con `fondo`,
+   * no la pidió la persona: no cuenta como actividad de la sesión.
+   */
+  refrescar(fondo = false): Promise<void> {
+    this.enCurso ??= this.mirar(fondo).finally(() => {
       this.enCurso = undefined;
     });
     return this.enCurso;
   }
 
-  private async mirar(): Promise<void> {
+  private async mirar(fondo: boolean): Promise<void> {
     let r: { status: number; texto: string };
     try {
       const x = await this.pedir(new URL(RUTA_YO, this.origen).href, {
         method: "GET",
-        headers: { "X-Mae-Web": "1" },
+        headers: { "X-Mae-Web": "1", ...(fondo ? { "X-Mae-Web-Fondo": "1" } : {}) },
         cache: "no-store",
         credentials: "same-origin",
         redirect: "error",
@@ -200,7 +291,9 @@ export class SesionDelServidor implements SesionDelTrabajador {
       this.poner({ estado: "error", mensaje: MENSAJE_SIN_SERVIDOR }, undefined);
       return;
     }
-    this.poner({ estado: "dentro", quien: yo.quien }, yo);
+    // Lo de la página de la clave, solo si el servidor dice algo.
+    const alta = Object.keys(yo.alta).length === 0 ? {} : { alta: yo.alta };
+    this.poner({ estado: "dentro", quien: yo.quien, ...alta }, yo);
   }
 
   /**

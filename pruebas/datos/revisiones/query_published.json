@@ -56,9 +56,12 @@
             "rev": 1,
             "revision_id": "rv-01a7c2-1",
             "state": "in_force",
+            "approval_record": "act",
             "superseded_at": null
           },
           "tags": [],
+          "targets": [],
+          "targets_truncated": false,
           "title": "Purchasing procedure",
           "todo_state": null,
           "version": "6d5530453f3decd473f58dbea79c1252"

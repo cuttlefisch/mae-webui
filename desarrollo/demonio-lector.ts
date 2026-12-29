@@ -16,11 +16,24 @@
 // (404), como en un despliegue real.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:https";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { RAIZ } from "./entorno.ts";
+import { ficheroDeRegistro } from "./registros-entorno.ts";
 import {
   APLICACION_LECTOR,
   akShell,
@@ -303,14 +316,45 @@ export function configuracionLector(o: {
    * El editor a través del servidor (desarrollo/bff.ts --editor), como al desplegarlo: el mismo
    * demonio da también /ws, kb/query.my_kbs y la vinculación, solo al origen del servidor.
    */
-  editor?: { origen: string; topeSesionS: number };
+  editor?: {
+    origen: string;
+    topeSesionS: number;
+    /**
+     * Como en producción: el demonio niega toda operación de contenido sin firmar
+     * ([collab.auth] require_signed_content_ops; docs/despliegue.org).
+     */
+    firmaObligatoria?: boolean;
+  };
   /** Los componentes del lector (componentesLector), en <dir>/DIR_COMPONENTES: solo si es true. */
   componentes?: boolean;
+  /** Las portadas de otras KB ([oauth.site_home]): kb-id → id de su página (KbExtra.portada). */
+  portadas?: Readonly<Record<string, string>>;
+  /**
+   * Lectores por el claim de grupos del token al entrar (MAE #1294, ADR-117 enmienda 2;
+   * [directory] source = "claims"): kb-id → los grupos que la leen, como en producción.
+   */
+  lectoresPorClaim?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * El segundo factor de los actos controlados (ADR-113 E8; [oauth] second_factor_amr): «mfa», el que
+   * trae la entrada de authentik de pruebas (amr ["pwd", "mfa"], desarrollo/authentik/mae-web.yaml).
+   * Sin él, una política con approval_requires_mfa no se puede ni poner. La ventana, 15 minutos: una
+   * prueba entra al principio y actúa minutos después (en producción, la del operador).
+   */
+  segundoFactor?: boolean;
 }): string {
   const puerto = puertoValido(o.puerto);
   const pa = puertoValido(o.puertoAuthentik);
   const extra = o.editor === undefined ? [] : [o.editor.origen];
-  for (const v of [o.dir, KB_LECTOR, PAGINAS_LECTOR.portada.id, TITULO_SITIO_LECTOR, ...extra])
+  const portadas = Object.entries(o.portadas ?? {}).filter(([kb]) => kb !== KB_LECTOR);
+  for (const v of [
+    o.dir,
+    KB_LECTOR,
+    PAGINAS_LECTOR.portada.id,
+    TITULO_SITIO_LECTOR,
+    ...extra,
+    ...portadas.flat(),
+    ...Object.entries(o.lectoresPorClaim ?? {}).flat(2),
+  ])
     if (/["\\\n]/.test(v)) throw new Error(`no cabe en una cadena de TOML: ${v}`);
   if (o.editor !== undefined) {
     if (new URL(o.editor.origen).origin !== o.editor.origen)
@@ -345,6 +389,7 @@ export function configuracionLector(o: {
     'bind = "127.0.0.1:0"',
     "[collab.auth]",
     'mode = "key"',
+    ...(o.editor?.firmaObligatoria === true ? ["require_signed_content_ops = true"] : []),
     "[oauth]",
     "enabled = true",
     `bind = "127.0.0.1:${String(puerto)}"`,
@@ -358,24 +403,39 @@ export function configuracionLector(o: {
     `issuer = "${emisor(pa, APLICACION_LECTOR)}"`,
     'groups_claim = "groups"',
     `allowed_groups = ["${GRUPO_DEMONIO}"]`,
+    ...(o.segundoFactor === true
+      ? ['second_factor_amr = ["mfa"]', "second_factor_max_age_secs = 900"]
+      : []),
     "site_enabled = true",
     'site_locale = "es-ES"',
     ...delEditor,
     // La portada de la KB y el título del sitio, de la configuración (MAE #1002).
     "[oauth.site_home]",
     `"${KB_LECTOR}" = "${PAGINAS_LECTOR.portada.id}"`,
+    ...portadas.map(([kb, id]) => `"${kb}" = "${id}"`),
     "[oauth.site_title]",
     `"${KB_LECTOR}" = "${TITULO_SITIO_LECTOR}"`,
     // Los componentes (MAE #1013): un directorio por KB; uno que no carga para el arranque.
     ...(o.componentes === true
       ? ["[oauth.site_components]", `"${KB_LECTOR}" = "${o.dir}/${DIR_COMPONENTES}"`]
       : []),
+    // Los lectores por el claim del grupo (MAE #1294): nada se guarda; cada petición, por su token.
+    ...(o.lectoresPorClaim === undefined
+      ? []
+      : [
+          "[directory]",
+          'source = "claims"',
+          "[directory.kbs]",
+          ...Object.entries(o.lectoresPorClaim).map(
+            ([kb, grupos]) => `"${kb}" = [${grupos.map((g) => `"${g}"`).join(", ")}]`,
+          ),
+        ]),
     "",
   ].join("\n");
 }
 
 /** Lo que vale el commit fijado (desarrollo/fijado.env). */
-function commitFijado(): string {
+export function commitFijado(): string {
   const m = /^MAE_COMMIT=([0-9a-f]{40})$/m.exec(
     readFileSync(join(RAIZ, "desarrollo", "fijado.env"), "utf-8"),
   );
@@ -383,32 +443,120 @@ function commitFijado(): string {
   return m[1];
 }
 
-function ejecutar(orden: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+/**
+ * Por qué falló una orden de execFile: su código de salida, o la señal que la paró (al pasar el plazo,
+ * SIGTERM), y lo que dejó en stderr, que puede venir vacío.
+ */
+export function causaDelFallo(
+  error: { killed?: boolean; signal?: NodeJS.Signals | null; code?: number | string | null },
+  avisos: string,
+  plazo: number,
+): string {
+  const causa =
+    error.killed === true || error.signal
+      ? `parada por ${error.signal ?? "una señal"}${error.killed === true ? ` (plazo de ${String(plazo)} ms)` : ""}`
+      : `código ${String(error.code ?? "desconocido")}`;
+  const texto = avisos.trim();
+  return texto ? `${causa}: ${texto}` : causa;
+}
+
+/** Ejecuta una orden y da su salida; si falla, el error dice por qué (causaDelFallo). */
+export function ejecutar(
+  orden: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+  plazo = 60_000,
+): Promise<string> {
   return new Promise((bien, mal) => {
-    execFile(orden, args, { timeout: 60_000, env }, (error, salida, avisos) => {
-      if (error) mal(new Error(`${orden} ${args.slice(0, 2).join(" ")}: ${avisos.trim()}`));
+    execFile(orden, args, { timeout: plazo, env }, (error, salida, avisos) => {
+      if (error)
+        mal(
+          new Error(
+            `${orden} ${args.slice(0, 2).join(" ")}: ${causaDelFallo(error, avisos, plazo)}`,
+          ),
+        );
       else bien(salida);
     });
   });
 }
 
-/** Copia mae-daemon de la imagen del entorno en el commit fijado a `destino`. */
-export async function binarioDelDemonio(destino: string): Promise<void> {
+/** Lo que binarioDelDemonio pide a docker (en las pruebas, otro). */
+export type Docker = (args: string[]) => Promise<string>;
+
+/** Dónde se guarda el binario sacado de cada imagen: .cache/demonio-bin/<id de la imagen>/mae-daemon. */
+export const DIR_BINARIOS = join(RAIZ, ".cache", "demonio-bin");
+
+/**
+ * Copia mae-daemon de la imagen del entorno en el commit fijado a `destino`. Se saca de la imagen una
+ * vez por imagen (docker create, cp y rm) y se guarda por su id: cada arranque después solo lo copia.
+ * Con la máquina cargada, docker create pasó de su plazo de 60 s dos veces en seis arranques (28/12),
+ * y cada prueba del entorno arrancaba uno. El guardado se escribe aparte y se renombra: uno a medias
+ * nunca se usa.
+ *
+ * `exacta`: la imagen que construyó el entorno (MAE_WEB_IMAGEN_DEMONIO, de scripts/entorno.sh: el commit
+ * y la huella de la configuración del demonio). Sin ella (null), la del commit fijado, si hay una sola:
+ * dos son dos configuraciones, y no se elige a ciegas.
+ */
+export async function binarioDelDemonio(
+  destino: string,
+  docker: Docker = (args) => ejecutar("docker", args),
+  dirBinarios: string = DIR_BINARIOS,
+  exacta: string | null = process.env["MAE_WEB_IMAGEN_DEMONIO"] ?? null,
+): Promise<void> {
   const prefijo = `mae-web-demonio:${commitFijado().slice(0, 12)}-`;
   const imagenes = (
-    await ejecutar("docker", ["images", "--format", "{{.Repository}}:{{.Tag}}", "mae-web-demonio"])
+    await docker(["images", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}", "mae-web-demonio"])
   )
     .split("\n")
-    .filter((l) => l.startsWith(prefijo));
-  const imagen = imagenes[0];
+    .map((l) => l.trim().split(" "))
+    .filter(([nombre]) => (exacta === null ? nombre?.startsWith(prefijo) : nombre === exacta));
+  if (imagenes.length > 1)
+    throw new Error(
+      `hay más de una imagen ${prefijo}… (dos imágenes del mismo commit): MAE_WEB_IMAGEN_DEMONIO dice cuál`,
+    );
+  const [imagen, id] = imagenes[0] ?? [];
   if (imagen === undefined)
-    throw new Error(`no hay imagen ${prefijo}…: scripts/entorno.sh construir`);
-  const contenedor = (await ejecutar("docker", ["create", imagen])).trim();
-  try {
-    await ejecutar("docker", ["cp", "-q", `${contenedor}:/usr/local/bin/mae-daemon`, destino]);
-  } finally {
-    await ejecutar("docker", ["rm", "-f", contenedor]);
+    throw new Error(`no hay imagen ${exacta ?? `${prefijo}…`}: scripts/entorno.sh construir`);
+  // El id, como lo da docker (sha256:… o sus 12 primeras cifras): solo cifras hexadecimales y «:».
+  if (id === undefined || !/^(sha256:)?[0-9a-f]{12,64}$/.test(id))
+    throw new Error(`docker no dio el id de ${imagen}`);
+  const dir = join(dirBinarios, id.replace("sha256:", ""));
+  const guardado = join(dir, "mae-daemon");
+  if (!existsSync(guardado)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const aparte = join(dir, `mae-daemon.${String(process.pid)}.${randomBytes(4).toString("hex")}`);
+    const contenedor = (await docker(["create", imagen])).trim();
+    try {
+      await docker(["cp", "-q", `${contenedor}:/usr/local/bin/mae-daemon`, aparte]);
+    } finally {
+      await docker(["rm", "-f", contenedor]);
+    }
+    chmodSync(aparte, 0o755);
+    // Si otro lo guardó mientras, el suyo vale igual (la misma imagen): renameSync lo sustituye entero.
+    renameSync(aparte, guardado);
+    // Los de otras imágenes (otro commit fijado, otra construcción) ya no se usan: uno solo guardado.
+    for (const otro of readdirSync(dirBinarios))
+      if (join(dirBinarios, otro) !== dir)
+        rmSync(join(dirBinarios, otro), { recursive: true, force: true });
   }
+  copyFileSync(guardado, destino);
+  chmodSync(destino, 0o755);
+}
+
+/** Otra KB del demonio del lector (arrancarDemonioLector, kbsExtra). */
+export interface KbExtra {
+  kb: string;
+  /** Sus ficheros org (ruta → texto). */
+  paginas: Record<string, string>;
+  /** El papel de las huellas editoras en ella; sin él, no son miembros. */
+  papel?: "editor" | "viewer";
+  /** Su portada, la que declara el operador ([oauth.site_home]): el id de una de sus páginas. */
+  portada?: string;
+  /**
+   * Quien escribió sus páginas, atestiguado por el operador (`kb seed --author`, una huella): lo que la
+   * revisión sabe de sus autores. Sin él, sus autores no se saben (authors_unknown al aprobar).
+   */
+  autor?: string;
 }
 
 export interface DemonioLector {
@@ -425,6 +573,18 @@ export interface DemonioLector {
   editora?: string;
   /** La CLI del demonio, con sus datos. */
   cli(args: string[]): Promise<string>;
+  /**
+   * La CLI, sin fallar por la salida: su código, lo que imprime y sus avisos. Para las órdenes que dicen algo con el
+   * código (`kb seed --update --dry-run`: 1 si no se aplicaría, con su informe en la salida).
+   */
+  cliCon(args: string[]): Promise<{ codigo: number; salida: string; avisos: string }>;
+  /** El repositorio git del que se sembró KB_LECTOR (etiqueta v1): para sembrar otra revisión encima. */
+  repo: string;
+  /**
+   * Para el demonio sin borrar nada: con él parado, la CLI abre el almacén ella sola (kb export, o kb seed
+   * --update sin demonio). `cerrar` borra después, como siempre.
+   */
+  parar(): Promise<void>;
   cerrar(): Promise<void>;
 }
 
@@ -470,6 +630,8 @@ export async function arrancarDemonioLector(
        * los flujos que firman, pruebas/flujos/clave-prueba.ts), dadas de alta antes de arrancar.
        */
       editoras?: readonly string[];
+      /** Toda operación de contenido firmada, como en producción (configuracionLector). */
+      firmaObligatoria?: boolean;
     };
     /**
      * Con componentes del lector: true, los del ejemplo de MAE (componentesLector); o los ficheros que
@@ -478,6 +640,22 @@ export async function arrancarDemonioLector(
     componentes?: true | Record<string, string>;
     /** Páginas org de más en la KB del lector (ruta → texto), además de fijacionLector(). */
     paginasExtra?: Record<string, string>;
+    /**
+     * Otras KB del mismo demonio, sembradas como la del lector (el flujo 8, cambiar de KB, necesita más
+     * de una KB de la misma persona). Con `editor`, sus huellas editoras son miembros de cada una con
+     * su `papel`; sin papel, de ninguna: el alta se da con el demonio en marcha (`kb member add`, por
+     * el socket de operador), como un acceso nuevo.
+     */
+    kbsExtra?: readonly KbExtra[];
+    /** Lectores por el claim del grupo (configuracionLector): kb-id → grupos. */
+    lectoresPorClaim?: Readonly<Record<string, readonly string[]>>;
+    /** El segundo factor de los actos controlados (configuracionLector). */
+    segundoFactor?: boolean;
+    /**
+     * Una carpeta para su salida (desarrollo/registros-entorno.ts): demonio.log, con lo que escribe
+     * (stdout y stderr). Sin ella, se tira, como antes.
+     */
+    registros?: string;
   } = {},
 ): Promise<DemonioLector> {
   const puerto = o.puerto ?? puertoDemonioLector();
@@ -488,7 +666,7 @@ export async function arrancarDemonioLector(
   // bytes con el nulo): en un directorio temporal corto, no bajo la copia de trabajo.
   let run: string | undefined;
   let hijo: ChildProcess | undefined;
-  const cerrar = async () => {
+  const parar = async () => {
     if (hijo && hijo.exitCode === null) {
       const h = hijo;
       await new Promise<void>((bien) => {
@@ -498,6 +676,9 @@ export async function arrancarDemonioLector(
         h.kill("SIGTERM");
       });
     }
+  };
+  const cerrar = async () => {
+    await parar();
     rmSync(dir, { recursive: true, force: true });
     if (run !== undefined) rmSync(run, { recursive: true, force: true });
   };
@@ -525,6 +706,11 @@ export async function arrancarDemonioLector(
         puertoAuthentik: o.puertoAuthentik ?? puertoAuthentik(),
         ...(o.editor === undefined ? {} : { editor: o.editor }),
         componentes: o.componentes !== undefined,
+        portadas: Object.fromEntries(
+          (o.kbsExtra ?? []).flatMap((k) => (k.portada === undefined ? [] : [[k.kb, k.portada]])),
+        ),
+        ...(o.lectoresPorClaim === undefined ? {} : { lectoresPorClaim: o.lectoresPorClaim }),
+        ...(o.segundoFactor === true ? { segundoFactor: true } : {}),
       }),
       { mode: 0o600 },
     );
@@ -548,25 +734,14 @@ export async function arrancarDemonioLector(
       XDG_RUNTIME_DIR: run,
     };
     const cli = (args: string[]) => ejecutar(bin, args, env);
+    const cliCon = (args: string[]) =>
+      new Promise<{ codigo: number; salida: string; avisos: string }>((bien) => {
+        execFile(bin, args, { timeout: 60_000, env }, (error, salida, avisos) => {
+          const codigo = error === null ? 0 : typeof error.code === "number" ? error.code : -1;
+          bien({ codigo, salida, avisos });
+        });
+      });
 
-    // La KB: los ficheros, en un commit con etiqueta (lo que lee kb seed).
-    const repo = join(dir, "repo");
-    for (const [ruta, texto] of Object.entries({ ...fijacionLector(), ...o.paginasExtra }))
-      writeFileSync(join(repo, ruta), texto);
-    const git = (args: string[]) =>
-      ejecutar("git", [
-        "-C",
-        repo,
-        "-c",
-        "user.name=lector",
-        "-c",
-        "user.email=lector@example.invalid",
-        ...args,
-      ]);
-    await git(["init", "-q"]);
-    await git(["add", "-A"]);
-    await git(["-c", "commit.gpgSign=false", "commit", "-qm", "lector"]);
-    await git(["-c", "tag.gpgSign=false", "tag", "v1"]);
     await cli(["identity"]);
     // El modo key pide una clave de cliente autorizada para arrancar collab: una de usar y tirar.
     const clienteClave = generateKeyPairSync("ed25519")
@@ -574,21 +749,57 @@ export async function arrancarDemonioLector(
       .subarray(-32)
       .toString("base64");
     await cli(["authorize", `mae-ed25519 ${clienteClave} lector-cliente`]);
-    const plan = JSON.parse(
-      await cli(["kb", "seed", "--dry-run", "--git", repo, "--rev", "v1", "--json"]),
-    ) as { plan_hash: string };
-    await cli([
-      "kb",
-      "seed",
-      "--git",
-      repo,
-      "--rev",
-      "v1",
-      "--kb-id",
-      KB_LECTOR,
-      "--plan-hash",
-      plan.plan_hash,
-    ]);
+    // Cada KB: sus ficheros, en un commit con etiqueta en su propio repositorio (lo que lee kb seed).
+    const sembrar = async (
+      repo: string,
+      ficheros: Record<string, string>,
+      kb: string,
+      autor?: string,
+    ) => {
+      mkdirSync(repo, { recursive: true, mode: 0o700 });
+      for (const [ruta, texto] of Object.entries(ficheros)) {
+        // Una ruta con carpetas (una página por fichero, en las de su origen): sus carpetas, antes. Nunca
+        // fuera del repositorio de la KB.
+        const destino = join(repo, ruta);
+        if (relative(repo, destino).startsWith("..") || isAbsolute(relative(repo, destino)))
+          throw new Error(`página fuera de su KB: ${ruta}`);
+        mkdirSync(dirname(destino), { recursive: true, mode: 0o700 });
+        writeFileSync(destino, texto);
+      }
+      const git = (args: string[]) =>
+        ejecutar("git", [
+          "-C",
+          repo,
+          "-c",
+          "user.name=lector",
+          "-c",
+          "user.email=lector@example.invalid",
+          ...args,
+        ]);
+      await git(["init", "-q"]);
+      await git(["add", "-A"]);
+      await git(["-c", "commit.gpgSign=false", "commit", "-qm", "lector"]);
+      await git(["-c", "tag.gpgSign=false", "tag", "v1"]);
+      const plan = JSON.parse(
+        await cli(["kb", "seed", "--dry-run", "--git", repo, "--rev", "v1", "--json"]),
+      ) as { plan_hash: string };
+      await cli([
+        "kb",
+        "seed",
+        "--git",
+        repo,
+        "--rev",
+        "v1",
+        "--kb-id",
+        kb,
+        "--plan-hash",
+        plan.plan_hash,
+        ...(autor === undefined ? [] : ["--author", autor]),
+      ]);
+    };
+    await sembrar(join(dir, "repo"), { ...fijacionLector(), ...o.paginasExtra }, KB_LECTOR);
+    for (const [i, k] of (o.kbsExtra ?? []).entries())
+      await sembrar(join(dir, `repo-${String(i)}`), k.paginas, k.kb, k.autor);
     const lectora = huellaNueva();
     await cli([
       "kb",
@@ -607,12 +818,36 @@ export async function arrancarDemonioLector(
       editora = huellaNueva();
       for (const h of [editora, ...(o.editor.editoras ?? [])])
         await cli(["kb", "member", "add", "--kb-id", KB_LECTOR, "--member", h, "--role", "editor"]);
+      for (const k of o.kbsExtra ?? [])
+        if (k.papel !== undefined)
+          for (const h of [editora, ...(o.editor.editoras ?? [])])
+            await cli(["kb", "member", "add", "--kb-id", k.kb, "--member", h, "--role", k.papel]);
     }
 
-    hijo = spawn(bin, [], { env, cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+    if (o.registros === undefined) {
+      hijo = spawn(bin, [], { env, cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+    } else {
+      const fd = ficheroDeRegistro(o.registros, "demonio.log");
+      try {
+        hijo = spawn(bin, [], { env, cwd: dir, stdio: ["ignore", fd, fd] });
+      } finally {
+        // El hijo tiene su copia del descriptor.
+        closeSync(fd);
+      }
+    }
     const origen = `https://127.0.0.1:${String(puerto)}`;
     await esperarEscucha(origen, readFileSync(ca, "utf-8"), hijo);
-    return { origen, ca, lectora, ...(editora === undefined ? {} : { editora }), cli, cerrar };
+    return {
+      origen,
+      ca,
+      lectora,
+      ...(editora === undefined ? {} : { editora }),
+      cli,
+      cliCon,
+      repo: join(dir, "repo"),
+      parar,
+      cerrar,
+    };
   } catch (e) {
     await cerrar();
     throw e;
@@ -645,6 +880,10 @@ export async function vincular(
   await desvincular(d, c);
   if ((await filas(d)).some((f) => f.fingerprint === huella))
     await d.cli(["binding", "unbind", "--fingerprint", huella]);
+  // Desde MAE v0.14.309 (ADR-098, enmienda 5), desvincular una clave la revoca: no se vincula otra
+  // vez (409 key_revoked) hasta que la CLI la «unrevoke». Aquí la misma clave vuelve a la cuenta.
+  if (await revocada(d, huella)) await d.cli(["binding", "unrevoke", "--fingerprint", huella]);
+  if (await revocada(d, huella)) throw new Error("la clave sigue revocada");
   await d.cli(["binding", "bind", "--issuer", c.iss, "--subject", c.sub, "--fingerprint", huella]);
   const mias = (await filas(d)).filter((f) => f.issuer === c.iss && f.subject === c.sub);
   if (mias.length !== 1 || mias[0]?.fingerprint !== huella)
@@ -663,6 +902,14 @@ export async function filas(
     const [issuer = "", subject = "", fingerprint = "", , bound_by = ""] = l.split("\t");
     return { issuer, subject, fingerprint, bound_by };
   });
+}
+
+/** Si `huella` está entre las claves revocadas del demonio (`binding revoked`, con su cabecera). */
+export async function revocada(d: DemonioLector, huella: string): Promise<boolean> {
+  const lineas = (await d.cli(["binding", "revoked"])).trim().split("\n");
+  if (lineas[0] !== "fingerprint\tissuer\tsubject\trevoked_at")
+    throw new Error("binding revoked no empieza por su cabecera");
+  return lineas.slice(1).some((l) => l.split("\t")[0] === huella);
 }
 
 /** Quita la vinculación de `c`, si la hay. */

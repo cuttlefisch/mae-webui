@@ -14,12 +14,14 @@
 // - Los campos tipados (ADR-0016; hoy, el título) van por el mismo camino: las pestañas piden un
 //   cambio (ponerTitulo) y se escribe aquí, con la misma cola, el mismo modo y la misma
 //   reautorización.
+import type { Motivo } from "./mensajes.ts";
 import type { Update } from "@codemirror/collab";
 import { ChangeSet } from "@codemirror/state";
 import * as Y from "yjs";
 import { deBase64 } from "../comun/base64.ts";
 import { aplicarBase64 } from "../demonio/kb.ts";
 import { Autoridad, type CambioAceptado, TopeDelNodo } from "./autoridad.ts";
+import { type HeldState, holdsConfirmed } from "./confirmed-state.ts";
 import {
   aplicarACadena,
   CampoInvalido,
@@ -57,19 +59,33 @@ export const ORIGEN_REMOTO = Symbol("mae");
  * - "identidad": otro escribe con esta misma identidad: afecta a toda la sesión.
  * - "retirado": el nodo ya no está en la KB (lo dice la colección): solo este nodo.
  * - "rechazado": MAE rechazó un cambio por algo que la colección no explica: solo este nodo.
+ * - "kb-solo-lectura": la KB pasó a solo lectura (MAE kb_read_only): ya no toma nada. Se para
+ *   cada nodo al mandar su próximo cambio.
+ * - "restaurado": MAE ya no tiene lo que esta página le tenía confirmado (confirmed-state.ts): solo este
+ *   nodo, y abrirlo otra vez lo trae como está ahora.
  * - "incoherente", "remoto-invalido": un fallo nuestro o un cambio que no se puede aplicar.
  * - "detenido": lo pidió el proveedor (no puede seguir).
  * En todos los casos el texto de las pestañas (con lo no enviado) sigue en la autoridad.
  */
 export type MotivoBloqueo =
-  "identidad" | "retirado" | "rechazado" | "incoherente" | "remoto-invalido" | "detenido";
+  | "identidad"
+  | "retirado"
+  | "rechazado"
+  | "kb-solo-lectura"
+  | "restaurado"
+  | "incoherente"
+  | "remoto-invalido"
+  | "detenido";
 
 export class NodoBloqueado extends Error {
   override name = "NodoBloqueado";
   readonly motivo: MotivoBloqueo;
-  constructor(motivo: MotivoBloqueo, mensaje: string) {
+  /** Si se paró porque la sesión terminó: por qué. */
+  readonly motivoSesion: Motivo | undefined;
+  constructor(motivo: MotivoBloqueo, mensaje: string, motivoSesion?: Motivo) {
     super(mensaje);
     this.motivo = motivo;
+    this.motivoSesion = motivoSesion;
   }
 }
 
@@ -413,6 +429,29 @@ export class NodoCompartido {
     return this.idPorPoner;
   }
 
+  /** Lo que tiene ahora, para comprobar el estado que se le pide a MAE a continuación (checkConfirmed). */
+  get held(): HeldState {
+    return { state: Y.encodeStateAsUpdate(this.documento), unsent: [...this.pendientes] };
+  }
+
+  /**
+   * Si `estado` (kb/node_fetch, v1 base64), pedido después de tomar `held`, tiene lo que este nodo ya le
+   * tenía confirmado a MAE. Si no, el nodo se para con su texto y no sale nada más de él. Uno que no se
+   * puede leer lo dice quien lo aplica (reautorizar).
+   */
+  checkConfirmed(estado: string, held: HeldState): boolean {
+    try {
+      if (holdsConfirmed(deBase64(estado), held)) return true;
+    } catch {
+      return true;
+    }
+    this.detener(
+      "restaurado",
+      "MAE ya no tiene lo último de esta página: se volvió a una copia anterior",
+    );
+    return false;
+  }
+
   /**
    * Reaplica lo no enviado con el identificador de la época nueva. `estado` es el del servidor
    * (kb/node_fetch, v1 base64), y `pedidoCon`, lo que decía epocaPorReautorizar al pedirlo. Solo sobre
@@ -520,8 +559,8 @@ export class NodoCompartido {
   }
 
   /** Deja de escribir, por algo de fuera del nodo (el proveedor no puede seguir). */
-  detener(motivo: MotivoBloqueo, mensaje: string): void {
-    this.bloquear(new NodoBloqueado(motivo, mensaje));
+  detener(motivo: MotivoBloqueo, mensaje: string, motivoSesion?: Motivo): void {
+    this.bloquear(new NodoBloqueado(motivo, mensaje, motivoSesion));
   }
 
   /** Cambios de una pestaña (ver Autoridad.empujar). Se llevan al Y.Doc con el identificador derivado. */

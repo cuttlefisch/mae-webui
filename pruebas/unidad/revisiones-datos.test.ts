@@ -8,7 +8,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DIR_REVISIONES } from "../comun/datos-revisiones.ts";
 
-const COMMIT = "92bfeab0e0831efb79074b8ca5aaedf1e75d3d4a";
+/**
+ * El commit de los ejemplos: el mismo del que se construye el demonio de las pruebas
+ * (desarrollo/fijado.env, MAE_COMMIT). Al mover el demonio, se vuelven a copiar con él.
+ */
+const COMMIT = /^MAE_COMMIT=([0-9a-f]{40})$/m.exec(
+  readFileSync(new URL("../../desarrollo/fijado.env", import.meta.url), "utf8"),
+)?.[1];
 /** El commit de query_get_revision.json, el único que viene de otro (cuttlefisch/mae#1023). */
 
 /** Las líneas «<sha256>  <fichero>» de PROCEDENCIA. */
@@ -29,13 +35,14 @@ describe("los ejemplos de MAE, sin tocar", () => {
   it("PROCEDENCIA dice el repositorio, el commit y la ruta", () => {
     const texto = readFileSync(join(DIR_REVISIONES, "PROCEDENCIA"), "utf8");
     expect(texto).toContain("https://github.com/cuttlefisch/mae.git");
-    expect(texto).toContain(`Commit: ${COMMIT}`);
+    expect(COMMIT, "MAE_COMMIT en desarrollo/fijado.env").toMatch(/^[0-9a-f]{40}$/);
+    expect(texto).toContain(`Commit: ${COMMIT ?? "(sin MAE_COMMIT)"}`);
     expect(texto).toContain("docs/verification/fixtures/review-api/");
   });
 
-  it("los 23 ficheros, cada uno con su huella, y nada más en la carpeta", () => {
+  it("los 28 ficheros, cada uno con su huella, y nada más en la carpeta", () => {
     const declaradas = huellasDeclaradas();
-    expect(declaradas.size).toBe(23);
+    expect(declaradas.size).toBe(28);
     const presentes = readdirSync(DIR_REVISIONES).sort();
     expect(presentes).toEqual([...declaradas.keys(), "PROCEDENCIA"].sort());
     for (const [f, h] of declaradas) {

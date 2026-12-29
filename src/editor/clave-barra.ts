@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// La clave para editar en la cabecera de la carcasa (ADR-0017, enmienda del 2026-11-21): si está
-// abierta (y cuál), «Abrir mi clave para editar» (la copia y la frase, que van al SharedWorker y se
-// borran de la página en el acto) y «Olvidar mi clave». Solo en una KB en la que el editor firma.
-// Todo con textContent: nada se lee como marcado.
+// La clave para editar en la cabecera de la carcasa (ADR-0017, enmiendas del 2026-11-21 y del
+// 2026-12-04): si este navegador tiene la clave de la cuenta («Clave lista»: se abre sola al editar) o
+// no («Clave ausente»: lo escrito espera). Sin ella, «Abrir mi clave con su copia» (la copia y la frase,
+// que van al SharedWorker, que la guarda en este navegador, y se borran de la página en el acto) y el
+// enlace a «Tu clave de MAE» para crearla. Solo en una KB en la que el editor firma, y no a quien solo
+// lee (papel-kb.ts). Todo con textContent: nada se lee como marcado.
 import { type ClienteClave, type DeClave, MAX_COPIA } from "./clave-trabajador.ts";
-import type { MotivoOlvido } from "./llavero.ts";
 import { crearIcono } from "../componentes/iconos.ts";
 import { mountFilePicker } from "./file-picker.ts";
+import { keyControlShown } from "./papel-kb.ts";
 import { huellaCorta, pareceCopia, TEXTOS_CLAVE as T } from "./textos-clave.ts";
-
-const MOTIVOS: Record<MotivoOlvido, string> = {
-  pedido: "Clave olvidada.",
-  inactividad: "Clave olvidada tras 15 minutos sin editar.",
-  "doce-horas": "Clave olvidada: pasaron 12 horas desde que la abriste.",
-  sesion: "Clave olvidada: la sesión acabó.",
-  principal: "Clave olvidada: la sesión cambió de cuenta.",
-  "otra-cuenta": "Esa clave no es la de tu cuenta.",
-};
 
 /**
  * Cuánto se espera la respuesta al abrir la clave: más que lo que tarda mae-crypto en cargarse y en
@@ -24,8 +17,17 @@ const MOTIVOS: Record<MotivoOlvido, string> = {
  */
 export const PLAZO_ABRIR_MS = 30_000;
 
-/** La huella abreviada, para decir cuál está abierta sin ocupar la cabecera. */
-const corta = huellaCorta;
+type EstadoClave = Extract<DeClave, { t: "clave/estado" }>;
+
+/**
+ * Si la clave de la cuenta está a mano: abierta, o guardada en este navegador (la vinculada si se
+ * sabe; si no, cualquiera de la cuenta).
+ */
+export function claveLista(m: EstadoClave): boolean {
+  if (m.estado.abierta) return true;
+  const aqui = m.dispositivo ?? [];
+  return m.vinculada !== undefined ? aqui.includes(m.vinculada) : aqui.length > 0;
+}
 
 /** Un campo con su etiqueta («obligatorio» a la vista) y su ayuda debajo (aria-describedby). */
 function campo(control: HTMLInputElement, etiqueta: string, ayuda: string): { caja: HTMLElement } {
@@ -48,29 +50,37 @@ function campo(control: HTMLInputElement, etiqueta: string, ayuda: string): { ca
   return { caja };
 }
 
+/** La clave de la cabecera, montada: lo que la carcasa le dice después. */
+export interface KeyControl {
+  /** Si se puede escribir en la KB (papel-kb.ts, writesKb), o undefined si aún no se sabe. */
+  setWrites(writes: boolean | undefined): void;
+  /** El enlace a la página de la clave, con la vista de ahora para volver (app.ts). */
+  enlace(href: string): void;
+}
+
 export function montarClave(
   donde: HTMLElement,
   cliente: ClienteClave,
-  /** La página de la clave («Tu clave de MAE»): para quien aún no tiene, o perdió la copia. */
+  /** La página de la clave («Tu clave de MAE»): crearla, su copia, olvidarla. */
   paginaClave?: string,
-): void {
-  // Como el selector de las KB: en la cabecera, una línea («Clave cerrada» o «Clave abierta»); lo
-  // demás (para qué es, abrirla, olvidarla), en un desplegable encima de la página.
+): KeyControl {
+  // Como el selector de las KB: en la cabecera, una línea («Clave lista» o «Clave ausente»); lo demás,
+  // en un desplegable encima de la página.
   const zona = document.createElement("details");
   zona.id = "clave-editar";
   zona.hidden = true;
   const resumen = document.createElement("summary");
   resumen.id = "clave-resumen";
   // El candado (solo a la vista), «Clave » (en el teléfono, oculto) y el estado: el nombre accesible
-  // sigue siendo «Clave cerrada» o «Clave abierta»; en el teléfono se lee el candado y «Cerrada».
-  const pintarResumen = (abierta: boolean) => {
+  // sigue siendo «Clave lista» o «Clave ausente»; en el teléfono se lee el candado y la palabra.
+  const pintarResumen = (lista: boolean) => {
     const prefijo = document.createElement("span");
     prefijo.className = "clave-prefijo";
-    prefijo.textContent = "Clave ";
+    prefijo.textContent = T.prefijo;
     const palabra = document.createElement("span");
     palabra.className = "clave-palabra";
-    palabra.textContent = abierta ? "abierta" : "cerrada";
-    resumen.replaceChildren(crearIcono(abierta ? "candado-abierto" : "candado"), prefijo, palabra);
+    palabra.textContent = lista ? T.palabraLista : T.palabraFalta;
+    resumen.replaceChildren(crearIcono(lista ? "candado-abierto" : "candado"), prefijo, palabra);
   };
   pintarResumen(false);
   const panel = document.createElement("div");
@@ -82,15 +92,14 @@ export function montarClave(
   queEs.id = "clave-que-es";
   queEs.className = "clave-ayuda";
   queEs.textContent = T.queEs;
+  const listaAqui = document.createElement("p");
+  listaAqui.id = "clave-lista-aqui";
+  listaAqui.className = "clave-ayuda";
+  listaAqui.textContent = T.listaAqui;
   const abrir = document.createElement("button");
   abrir.type = "button";
   abrir.id = "clave-abrir";
-  abrir.textContent = "Abrir mi clave para editar";
-  const olvidar = document.createElement("button");
-  olvidar.type = "button";
-  olvidar.id = "clave-olvidar";
-  olvidar.textContent = "Olvidar mi clave";
-  olvidar.hidden = true;
+  abrir.textContent = T.abrirDeCopia;
 
   const formulario = document.createElement("form");
   formulario.id = "clave-formulario";
@@ -112,75 +121,32 @@ export function montarClave(
   error.hidden = true;
   const enviar = document.createElement("button");
   enviar.type = "submit";
-  enviar.textContent = "Abrir";
+  enviar.textContent = T.abrir;
   const cancelar = document.createElement("button");
   cancelar.type = "button";
-  cancelar.textContent = "Cancelar";
+  cancelar.textContent = T.cancelar;
   const botones = document.createElement("div");
   botones.className = "clave-botones";
   botones.append(enviar, " ", cancelar);
-  // La copia recordada en este dispositivo (ADR-0017, enmienda del 2026-11-28): con ella, la frase
-  // sola; sin ella, el fichero y la casilla para recordarla.
-  const conRecordada = document.createElement("p");
-  conRecordada.id = "clave-con-recordada";
-  conRecordada.className = "clave-ayuda";
-  conRecordada.textContent = T.abrirConFrase;
-  const otroFichero = document.createElement("button");
-  otroFichero.type = "button";
-  otroFichero.id = "clave-otro-fichero";
-  otroFichero.className = "boton-texto";
-  otroFichero.textContent = T.usarOtroFichero;
   const cajaCopia = campo(copia, T.etiquetaCopia, T.ayudaCopia).caja;
-  // El botón en español en lugar del control nativo (file-picker.ts): el foco va a él.
+  // El botón en el idioma de la interfaz en lugar del control nativo (file-picker.ts): el foco va a él.
   const elegirCopia = mountFilePicker(copia, { choose: T.elegirCopia, none: T.ningunFichero });
   elegirCopia.button.setAttribute(
     "aria-describedby",
     `${copia.id}-ayuda ${elegirCopia.button.getAttribute("aria-describedby") ?? ""}`.trim(),
   );
-  const recordar = document.createElement("input");
-  recordar.type = "checkbox";
-  recordar.id = "clave-recordar";
-  // Marcada por omisión (decisión del equipo de desarrollo, 2026-11-28: «Ticked, opt out»): se
-  // desmarca en un ordenador compartido, como dice su ayuda. Una prueba fija el valor.
-  recordar.checked = true;
-  const etRecordar = document.createElement("label");
-  etRecordar.htmlFor = recordar.id;
-  etRecordar.textContent = T.recordar;
-  const ayudaRecordar = document.createElement("p");
-  ayudaRecordar.className = "clave-ayuda";
-  ayudaRecordar.id = "clave-recordar-ayuda";
-  ayudaRecordar.textContent = T.ayudaRecordar;
-  recordar.setAttribute("aria-describedby", ayudaRecordar.id);
-  const cajaRecordar = document.createElement("div");
-  cajaRecordar.className = "clave-recordar";
-  cajaRecordar.append(recordar, " ", etRecordar, ayudaRecordar);
-  const olvidarCopia = document.createElement("button");
-  olvidarCopia.type = "button";
-  olvidarCopia.id = "clave-olvidar-copia";
-  olvidarCopia.className = "boton-texto";
-  olvidarCopia.textContent = T.olvidarCopia;
-  botones.append(" ", otroFichero, " ", olvidarCopia);
-  formulario.append(
-    conRecordada,
-    cajaCopia,
-    campo(frase, T.etiquetaFrase, T.ayudaFrase).caja,
-    cajaRecordar,
-    error,
-    botones,
-  );
+  formulario.append(cajaCopia, campo(frase, T.etiquetaFrase, T.ayudaFrase).caja, error, botones);
+  const enlacePagina = document.createElement("a");
+  enlacePagina.id = "clave-a-pagina";
+  enlacePagina.textContent = T.prepararla;
+  if (paginaClave !== undefined) enlacePagina.href = paginaClave;
   const sinClave = document.createElement("p");
   sinClave.id = "clave-sin-clave";
   sinClave.className = "clave-ayuda";
-  if (paginaClave !== undefined) {
-    const a = document.createElement("a");
-    a.href = paginaClave;
-    a.textContent = T.prepararla;
-    sinClave.append(T.sinClave, " ", a, ".");
-  } else {
-    sinClave.hidden = true;
-  }
+  sinClave.append(T.sinClave, " ", enlacePagina, ".");
+  sinClave.hidden = paginaClave === undefined;
 
-  panel.append(estado, queEs, abrir, olvidar, formulario, sinClave);
+  panel.append(estado, queEs, listaAqui, abrir, formulario, sinClave);
   zona.append(resumen, panel);
   // Delante de la barra de la sesión (#sesion), en la misma fila: la cabecera no crece.
   const sesion = donde.querySelector("#sesion");
@@ -206,23 +172,11 @@ export function montarClave(
   };
   /** Lo que dice el estado con la clave como está (para volver a ello tras «Abriendo…»). */
   let textoEstado = "";
-  let estadoClave: "abierta" | "cerrada" = "cerrada";
+  let estadoClave: "lista" | "falta" = "falta";
   const callar = () => {
     error.textContent = "";
     error.hidden = true;
     zona.dataset["estado"] = estadoClave;
-  };
-  /** Mientras se abre: el botón, desactivado; con un plazo, por si no llega respuesta. */
-  /** Si este navegador recuerda la copia (lo dice el SharedWorker), y si se eligió otro fichero. */
-  let recordada = false;
-  let conFichero = false;
-  const pintarFormulario = () => {
-    const soloFrase = recordada && !conFichero;
-    conRecordada.hidden = !soloFrase;
-    cajaCopia.hidden = soloFrase;
-    cajaRecordar.hidden = soloFrase;
-    otroFichero.hidden = !soloFrase;
-    olvidarCopia.hidden = !recordada;
   };
   let abriendo = false;
   let plazo: ReturnType<typeof setTimeout> | undefined;
@@ -234,33 +188,38 @@ export function montarClave(
     plazo = undefined;
     if (estado.textContent === T.abriendo) estado.textContent = textoEstado;
   };
-  const pintar = (m: Extract<DeClave, { t: "clave/estado" }>) => {
-    // Solo donde el editor firma (o aún no se sabe: entonces, como si sí).
-    zona.hidden = m.firma === false;
+  /** Si el editor firma en la KB (lo último que dijo el SharedWorker) y si se puede escribir en ella. */
+  let firma: boolean | undefined;
+  let escribe: boolean | undefined;
+  // Solo donde el editor firma (o aún no se sabe: entonces, como si sí), y no a quien solo lee.
+  const pintarZona = () => {
+    zona.hidden = !keyControlShown(firma, escribe);
+  };
+  const pintar = (m: EstadoClave) => {
+    firma = m.firma;
+    pintarZona();
     const e = m.estado;
-    pintarResumen(e.abierta);
+    const lista = claveLista(m);
+    pintarResumen(lista);
     resumen.title = e.abierta ? e.huella : "";
-    estadoClave = e.abierta ? "abierta" : "cerrada";
+    estadoClave = lista ? "lista" : "falta";
     textoEstado = e.abierta
-      ? `Clave abierta (${corta(e.huella)})`
-      : e.motivo === undefined
-        ? "Clave cerrada: lo que escribas espera."
-        : MOTIVOS[e.motivo];
+      ? T.abierta(huellaCorta(e.huella))
+      : e.motivo !== undefined
+        ? T.motivos[e.motivo]
+        : lista
+          ? T.lista
+          : T.falta;
     estado.textContent = textoEstado;
-    if (e.abierta) {
+    if (lista) {
       formulario.hidden = true;
       borrar();
       callar();
       terminar();
-      zona.open = false;
     }
-    recordada = m.recordada === true;
-    if (!recordada) conFichero = false;
-    pintarFormulario();
-    queEs.hidden = e.abierta;
-    sinClave.hidden = e.abierta || paginaClave === undefined;
-    abrir.hidden = e.abierta || !formulario.hidden;
-    olvidar.hidden = !e.abierta;
+    queEs.hidden = lista;
+    listaAqui.hidden = !lista;
+    abrir.hidden = lista || !formulario.hidden;
     zona.dataset["estado"] = estadoClave;
   };
   cliente.alEstado = pintar;
@@ -275,20 +234,7 @@ export function montarClave(
     formulario.hidden = false;
     abrir.hidden = true;
     callar();
-    pintarFormulario();
-    (recordada && !conFichero ? frase : elegirCopia.button).focus();
-  });
-  otroFichero.addEventListener("click", () => {
-    conFichero = true;
-    callar();
-    pintarFormulario();
     elegirCopia.button.focus();
-  });
-  olvidarCopia.addEventListener("click", () => {
-    conFichero = false;
-    callar();
-    cliente.olvidarCopia();
-    estado.textContent = T.copiaOlvidada;
   });
   cancelar.addEventListener("click", () => {
     borrar();
@@ -297,17 +243,13 @@ export function montarClave(
     formulario.hidden = true;
     abrir.hidden = false;
   });
-  olvidar.addEventListener("click", () => {
-    cliente.olvidar();
-  });
   copia.addEventListener("change", callar);
   formulario.addEventListener("submit", (ev) => {
     ev.preventDefault();
     if (abriendo) return;
     callar();
-    const soloFrase = recordada && !conFichero;
     const fichero = copia.files?.[0];
-    if (!soloFrase && fichero === undefined) {
+    if (fichero === undefined) {
       decir(T.faltaCopia, elegirCopia.button);
       return;
     }
@@ -317,19 +259,6 @@ export function montarClave(
       return;
     }
     frase.value = "";
-    if (soloFrase || fichero === undefined) {
-      // Con la copia recordada: la frase sola.
-      abriendo = true;
-      enviar.disabled = true;
-      estado.textContent = T.abriendo;
-      plazo = setTimeout(() => {
-        if (!abriendo) return;
-        terminar();
-        decir(T.sinRespuesta, frase);
-      }, PLAZO_ABRIR_MS);
-      cliente.abrirRecordada(f);
-      return;
-    }
     const fallo = (mensaje: string) => {
       terminar();
       decir(mensaje, elegirCopia.button);
@@ -354,11 +283,21 @@ export function montarClave(
           fallo(T.noEsCopia);
           return;
         }
-        cliente.abrir(texto, f, recordar.checked);
+        cliente.abrir(texto, f);
       },
       () => {
         fallo(T.noSeLee);
       },
     );
   });
+
+  return {
+    setWrites(w) {
+      escribe = w;
+      pintarZona();
+    },
+    enlace(href) {
+      enlacePagina.href = href;
+    },
+  };
 }

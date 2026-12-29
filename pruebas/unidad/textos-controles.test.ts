@@ -46,18 +46,18 @@ describe("los catálogos de los controles y de la clave", () => {
   }
 
   it("la clave, en inglés por omisión; la carcasa pone el elegido, y se lee en cada uso", () => {
-    expect(TEXTOS_CLAVE.recordar).toBe(KEY_TEXT.en.recordar);
+    expect(TEXTOS_CLAVE.abrirDeCopia).toBe(KEY_TEXT.en.abrirDeCopia);
     expect(TEXTOS_CUENTA.titulo).toBe(ACCOUNT_TEXT.en.titulo);
-    expect(TEXTOS_PAGINA_CLAVE.forgotten).toBe(KEY_PAGE_TEXT.en.forgotten);
+    expect(TEXTOS_PAGINA_CLAVE.forgottenHere).toBe(KEY_PAGE_TEXT.en.forgottenHere);
     try {
       useKeyLanguage("es");
-      expect(TEXTOS_CLAVE.recordar).toBe(KEY_TEXT.es.recordar);
+      expect(TEXTOS_CLAVE.abrirDeCopia).toBe(KEY_TEXT.es.abrirDeCopia);
       expect(TEXTOS_CUENTA.ir).toBe(ACCOUNT_TEXT.es.ir);
       expect(Object.keys(TEXTOS_CLAVE).sort()).toEqual(Object.keys(KEY_TEXT.es).sort());
     } finally {
       useKeyLanguage("en");
     }
-    expect(TEXTOS_CLAVE.recordar).toBe(KEY_TEXT.en.recordar);
+    expect(TEXTOS_CLAVE.abrirDeCopia).toBe(KEY_TEXT.en.abrirDeCopia);
   });
 });
 

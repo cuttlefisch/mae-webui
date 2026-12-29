@@ -1,33 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // La página en el centro, lectura primero (como una página del sitio de Quartz): lo que se ve en cada
-// modo, el modo recordado en esta pestaña, el tiempo de lectura y el plegado de los apartados. Sin DOM:
+// modo, el modo en la URL, el tiempo de lectura y el plegado de los apartados. Sin DOM:
 // vista-nodo.ts lo pinta y vista-previa.ts pliega; esto lo prueban las pruebas de Node.
 
 /** Leyendo la página compuesta, o editando su texto org. */
 export type PageMode = "reading" | "editing";
-
-/** Where this tab remembers the mode (sessionStorage: per tab, gone when it closes). */
-export const PAGE_MODE_KEY = "mae-web-modo-pagina";
-
-/**
- * El modo recordado en esta pestaña; sin nada recordado (o sin almacenamiento), leer: la página se
- * abre como en el sitio, y se edita a propósito.
- */
-export function readPageMode(storage: Pick<Storage, "getItem"> | undefined): PageMode {
-  try {
-    return storage?.getItem(PAGE_MODE_KEY) === "editing" ? "editing" : "reading";
-  } catch {
-    return "reading";
-  }
-}
-
-export function savePageMode(storage: Pick<Storage, "setItem"> | undefined, mode: PageMode): void {
-  try {
-    storage?.setItem(PAGE_MODE_KEY, mode);
-  } catch {
-    // Sin almacenamiento: solo esta vez.
-  }
-}
 
 /**
  * El modo va en la URL (?modo=editar): «Atrás» desde editar vuelve a leer, y una dirección copiada

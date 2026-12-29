@@ -12,7 +12,7 @@
 //   anti-CSRF de la sesión. Borra la sesión, revoca su renovación y lleva a salir del proveedor (con
 //   un refresco, no una redirección: form-action).
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Registro } from "../bff/registro.ts";
+import { resultadoDeEstado, type Registro } from "../bff/registro.ts";
 import { escapar, NO_EXISTE, paginaPropia } from "../html.ts";
 import { Lleno, type Sesiones } from "./sesiones.ts";
 
@@ -110,18 +110,6 @@ export function delMismoOrigen(req: IncomingMessage, origen: string): boolean {
   return req.headers.origin === origen;
 }
 
-/**
- * La página de entrar (/_/ sin sesión): qué cuenta se usa y qué va a pedir el proveedor, y el botón
- * que lleva a él (/_/entrar). Un enlace, no un formulario: empezar una entrada no cambia nada aquí.
- */
-export const PAGINA_ENTRAR = pagina(
-  "Entrar",
-  "<p>Para leer y editar la documentación, entra con tu cuenta de producción (la misma de las " +
-    "demás herramientas). Irás a su página de entrada, que te pedirá tu usuario, tu contraseña y tu " +
-    "segundo factor, y volverás aquí.</p>" +
-    '<p><a class="boton" href="/_/entrar">Entrar con tu cuenta de producción</a></p>',
-);
-
 /** Atiende /_/…; devuelve false si la ruta no es de la sesión. */
 export async function atenderSesion(
   o: OpcionesRutasSesion,
@@ -161,18 +149,20 @@ export async function atenderSesion(
         ? { mensaje: "La entrada caducó. Vuelve a entrar.", motivo: "sin_entrada" as const }
         : await o.sesiones.completar(entrada, vuelta);
     if ("mensaje" in r) {
+      const sinProveedor = r.motivo === "proveedor_sin_respuesta";
       o.registro?.anotar({
         evento: "entrada_fallida",
         req,
         // Solo si se sabe por un token comprobado (sin segundo factor): nunca por lo que diga la vuelta.
         quien: r.quien ?? null,
         motivo: r.motivo,
-        resultado: "denegado",
-        estado: 400,
+        // El proveedor que no contesta no es una entrada negada: «error», y 502 (docs/despliegue.org).
+        resultado: sinProveedor ? "error" : "denegado",
+        estado: sinProveedor ? 502 : 400,
       });
       enviar(
         res,
-        400,
+        sinProveedor ? 502 : 400,
         { "Set-Cookie": quitarEntrada },
         pagina(
           "No se pudo entrar",
@@ -207,10 +197,10 @@ export async function atenderSesion(
 
   if (ruta === "/_/" && metodo === "GET") {
     const s = o.sesiones.de(cookie(req, COOKIE_SESION));
-    // Sin sesión, una página propia antes del proveedor: con qué se entra y qué va a pedir. Así lo
-    // primero que se ve no es el formulario del proveedor sin más.
+    // Sin sesión, derecho a entrar (/_/entrar, y de vuelta a la de inicio): una página con un enlace
+    // que había que pulsar no decía nada que el proveedor no diga, y sobraba un clic.
     if (s === null) {
-      enviar(res, 200, {}, PAGINA_ENTRAR);
+      enviar(res, 302, { Location: "/_/entrar" });
       return true;
     }
     const nombre = s.quien.nombre ?? s.quien.usuario ?? s.quien.sub;
@@ -240,7 +230,8 @@ export async function atenderSesion(
     // Una salida que no se hace (sin sesión, sin el token anti-CSRF, de otro origen): al registro,
     // sin quién (lo que trae la petición no dice de quién es).
     const negada = (estado: number) => {
-      o.registro?.anotar({ evento: "salida", req, resultado: "denegado", estado });
+      // 403 (sin sesión, sin el token, de otro origen): denegado; 405 (sin POST): rechazado.
+      o.registro?.anotar({ evento: "salida", req, resultado: resultadoDeEstado(estado), estado });
     };
     if (metodo !== "POST") {
       enviar(res, 405, { Allow: "POST" });

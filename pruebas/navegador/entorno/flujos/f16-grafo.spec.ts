@@ -6,6 +6,7 @@
 // es la del lector, tal como se siembra (desarrollo/demonio-lector.ts): la portada enlaza con «La
 // otra página», así que la otra tiene un retroenlace, la portada.
 import { expect, test, type Page } from "@playwright/test";
+import { abrirColumnaIzq } from "../../columnas.ts";
 import { origenLector } from "../../../../desarrollo/bff.ts";
 import {
   cuentaLector,
@@ -15,6 +16,7 @@ import {
   vincular,
 } from "../../../../desarrollo/demonio-lector.ts";
 import { RIGHT_TEXT } from "../../../../src/editor/textos-derecha.ts";
+import { LEFT_TEXT } from "../../../../src/editor/textos-izquierda.ts";
 import { META_TEXT } from "../../../../src/editor/textos-meta.ts";
 import { probarFlujo } from "../../../flujos/flujo.ts";
 import { montarEntornoServidor, type EntornoServidor } from "../entorno-servidor.ts";
@@ -29,9 +31,34 @@ const M = META_TEXT.en;
 const { portada, otra } = PAGINAS_LECTOR;
 let entorno: EntornoServidor | undefined;
 
+/**
+ * Una KB cuyas páginas dicen dónde están (:PART_OF:, ADR-0008): la portada, «Procedimientos» (un índice
+ * bajo ella), «Accesos» (un índice bajo Procedimientos), una página en Accesos y una suelta. El árbol
+ * del explorador y las migas salen de las aristas part_of que da MAE (kb/query.graph, "reading": "all").
+ */
+const KB_CARPETAS = "carpetas";
+const pagina = (id: string, titulo: string, extra = "") =>
+  `:PROPERTIES:\n:ID: ${id}\n${extra}:END:\n#+title: ${titulo}\n\nTexto.\n`;
+const PAGINAS_CARPETAS: Record<string, string> = {
+  // La portada nombra su página de novedades: la cabecera la enlaza con su título.
+  "index.org": pagina("index", "Inicio", ":NEWS_PAGE: suelta\n"),
+  "proc.org": pagina("proc", "Procedimientos", ":KIND: index\n:PART_OF: [[id:index][Inicio]]\n"),
+  "proc-acc.org": pagina(
+    "proc-acc",
+    "Accesos",
+    ":KIND: index\n:PART_OF: [[id:proc][Procedimientos]]\n",
+  ),
+  "alta.org": pagina("alta", "Dar de alta una cuenta", ":PART_OF: [[id:proc-acc][Accesos]]\n"),
+  "suelta.org": pagina("suelta", "Una página suelta"),
+};
+
 test.beforeAll(async () => {
   test.setTimeout(240_000);
-  entorno = await montarEntornoServidor({ origen: ORIGEN, topeSesionS: 600 });
+  entorno = await montarEntornoServidor({
+    origen: ORIGEN,
+    topeSesionS: 600,
+    kbs: [{ kb: KB_CARPETAS, paginas: PAGINAS_CARPETAS, papel: "editor" }],
+  });
   const d = entorno.demonio;
   if (d.editora === undefined) throw new Error("el demonio no tiene huella editora");
   await vincular(d, await cuentaLector("usuario1"), d.editora);
@@ -76,6 +103,8 @@ probarFlujo<Record<string, never>>({
           timeout: 30_000,
         });
         await expect(page.locator("#grafo-aviso")).toHaveText("");
+        // Dibujado, su región ya no está ocupada: lo de debajo ya no se mueve (grupos-plegados.ts lo espera).
+        await expect(page.locator("#grafo")).toHaveAttribute("aria-busy", "false");
         // Las vistas del grafo, en inglés como en el sitio de la documentación: lo que se dibuja.
         await expect(page.locator("#grafo .chord-graph-layouts button:visible")).toHaveText([
           "Chords",
@@ -147,8 +176,7 @@ probarFlujo<Record<string, never>>({
         // primero se cierra (Escape) y, en el teléfono, se abre el de las páginas, donde está la KB.
         if ((await page.locator("#plegar-der").getAttribute("aria-expanded")) === "true")
           await page.keyboard.press("Escape");
-        if (!(await page.locator("#nombre-kb").isVisible()))
-          await page.locator("#plegar-izq").click();
+        await abrirColumnaIzq(page, page.locator("#nombre-kb"));
         await page.locator("#nombre-kb").click();
       },
       esperar: async ({ page }) => {
@@ -172,4 +200,48 @@ probarFlujo<Record<string, never>>({
       },
     },
   ],
+});
+
+test("las carpetas de :PART_OF: (ADR-0008): el árbol del explorador y las migas de una página", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  await entrarComo(page, context, "usuario1", ORIGEN);
+  await page.goto(`${ORIGEN}/_/editor/${KB_CARPETAS}/nodo/alta`);
+  await expect(page.locator("#titulo")).toHaveValue("Dar de alta una cuenta", { timeout: 30_000 });
+  // «Novedades»: la portada nombra su página (:NEWS_PAGE:), y el enlace dice el título de ella.
+  const novedades = page.locator("#a-novedades");
+  await expect(novedades).toHaveText("Una página suelta", { timeout: 30_000 });
+  await expect(novedades).toHaveAttribute("href", /\/nodo\/suelta(\?|$)/);
+  const arbol = page.locator("#nodos");
+  // Arriba, la carpeta de la portada (no la portada con todo dentro) y las páginas sueltas.
+  const proc = arbol.locator(':scope > wa-tree-item[data-carpeta="proc"]');
+  await expect(proc).toBeAttached({ timeout: 30_000 });
+  await expect(arbol.locator(":scope > wa-tree-item[data-nodo]")).toHaveText([
+    "Inicio",
+    "Una página suelta",
+  ]);
+  // La página de la vista, dentro de sus carpetas, ya abiertas, y marcada.
+  const acc = proc.locator(':scope > wa-tree-item[data-carpeta="proc-acc"]');
+  await expect(proc).toHaveAttribute("expanded", "");
+  await expect(acc).toHaveAttribute("expanded", "");
+  await expect(acc.locator(':scope > wa-tree-item[data-nodo="alta"] a')).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  // Las migas: la portada y las carpetas, de arriba abajo.
+  await expect(page.locator("#migas a")).toHaveText(["Inicio", "Procedimientos", "Accesos"]);
+  // El separador no entra en el nombre de los enlaces (lo que oye quien usa un lector de pantalla).
+  const migas = page.getByRole("navigation", { name: LEFT_TEXT.en.trailLabel }).getByRole("link");
+  await expect(migas.nth(1)).toHaveAccessibleName("Procedimientos");
+  await expect(migas.nth(2)).toHaveAccessibleName("Accesos");
+  await expect(page.locator("#migas")).toHaveAttribute("aria-label", LEFT_TEXT.en.trailLabel);
+  // Una miga lleva a la página índice de su carpeta.
+  await page.locator("#migas a", { hasText: "Procedimientos" }).click();
+  await expect(page).toHaveURL(/\/nodo\/proc$/, { timeout: 30_000 });
+  await expect(page.locator("#titulo")).toHaveValue("Procedimientos", { timeout: 30_000 });
+  await expect(page.locator("#migas a")).toHaveText(["Inicio"]);
+  // Sin el tope de MAE, nada que decir debajo del árbol.
+  await expect(page.locator("#aviso")).toHaveText("");
 });

@@ -3,11 +3,14 @@
 // qué se sale de lado, qué no se puede pulsar y qué no tiene nombre.
 import { describe, expect, it } from "vitest";
 import {
+  esquinasSePisan,
+  penetracion,
   problemasDe,
   sePisan,
   sinProblemas,
   type Caja,
   type Medido,
+  type Punto,
 } from "./../flujos/geometria.ts";
 
 const caja = (x: number, y: number, w: number, h: number): Caja => ({ x, y, d: x + w, b: y + h });
@@ -27,6 +30,48 @@ describe("sePisan", () => {
     expect(sePisan(caja(0, 0, 10, 10), caja(10, 0, 10, 10))).toBe(false);
     expect(sePisan(caja(0, 0, 10, 10), caja(9, 0, 10, 10))).toBe(false);
     expect(sePisan(caja(0, 0, 10, 10), caja(0, 20, 10, 10))).toBe(false);
+  });
+});
+
+/** Las esquinas de una caja de w × h con su esquina de arriba a la izquierda en (x, y), girada `grados` sobre ella. */
+const girada = (x: number, y: number, w: number, h: number, grados = 0): Punto[] => {
+  const [c, s] = [Math.cos((grados * Math.PI) / 180), Math.sin((grados * Math.PI) / 180)];
+  return [
+    [0, 0],
+    [w, 0],
+    [w, h],
+    [0, h],
+  ].map(([u = 0, v = 0]) => ({ x: x + u * c - v * s, y: y + u * s + v * c }));
+};
+const enCaja = (e: Punto[]): Caja => ({
+  x: Math.min(...e.map((p) => p.x)),
+  y: Math.min(...e.map((p) => p.y)),
+  d: Math.max(...e.map((p) => p.x)),
+  b: Math.max(...e.map((p) => p.y)),
+});
+
+describe("esquinasSePisan: cajas giradas (los nombres de la vista en 3D)", () => {
+  it("sin girar, lo mismo que sePisan (un borde compartido, o 1 px, no cuenta)", () => {
+    const casos: [Punto[], Punto[]][] = [
+      [girada(0, 0, 10, 10), girada(5, 5, 10, 10)],
+      [girada(0, 0, 10, 10), girada(10, 0, 10, 10)],
+      [girada(0, 0, 10, 10), girada(9, 0, 10, 10)],
+      [girada(0, 0, 10, 10), girada(0, 20, 10, 10)],
+      [girada(0, 0, 100, 16), girada(98, 14, 50, 16)],
+      [girada(0, 0, 100, 16), girada(97, 13, 50, 16)],
+    ];
+    for (const [a, b] of casos) expect(esquinasSePisan(a, b)).toBe(sePisan(enCaja(a), enCaja(b)));
+    expect(penetracion(girada(0, 0, 10, 10), girada(5, 3, 10, 10))).toBeCloseTo(5);
+  });
+  it("dos nombres paralelos a lo largo de una diagonal: sus cajas alineadas se pisan, ellos no", () => {
+    const a = girada(0, 0, 200, 16, 30);
+    const b = girada(0, 30, 200, 16, 30);
+    expect(sePisan(enCaja(a), enCaja(b))).toBe(true);
+    expect(esquinasSePisan(a, b)).toBe(false);
+  });
+  it("dos que se cruzan, o uno girado encima de otro, sí", () => {
+    expect(esquinasSePisan(girada(0, 50, 200, 16, -30), girada(0, 0, 200, 16, 30))).toBe(true);
+    expect(esquinasSePisan(girada(10, 10, 120, 16, 20), girada(20, 15, 60, 16))).toBe(true);
   });
 });
 

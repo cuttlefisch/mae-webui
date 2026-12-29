@@ -70,6 +70,10 @@ export function slugMap(
   return { bySlug, byId };
 }
 
+/** La arista de MAE 0.14.260: cuatro elementos, los dos últimos (rel y origin) de texto. */
+const esAristaConRel = (e: readonly unknown[]): boolean =>
+  e.length === 4 && typeof e[2] === "string" && typeof e[3] === "string";
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -133,7 +137,9 @@ export function graphData(
   const links = new Map<string, Set<string>>();
   if (!noLinks && Array.isArray(edges))
     for (const e of edges as unknown[]) {
-      if (!Array.isArray(e) || e.length !== 2) continue;
+      // Un par [origen, destino] o, desde MAE 0.14.260 (#1119), [origen, destino, rel, origin], con los
+      // dos primeros como antes: cualquier otra forma, fuera.
+      if (!Array.isArray(e) || !(e.length === 2 || esAristaConRel(e))) continue;
       const [from, to] = e as unknown[];
       if (typeof from !== "string" || typeof to !== "string" || from === to) continue;
       if (!byId.has(from) || !byId.has(to)) continue;
@@ -214,6 +220,8 @@ export interface GraphSourceDeps {
   /** Corre lo que lee una sola vez, cuando hay sesión con MAE (SessionGate.once). */
   whenSession(read: () => void): () => void;
   onChange(s: GraphState): void;
+  /** Cada respuesta que llega, tal cual (el explorador saca de ella las carpetas de :PART_OF:). */
+  onAnswer?(answer: unknown): void;
   /** Cómo agrupa el explorador: el grafo, igual (sin él, solo por los prefijos de los ids). */
   grouping?: Grouping;
 }
@@ -281,6 +289,7 @@ export class GraphSource {
         this.answer = answer;
         this.hasAnswer = true;
         this.readIds = ids ?? (this.index ? idsOf(this.index) : undefined);
+        this.d.onAnswer?.(answer);
         this.emit();
         // Las páginas cambiaron mientras se leía: otra vez.
         if (this.index && this.readIds && !sameIds(this.readIds, this.index)) this.request();

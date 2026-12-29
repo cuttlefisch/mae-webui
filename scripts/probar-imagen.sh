@@ -8,7 +8,10 @@
 # - Con una configuración buena, de solo lectura, sin capacidades, sin privilegios nuevos y sin red, y
 #   el secreto del cliente en un volumen de solo lectura:
 #   - corre como node (uid 1000);
+#   - sin herramientas de desarrollo (npm, npx, corepack, yarn), y con los paquetes del sistema de
+#     pruebas/datos/imagen/paquetes.txt, ni uno más ni uno menos;
 #   - la comprobación de salud de la imagen la da por sana;
+#   - la salud y las métricas, en el puerto interno (9464) y no en el público;
 #   - lo que escribe no lleva el secreto;
 #   - con SIGTERM (docker stop) sale con 0 y dice «cerrado».
 #
@@ -72,6 +75,20 @@ docker run -d --name "$c" --network none --read-only --cap-drop ALL \
   montaje "no arranca el contenedor"
 uid=$(docker exec "$c" id -u) || fallo "el contenedor no sigue en marcha"
 [ "$uid" = 1000 ] || fallo "corre como el uid $uid, no como node (1000)"
+# Sin herramientas de desarrollo: ni npm, ni npx, ni corepack, ni yarn.
+sobran=$(docker exec "$c" sh -c 'for p in npm npx corepack yarn yarnpkg; do command -v "$p"; done; ls -d /usr/local/lib/node_modules /opt/yarn-* 2>/dev/null' || true)
+[ -z "$sobran" ] || fallo "la imagen lleva herramientas de desarrollo: $(echo "$sobran" | tr '\n' ' ')"
+# Los paquetes del sistema, exactamente los de la lista (cambia con la imagen de Node: se actualiza en
+# el mismo pull request que NODE_IMAGE, y se mira qué entra).
+lista="$(dirname "$0")/../pruebas/datos/imagen/paquetes.txt"
+[ -r "$lista" ] || montaje "no hay $lista"
+paquetes=$(docker exec "$c" dpkg-query -W -f='${Package}\n' | LC_ALL=C sort) || fallo "no se pueden listar los paquetes"
+esperados=$(LC_ALL=C sort "$lista")
+if [ "$paquetes" != "$esperados" ]; then
+  echo "$paquetes" | while read -r p; do echo "$esperados" | grep -qxF "$p" || echo "  de más: $p"; done
+  echo "$esperados" | while read -r p; do echo "$paquetes" | grep -qxF "$p" || echo "  de menos: $p"; done
+  fallo "los paquetes de la imagen no son los de pruebas/datos/imagen/paquetes.txt"
+fi
 i=0
 estado=starting
 while [ $i -lt 45 ]; do
@@ -85,6 +102,18 @@ done
   docker logs "$c" 2>&1 | tail -5
   fallo "la comprobación de salud dice «$estado» a los $((i * 2)) s"
 }
+# La salud y las métricas en el puerto interno, y no en el público (dentro del contenedor: sin red,
+# solo su propio 127.0.0.1).
+interno() {
+  docker exec "$c" node -e "fetch('http://127.0.0.1:' + process.argv[1] + process.argv[2], { redirect: 'manual' }).then(async (r) => { process.stdout.write(r.status + ' ' + (await r.text())); }, () => process.exit(1))" "$1" "$2"
+}
+r=$(interno 9464 /metricas) || fallo "el puerto interno no contesta /metricas"
+case "$r" in "200 "*mae_web_info*) ;; *) fallo "/metricas del puerto interno no son las métricas" ;; esac
+r=$(interno 8080 /metricas) || fallo "el puerto público no contesta"
+case "$r" in *mae_web_*) fallo "el puerto público sirve las métricas" ;; esac
+# El demonio de la configuración de ejemplo no existe: no está listo.
+r=$(interno 9464 /salud/listo) || fallo "el puerto interno no contesta /salud/listo"
+case "$r" in "503 "*) ;; *) fallo "/salud/listo sin demonio dice «${r%% *}» y no 503" ;; esac
 # Lo que escribe no lleva el secreto: lo compara, dentro de un contenedor, con el del volumen.
 docker logs "$c" 2>&1 | docker run --rm -i --network none -v "$v:/s:ro" --entrypoint sh "$imagen" -c \
   '! grep -qFf /s/cliente-oidc' || fallo "lo que escribe el servidor lleva el secreto"
@@ -93,4 +122,4 @@ docker stop -t 20 "$c" >/dev/null || montaje "docker stop"
 salida=$(docker inspect -f '{{.State.ExitCode}}' "$c")
 [ "$salida" = 0 ] || fallo "con SIGTERM sale con $salida y no 0"
 docker logs "$c" 2>&1 | grep -q '^servidor: cerrado$' || fallo "con SIGTERM no dice «servidor: cerrado»"
-echo "imagen: bien (sana a los ~$((i * 2)) s, como node, sin el secreto en lo que escribe; SIGTERM, 0)"
+echo "imagen: bien (sana a los ~$((i * 2)) s, como node, sin npm ni yarn, $(echo "$paquetes" | wc -l | tr -d ' ') paquetes de la lista, métricas solo en el interno, sin el secreto en lo que escribe; SIGTERM, 0)"

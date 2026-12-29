@@ -56,7 +56,7 @@ describe("la página de no encontrado", () => {
 
 describe("rutaEtiqueta", () => {
   it("la etiqueta, tal cual, aunque lleve lo que replace() leería como patrón", () => {
-    expect(rutaEtiqueta(REFERENCIA, "notas")).toBe("/tags/notas");
+    expect(rutaEtiqueta(REFERENCIA, "ejemplo")).toBe("/tags/ejemplo");
     expect(rutaEtiqueta(REFERENCIA, "a$&b")).toBe("/tags/a$&b");
   });
 });
@@ -64,7 +64,7 @@ describe("rutaEtiqueta", () => {
 describe("las del candidato: el sitio vivo de MAE (ADR-119 de MAE, enmienda 2)", () => {
   it("las etiquetas, en /kb/<kb-id>/tags y /kb/<kb-id>/tags/<etiqueta>", () => {
     expect(candidato.etiquetas).toBe("/tags");
-    expect(rutaEtiqueta(candidato, "notas")).toBe("/tags/notas");
+    expect(rutaEtiqueta(candidato, "ejemplo")).toBe("/tags/ejemplo");
   });
   it("solo de la exportación: B1 (carpetas) y B2 (redirecciones, canal, mapa del sitio)", () => {
     expect(Object.keys(candidato.soloExportacion).sort()).toEqual(

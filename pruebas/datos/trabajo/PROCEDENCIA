@@ -1,0 +1,13 @@
+Procedencia de los ficheros de esta carpeta: lo que da MAE al leer la copia de trabajo de una KB
+(kb/query.get sin «view»), copiado byte a byte, sin tocar. No se edita aquí: si MAE lo cambia, se
+vuelve a copiar de su commit y se cambian juntos esta nota y su huella.
+
+query_get_attachments.json: el resultado de kb/query.get de un nodo sembrado, con sus adjuntos y su
+modified_at con modified_at_basis «seed» y modified_at_source «git» (la fecha de la siembra: en la
+réplica de un repositorio de publicación, la del commit; #1253). Es el resultado solo, sin el sobre de JSON-RPC.
+Repositorio: https://github.com/cuttlefisch/mae.git
+Etiqueta: v0.14.309 (commit f259bbfeb0e52e92f0a39af96c477d37beb5387a)
+Ruta: docs/verification/fixtures/kb-attach/query_get_attachments.json
+Copiado: 2026-12-14; de nuevo el 2026-12-15 de v0.14.309, con targets y targets_truncated
+(#1255: los destinos de los enlaces; solo añade campos).
+sha256: b3ed4199f0c3a628144a5aa94b267d529ea67ed7c1fa47a7a741c74578ba439b

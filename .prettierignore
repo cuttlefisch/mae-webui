@@ -20,3 +20,12 @@ pruebas/datos/revisiones/
 pruebas/datos/historial/
 pruebas/datos/plantas/
 pruebas/datos/paginas/
+# La salida de npm audit, tal cual (su PROCEDENCIA dice de qué lockfile y con qué huella).
+pruebas/datos/auditoria/
+# El resultado de kb/query.get de MAE, tal cual (su PROCEDENCIA dice de qué commit y con qué huella).
+pruebas/datos/trabajo/
+pruebas/datos/kb-writers/
+pruebas/datos/kb-resolve/
+pruebas/datos/kb-withdraw/
+pruebas/datos/directory-readers/
+pruebas/datos/kb-targets/

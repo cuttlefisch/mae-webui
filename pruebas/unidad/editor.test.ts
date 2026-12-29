@@ -27,7 +27,14 @@ import {
   type OpcionesProveedor,
 } from "../../src/editor/proveedor.ts";
 import type { OperacionPorFirmar } from "../../src/editor/llavero.ts";
-import { DemonioFalso } from "../comun/demonio-falso.ts";
+import { FirmaDelDemonio } from "../../src/editor/sesion-servidor.ts";
+import { DemonioFalso, NEGATIVA_SOLO_LECTURA } from "../comun/demonio-falso.ts";
+import {
+  MENSAJE_REINTENTANDO,
+  MENSAJE_SIN_REINTENTAR,
+  type Motivo,
+} from "../../src/editor/mensajes.ts";
+import { MAX_REINTENTOS_GUARDADO } from "../../src/editor/reintento.ts";
 
 const HA = "SHA256:huella-de-a";
 const HB = "SHA256:huella-de-b";
@@ -418,6 +425,8 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
   const proveedores: ProveedorMae[] = [];
   afterEach(() => {
     for (const p of proveedores.splice(0)) p.cerrar();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   function montar(
@@ -435,11 +444,13 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     proveedores.push(p);
     const estados: EstadoProveedor[] = [];
     const detalles: string[] = [];
-    p.alCambiarEstado((e, detalle) => {
+    const motivos: (Motivo | undefined)[] = [];
+    p.alCambiarEstado((e, detalle, motivo) => {
       estados.push(e);
       if (detalle) detalles.push(detalle);
+      motivos.push(motivo);
     });
-    return { p, estados, detalles };
+    return { p, estados, detalles, motivos };
   }
 
   function demonio() {
@@ -450,6 +461,67 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
 
   const metodos = (d: DemonioFalso, conexion: number) =>
     d.peticiones.filter((x) => x.conexion === conexion).map((x) => x.metodo);
+
+  describe("soltar un nodo y los reintentos de traerlo", () => {
+    /** Deja pasar lo que el demonio de mentira entrega (con temporizadores de 0 ms). */
+    const entregar = async () => {
+      for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1);
+    };
+    const tiene = (p: ProveedorMae) => (p as unknown as { nodos: Map<string, unknown> }).nodos;
+
+    it("se suelta a los 30 s, no antes; abrirlo dentro del plazo lo conserva sin traerlo otra vez", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const d = demonio();
+      const { p } = montar(d, HB);
+      const abriendo = p.abrirNodo("n1");
+      await entregar();
+      const nodo = await abriendo;
+      const destruido = vi.fn();
+      nodo.doc.on("destroy", destruido);
+      // Volver atrás o recargar la página, dentro del plazo.
+      p.soltarNodo("n1");
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(await p.abrirNodo("n1")).toBe(nodo);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tiene(p).has("n1")).toBe(true);
+      expect(d.peticiones.filter((x) => x.metodo === "kb/node_fetch")).toHaveLength(1);
+      p.soltarNodo("n1");
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(tiene(p).has("n1")).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(tiene(p).has("n1")).toBe(false);
+      expect(destruido).toHaveBeenCalledOnce();
+    });
+
+    it("con un reintento esperando, otro motivo para traerlo no deja dos temporizadores; y no se suelta", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const d = demonio();
+      const { p } = montar(d, HB, { espera: () => 600_000, graciaLiberarMs: 100 });
+      const abriendo = p.abrirNodo("n1");
+      await entregar();
+      await abriendo;
+      d.fallarFetch.set("n1", 2);
+      d.cerrarDocumento(HB, "n1", "slow_consumer");
+      await entregar();
+      const conUno = vi.getTimerCount();
+      d.cerrarDocumento(HB, "n1", "slow_consumer");
+      await entregar();
+      expect(d.fallarFetch.get("n1")).toBe(0);
+      expect(vi.getTimerCount()).toBe(conUno);
+      p.soltarNodo("n1");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tiene(p).has("n1")).toBe(true);
+      // Traído al fin (otro motivo): el reintento se olvida con su temporizador, y ya se suelta.
+      d.cerrarDocumento(HB, "n1", "slow_consumer");
+      await entregar();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tiene(p).has("n1")).toBe(false);
+      const traidas = () => d.peticiones.filter((x) => x.metodo === "kb/node_fetch").length;
+      const antes = traidas();
+      await vi.advanceTimersByTimeAsync(700_000);
+      expect(traidas()).toBe(antes);
+    });
+  });
 
   describe("la firma de las operaciones de contenido (ADR-0017, enmienda del 2026-11-21)", () => {
     const WASM = readFileSync(
@@ -510,11 +582,14 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
       const d = demonio();
       const f = firmante();
       f.estado.abierta = false;
-      const { p, detalles } = montar(d, HB, { firma: { debe: () => true, firmar: f.firmar } });
+      const { p, detalles, motivos } = montar(d, HB, {
+        firma: { debe: () => true, firmar: f.firmar },
+      });
       const nodo = await p.abrirNodo("n2");
       await hasta(() => p.estado === "en-linea");
       escribir(nodo, 3, " espera");
       await hasta(() => detalles.includes(MENSAJE_SIN_CLAVE), 2000, "el aviso");
+      expect(motivos.at(-1)).toBe("sin-clave");
       await new Promise((r) => setTimeout(r, 50));
       expect(d.updates).toEqual([]);
       expect(nodo.hayPendiente).toBe(true);
@@ -524,6 +599,39 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
       expect(d.paramsUpdate.every((q) => f.verifica(q))).toBe(true);
       await hasta(() => p.estado === "en-linea");
     });
+
+    it.each([
+      ["exige firmar: sale firmado aunque el servidor diga que no", true, true],
+      ["no lo dice: sin firmar, lo del servidor", false, false],
+    ] as const)(
+      "session/hello %s (FirmaDelDemonio, como el SharedWorker)",
+      async (_n, requerida, firmado) => {
+        const d = demonio();
+        const f = firmante();
+        const fd = new FirmaDelDemonio();
+        let avisos = 0;
+        const { p } = montar(d, HB, {
+          conectar: () => d.conectar(HB, { firmaRequerida: requerida }),
+          firma: {
+            // El servidor no firma en esta KB (MAE_WEB_FIRMAR_KBS sin ella).
+            debe: () => fd.debe(false),
+            firmar: f.firmar,
+            alFirmaRequerida: (r) => {
+              if (fd.poner(r)) avisos++;
+            },
+          },
+        });
+        const nodo = await p.abrirNodo("n2");
+        escribir(nodo, 3, " hola");
+        await hasta(() => d.texto("n2") === "dos hola" && !nodo.hayPendiente);
+        expect(avisos).toBe(requerida ? 1 : 0);
+        expect(fd.enKb(false)).toBe(requerida);
+        expect(f.estado.firmadas > 0).toBe(firmado);
+        for (const q of d.paramsUpdate)
+          if (firmado) expect(f.verifica(q)).toBe(true);
+          else expect(Object.keys(q).sort()).toEqual(["kb_id", "node_id", "update"]);
+      },
+    );
 
     it("sin la firma encendida para la KB, sale sin cabecera, como siempre", async () => {
       const d = demonio();
@@ -695,6 +803,129 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
       "kb/node_fetch",
     ]);
     expect(m.slice(3).sort()).toEqual(["kb/node_update", "kb/query.list"]);
+  });
+
+  /** MAE vuelve a `copia` (Y.encodeStateAsUpdate) de un nodo, sin que nadie esté conectado. */
+  const volverA = (d: DemonioFalso, nodo: string, copia: Uint8Array) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, copia);
+    d.nodos.set(nodo, doc);
+  };
+  const copiaDe = (d: DemonioFalso, nodo: string) =>
+    Y.encodeStateAsUpdate(d.nodos.get(nodo) ?? new Y.Doc());
+
+  it("si MAE volvió a una copia anterior, el nodo se para con su texto y no manda nada; los demás siguen, y abrirlo otra vez sigue desde la copia", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    const copia = copiaDe(d, "n1");
+    escribir(n1, 0, "confirmado ");
+    await hasta(() => d.texto("n1") === "confirmado uno\r\n" && !n1.hayPendiente);
+    d.cortar(HB);
+    volverA(d, "n1", copia);
+    await hasta(() => estados.includes("sin-conexion"));
+    escribir(n1, 0, "sin mandar ");
+    escribir(n2, 0, "sigue ");
+    await hasta(() => n1.bloqueado !== undefined && d.texto("n2") === "sigue dos");
+    expect(n1.bloqueado?.motivo).toBe("restaurado");
+    expect(n1.autoridad.texto).toBe("sin mandar confirmado uno\r\n");
+    expect(() => escribir(n1, 0, "más ")).toThrow(NodoBloqueado);
+    expect(d.updates.filter((u) => u.nodo === "n1")).toHaveLength(1);
+    expect(d.texto("n1")).toBe("uno\r\n");
+    await hasta(() => p.estado === "en-linea");
+
+    const otraVez = await p.abrirNodo("n1");
+    expect(otraVez).not.toBe(n1);
+    expect(otraVez.autoridad.texto).toBe("uno\r\n");
+    escribir(otraVez, 0, "después ");
+    await hasta(() => d.texto("n1") === "después uno\r\n" && !otraVez.hayPendiente);
+  });
+
+  /** MAE vuelve a una copia de la lista de páginas (y de los roles), sin que nadie esté conectado. */
+  const listaDe = (d: DemonioFalso) => Y.encodeStateAsUpdate(d.coleccion);
+  const volverALista = (d: DemonioFalso, copia: Uint8Array) => {
+    d.volverAColeccion(copia);
+  };
+
+  it("si la copia es de antes de que otro creara la página que hay abierta, se para (ya no está en la KB), y la lista vale", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const copia = listaDe(d);
+    d.crearNodo("n9", "Nueva", "nueve");
+    const n9 = await p.abrirNodo("n9");
+    await hasta(() => p.estado === "en-linea");
+    d.cortar(HB);
+    volverALista(d, copia);
+    d.nodos.delete("n9");
+    await hasta(() => estados.includes("sin-conexion"));
+    escribir(n1, 0, "sigue ");
+    await hasta(() => d.texto("n1") === "sigue uno\r\n" && p.estado === "en-linea");
+    expect(n9.bloqueado?.motivo).toBe("retirado");
+    expect(n9.autoridad.texto).toBe("nueve");
+    expect(n1.bloqueado).toBeUndefined();
+    await expect(p.abrirNodo("n9")).rejects.toThrow(/no está en la KB/);
+  });
+
+  it("si la copia es de antes de cambiar el rol, escribe con la época de la copia, que es la que espera MAE", async () => {
+    const d = demonio();
+    const { p, estados } = montar(d, HB);
+    const n1 = await p.abrirNodo("n1");
+    const antes = n1.idCliente;
+    const copia = listaDe(d);
+    d.ponerMiembro(HB, "viewer");
+    d.ponerMiembro(HB, "editor");
+    await hasta(() => n1.idCliente !== antes);
+    d.cortar(HB);
+    volverALista(d, copia);
+    await hasta(() => estados.includes("sin-conexion"));
+    await hasta(() => p.estado === "en-linea");
+    expect(n1.idCliente).toBe(antes);
+    escribir(n1, 0, "con la de antes ");
+    await hasta(() => d.texto("n1") === "con la de antes uno\r\n" && !n1.hayPendiente);
+    expect(n1.bloqueado).toBeUndefined();
+  });
+
+  it("una página que otro crea mientras se une la KB, con la lista pedida antes, no se pierde", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB);
+    await p.abrirNodo("n1");
+    const copia = listaDe(d);
+    d.crearNodo("n8", "Otra", "ocho");
+    await p.abrirNodo("n8");
+    d.cortar(HB);
+    volverALista(d, copia);
+    let creada = false;
+    d.antesDeContestarJoin = () => {
+      d.crearNodo("n9", "Nueva", "nueve");
+      creada = true;
+    };
+    await hasta(() => creada && p.estado === "en-linea");
+    // Un fallo pasajero al traerla: solo se reintenta si está en la lista.
+    d.fallarFetch.set("n9", 1);
+    expect((await p.abrirNodo("n9")).autoridad.texto).toBe("nueve");
+    await expect(p.abrirNodo("n8")).rejects.toThrow(/no está en la KB/);
+  });
+
+  it("lo que llega de otro mientras se trae el estado, pedido antes, no parece una copia anterior", async () => {
+    const d = demonio();
+    const na = await montar(d, HA).p.abrirNodo("n2");
+    const { p: b } = montar(d, HB);
+    const nb = await b.abrirNodo("n2");
+    let soltar: () => void = () => undefined;
+    d.retenerFetch = new Promise((r) => (soltar = r));
+    d.cortar(HB);
+    await hasta(() => metodos(d, 3).includes("kb/node_fetch"));
+    // La respuesta, con el estado de antes, aún no ha salido: esto llega primero, por sync_update.
+    escribir(na, 0, "otro: ");
+    await hasta(() => nb.autoridad.texto === "otro: dos");
+    d.retenerFetch = undefined;
+    soltar();
+    await hasta(() => b.estado === "en-linea");
+    expect(nb.bloqueado).toBeUndefined();
+    escribir(nb, 0, "y yo ");
+    await hasta(() => d.texto("n2") === "y yo otro: dos");
   });
 
   it("un nodo quitado de la KB se para solo él, con su texto; los demás siguen", async () => {
@@ -1261,6 +1492,83 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     expect(p.estado).toBe("en-linea");
   });
 
+  const enviados = (d: DemonioFalso) =>
+    d.peticiones.filter((x) => x.metodo === "kb/node_update").length;
+
+  /** Un nodo abierto, con el demonio rechazando sus cambios con `kind`, y el reloj falso. */
+  async function conFallo(kind: string) {
+    const d = demonio();
+    const { p, detalles, motivos } = montar(d, HB);
+    const nodo = await p.abrirNodo("n1");
+    await hasta(() => p.estado === "en-linea");
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    d.rechazarUpdates = "fallo";
+    d.rechazarUpdatesKind = kind;
+    escribir(nodo, 0, "x");
+    await vi.advanceTimersByTimeAsync(0);
+    return { d, p, nodo, detalles, motivos };
+  }
+
+  it("un fallo pasajero guarda lo escrito y lo reintenta con esperas que crecen, sin mandar con cada tecla", async () => {
+    const { d, p, nodo, detalles, motivos } = await conFallo("internal");
+    expect(enviados(d)).toBe(1);
+    expect(nodo.bloqueado).toBeUndefined();
+    expect(nodo.hayPendiente).toBe(true);
+    expect(detalles.at(-1)).toBe(MENSAJE_REINTENTANDO);
+    expect(motivos.at(-1)).toBe("reintentando");
+    escribir(nodo, 1, "y");
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(enviados(d)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(enviados(d)).toBe(2);
+    // La segunda espera es el doble.
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(enviados(d)).toBe(2);
+    d.rechazarUpdates = undefined;
+    // La respuesta del demonio de mentira llega en otra vuelta: unos ms de más.
+    await vi.advanceTimersByTimeAsync(10);
+    expect(d.texto("n1")).toBe("xyuno\r\n");
+    expect(nodo.hayPendiente).toBe(false);
+    expect(p.estado).toBe("en-linea");
+  });
+
+  it("agotados los reintentos deja de mandar y lo dice; al escribir pasado un minuto prueba una vez", async () => {
+    const { d, nodo, detalles, motivos } = await conFallo("internal");
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(enviados(d)).toBe(1 + MAX_REINTENTOS_GUARDADO);
+    expect(detalles.at(-1)).toBe(MENSAJE_SIN_REINTENTAR);
+    expect(motivos.at(-1)).toBe("sin-guardar");
+    expect(nodo.bloqueado).toBeUndefined();
+    escribir(nodo, 0, "a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(enviados(d)).toBe(2 + MAX_REINTENTOS_GUARDADO);
+    escribir(nodo, 0, "b");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(enviados(d)).toBe(2 + MAX_REINTENTOS_GUARDADO);
+    d.rechazarUpdates = undefined;
+    await vi.advanceTimersByTimeAsync(60_000);
+    escribir(nodo, 0, "c");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.texto("n1")).toBe("cbaxuno\r\n");
+  });
+
+  it("un rechazo con un tipo permanente sigue parando el nodo, sin reintentos", async () => {
+    const { d, nodo } = await conFallo("signature_invalid");
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(nodo.bloqueado?.motivo).toBe("rechazado");
+    expect(enviados(d)).toBe(1);
+  });
+
+  it("cerrar() durante la espera no deja ningún reintento", async () => {
+    const { d, p } = await conFallo("internal");
+    p.cerrar();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(enviados(d)).toBe(1);
+  });
+
   it("si al mirar la colección tras un rechazo MAE falla, reconecta en vez de parar el nodo", async () => {
     const d = demonio();
     const { p } = montar(d, HB);
@@ -1370,6 +1678,34 @@ describe("ProveedorMae, contra un demonio de mentira", () => {
     // El otro nodo sigue.
     escribir(n1, 0, "x");
     await hasta(() => d.texto("n1") === "xuno\r\n" && p.estado === "en-linea");
+  });
+
+  it("la negativa del demonio falso a una KB de solo lectura es la del ejemplo de MAE", () => {
+    const ejemplo = JSON.parse(
+      readFileSync(new URL("../datos/kb-writers/read_only.json", import.meta.url), "utf8"),
+    ) as { write_refused: unknown };
+    expect(NEGATIVA_SOLO_LECTURA).toEqual(ejemplo.write_refused);
+  });
+
+  it("si la KB pasa a solo lectura (kb_read_only), se para el nodo que escribe, con su motivo, sin mirar la colección ni reenviar; lo escrito se queda", async () => {
+    const d = demonio();
+    const { p } = montar(d, HB, { topeCuerpoNodo: 0 });
+    const n1 = await p.abrirNodo("n1");
+    const n2 = await p.abrirNodo("n2");
+    const unionesAntes = d.peticiones.filter((x) => x.metodo === "kb/join").length;
+    d.soloLecturaKb = true;
+    escribir(n2, 3, "x");
+    await hasta(() => n2.bloqueado !== undefined);
+    expect(n2.bloqueado?.motivo).toBe("kb-solo-lectura");
+    expect(d.peticiones.filter((x) => x.metodo === "kb/join").length).toBe(unionesAntes);
+    expect(d.peticiones.filter((x) => x.metodo === "kb/node_update")).toHaveLength(1);
+    expect(n2.autoridad.texto).toBe("dosx");
+    expect(d.texto("n2")).toBe("dos");
+    // El otro nodo, al escribir, también se para: la KB entera no toma nada.
+    escribir(n1, 0, "y");
+    await hasta(() => n1.bloqueado !== undefined);
+    expect(n1.bloqueado?.motivo).toBe("kb-solo-lectura");
+    expect(d.texto("n1")).toBe("uno\r\n");
   });
 
   it("un nodo que está en la colección pero MAE nunca da: abrir se rinde tras unos intentos", async () => {

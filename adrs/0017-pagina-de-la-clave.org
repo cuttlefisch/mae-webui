@@ -1,12 +1,18 @@
 #+title: ADR-0017 — La página de la clave: generar, vincular, guardar la copia y olvidar
+#+ESTADO_ADR: Propuesta
 
 * Estado
 
 Propuesta, 2026-11-18; enmienda del 2026-11-21 (firmar las operaciones), decidida el mismo día;
 enmienda del 2026-11-28 (la copia antes de vincular; la copia recordada en el dispositivo), decidida
+ese día, y sustituida por la del 2026-12-04 (la clave en un solo paso, guardada en este dispositivo;
+la copia, opcional), decidida ese día; enmienda del 2026-12-14 (la clave sola, sin el botón), decidida
 ese día. Las decisiones de «Decisión» que llevan /(decidido)/ se tomaron con la revisión de MAE; lo
 demás es la propuesta de cómo se construye. Enmienda ADR-0005 (la clave de recuperación) en lo que
 dice «Qué cambia de lo de antes».
+
+ADR-0024 (2026-12-28) usa el mecanismo de cifrado en el dispositivo para lo escrito sin confirmar; no
+enmienda nada de aquí.
 
 * Contexto
 
@@ -422,6 +428,8 @@ con otra, no.
 
 * Enmienda 2026-11-28: la copia antes de vincular, y recordada en el dispositivo
 
+/Sustituida por la enmienda del 2026-12-04 (abajo)./
+
 ** Por qué
 
 El 2026-11-28 el equipo de desarrollo preparó su clave en la instancia de pruebas y no pudo
@@ -475,3 +483,217 @@ Que la base solo tenga la copia cifrada (ni la frase ni la semilla); que otra cu
 «Olvidar la copia» la borre; que sin la casilla no se guarde nada; y, en el flujo 3, abrir con la
 frase sola el segundo día. Revisión independiente antes de fusionar.
 
+
+* Enmienda 2026-12-04: la clave en un solo paso, guardada en este dispositivo
+
+** Por qué /(decidido, 2026-12-04)/
+
+Preparar la clave pedía cinco pasos (crearla, una frase dos veces, descargar la copia, confirmar que
+se guardó, vincularla) y, cada día, la frase. Quien entra por primera vez donde se firma no sabe qué
+es una clave y no debería tener que saberlo. Tiene que ser un solo paso, con la copia como algo
+opcional.
+
+Sustituye la enmienda del 2026-11-28 (la copia antes de vincular, la copia recordada) y, de
+«Decisión», la copia obligatoria, la confirmación de que se guardó y la frase en cada sesión.
+
+** Un clic /(decidido)/
+
+En «Tu clave de MAE», «Create my key» hace todo: crea la clave (=generate= de mae-crypto, en una
+instancia propia), la guarda en este dispositivo (abajo), la vincula (=POST /identity/challenge=, la
+firma del reto, =POST /identity/bind=), hace que la sesión vuelva a conectar y vuelve a la vista de
+la KB de la que se vino (=?volver==, solo una vista de la misma KB; lo demás, a su índice). Se guarda
+antes de vincular: una clave vinculada siempre está en algún sitio. Si el demonio dice que no con
+certeza (una negativa), el registro se borra; si no se sabe (sin respuesta, o la clave se olvidó
+sola con la prueba ya presentada), se queda: podría ser la vinculada.
+
+Vinculada pero sin alta en la KB, la página dice que el acceso llegará por sí solo y vuelve a intentar la
+sesión cada 10 s durante los minutos de =MAE_WEB_ESPERA_ALTA_MIN= (lo que tarda la sincronización de
+los grupos, con su margen; sin ella, 30 veces: cinco minutos, sin decir cuántos); después, «Check
+again» y a quién escribir (=MAE_WEB_CONTACTO_ACCESO=, un buzón; sin él, quien envió el enlace).
+Nunca «el propietario»: en producción el alta la da la sincronización de los grupos, no una
+persona. Con el alta (la pertenencia
+en vivo de MAE), vuelve sola a la KB, que dice «Tu clave está lista» con la copia (opcional) a mano.
+Las otras pestañas de la KB vuelven también, sin cerrarlas: el SharedWorker cambia el proveedor que
+terminó por =identity_not_bound= o por no ser miembro (=Despachador.reconectar=), y solo si no tiene
+nada pendiente.
+
+** Dónde vive la clave /(decidido)/
+
+- La semilla de 32 bytes (=exportSeed=), cifrada con AES-GCM-256 bajo una clave de WebCrypto *no
+  extraíble* (=generateKey(…, false, ["encrypt", "decrypt"])=); las dos, en IndexedDB del origen
+  (base =mae-web-claves=, tabla =claves=), la clave de WebCrypto por clon estructurado. Un registro
+  por huella, con su propia clave de WebCrypto y un IV de 96 bits nuevo cada vez; los datos
+  asociados son el dominio (=mae-web/clave-dispositivo/v1=) y la huella, así que un registro no se
+  abre bajo otra huella. La cuenta de la sesión que lo guardó va en el registro (no es secreta).
+- Nunca en claro, ni en localStorage, sessionStorage o cookies, ni sale del navegador. Solo el
+  SharedWorker abre la base (=clave-dispositivo.ts=; una prueba de construcción lo fija).
+- Los bytes de la semilla se ponen a cero tras usarlos; las instancias de mae-crypto se olvidan
+  (=forget=) y se sueltan (=dispose=). El texto base64 que piden y dan =importSeed= y =exportSeed= no
+  se puede poner a cero: se suelta en seguida.
+- El llavero del SharedWorker abre la clave en silencio cuando hay que firmar, y solo el registro
+  del principal de la sesión (=session/hello=); la huella se comprueba otra vez al importarla. Un
+  registro de otra huella no se usa nunca. La inactividad (15 minutos) y las 12 horas solo la quitan
+  de la memoria: la siguiente firma la vuelve a abrir del dispositivo.
+
+** La copia /(decidido)/
+
+Opcional: se ofrece al crearla, en «Tu clave está lista» y en la página de la clave. Es el sobre v1
+sellado de mae-crypto (=backupSeal=, con frase), el mismo de antes. La oferta lo dice claro: sin
+copia, si se borran los datos de este navegador, se crea otra clave con un clic y un administrador
+desvincula la anterior. Abrir una copia en otro navegador (la página de la clave o el desplegable
+del editor) la guarda allí igual, envuelta en el dispositivo.
+
+La página de la clave conserva: descargar la copia, abrir una copia desde un fichero, olvidar la
+clave de este dispositivo (con el aviso de que, sin copia, no se recupera) y el estado.
+
+** Qué se arriesga, y por qué se acepta
+
+- *Código en nuestro origen puede usar la clave mientras la página está abierta.* Un guion inyectado
+  no puede leer los bytes de la clave de WebCrypto, pero sí pedirle que descifre el registro, o
+  pedir firmas al SharedWorker. Lo frenan la CSP con Trusted Types y que nada de fuera corra en el
+  origen; es el mismo riesgo que ya había con la clave abierta en memoria, ahora sin la frase de por
+  medio. Dicho de otra forma: la clave de envoltura está junto al registro, así que lo que protege es
+  llevarse el contenido de IndexedDB fuera del perfil, no el código que corre en el origen.
+- *Dos cuentas en el mismo perfil del navegador comparten la base.* Cada registro lleva la cuenta que
+  lo guardó, y el SharedWorker solo lee, abre, borra o sustituye los de la cuenta de la sesión: otra
+  cuenta no puede usar ni pisar el de la primera.
+- *Un perfil del navegador copiado es más difícil de aprovechar, no imposible.* La clave de WebCrypto
+  no se exporta, pero su material está en el perfil (protegido por el sistema donde el navegador lo
+  hace); quien copie el perfil entero y lo abra puede usarla. Contra eso, la cuenta del proveedor
+  (la sesión) y, en el demonio, la vinculación de la cuenta con la clave.
+- *Un navegador perdido es una desvinculación del administrador y una clave nueva.* Sin copia no hay
+  otra forma; con ella, se abre en otro navegador.
+
+** Lo que queda de antes
+
+La base de la enmienda del 2026-11-28 (=mae-web-copias=, la copia cifrada con la frase) ya no se
+lee ni se escribe; no se borra: lo que haya es una copia cifrada, y se decide aparte si se migra o se
+borra.
+
+** Pruebas
+
+Unitarias, con un IndexedDB falso que deja ver lo guardado tal cual (=clave-dispositivo.test.ts=,
+=llavero.test.ts=, =clave.test.ts=): que la semilla no está en claro en nada de lo guardado (bytes,
+base64, hex); que la clave de WebCrypto no se exporta; un IV y una clave nuevos cada vez; que un
+registro de otra huella nunca se descifra, ni plantado bajo otra huella; que un cambio en el
+cifrado, el IV, la clave o los datos asociados no abre; que el llavero solo abre la del principal y
+que la inactividad no borra el registro. Las de «nunca en claro» y «otra huella» se vieron caer con
+una implementación rota. En el navegador (=clave.spec.ts=): el clic con el teclado, la clave no
+extraíble, la espera con su reloj, la negativa y la respuesta perdida, la copia opcional, abrir una
+copia en otro navegador, y las salidas a mitad. Flujos 13 y 3 (=docs/flujos.org=). Revisión
+independiente antes de fusionar.
+
+* Enmienda 2026-12-14: la clave sola, sin el botón
+
+** Por qué /(decidido, 2026-12-14)/
+
+Quien llega a una KB que firma no sabe qué es una clave, y «Termina de preparar tu cuenta» le pide
+una decisión que no puede tomar. Si la clave es obligatoria, su creación tiene que ser automática:
+quien llega no sabe qué se le está pidiendo. Las aplicaciones cifradas de extremo a extremo en el
+navegador con entrada única
+(Bitwarden con dispositivos de confianza, 1Password con SSO) la crean sin preguntar al entrar; aquí
+se hace lo mismo. Quien lee no ve nunca una clave. Aprobar un segundo navegador desde el primero y
+las llaves de acceso quedan para más adelante. Hasta entonces, en otro navegador: la copia, o la
+desvinculación por un administrador y una clave nueva, sola, en la siguiente visita.
+
+** Cuándo /(decidido)/
+
+En el momento en que hoy se pone «Termina de preparar tu cuenta» (directory-reader.ts, showsKeyNotice: el
+demonio negó /ws con identity_not_bound, la KB no es de solo lectura y no se lee por un grupo del
+directorio), la KB va a la página de la clave con =auto=1=, y la página hace lo que hace «Create my
+key», sin pulsarlo: crea la clave, la guarda en este dispositivo y la vincula; después espera el
+acceso y vuelve, como con el botón. Lo que se ve: «Preparando este navegador para firmar tus
+cambios…» y después lo de siempre. Nada cambia en MAE ni en el SharedWorker.
+
+** Lo que lo frena /(decidido)/
+
+- Solo si el demonio lo dijo: la página la crea sola con el acceso «sin-vincular» (identity_not_bound),
+  nunca mientras no se sabe. Una cuenta con clave vinculada en otro navegador no llega ahí (su
+  entrada no es identity_not_bound: es «en otro»).
+- La KB solo va con la lista de KB de quien entró ya llegada (kb/query.my_kbs) y con
+  kb/query.capabilities ya contestada. Antes de la lista no se sabe si quien entra lee por un grupo del
+  directorio, y a quien lee así nunca se le crea una clave: no le hace falta, y vinculada le dejaría
+  esperando un alta que no llega en lugar de leer. Si capabilities falla, se toma por escribible: lo
+  peor es una clave para quien edita una KB de solo lectura.
+- Una vez: la página, una vez por visita (=auto= se quita de la dirección en seguida); la KB, una vez
+  por pestaña y KB (sessionStorage). Si vuelve sin clave, la KB pone el aviso de antes y la página,
+  el botón: nunca un bucle. Sin sessionStorage, el aviso.
+- La página no se fía de quién le puso =auto=1= (un enlace puede llevarlo): antes de crearla, pide
+  ella misma a MAE la lista de KB de quien entró y las capacidades de la KB, y solo sigue si la lista
+  llegó, no lee esta KB por un grupo del directorio y la KB no es de solo lectura (=pageAllowsAuto=).
+  Las capacidades, ciertas (=fetchStrictCapabilities=: un resultado de esa KB con =read_only=
+  booleano; la llamada de la app toma un fallo por «escribible», esta no), y las dos respuestas en
+  15 s como mucho. Si algo falla, tarda o no se entiende, el botón. (La página sigue sin tocar ningún
+  almacén del navegador.)
+- Solo sin ninguna clave de la cuenta en este dispositivo: una que haya, aunque el demonio aún diga
+  que no hay vinculada, pudo crearla y vincularla otra pestaña hace un momento, o quedó de una
+  vinculación sin respuesta (podría ser la buena).
+- Una pestaña a la vez: la página la crea con el cerrojo =mae-web-clave-auto= de Web Locks, sin esperar
+  (=ifAvailable=), y con él vuelve a mirar todo lo de arriba. Si otra pestaña lo tiene, esta no crea
+  otra. Sin Web Locks, no la crea sola.
+- Queda una ventana estrecha: dos pestañas, la segunda pasa su comprobación justo cuando la primera
+  ya vinculó, y aún no le llegó del SharedWorker que hay una clave en el dispositivo (le llega al
+  guardarla, antes del reto y la vinculación). Entonces el demonio niega la segunda vinculación
+  (binding_conflict: la cuenta ya tiene clave), la página borra la suya del dispositivo, lo dice y
+  queda el botón.
+- No se pide el papel de quien escribe: el alta en la KB llega después de vincular la clave (la da la
+  sincronización de los grupos), así que quien va a editar aún no está en la lista; y quien es miembro
+  con papel de lectura también la necesita para leer una KB que firma.
+
+** Qué se arriesga, y por qué se acepta
+
+- *Un navegador compartido o prestado recibe una clave al entrar quien edita.* Es lo mismo que el
+  botón, sin la pregunta que nadie sabía contestar; la clave queda envuelta y no extraíble, y un
+  administrador la desvincula.
+- *Quien no está en ningún grupo y entra en una KB que firma* recibe una clave y espera un alta que no
+  llega, como hoy tras pulsar el botón; la espera dice a quién escribir.
+
+** Pruebas
+
+Unitarias (=auto-key.test.ts=): cuándo la crea sola la página (todas las condiciones, también como
+propiedad, con las claves del dispositivo), lo que comprueba la página por su cuenta, lo que hace la
+KB (=accountNoticeAction=: la vez solo se gasta cuando va), la marca por pestaña (y sin almacén), y la
+consulta. Las capacidades ciertas (=solo-lectura.test.ts=, con las dos respuestas de MAE) y el plazo
+(=withinMs=). Mutantes vistos caer (18): sin el acceso, sin «empezada», sin las claves del dispositivo, sin
+la lista (en la KB y en la página), sin las capacidades, sin el directorio, sin solo lectura, sin la
+marca, sin releerla, sin reclamar la vez, reclamarla antes de estar lista, =auto= con cualquier valor;
+sin =read_only= booleano, la llamada como siempre, capacidades sin saber como escribible, una lista
+nula como sabida, sin plazo. En el navegador (=clave.spec.ts=, «la clave sola»): nada mientras no se sabe;
+sola con identity_not_bound, hasta la espera y la vuelta; no otra vez en la misma visita; no si la
+comprobación de la página dice que no; no sin cerrojo; no con otra pestaña con el cerrojo. Lo de la KB
+en el navegador (quien lee por un grupo, una KB de solo lectura, las capacidades tarde) va en los
+flujos, con el demonio de verdad. Flujo 13 (=docs/flujos.org=). Revisión independiente antes
+de fusionar.
+
+* Enmienda 2026-12-14 (b): sustituir mi clave, sin pedírselo a nadie /(propuesta)/
+Esta enmienda reemplaza dos cosas de las enmiendas de arriba: «un navegador perdido es una
+desvinculación del administrador» (2026-12-04) y, en otro navegador sin copia, la desvinculación por
+un administrador (2026-12-14). Viene del diseño de personas, agentes y claves acordado con MAE el
+2026-12-14: un diseño que funcione sin pasos a mano.
+
+- *Qué:* quien ya no tiene su clave entra con su cuenta y la sustituye en la página de la clave. MAE
+  quita la de antes y la *revoca*: deja de valer en todas partes, también por mTLS (la conexión
+  abierta se corta en su mensaje siguiente) y en =/ws= (cierre 4410, =key_revoked=), y no se puede
+  volver a vincular. Después se crea y vincula la nueva, como siempre.
+- *Cuándo se ofrece:* solo si la cuenta tiene otra clave que no está aquí (la fase «en otro», o
+  =binding_conflict= de la cuenta al vincular) y el demonio dice cuál es (=GET /identity/binding=).
+  Un demonio sin esa ruta (antes de que MAE tenga esa ruta) no la dice, y la página sigue como antes.
+- *Con confirmación:* quitar la clave, pedir el reto y vincular piden a MAE una entrada reciente con
+  segundo factor (=reauthentication_required=, =mfa_required=). Si la entrada es vieja, la página dice
+  «Confirmar que eres tú» y vuelve aquí. En la ventana que deja
+  MAE se hace lo demás.
+- *Lo que queda:*
+  - quien tiene la entrada de la persona con un segundo factor reciente puede sustituir su clave.
+    Es el mismo límite que para aprobar;
+  - un secreto robado sigue descifrando lo que ya recibió en una KB cifrada de extremo a extremo.
+    Arreglarlo es rotar la clave de la KB (su propietario), y el demonio no lo hace;
+  - la clave creada sola (=?auto=) tras una confirmación pide un clic: la vuelta no lleva consulta
+    (=bff/volver.ts=);
+  - el aviso de «se vinculó una clave nueva» va solo en el registro encadenado de MAE, hasta que haya
+    buzón (ADR-117 de MAE).
+- *El administrador* solo actúa ante un incidente (una clave comprometida cuya persona no responde):
+  =binding unbind=, que también revoca.
+- *Pruebas:* =pruebas/unidad/replace-key.test.ts=, =sesion-vinculacion.test.ts= («sustituir mi
+  clave»), =bff-pasarela.test.ts= y =bff-registro.test.ts= (=desvinculacion=), con sus mutantes. El
+  flujo en el navegador, con el demonio del PR3, está pendiente. Revisión
+  independiente antes de fusionar.

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lo que se construye de la página de la clave (ADR-0017), con la configuración de Vite del
 // repositorio y para producción: no nombra las opciones de prueba de mae-crypto (la entropía
-// sustituida), no exporta ni importa la semilla, y no toca ningún almacén del navegador. El cargador
+// sustituida) ni toca ningún almacén del navegador, y la semilla solo la exporta e importa clave.ts
+// (para envolverla y guardarla en este dispositivo, ADR-0017, enmienda del 2026-12-04: una mención de
+// cada una, la de guardarEnDispositivo y la de abrirDeDispositivo). El cargador
 // de mae-crypto nombra la opción de prueba en su guarda (la que la rechaza sin
 // dangerouslyReplaceEntropyForTests), y el SharedWorker del editor va en la misma construcción: por
 // eso se compara con una referencia que solo lleva esos dos (pruebas/datos/referencia-mae-crypto.ts),
@@ -176,17 +178,46 @@ afterAll(() => {
 describe("la construcción de la página de la clave", () => {
   it("lleva la página, el cargador y el SharedWorker (si no, la comparación no prueba nada)", () => {
     const todo = [...pagina.values()].join("\n");
-    expect(todo).toContain("Descarga antes la copia.");
+    expect(todo).toContain("clave-crear-boton");
     expect(todo).toContain("mae_crypto_host");
     expect(cuenta(pagina, "dangerouslyReplaceEntropyForTests")).toBeGreaterThan(0);
-    expect([...referencia.values()].join("\n")).not.toContain("Descarga antes la copia.");
+    expect([...referencia.values()].join("\n")).not.toContain("clave-crear-boton");
     expect([...pagina.keys()].some((f) => f.includes("trabajador-compartido"))).toBe(true);
   });
 
-  it("no añade ninguna mención de la entropía de prueba, de la semilla ni de los almacenes del navegador", () => {
+  it("no añade ninguna mención de la entropía de prueba ni de los almacenes del navegador; de la semilla, solo las de clave.ts", () => {
     const de = (js: Map<string, string>) =>
       Object.fromEntries(PROHIBIDO.map((p) => [p, cuenta(js, p)]));
-    expect(de(pagina)).toEqual(de(referencia));
+    const ref = de(referencia);
+    expect(de(pagina)).toEqual({
+      ...ref,
+      exportSeed: (ref["exportSeed"] ?? 0) + 1,
+      importSeed: (ref["importSeed"] ?? 0) + 1,
+    });
+  });
+
+  it("en el código, solo clave.ts y llavero.ts exportan o importan la semilla, y solo clave-dispositivo.ts nombra IndexedDB", () => {
+    const fuentes = (dir: string): string[] =>
+      readdirSync(join(RAIZ, dir), { recursive: true, encoding: "utf8" })
+        .filter((f) => /\.ts$/.test(f))
+        .map((f) => join(dir, f));
+    const nombran = (re: RegExp) =>
+      fuentes("src")
+        .filter((f) =>
+          re.test(
+            readFileSync(join(RAIZ, f), "utf8")
+              .split("\n")
+              .filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l))
+              .join("\n"),
+          ),
+        )
+        .map((f) => f.split(sep).join("/"))
+        .sort();
+    expect(nombran(/\.(exportSeed|importSeed)\(/)).toEqual([
+      "src/editor/clave.ts",
+      "src/editor/llavero.ts",
+    ]);
+    expect(nombran(/indexedDB|IDBFactory/)).toEqual(["src/editor/clave-dispositivo.ts"]);
   });
 
   it("su grafo de módulos no lleva ningún módulo de pruebas/: solo de src/, vendor/ y node_modules/ (y los virtuales de Vite); ni la marca de la entropía de prueba", () => {

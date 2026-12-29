@@ -8,54 +8,12 @@ import {
   countWords,
   escapeLeavesEditing,
   modeFromUrl,
-  PAGE_MODE_KEY,
   urlForMode,
   pageLayout,
   readingMinutes,
-  readPageMode,
-  savePageMode,
   WORDS_PER_MINUTE,
 } from "../../src/editor/modo-pagina.ts";
 import { PAGE_TEXT } from "../../src/editor/textos-pagina.ts";
-
-const almacen = (inicial: Record<string, string> = {}) => {
-  const m = new Map(Object.entries(inicial));
-  return {
-    getItem: (k: string) => m.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      m.set(k, v);
-    },
-  };
-};
-const roto = {
-  getItem: (): string | null => {
-    throw new DOMException("bloqueado", "SecurityError");
-  },
-  setItem: (): void => {
-    throw new DOMException("bloqueado", "SecurityError");
-  },
-};
-
-describe("el modo de la página, recordado en la pestaña", () => {
-  it("sin nada recordado, leer: la página se abre como en el sitio", () => {
-    expect(readPageMode(almacen())).toBe("reading");
-    expect(readPageMode(undefined)).toBe("reading");
-  });
-  it("lo que se guarda es lo que se lee después; cualquier otra cosa, leer", () => {
-    const a = almacen();
-    savePageMode(a, "editing");
-    expect(readPageMode(a)).toBe("editing");
-    savePageMode(a, "reading");
-    expect(readPageMode(a)).toBe("reading");
-    expect(readPageMode(almacen({ [PAGE_MODE_KEY]: "edicion" }))).toBe("reading");
-  });
-  it("sin almacenamiento (privado, bloqueado), leer, y guardar no rompe la página", () => {
-    expect(readPageMode(roto)).toBe("reading");
-    expect(() => {
-      savePageMode(roto, "editing");
-    }).not.toThrow();
-  });
-});
 
 describe("el modo en la URL (?modo=editar): «Atrás» desde editar vuelve a leer", () => {
   const leer = "https://ed.example/_/editor/kb/nodo/n1?editor=editor-a#apartado";

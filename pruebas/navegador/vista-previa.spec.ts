@@ -8,8 +8,15 @@
 // Lo que sale de verdad se mira en todo el contexto (las pestañas nuevas también) y por lo que el
 // servidor contesta (Chromium avisa de "request" también de lo que la CSP para antes de la red).
 import { expect, test, type Page } from "@playwright/test";
-import { CSP_MARCO, documentoVistaPrevia, SANDBOX_MARCO } from "../../src/editor/vista-previa";
+import {
+  CSP_MARCO,
+  cspDelMarco,
+  documentoVistaPrevia,
+  fuenteDeImagenes,
+  SANDBOX_MARCO,
+} from "../../src/editor/vista-previa";
 import { abrir, type Pruebas } from "./comun";
+import { cabecerasDeImagen } from "../../src/servicio/bff/pasarela-revisiones";
 import { TEXTOS_PAGINA } from "./editar.ts";
 
 /** El marco, por su título (del catálogo de la página, en el idioma de las pruebas). */
@@ -144,7 +151,155 @@ test("la CSP del marco, sola (sin el sandbox), no deja pedir nada ni enviar form
   expect(conCsp).toContain(`content="${CSP_MARCO}"`);
 });
 
-test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo demás, a otra pestaña sin opener; javascript:, a ninguna parte", async ({
+test("con imágenes, la CSP del marco deja pedir solo los adjuntos de su KB: ni los de otra, ni nada más", async ({
+  page,
+}) => {
+  await abrir(page);
+  const rutas = contestadas(page);
+  const origen = await page.evaluate(() => location.origin);
+  const imagenes = fuenteDeImagenes(origen, "kb-a");
+  expect(imagenes).toBe(`${origen}/_/kb/kb-a/blobs/`);
+  const sha = "a".repeat(64);
+  const cebo = (n: string) =>
+    `<img src="/_/kb/kb-a/blobs/${sha}?${n}">` +
+    `<img src="/_/kb/kb-b/blobs/${sha}?${n}">` +
+    `<img src="/_/kb/kb-a/otra/${sha}?${n}">` +
+    `<img src="/img-${n}.png">`;
+  // El control, el marco sin img-src: tampoco pide la de su KB (así se ve que la de arriba la deja
+  // pedir img-src, y no otra cosa).
+  await marco(page, "sin-imagenes", documentoVistaPrevia(), SANDBOX_MARCO, cebo("sin"));
+  await marco(page, "con-imagenes", documentoVistaPrevia(imagenes), SANDBOX_MARCO, cebo("con"));
+  await expect.poll(() => rutas).toContain(`/_/kb/kb-a/blobs/${sha}`);
+  // Una sola: la del marco con img-src y su KB.
+  await page.waitForTimeout(500);
+  expect(rutas.filter((r) => r.startsWith("/_/kb/"))).toEqual([`/_/kb/kb-a/blobs/${sha}`]);
+  expect(rutas).not.toContain("/img-con.png");
+  expect(rutas).not.toContain("/img-sin.png");
+  // Y es la CSP que lleva el marco del pintor de una página de esa KB.
+  const csp = await page.evaluate(async () => {
+    const { pintorDeMarco } = (globalThis as unknown as { pruebas: Pruebas }).pruebas;
+    const contenedor = document.createElement("div");
+    document.body.append(contenedor);
+    pintorDeMarco(contenedor, document.createElement("div"), undefined, "kb-a");
+    const f = contenedor.querySelector("iframe") as HTMLIFrameElement;
+    await new Promise((ok) => {
+      f.addEventListener("load", ok, { once: true });
+    });
+    return (
+      f.contentDocument
+        ?.querySelector('meta[http-equiv="Content-Security-Policy"]')
+        ?.getAttribute("content") ?? ""
+    );
+  });
+  expect(csp).toBe(cspDelMarco(imagenes));
+  expect(csp).toBe(`${CSP_MARCO}; img-src ${origen}/_/kb/kb-a/blobs/`);
+});
+
+test("una imagen de la página se ve en el marco con las cabeceras del servidor (también un SVG, servido como descarga), y el navegador la pide como espera el servidor: mismo origen, para pintarla, sin Origin", async ({
+  page,
+}) => {
+  await abrir(page);
+  // Un PNG de 1×1 y un SVG de 3×2 con un guion (que en un <img> no corre).
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><script>parent.parent.document.body.dataset.svg="1"</script><rect width="3" height="2"/></svg>',
+  );
+  const [shaPng, shaSvg] = ["a".repeat(64), "b".repeat(64)];
+  // La tercera no se intercepta: llega al servidor de las pruebas, y Firefox da las cabeceras que
+  // mandó. Chromium pone Sec-Fetch-* por debajo de lo que ve Playwright (no las da); medido aparte
+  // contra un servidor propio (2026-12-07), manda las mismas: same-origin e image, sin Origin.
+  const shaSinInterceptar = "c".repeat(64);
+  const sinInterceptar = page.waitForRequest((r) => r.url().endsWith(shaSinInterceptar));
+  await page.route(/\/_\/kb\/kb-a\/blobs\/[ab]{64}$/, async (route) => {
+    const esSvg = route.request().url().endsWith(shaSvg);
+    const cuerpo = esSvg ? svg : png;
+    await route.fulfill({
+      status: 200,
+      headers: cabecerasDeImagen(
+        esSvg ? "image/svg+xml" : "image/png",
+        esSvg ? shaSvg : shaPng,
+        String(cuerpo.length),
+      ),
+      body: cuerpo,
+    });
+  });
+  const medidas = await page.evaluate(
+    async ({ shaPng, shaSvg }) => {
+      const { pintorDeMarco } = (globalThis as unknown as { pruebas: Pruebas }).pruebas;
+      const contenedor = document.createElement("div");
+      document.body.append(contenedor);
+      const pintor = pintorDeMarco(contenedor, document.createElement("div"), undefined, "kb-a");
+      const f = contenedor.querySelector("iframe") as HTMLIFrameElement;
+      await new Promise((ok) => {
+        f.addEventListener("load", ok, { once: true });
+      });
+      pintor.pintar(
+        `<p><img src="/_/kb/kb-a/blobs/${shaPng}" alt="a"> <img src="/_/kb/kb-a/blobs/${shaSvg}" alt="b"> ` +
+          `<img src="/_/kb/kb-a/blobs/${"c".repeat(64)}" alt="c"></p>`,
+      );
+      const imgs = [...(f.contentDocument?.querySelectorAll("img") ?? [])].slice(0, 2);
+      await Promise.all(imgs.map((i) => i.decode().catch(() => undefined)));
+      return imgs.map((i) => [i.naturalWidth, i.naturalHeight]);
+    },
+    { shaPng, shaSvg },
+  );
+  expect(medidas).toEqual([
+    [1, 1],
+    [3, 2],
+  ]);
+  await expect(page.locator("body[data-svg]")).toHaveCount(0);
+  const pedida = await sinInterceptar;
+  await pedida.response();
+  const h = await pedida.allHeaders();
+  expect(h["origin"]).toBeUndefined();
+  expect(h["x-mae-web"]).toBeUndefined();
+  if (test.info().project.name !== "firefox") return;
+  expect(h["sec-fetch-site"]).toBe("same-origin");
+  expect(h["sec-fetch-dest"]).toBe("image");
+});
+
+test("un PDF de la página ([[attachment:x.pdf]]) se abre en otra pestaña sin opener, y el navegador lo pide como el servidor lo deja pasar (mismo origen, document, sin X-Mae-Web)", async ({
+  page,
+}) => {
+  await abrir(page);
+  const sha = "d".repeat(64);
+  const ruta = `/_/kb/kb-a/blobs/${sha}`;
+  await page.evaluate((ruta) => {
+    const { pintorDeMarco } = (globalThis as unknown as { pruebas: Pruebas }).pruebas;
+    const contenedor = document.createElement("div");
+    document.body.append(contenedor);
+    pintorDeMarco(contenedor, document.createElement("div")).pintar(
+      `<p><a id="pdf" class="org-link" href="${ruta}">informe.pdf</a></p>`,
+    );
+  }, ruta);
+  const f = page.frameLocator(MARCO);
+  await expect(f.locator("#pdf")).toHaveCount(1);
+  // No se intercepta: llega al servidor de las pruebas (que no la tiene), y Firefox da lo que mandó.
+  // Chromium no da Sec-Fetch-* a Playwright; medido aparte contra un servidor propio (2026-12-14,
+  // Chromium 158, el mismo marco y window.open con noopener): same-origin, document, sin Origin.
+  const pedida = page.context().waitForEvent("request", (r) => r.url().endsWith(ruta));
+  const nueva = page.context().waitForEvent("page");
+  await f.locator("#pdf").click();
+  const p = await nueva;
+  const r = await pedida;
+  expect(r.isNavigationRequest()).toBe(true);
+  expect(r.frame().page()).toBe(p);
+  expect(await p.evaluate(() => window.opener === null)).toBe(true);
+  // La página no se fue a ninguna parte.
+  await expect(f.locator("#pdf")).toHaveCount(1);
+  const h = await r.allHeaders();
+  expect(h["x-mae-web"]).toBeUndefined();
+  expect(h["origin"]).toBeUndefined();
+  await p.close();
+  if (test.info().project.name !== "firefox") return;
+  expect(h["sec-fetch-site"]).toBe("same-origin");
+  expect(h["sec-fetch-dest"]).toBe("document");
+});
+
+test("los clics en enlaces del marco los lleva la página: las notas, dentro; una página de la app, en esta pestaña (con Ctrl, en otra); lo demás, a otra pestaña sin opener; javascript:, a ninguna parte", async ({
   page,
 }) => {
   await abrir(page);
@@ -155,6 +310,7 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
     pintorDeMarco(contenedor, document.createElement("div")).pintar(
       `<a id="nota" href="#fn-1">1</a><div style="height: 5000px"></div><p id="fn-1">la nota</p>` +
         `<a id="fuera" href="/otra-pagina" rel="opener">fuera</a>` +
+        `<a id="app" href="/_/editor/kb-a/nodo/n2#h-uno">app</a>` +
         `<a id="js" href="javascript:parent.document.body.dataset.js = '1'">js</a>` +
         `<a id="datos" href="data:text/html,hola">datos</a>` +
         // Lo que no es un <a href> de HTML: un enlace de SVG con xlink:href y un <area>, los dos a
@@ -195,6 +351,36 @@ test("los clics en enlaces del marco los lleva la página: las notas, dentro; lo
     )
     .toBeGreaterThan(0);
   expect(nuevas).toHaveLength(0);
+  // Una página de la app: por el enrutador de la carcasa (un clic en un enlace propio de la página, que
+  // aquí se anota y no se sigue), en esta pestaña; con Ctrl, en otra, a la misma dirección.
+  await page.evaluate(() => {
+    const vistos: string[] = [];
+    (globalThis as unknown as { alEnrutador: string[] }).alEnrutador = vistos;
+    document.addEventListener("click", (e) => {
+      const a = (e.target as Element | null)?.closest("a");
+      if (!a) return;
+      e.preventDefault();
+      vistos.push(a.getAttribute("href") ?? "");
+    });
+  });
+  // La consulta de la vista (la del editor de pruebas, si la página la trae) va con la ruta.
+  const editorDeLaPagina = new URL(page.url()).searchParams.get("editor");
+  const conEditor = (ruta: string, ancla: string) =>
+    `${ruta}${editorDeLaPagina === null ? "" : `?editor=${encodeURIComponent(editorDeLaPagina)}`}${ancla}`;
+  await f.locator("#app").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (globalThis as unknown as { alEnrutador: string[] }).alEnrutador),
+    )
+    .toEqual([conEditor("/_/editor/kb-a/nodo/n2", "#h-uno")]);
+  expect(nuevas).toEqual([]);
+  await f.locator("#app").click({ modifiers: ["Control"] });
+  await abierta(
+    new RegExp(`${conEditor("/_/editor/kb-a/nodo/n2", "#h-uno").replace(/[?]/g, "\\?")}$`),
+  );
+  expect(
+    await page.evaluate(() => (globalThis as unknown as { alEnrutador: string[] }).alEnrutador),
+  ).toHaveLength(1);
   // javascript:: nada.
   await f.locator("#js").click();
   // Lo demás, a otra pestaña, sin opener aunque el enlace lo pida: el <a>, el <area> (sin imagen

@@ -1,4 +1,5 @@
 #+title: ADR-0019 — Un sistema de diseño compartido por el lector y el editor
+#+ESTADO_ADR: Propuesta
 
 * Estado
 

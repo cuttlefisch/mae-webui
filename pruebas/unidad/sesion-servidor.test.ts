@@ -11,12 +11,18 @@ import {
   type PedirConsulta,
   type PuertoSesion,
 } from "../../src/editor/sesion.ts";
+import { CORREO, TOPES } from "../../src/servicio/bff/configuracion.ts";
 import {
+  BUZON,
+  ESPERA_ALTA_MIN,
+  FirmaDelDemonio,
+  firmaEfectiva,
   leerYo,
   MENSAJE_FUERA,
   MENSAJE_SIN_SERVIDOR,
   type PedirYo,
   SesionDelServidor,
+  signsInKb,
 } from "../../src/editor/sesion-servidor.ts";
 
 const ORIGEN = "https://editor.example";
@@ -121,6 +127,22 @@ describe("SesionDelServidor", () => {
     expect(pedidos).toHaveLength(2);
   });
 
+  it("el estado de dentro lleva la espera del alta y el buzón, si /_/yo los dice (para la página de la clave)", async () => {
+    const { sesion } = servidor(() => ({
+      status: 200,
+      cuerpo: JSON.stringify({
+        ...YO,
+        esperaAltaMin: 20,
+        contactoAcceso: "acceso@empresa.example",
+      }),
+    }));
+    await sesion.refrescar();
+    expect(sesion.estado.alta).toEqual({ esperaMin: 20, contacto: "acceso@empresa.example" });
+    const sin = servidor(dentro).sesion;
+    await sin.refrescar();
+    expect("alta" in sin.estado).toBe(false);
+  });
+
   it("debeFirmar: un /_/yo sin «firmar» (un servidor que no lo dice) no apaga la firma", async () => {
     const { sesion } = servidor(dentro);
     await sesion.refrescar();
@@ -139,6 +161,52 @@ describe("SesionDelServidor", () => {
     await sesion.refrescar();
     expect(sesion.debeFirmar("kb-a")).toBe(true);
     expect(sesion.debeFirmar("kb-b")).toBe(false);
+  });
+
+  it("leerYo: la espera del alta y el buzón (sin ellos, nada); lo que no tiene su forma, no", () => {
+    expect(leerYo(JSON.stringify(YO)).alta).toEqual({});
+    expect(
+      leerYo(JSON.stringify({ ...YO, esperaAltaMin: 20, contactoAcceso: "acceso@empresa.example" }))
+        .alta,
+    ).toEqual({ esperaMin: 20, contacto: "acceso@empresa.example" });
+    for (const malo of [
+      { esperaAltaMin: 0 },
+      { esperaAltaMin: 241 },
+      { esperaAltaMin: 1.5 },
+      { esperaAltaMin: "20" },
+      { esperaAltaMin: null },
+      { contactoAcceso: "" },
+      { contactoAcceso: "sin-arroba" },
+      { contactoAcceso: "a@b.example?subject=x" },
+      {
+        contactoAcceso: `a@${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.${"e".repeat(62)}.example`,
+      },
+      { contactoAcceso: ["a@b.example"] },
+    ])
+      expect(() => leerYo(JSON.stringify({ ...YO, ...malo })), JSON.stringify(malo)).toThrow(
+        /forma/,
+      );
+  });
+
+  it("el buzón: la misma forma que admite el servidor (configuracion.ts)", () => {
+    for (const v of [
+      "it@empresa.example",
+      "a.b+c-d_e@sub.empresa.example",
+      "a@b.co",
+      "it",
+      "it@localhost",
+      "it@empresa.example.",
+      "it@-empresa.example",
+      "it @empresa.example",
+      "it%40@empresa.example",
+      '"it"@empresa.example',
+      "ñ@empresa.example",
+      "it@empresa.example\n",
+      `${"a".repeat(65)}@x.example`,
+    ])
+      expect(BUZON.test(v), v).toBe(CORREO.test(v));
+    expect(BUZON.source).toBe(CORREO.source);
+    expect(ESPERA_ALTA_MIN).toEqual(TOPES.esperaAlta);
   });
 
   it("leerYo: las KB en las que se firma (sin el campo, no se sabe); una lista que no es de kb-id, no", () => {
@@ -313,5 +381,71 @@ describe("la configuración «servidor»", () => {
         true,
       ),
     ).toThrow(/falta/);
+  });
+});
+
+describe("firmaEfectiva: el demonio solo puede añadir firma, nunca quitarla", () => {
+  it.each([
+    [true, true, true],
+    [true, false, true],
+    [true, undefined, true],
+    [false, true, true],
+    [false, false, false],
+    [false, undefined, undefined],
+  ] as const)("demonio %s, servidor %s: %s", (demonio, servidor, quiere) => {
+    expect(firmaEfectiva(demonio, servidor)).toBe(quiere);
+  });
+});
+
+describe("FirmaDelDemonio: lo que dijo session/hello, para debe y la barra de la clave", () => {
+  it("al empezar no exige nada: lo del servidor (sin saberlo, debe firma)", () => {
+    const fd = new FirmaDelDemonio();
+    expect(fd.debe(false)).toBe(false);
+    expect(fd.debe(true)).toBe(true);
+    expect(fd.debe(undefined)).toBe(true);
+    expect(fd.enKb(false)).toBe(false);
+    expect(fd.enKb(undefined)).toBeUndefined();
+  });
+  it("exigida: firma y la barra se muestra aunque el servidor diga que no; poner avisa solo si cambia", () => {
+    const fd = new FirmaDelDemonio();
+    expect(fd.poner(true)).toBe(true);
+    expect(fd.poner(true)).toBe(false);
+    expect(fd.debe(false)).toBe(true);
+    expect(fd.enKb(false)).toBe(true);
+    expect(fd.enKb(undefined)).toBe(true);
+    // Otra conexión que ya no la exige: vuelve a lo del servidor.
+    expect(fd.poner(false)).toBe(true);
+    expect(fd.debe(false)).toBe(false);
+  });
+});
+
+describe("signsInKb (la clave sola: ¿firma el editor en esta KB?)", () => {
+  /** Un /_/yo de mentira que contesta `r` y apunta lo que le piden. */
+  const yoQue = (r: { status: number; cuerpo: string } | Error) => {
+    const pedidos: { url: string; init: Parameters<PedirYo>[1] }[] = [];
+    const pedir: PedirYo = (url, init) => {
+      pedidos.push({ url, init });
+      if (r instanceof Error) return Promise.reject(r);
+      return Promise.resolve({ status: r.status, text: () => Promise.resolve(r.cuerpo) });
+    };
+    return { pedir, pedidos };
+  };
+  const yo = (mas: Record<string, unknown>) =>
+    yoQue({ status: 200, cuerpo: JSON.stringify({ ...YO, ...mas }) });
+  it("con «firmar», si la KB está; sin él, en todas (MAE_WEB_FIRMAR_KBS=*)", async () => {
+    const lista = yo({ firmar: ["docs", "notas"] });
+    expect(await signsInKb("docs", lista.pedir, ORIGEN)).toBe(true);
+    expect(await signsInKb("otra", lista.pedir, ORIGEN)).toBe(false);
+    expect(await signsInKb("otra", yo({ firmar: [] }).pedir, ORIGEN)).toBe(false);
+    expect(await signsInKb("otra", yo({}).pedir, ORIGEN)).toBe(true);
+    // Lo pide a /_/yo de su origen, como el SharedWorker, con la cabecera propia.
+    expect(lista.pedidos[0]?.url).toBe(`${ORIGEN}/_/yo`);
+    expect(lista.pedidos[0]?.init.headers).toEqual({ "X-Mae-Web": "1" });
+  });
+  it("sin sesión, un fallo o una forma que no vale: null, sin lanzar", async () => {
+    expect(await signsInKb("docs", yoQue({ status: 401, cuerpo: "" }).pedir, ORIGEN)).toBeNull();
+    expect(await signsInKb("docs", yoQue(new Error("red")).pedir, ORIGEN)).toBeNull();
+    expect(await signsInKb("docs", yoQue({ status: 200, cuerpo: "{}" }).pedir, ORIGEN)).toBeNull();
+    expect(await signsInKb("docs", yo({ firmar: "docs" }).pedir, ORIGEN)).toBeNull();
   });
 });

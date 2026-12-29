@@ -16,13 +16,16 @@
 //
 // Los tokens y los tickets no salen de aquí: ni en una URL, ni en un registro, ni a las pestañas (el
 // ticket va en el subprotocolo, que es donde lo pide MAE; nunca en la consulta).
+import { rpcErrorKind, rpcRequest } from "./rpc.ts";
 import {
+  CerradaAntesDelSaludo,
   comprobarTrama,
   conexionWebSocket,
   SesionRechazada,
   type WebSocketMinimo,
 } from "./conexion.ts";
 import type { Conexion, LimitesSesion } from "./proveedor.ts";
+import { esIdentificadorMae } from "../comun/ids.ts";
 
 type Mensaje = Record<string, unknown>;
 
@@ -131,13 +134,17 @@ export function urlTicket(urlWs: string): string {
   return u.href;
 }
 
-/** Los tickets del servidor (POST /_/ws/ticket en `origen`); se renueva con un ticket nuevo. */
+/**
+ * Los tickets del servidor (POST /_/ws/ticket en `origen`); se renueva con un ticket nuevo. Los pide el
+ * SharedWorker solo (conectar, reconectar, renovar): van marcados de fondo y no cuentan como actividad
+ * de la sesión.
+ */
 export function ticketsDelServidor(
   origen: string,
   pedir: PedirHttp = (u, i) => fetch(u, i),
 ): FuenteDeTicket {
   const url = new URL(RUTA_TICKET_SERVIDOR, origen).href;
-  const ticket = () => pedirTicket(url, null, pedir);
+  const ticket = () => pedirTicket(url, null, pedir, { "X-Mae-Web-Fondo": "1" });
   return { ticket, renovacion: async () => ({ ticket: await ticket() }) };
 }
 
@@ -161,6 +168,12 @@ export interface SaludoC {
   /** El plazo de la autorización (auth_deadline), en milisegundos desde 1970. */
   plazo: number;
   limites: LimitesSesion;
+  /**
+   * Si el demonio niega las operaciones de contenido sin firma en esta conexión (content_ops.signed:
+   * "required"; c-script-v4). Cualquier otra cosa, o sin el campo (un demonio que no lo dice): false,
+   * y se firma según la configuración del servidor.
+   */
+  firmaRequerida: boolean;
 }
 
 const natural = (v: unknown): v is number =>
@@ -180,7 +193,14 @@ export function leerSaludo(m: Mensaje): SaludoC | undefined {
   if (!Number.isFinite(ms) || typeof limites !== "object" || limites === null) return undefined;
   const { max_frame_bytes: trama, max_open_docs: docs } = limites;
   if (!natural(trama) || trama === 0 || !natural(docs)) return undefined;
-  return { principal, plazo: ms, limites: { maxBytesTrama: trama, maxDocs: docs } };
+  const ops = p["content_ops"] as Record<string, unknown> | null | undefined;
+  const firmaRequerida = typeof ops === "object" && ops !== null && ops["signed"] === "required";
+  return {
+    principal,
+    plazo: ms,
+    limites: { maxBytesTrama: trama, maxDocs: docs },
+    firmaRequerida,
+  };
 }
 
 export interface OpcionesC {
@@ -219,10 +239,15 @@ export const NEGATIVAS_TERMINALES: Readonly<Record<string, string>> = {
  * «Authorization: Bearer» y sin cookies; sin él, al servidor, con la cookie de la sesión y la cabecera
  * propia (X-Mae-Web: 1, que obliga a la comprobación previa de CORS desde otro origen).
  */
-async function pedirTicket(url: string, token: string | null, pedir: PedirHttp): Promise<string> {
+async function pedirTicket(
+  url: string,
+  token: string | null,
+  pedir: PedirHttp,
+  deMas: Record<string, string> = {},
+): Promise<string> {
   const r = await pedir(url, {
     method: "POST",
-    headers: token === null ? { "X-Mae-Web": "1" } : { Authorization: `Bearer ${token}` },
+    headers: token === null ? { "X-Mae-Web": "1", ...deMas } : { Authorization: `Bearer ${token}` },
     cache: "no-store",
     credentials: token === null ? "same-origin" : "omit",
     redirect: "error",
@@ -238,7 +263,7 @@ async function pedirTicket(url: string, token: string | null, pedir: PedirHttp):
   if (r.status !== 200) {
     // El cliente decide por kind (el guion de tramas); error, si no lo hay. Nada más del cuerpo.
     const tipo = typeof o["kind"] === "string" ? o["kind"] : o["error"];
-    const que = typeof tipo === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(tipo) ? ` ${tipo}` : "";
+    const que = typeof tipo === "string" && esIdentificadorMae(tipo) ? ` ${tipo}` : "";
     // Solo las propias: «constructor» o «toString» pasan la forma, pero no son una negativa.
     const terminal =
       typeof tipo === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, tipo)
@@ -294,6 +319,7 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
     const conexion = (s: SaludoC): ConexionC => ({
       principal: s.principal,
       limites: s.limites,
+      firmaRequerida: s.firmaRequerida,
       get plazo() {
         return plazoActual;
       },
@@ -328,13 +354,13 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
       const id = `r-${String(++renovaciones)}`;
       pendientes.add(id);
       if (socket.readyState === 1) {
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "session/renew", params }));
+        socket.send(JSON.stringify(rpcRequest("session/renew", params, id)));
       }
     };
 
-    base.alCerrar((motivo) => {
+    base.alCerrar((motivo, codigo) => {
       clearTimeout(plazoSaludo);
-      if (!saludo) rechazar(new Error(`se cerró antes de session/hello (${motivo})`));
+      if (!saludo) rechazar(new CerradaAntesDelSaludo(motivo, codigo));
     });
     base.alRecibir((m) => {
       if (!saludo) {
@@ -361,16 +387,15 @@ export async function conexionC(op: OpcionesC): Promise<ConexionC> {
         if (Number.isFinite(ms)) plazoActual = ms;
         else {
           // El tipo (data.kind) y el código; el token no está en la respuesta, pero tampoco se copia.
-          const e = m["error"] as { code?: unknown; data?: { kind?: unknown } } | null | undefined;
-          const kind = e?.data?.kind;
+          const e = m["error"] as { code?: unknown } | null | undefined;
+          const kind = rpcErrorKind(e);
           // A la consola, solo con la forma de un kind (sin saltos de línea ni un texto sin fin).
-          const tipo =
-            typeof kind === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(kind) ? ` ${kind}` : "";
+          const tipo = kind === undefined ? "" : ` ${kind}`;
           const codigo = typeof e?.code === "number" ? String(e.code) : "?";
           console.warn(`C: session/renew rechazado (${codigo}${tipo})`);
           // Una negativa que no se arregla renovando (desvinculada, fuera del grupo): se cierra ya,
           // y al reconectar /ws/ticket la dice (SesionRechazada), y el proveedor termina.
-          if (typeof kind === "string" && Object.hasOwn(NEGATIVAS_TERMINALES, kind)) {
+          if (kind !== undefined && Object.hasOwn(NEGATIVAS_TERMINALES, kind)) {
             base.cerrar();
           }
         }

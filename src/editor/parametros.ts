@@ -8,7 +8,10 @@
 // el demonio por el mismo origen que la página (/mae/ws: el servidor de Vite lo pasa al demonio). La URL
 // no elige otro: «transporte» y «puente» (los del puente de desarrollo, quitado) no cuentan.
 
-import { rutaDe, type Ruta } from "./rutas.ts";
+import type { Language } from "./idioma.ts";
+import { FLOOR_MODEL_NODE, rutaDe, type Ruta } from "./rutas.ts";
+import { HEADER_TEXT } from "./textos-cabecera.ts";
+import { esKbId } from "../comun/ids.ts";
 
 export interface Parametros {
   editor: string;
@@ -31,10 +34,7 @@ export interface Parametros {
  * Uno que no lo es (un punto que se coló al copiar el enlace, p. ej.) no se une a nada: el demonio
  * contestaría «no existe», y la página diría otra cosa.
  */
-const KB_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
-
-/** Si `kb` es un kb-id que el demonio acepta. */
-export const esKbValida = (kb: string): boolean => KB_ID.test(kb);
+export const esKbValida = (kb: string): boolean => esKbId(kb);
 
 /** Lo que lanza una página con una KB que no vale, para no seguir (exigirKbValida). */
 export class KbNoValida extends Error {
@@ -46,13 +46,18 @@ export class KbNoValida extends Error {
 
 /**
  * Para la página si la KB de la URL no vale: lo dice en `estado` (el #estado de la página, si lo hay)
- * y lanza KbNoValida, antes de abrir el SharedWorker o de pedir nada.
+ * y lanza KbNoValida, antes de abrir el SharedWorker o de pedir nada. `language`: el de la pantalla (sin
+ * leer el almacenamiento aquí: la página de la clave no lo toca).
  */
-export function exigirKbValida(p: Parametros, estado: HTMLElement | null): void {
+export function exigirKbValida(
+  p: Parametros,
+  estado: HTMLElement | null,
+  language: Language = "en",
+): void {
   if (esKbValida(p.kb)) return;
   if (estado !== null) {
     estado.dataset["estado"] = "bloqueado";
-    estado.textContent = "KB no válida: revisa el enlace (solo minúsculas, cifras y «-»)";
+    estado.textContent = HEADER_TEXT[language].invalidKb;
   }
   throw new KbNoValida();
 }
@@ -71,8 +76,26 @@ export function leerParametros(kb: string, busqueda: string): Parametros {
     editor,
     kb,
     url: `${RUTA_C}?${new URLSearchParams({ editor, kb }).toString()}`,
-    consulta: dicho === null ? "" : `?${new URLSearchParams({ editor }).toString()}`,
+    consulta: consultaDe(busqueda),
   };
+}
+
+/** Parametros.consulta de la consulta `busqueda` de la URL: "?editor=…" si la trae, y si no, nada. */
+export function consultaDe(busqueda: string): string {
+  const dicho = new URLSearchParams(busqueda).get("editor");
+  return dicho === null ? "" : `?${new URLSearchParams({ editor: dicho }).toString()}`;
+}
+
+/**
+ * `ruta` (una ruta propia, quizá con su ancla) con `consulta` (la de Parametros) delante del ancla, si
+ * no lleva ya una consulta. Para los enlaces del cuerpo de una página: su href no puede llevar consulta
+ * (la lista cerrada de mae-org, src/mae-org/lista-cerrada.ts), y la vista se la pone al ir.
+ */
+export function conConsulta(ruta: string, consulta: string): string {
+  const ancla = ruta.indexOf("#");
+  const sinAncla = ancla === -1 ? ruta : ruta.slice(0, ancla);
+  if (consulta === "" || sinAncla.includes("?")) return ruta;
+  return `${sinAncla}${consulta}${ancla === -1 ? "" : ruta.slice(ancla)}`;
 }
 
 /**
@@ -97,25 +120,40 @@ export function enlace(p: Parametros, v: VistaDeKb): string {
   return `${rutaDe(r)}${p.consulta}`;
 }
 
-/** El enlace al editor de un nodo. */
-export const enlaceEditor = (p: Parametros, nodo: string): string =>
-  enlace(p, { vista: "nodo", nodo });
+/**
+ * La vista de una página: la de su nodo, salvo la del mapa de las plantas (FLOOR_MODEL_NODE), que se ve
+ * en las plantas (su fuente es un bloque JSON; editarla sigue en /nodo/floor-model).
+ */
+export function vistaDePagina(nodo: string): VistaDeKb {
+  return nodo === FLOOR_MODEL_NODE ? { vista: "plantas" } : { vista: "nodo", nodo };
+}
+
+/** El enlace a una página desde el explorador, el índice o el grafo (vistaDePagina). */
+export const enlacePagina = (p: Parametros, nodo: string): string => enlace(p, vistaDePagina(nodo));
+
+/**
+ * El enlace a una revisión de un nodo (?revision=): su texto congelado, de solo lectura. Siempre su
+ * nodo, también el del mapa de las plantas (vistaDePagina no enseña revisiones).
+ */
+export function enlaceDeRevision(p: Parametros, nodo: string, revision: string): string {
+  const base = enlace(p, { vista: "nodo", nodo });
+  return `${base}${base.includes("?") ? "&" : "?"}revision=${encodeURIComponent(revision)}`;
+}
 
 /** El enlace al índice de la KB. */
 export const enlaceIndice = (p: Parametros): string => enlace(p, { vista: "indice" });
 
-/** El enlace a la revisión de documentos de la KB. */
-export const enlaceRevision = (p: Parametros): string => enlace(p, { vista: "revisiones" });
-
-/** El enlace a la página de la clave (ADR-0017): con el mismo SharedWorker, la misma sesión. */
-export const enlaceClave = (p: Parametros): string => enlace(p, { vista: "clave" });
-
 /**
- * El enlace a lo mismo en el lector (el servicio de lectura), si está configurado: `base` es su origen
- * (http o https, sin ruta, consulta ni ancla); `nodo`, la página de un nodo, y sin él, el índice de la
- * KB. Sin base, o con una que no es un origen, no hay enlace (null).
+ * El enlace a lo mismo en el lector: `nodo`, la página de un nodo, y sin él, la portada de la KB.
+ * - Sin `base` (lo desplegado): el lector del servidor, en el mismo origen, /kb/<kb>/<id> y /kb/<kb>/
+ *   (bff/lector.ts y bff/rutas.ts rutaDelLector, con la misma codificación). Antes no había enlace.
+ * - Con `base` (MAE_WEB_LECTOR_URL, un servicio de lectura aparte; el del desarrollo se retiró): su
+ *   origen (http o https, sin ruta, consulta ni ancla) y sus rutas, /<kb>/<id>. Una base que no es un
+ *   origen: sin enlace (null).
  */
 export function enlaceLector(base: string, kb: string, nodo?: string): string | null {
+  if (base === "")
+    return `/kb/${encodeURIComponent(kb)}/${nodo === undefined ? "" : encodeURIComponent(nodo)}`;
   let u: URL;
   try {
     u = new URL(base);

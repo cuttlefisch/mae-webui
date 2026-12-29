@@ -1,0 +1,4 @@
+issuer	subject	fingerprint	kind	bound_by	bound_at
+http://localhost:9476/application/o/mae-web-lector/	47d3480f1f0492f0527d1a04d66e46b476aa04db8c01384fa64f30dfec4b1ba9	SHA256:huella-de-prueba-4	person	admin	1798543379
+http://localhost:9476/application/o/mae-web-lector/	b406986961b9879c9bdbc9b5c9d89ce06f102fb4a782679afed725d689ca5e9b	SHA256:huella-de-prueba-2	person	admin	1798543374
+http://localhost:9476/application/o/mae-web-lector/	bddcd21357a5d7a2311604d8b9414d27b71f96da3f39a8e17698ea22abcc583a	SHA256:huella-de-prueba-3	person	admin	1798543377

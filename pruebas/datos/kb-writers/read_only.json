@@ -1,0 +1,265 @@
+{
+  "capabilities_read_only": {
+    "encryption": "none",
+    "floor_map": false,
+    "highlight_languages": [
+      {
+        "aliases": [
+          "sh",
+          "shell",
+          "zsh"
+        ],
+        "name": "bash"
+      },
+      {
+        "aliases": [],
+        "name": "c"
+      },
+      {
+        "aliases": [
+          "c++",
+          "cxx",
+          "cc"
+        ],
+        "name": "cpp"
+      },
+      {
+        "aliases": [],
+        "name": "dockerfile"
+      },
+      {
+        "aliases": [
+          "golang"
+        ],
+        "name": "go"
+      },
+      {
+        "aliases": [
+          "dosini"
+        ],
+        "name": "ini"
+      },
+      {
+        "aliases": [
+          "js"
+        ],
+        "name": "javascript"
+      },
+      {
+        "aliases": [
+          "jsonc"
+        ],
+        "name": "json"
+      },
+      {
+        "aliases": [
+          "md"
+        ],
+        "name": "markdown"
+      },
+      {
+        "aliases": [],
+        "name": "nginx"
+      },
+      {
+        "aliases": [
+          "ps1",
+          "pwsh"
+        ],
+        "name": "powershell"
+      },
+      {
+        "aliases": [
+          "py"
+        ],
+        "name": "python"
+      },
+      {
+        "aliases": [
+          "rb"
+        ],
+        "name": "ruby"
+      },
+      {
+        "aliases": [],
+        "name": "rust"
+      },
+      {
+        "aliases": [
+          "scm"
+        ],
+        "name": "scheme"
+      },
+      {
+        "aliases": [],
+        "name": "sql"
+      },
+      {
+        "aliases": [
+          "tf",
+          "hcl"
+        ],
+        "name": "terraform"
+      },
+      {
+        "aliases": [],
+        "name": "toml"
+      },
+      {
+        "aliases": [],
+        "name": "tsx"
+      },
+      {
+        "aliases": [
+          "ts"
+        ],
+        "name": "typescript"
+      },
+      {
+        "aliases": [
+          "yml"
+        ],
+        "name": "yaml"
+      }
+    ],
+    "kb_id": "ek",
+    "read_only": true,
+    "searchable": true,
+    "seed": null
+  },
+  "capabilities_writable": {
+    "encryption": "none",
+    "floor_map": false,
+    "highlight_languages": [
+      {
+        "aliases": [
+          "sh",
+          "shell",
+          "zsh"
+        ],
+        "name": "bash"
+      },
+      {
+        "aliases": [],
+        "name": "c"
+      },
+      {
+        "aliases": [
+          "c++",
+          "cxx",
+          "cc"
+        ],
+        "name": "cpp"
+      },
+      {
+        "aliases": [],
+        "name": "dockerfile"
+      },
+      {
+        "aliases": [
+          "golang"
+        ],
+        "name": "go"
+      },
+      {
+        "aliases": [
+          "dosini"
+        ],
+        "name": "ini"
+      },
+      {
+        "aliases": [
+          "js"
+        ],
+        "name": "javascript"
+      },
+      {
+        "aliases": [
+          "jsonc"
+        ],
+        "name": "json"
+      },
+      {
+        "aliases": [
+          "md"
+        ],
+        "name": "markdown"
+      },
+      {
+        "aliases": [],
+        "name": "nginx"
+      },
+      {
+        "aliases": [
+          "ps1",
+          "pwsh"
+        ],
+        "name": "powershell"
+      },
+      {
+        "aliases": [
+          "py"
+        ],
+        "name": "python"
+      },
+      {
+        "aliases": [
+          "rb"
+        ],
+        "name": "ruby"
+      },
+      {
+        "aliases": [],
+        "name": "rust"
+      },
+      {
+        "aliases": [
+          "scm"
+        ],
+        "name": "scheme"
+      },
+      {
+        "aliases": [],
+        "name": "sql"
+      },
+      {
+        "aliases": [
+          "tf",
+          "hcl"
+        ],
+        "name": "terraform"
+      },
+      {
+        "aliases": [],
+        "name": "toml"
+      },
+      {
+        "aliases": [],
+        "name": "tsx"
+      },
+      {
+        "aliases": [
+          "ts"
+        ],
+        "name": "typescript"
+      },
+      {
+        "aliases": [
+          "yml"
+        ],
+        "name": "yaml"
+      }
+    ],
+    "kb_id": "ek",
+    "read_only": false,
+    "searchable": true,
+    "seed": null
+  },
+  "description": "kb/query.capabilities for one KB before and after `mae-daemon kb set-writers --kb-id <id> --none`, and the error any content write to it then gets (kb/node_update, sync/update, kb/collection_node_add/remove, kb/history.rollback), signed or unsigned, by any member. An attachment upload is refused over HTTP instead: kb-writers/upload_read_only.json.",
+  "write_refused": {
+    "code": -32603,
+    "data": {
+      "kind": "kb_read_only"
+    }
+  }
+}

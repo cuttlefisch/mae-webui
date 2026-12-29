@@ -28,29 +28,44 @@ ARG MAE_WEB_LECTOR_URL=""
 # La versión (el commit de la imagen, como la del servidor, más abajo): el pie de la columna izquierda.
 ARG MAE_WEB_VERSION=desarrollo
 RUN npm run construir:editor
+# El código del servidor, sin el cliente de desarrollo del demonio (sin comprobación TLS, con la huella
+# fijada; lo usan desarrollo/ y pruebas/): se quita aquí y la imagen copia lo que queda. Quitarlo con un
+# RUN rm en la imagen lo dejaba en la capa del COPY de antes.
+RUN cp -a src /servidor-src \
+ && rm /servidor-src/demonio/conexion.ts /servidor-src/demonio/identidad.ts /servidor-src/demonio/marcos.ts
 
 # --- Lo que corre: Node, el código del servidor y el editor construido. Ningún paquete de npm: el
 # servidor solo usa los módulos de Node (pruebas/test_imagen.py lo comprueba). Node ejecuta el
 # TypeScript tal cual (quita los tipos al cargar), sin escribir nada. ---
 FROM ${NODE_IMAGE}
+# Sin herramientas de desarrollo: la imagen de Node trae npm, npx, corepack y yarn, y aquí no
+# hacen falta (nada se instala al correr). scripts/probar-imagen.sh comprueba que no están y que los
+# paquetes del sistema son los de pruebas/datos/imagen/paquetes.txt.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 # package.json: "type": "module" (los .ts son módulos ES).
 COPY package.json LICENSE ./
-COPY src/ src/
+# Sin el cliente de desarrollo del demonio, que el servidor no carga (pruebas/unidad/imagen-servidor.test.ts).
+COPY --from=construccion /servidor-src/ src/
 COPY --from=construccion /src/dist-editor/ dist-editor/
 # Todo es de root (644/755): node (uid 1000), con quien corre, no puede cambiar nada de esto.
 USER node
 # La construcción que escribe cada línea del registro de actividad (docs/despliegue.org): el commit,
 # --build-arg MAE_WEB_VERSION=<commit>. Sin él, «desarrollo».
 ARG MAE_WEB_VERSION=desarrollo
+# El puerto interno (src/servicio/bff/interno.ts): la salud y las métricas, que el proxy no publica.
 ENV NODE_ENV=production \
     MAE_WEB_ESCUCHA=0.0.0.0 \
     MAE_WEB_PUERTO=8080 \
+    MAE_WEB_INTERNO_PUERTO=9464 \
     MAE_WEB_VERSION=${MAE_WEB_VERSION}
-EXPOSE 8080
-# GET /_/ sin sesión: la página de entrar (200, con su enlace a /_/entrar), del propio servidor, sin
-# preguntar al proveedor ni al demonio. Si se cambia MAE_WEB_ESCUCHA a una dirección que no es la de todas, esto no
-# llega (docs/despliegue.org).
+EXPOSE 8080 9464
+# GET /salud/vivo del puerto interno: 200 mientras el proceso atiende, sin preguntar al proveedor ni al
+# demonio (que el demonio conteste es /salud/listo, para quien reparte, no para reiniciar). Si
+# MAE_WEB_INTERNO_ESCUCHA (o MAE_WEB_ESCUCHA) es una dirección que no es la de todas ni 127.0.0.1, esto
+# no llega (docs/despliegue.org).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.MAE_WEB_PUERTO}/_/`, { redirect: 'manual' }).then(async (r) => process.exit(r.status === 200 && (await r.text()).includes('href=\"/_/entrar\"') ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.MAE_WEB_INTERNO_PUERTO}/salud/vivo`, { redirect: 'manual' }).then(async (r) => process.exit(r.status === 200 && (await r.text()).trim() === '{\"vivo\":true}' ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "src/servicio/bff/principal.ts"]

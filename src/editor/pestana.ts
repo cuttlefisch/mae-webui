@@ -33,10 +33,40 @@ type Pendiente =
   | { t: "conjunto"; campo: Conjunto; op: "poner" | "quitar"; valor: string }
   | { t: "marca"; campo: Marca; valor: string | null }
   | { t: "propiedad"; clave: string; valor: string | null };
-import type { CambioSerial, DePestana, DeTrabajador, ModoNodo, NodoDelIndice } from "./mensajes.ts";
+import type {
+  CambioSerial,
+  DePestana,
+  DeTrabajador,
+  ModoNodo,
+  Motivo,
+  NodoDelIndice,
+} from "./mensajes.ts";
 import { ponerPresencia, presencias, quitarPresencia } from "./presencia-cm.ts";
 
+/** El estado de la sesión como le llega a la pestaña. */
+export interface EstadoDePestana {
+  estado: string;
+  /** Lo que se enseña; lo que se decide, por `motivo`. */
+  detalle?: string;
+  motivo?: Motivo;
+  pendiente?: boolean;
+}
+
+/** Una página que no se abrió, con por qué terminó la sesión si fue por eso. */
+export class PaginaNoAbierta extends Error {
+  readonly motivoSesion: Motivo | undefined;
+  constructor(mensaje: string, motivoSesion?: Motivo) {
+    super(mensaje);
+    this.motivoSesion = motivoSesion;
+  }
+}
+
 /** Lo que se usa del puerto de la pestaña (un MessagePort). */
+/** No se abrió: la página no está en la KB (borrada, en la papelera, o una dirección mal escrita). */
+export class PaginaFueraDeKb extends Error {
+  override name = "PaginaFueraDeKb";
+}
+
 export interface PuertoPestana {
   postMessage(m: DePestana): void;
   addEventListener(tipo: "message", f: (e: { data: unknown }) => void): void;
@@ -620,11 +650,12 @@ export class ClientePestana {
     }
   >();
   readonly idPestana: string;
-  estado: { estado: string; detalle?: string; pendiente?: boolean } = { estado: "conectando" };
-  alCambiarEstado: (e: { estado: string; detalle?: string; pendiente?: boolean }) => void = () =>
-    undefined;
+  estado: EstadoDePestana = { estado: "conectando" };
+  alCambiarEstado: (e: EstadoDePestana) => void = () => undefined;
   /** Los nodos de la KB, si se pidió el índice (pedirIndice): ahora y cada vez que cambien. */
   alIndice: (nodos: NodoDelIndice[]) => void = () => undefined;
+  /** La lista de nodos no llega: por qué (undefined: vuelve a llegar). Solo tras pedirIndice. */
+  alFallarIndice: (motivo: string | undefined) => void = () => undefined;
 
   constructor(
     puerto: PuertoPestana,
@@ -657,6 +688,7 @@ export class ClientePestana {
       this.estado = {
         estado: m.estado,
         ...(m.detalle === undefined ? {} : { detalle: m.detalle }),
+        ...(m.motivo === undefined ? {} : { motivo: m.motivo }),
         ...(m.pendiente === undefined ? {} : { pendiente: m.pendiente }),
       };
       this.alCambiarEstado(this.estado);
@@ -664,6 +696,10 @@ export class ClientePestana {
     }
     if (m.t === "indice") {
       this.alIndice(m.nodos);
+      return;
+    }
+    if (m.t === "indice-fallo") {
+      this.alFallarIndice(m.motivo);
       return;
     }
     if (m.t === "leido") {
@@ -678,7 +714,12 @@ export class ClientePestana {
       this.esperando.delete(m.nodo);
       if (m.t === "abierto")
         w?.ok({ texto: m.texto, version: m.version, modo: m.modo, campos: m.campos });
-      else w?.mal(new Error(m.mensaje));
+      else
+        w?.mal(
+          m.motivo === "retirado"
+            ? new PaginaFueraDeKb(m.mensaje)
+            : new PaginaNoAbierta(m.mensaje, m.motivoSesion),
+        );
       return;
     }
     this.nodos.get(m.nodo)?.recibir(m);
@@ -721,6 +762,11 @@ export class ClientePestana {
   cerrar(id: string): void {
     this.nodos.delete(id);
     this.puerto.postMessage({ t: "cerrar", nodo: id });
+  }
+
+  /** Asks again to join a KB that answered not_member (no-access.ts). */
+  retryAccess(): void {
+    this.puerto.postMessage({ t: "retry-access" });
   }
 
   /** Pide la lista de nodos de la KB: llega a alIndice ahora (si se sabe) y cada vez que cambie. */

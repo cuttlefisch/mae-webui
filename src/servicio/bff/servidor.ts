@@ -6,11 +6,25 @@ import { createServer as createServerTls } from "node:https";
 import type { Duplex } from "node:stream";
 import { COOKIE_SESION, atenderSesion, cookie } from "../sesion/rutas.ts";
 import { Sesiones, type OpcionesSesiones } from "../sesion/sesiones.ts";
-import { atenderLector, comprobarLector, paginaClaveDe, type OpcionesLector } from "./lector.ts";
+import {
+  atenderLector,
+  comprobarLector,
+  paginaAppDe,
+  paginaClaveDe,
+  type OpcionesLector,
+} from "./lector.ts";
 import { crearEstaticos, rutaDelEditor } from "./estaticos.ts";
-import { crearPasarela } from "./pasarela.ts";
+import { alAcabar, type LineasPendientes } from "./guardas.ts";
+import { crearPasarela, type Firmar } from "./pasarela.ts";
 import { crearRevisiones } from "./pasarela-revisiones.ts";
-import { crearRegistro, type OpcionesRegistro } from "./registro.ts";
+import { crearInterno, crearMetricas, crearSonda, procesoActual, type Clase } from "./interno.ts";
+import { redireccionAntigua, type OpcionesAntiguas } from "./antiguas.ts";
+import {
+  crearRegistro,
+  recordarDireccion,
+  resultadoDeEstado,
+  type OpcionesRegistro,
+} from "./registro.ts";
 import { RUTA_PROPIA, volverA } from "./volver.ts";
 import { PLAZO_CIERRE_MS, crearWs, rechazarSubida } from "./ws.ts";
 
@@ -23,6 +37,12 @@ export interface OpcionesServidor {
   sesiones: OpcionesSesiones;
   /** Adónde se va al entrar (una ruta propia). */
   inicio?: string;
+  /** Las direcciones del sitio de antes (antiguas.ts): una 301 al lector. */
+  antiguas?: OpcionesAntiguas;
+  /** A quién escribir si no se puede abrir una página con la clave ya vinculada (un buzón; lector.ts). */
+  contactoAcceso?: string;
+  /** Cuántos minutos espera la página de la clave el alta tras vincular (/_/yo; clave-vista.ts). */
+  esperaAltaMin?: number;
   plazoMs?: number;
   /**
    * TLS en el propio servidor (el de desarrollo, desarrollo/bff.ts: las cookies __Host- piden un origen
@@ -38,8 +58,8 @@ export interface OpcionesServidor {
   editor?: {
     origenes: readonly string[];
     construccion?: string;
-    /** Las KB en las que el editor firma cada edición (/_/yo, «firmar»; ADR-0017). */
-    firmar?: readonly string[];
+    /** Las KB en las que el editor firma cada edición, o TODAS (/_/yo, «firmar»; ADR-0017). */
+    firmar?: Firmar;
   };
   /**
    * El registro de actividad (registro.ts): una línea JSON por evento en la salida
@@ -47,6 +67,12 @@ export interface OpcionesServidor {
    * configuración lo pone siempre que no se apague (MAE_WEB_REGISTRO=0).
    */
   registro?: OpcionesRegistro;
+  /**
+   * La salud y las métricas (interno.ts; docs/despliegue.org): con esto, crearServidor devuelve
+   * `atenderInterno`, que principal.ts pone en un segundo puerto, el que el proxy no publica. Sin
+   * esto, nada se mide. `token`: el de /metricas (sin él, /metricas no pide nada).
+   */
+  interno?: { version: string; token?: string };
 }
 
 /** Una ruta de este mismo servidor (volver.ts). */
@@ -65,6 +91,8 @@ export function crearServidor(o: OpcionesServidor): {
   cerrar: () => void;
   /** Las cuentas del registro de actividad (lo omitido, lo perdido), una sola vez: antes de salir. */
   cuentasFinales: () => void;
+  /** Lo que atiende el puerto interno (interno.ts), o null sin `interno`. */
+  atenderInterno: ((req: IncomingMessage, res: ServerResponse) => void) | null;
 } {
   const origen = new URL(o.origen);
   if (origen.origin !== o.origen) throw new Error("origen tiene que ser un origen exacto");
@@ -96,7 +124,15 @@ export function crearServidor(o: OpcionesServidor): {
     },
     ...(o.plazoMs === undefined ? {} : { plazoMs: o.plazoMs }),
     // La pista de la clave en la 404, solo si este servidor sirve el editor (y su página de la clave).
-    ...(o.editor === undefined ? {} : { paginaClave: paginaClaveDe, origen: o.origen }),
+    // Y la app (ADR-0023), para las KB con la revisión encendida: también solo con el editor.
+    ...(o.editor === undefined
+      ? {}
+      : {
+          paginaClave: paginaClaveDe,
+          paginaApp: paginaAppDe,
+          origen: o.origen,
+          ...(o.contactoAcceso === undefined ? {} : { contactoAcceso: o.contactoAcceso }),
+        }),
     ...conRegistro,
   };
   comprobarLector(lector);
@@ -110,6 +146,8 @@ export function crearServidor(o: OpcionesServidor): {
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
           ...conRegistro,
         });
+  // Las líneas de lo que se pasó al demonio y aún no acabó: se escriben al parar, antes de salir.
+  const pendientes: LineasPendientes = new Set();
   const pasarela =
     o.editor === undefined
       ? null
@@ -119,9 +157,12 @@ export function crearServidor(o: OpcionesServidor): {
           audiencia: o.sesiones.oidc.audienciaDemonio,
           origenes: o.editor.origenes,
           firmar: o.editor.firmar ?? [],
+          ...(o.contactoAcceso === undefined ? {} : { contactoAcceso: o.contactoAcceso }),
+          ...(o.esperaAltaMin === undefined ? {} : { esperaAltaMin: o.esperaAltaMin }),
           sesiones,
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
           ...conRegistro,
+          pendientes,
         });
   const revisiones =
     o.editor === undefined
@@ -132,6 +173,7 @@ export function crearServidor(o: OpcionesServidor): {
           sesiones,
           idDeSesion: (req) => cookie(req, COOKIE_SESION),
           ...conRegistro,
+          pendientes,
         });
   const conSesion = (req: IncomingMessage) => sesiones.de(cookie(req, COOKIE_SESION)) !== null;
   const estaticos =
@@ -159,18 +201,64 @@ export function crearServidor(o: OpcionesServidor): {
     res.end();
     return true;
   };
+  /**
+   * Una dirección del sitio de antes (antiguas.ts): una 301 a la misma página en el lector, sin
+   * preguntar si existe. No depende de la cookie; la caché la guarda un día, no para siempre (una
+   * configuración equivocada no se queda en los navegadores).
+   */
+  const antigua = (req: IncomingMessage, res: ServerResponse): boolean => {
+    if (o.antiguas === undefined) return false;
+    if (req.method !== "GET" && req.method !== "HEAD") return false;
+    const destino = redireccionAntigua(req.url ?? "/", o.antiguas);
+    if (destino === null) return false;
+    res.writeHead(301, {
+      Location: destino,
+      "Cache-Control": "public, max-age=86400",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "0",
+    });
+    res.end();
+    return true;
+  };
   /** Las respuestas a medias: al parar, cierran su conexión (una keep-alive esperaría a su plazo, 5 s). */
   const enCurso = new Set<ServerResponse>();
+  let parando = false;
+  const metricas =
+    o.interno === undefined
+      ? null
+      : crearMetricas({
+          version: o.interno.version,
+          proceso: procesoActual(Math.floor(Date.now() / 1000)),
+        });
   const atender = (req: IncomingMessage, res: ServerResponse) => {
+    // La dirección, leída ya: una línea que se escribe con el socket ya destruido la tendría vacía.
+    recordarDireccion(req);
     enCurso.add(res);
-    res.once("close", () => {
+    // Quién contestó (interno.ts, CLASES): lo pone cada rama al quedarse con la petición.
+    let clase: Clase = "lector";
+    const desde = performance.now();
+    // Al acabar la respuesta o cortarse su conexión (con dos en tubería, la segunda no emite «close»):
+    // si no, se quedaría en curso para siempre y la parada la esperaría.
+    alAcabar(res, () => {
       enCurso.delete(res);
+      // Acabada si se escribió entera; si no, la conexión se cortó antes (o se destruyó).
+      metricas?.peticion(
+        clase,
+        res.writableFinished ? res.statusCode : null,
+        (performance.now() - desde) / 1000,
+      );
     });
     void (async () => {
+      clase = "ticket";
       if (ws?.ticket(req, res) === true) return;
+      clase = "pasarela";
       if (pasarela?.atender(req, res) === true) return;
+      clase = "revisiones";
       if (revisiones?.atender(req, res) === true) return;
+      clase = "estaticos";
       if (estaticos?.atender(req, res) === true) return;
+      clase = "sesion";
       if (
         await atenderSesion(
           { sesiones, origen: o.origen, inicio, volverA: volver, ...conRegistro },
@@ -179,12 +267,21 @@ export function crearServidor(o: OpcionesServidor): {
         )
       )
         return;
+      clase = "raiz";
       if (raiz(req, res)) return;
+      clase = "antigua";
+      if (antigua(req, res)) return;
+      clase = "lector";
       await atenderLector(lector, req, res);
     })().catch((e: unknown) => {
+      clase = "fallo";
       console.error("servidor:", e instanceof Error ? e.name : "error");
       if (!res.headersSent) {
-        res.writeHead(500, { "Content-Length": "0", "Cache-Control": "private, no-store" });
+        res.writeHead(500, {
+          "Content-Length": "0",
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
         res.end();
       } else res.destroy();
     });
@@ -202,7 +299,7 @@ export function crearServidor(o: OpcionesServidor): {
       evento: "edicion_conexion",
       fase: "rechazada",
       req,
-      resultado: "denegado",
+      resultado: resultadoDeEstado(404),
       estado: 404,
     });
   });
@@ -216,6 +313,9 @@ export function crearServidor(o: OpcionesServidor): {
   // parada), al salir (cuentasFinales, desde principal.ts). repasar(true) vacía lo que cuenta: dos
   // veces no repiten nada.
   const cuentasFinales = () => {
+    // Lo que se pasó al demonio y aún no acabó (la parada cortó las conexiones): su línea, con lo que se
+    // sepa, antes de salir.
+    for (const escribir of [...pendientes]) escribir();
     registro?.repasar(true);
   };
   servidor.on("close", () => {
@@ -224,11 +324,28 @@ export function crearServidor(o: OpcionesServidor): {
     cuentasFinales();
   });
   const cerrar = () => {
+    // Desde ya, /salud/listo dice 503, mientras acaban las peticiones a medias; sin ninguna, el
+    // proceso sale enseguida y el puerto interno deja de contestar (quien vigila lo ve caído).
+    parando = true;
     // Las que están a medias acaban, pero con «Connection: close» (writeHead mezcla lo de setHeader).
     for (const r of enCurso) if (!r.headersSent) r.setHeader("Connection", "close");
     servidor.close();
     servidor.closeIdleConnections();
     ws?.cerrarTodo();
   };
-  return { servidor, sesiones, cerrar, cuentasFinales };
+  const atenderInterno =
+    o.interno === undefined || metricas === null
+      ? null
+      : crearInterno({
+          metricas,
+          medidas: () => ({
+            sesiones: sesiones.cuantas,
+            websockets: ws?.abiertas ?? 0,
+            registroPerdidas: registro?.perdidas ?? null,
+          }),
+          sonda: crearSonda({ demonio: o.demonio, ahora: () => performance.now() }),
+          ...(o.interno.token === undefined ? {} : { token: o.interno.token }),
+          parando: () => parando,
+        });
+  return { servidor, sesiones, cerrar, cuentasFinales, atenderInterno };
 }
