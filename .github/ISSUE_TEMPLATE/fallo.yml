@@ -1,0 +1,41 @@
+name: Fallo
+description: Algo no funciona como debería.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Un fallo de seguridad no va aquí: ver SECURITY.md (notificación privada).
+        No pegues tokens, contraseñas, nombres de máquinas ni datos de personas.
+  - type: textarea
+    id: que
+    attributes:
+      label: Qué pasa
+      description: Lo que ves, y lo que esperabas ver.
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Cómo reproducirlo
+      description: Los pasos, desde el principio.
+      placeholder: |
+        1. …
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión
+      description: El commit de mae-web y la versión de mae-daemon.
+  - type: input
+    id: navegador
+    attributes:
+      label: Navegador y sistema
+  - type: textarea
+    id: registros
+    attributes:
+      label: Mensajes o registros
+      description: Lo que dicen la consola del navegador o el servidor, sin secretos.
+      render: text

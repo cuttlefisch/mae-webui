@@ -1,0 +1,72 @@
+# Las comprobaciones de cada pull request y de main que no necesitan el demonio ni el proveedor de
+# identidad: tipos, linter, formato, pruebas unitarias, las de Python, los enlaces, el estado y los ADR,
+# y gitleaks. Las de navegador y de entorno (con mae-daemon y authentik de verdad) se corren aparte
+# (docs/contribuir.org). Las acciones, fijadas por commit; las imágenes, por digest.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: Tipos, linter, formato y pruebas unitarias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=1536
+      - run: npm run format
+      - run: npx --no-install vitest run
+        env:
+          FC_VECES: "5"
+
+  python:
+    name: Python, enlaces, estado y ADR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python3 -m unittest discover -s pruebas -v
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+      - run: python3 scripts/comprobar-enlaces.py
+      - run: python3 -I scripts/comprobar-estado.py
+      - run: python3 -I scripts/comprobar-adrs.py
+
+  gitleaks:
+    name: Secretos (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: gitleaks sobre el árbol
+        run: >-
+          docker run --rm --network none -v "$PWD":/repo:ro
+          zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          dir /repo --no-banner --redact -c /repo/.gitleaks.toml
