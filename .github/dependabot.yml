@@ -1,14 +1,15 @@
+# Solo las actualizaciones de seguridad: las dependencias se fijan a mano, con versión exacta e integrity
+# (CONTRIBUTING.md, docs/contribuir.org). Con open-pull-requests-limit: 0 Dependabot no abre las de versión;
+# las de seguridad las sigue abriendo (dependen de «Dependabot security updates», en la configuración).
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      desarrollo:
-        dependency-type: development
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0

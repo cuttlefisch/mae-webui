@@ -11,6 +11,6 @@
 
 ## Comprobaciones
 
-- [ ] Commits firmados.
+- [ ] Commits firmados por tu propia identidad, verificables en GitHub (si los hizo un agente de IA: su identidad «(agente)» y su clave, sin líneas de atribución; ver CONTRIBUTING.md).
 - [ ] Sin secretos, datos de personas ni detalles de una instalación concreta.
 - [ ] Si cambia una decisión de arquitectura: su ADR o su enmienda.
