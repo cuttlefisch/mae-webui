@@ -11,6 +11,10 @@
 // - Si el código entró lo dice la etapa que authentik sirve después, no que un campo desaparezca en un plazo
 //   fijo: otra etapa es que entró; la del código otra vez, que no, y se dice en seguida. Un servidor lento
 //   (36 s del clic a la app, traza del 29/12) no es un fallo.
+// - Que la página deje la del flujo de authentik tras el código también es que entró: en Chromium, la página se
+//   va a la aplicación unos 300 ms después de recibir la etapa siguiente, y el cuerpo de esa respuesta ya no se
+//   puede leer (29/12, c35b11a: diez entradas buenas esperaron hasta el tope de la prueba). La etapa del código
+//   otra vez no se va de la página, así que esa sí se lee.
 
 /** La etapa de authentik que pide el código TOTP. */
 export const CODE_STAGE = "ak-stage-authenticator-validate";
@@ -43,9 +47,18 @@ export class CodeWait {
 
   /** El ejecutor sirvió una etapa (el `component` de su JSON). Solo cuenta la que llega después del código. */
   stageServed(component: string): void {
+    this.decide(component === CODE_STAGE ? "repeated" : "accepted");
+  }
+
+  /** La página dejó la del flujo de authentik (navegó fuera de él). Tras el código, es que entró. */
+  pageLeftFlow(): void {
+    this.decide("accepted");
+  }
+
+  private decide(v: Verdict): void {
     if (!this.codeSent || this.verdictGiven !== undefined) return;
-    this.verdictGiven = component === CODE_STAGE ? "repeated" : "accepted";
-    for (const f of this.onVerdict.splice(0)) f(this.verdictGiven);
+    this.verdictGiven = v;
+    for (const f of this.onVerdict.splice(0)) f(v);
   }
 
   /** Verdadero cuando el código puede salir: la página pidió su reto y esa petición acabó. */
@@ -59,7 +72,8 @@ export class CodeWait {
     return new Promise((r) => this.onReady.push(r));
   }
 
-  /** Se resuelve con la primera etapa servida tras el código: «accepted» (entró) o «repeated» (no entró). */
+  /** Se resuelve con lo primero que pase tras el código: otra etapa o la página fuera del flujo, «accepted»
+   * (entró); la etapa del código otra vez, «repeated» (no entró). */
   verdict(): Promise<Verdict> {
     if (this.verdictGiven !== undefined) return Promise.resolve(this.verdictGiven);
     return new Promise((r) => this.onVerdict.push(r));

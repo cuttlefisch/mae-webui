@@ -10,7 +10,14 @@
 // ellos, nunca el token).
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { expect, type Browser, type Page, type Request, type Response } from "@playwright/test";
+import {
+  expect,
+  type Browser,
+  type Frame,
+  type Page,
+  type Request,
+  type Response,
+} from "@playwright/test";
 import {
   akShell,
   CLIENTE,
@@ -72,7 +79,14 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
       })
       .catch(() => undefined);
   };
+  // La página fuera del flujo de authentik (a la aplicación, o a su /if/user/): en Chromium, el cuerpo de la
+  // etapa siguiente ya no se lee cuando la página se va (espera-codigo.ts).
+  const alNavegar = (f: Frame) => {
+    if (f === p.mainFrame() && !new URL(f.url()).pathname.startsWith("/if/flow/"))
+      espera.pageLeftFlow();
+  };
   if (totp) {
+    p.on("framenavigated", alNavegar);
     p.on("request", alEmpezar);
     p.on("requestfinished", alAcabar);
     p.on("requestfailed", alAcabar);
@@ -85,6 +99,7 @@ export async function rellenarEntrada(p: Page, u: Usuario, totp: boolean): Promi
     await campo(p, "password").press("Enter");
     if (totp) await enviarCodigo(p, u, espera);
   } finally {
+    p.off("framenavigated", alNavegar);
     p.off("request", alEmpezar);
     p.off("requestfinished", alAcabar);
     p.off("requestfailed", alAcabar);
@@ -113,7 +128,7 @@ function plazo(ms: number, motivo: string): { promesa: Promise<never>; quitar: (
 async function enviarCodigo(p: Page, u: Usuario, espera: CodeWait): Promise<void> {
   {
     const codigo = campo(p, "code");
-    const g1 = plazo(60_000, "la etapa del código no pidió su reto (selected_challenge) en 60 s");
+    const g1 = plazo(30_000, "la etapa del código no pidió su reto (selected_challenge) en 30 s");
     try {
       await Promise.race([espera.readyForCode(), g1.promesa]);
     } finally {
@@ -203,11 +218,14 @@ async function enviarCodigo(p: Page, u: Usuario, espera: CodeWait): Promise<void
           ({ codigo: valor, paso: pasoDelCodigo } = await codigoYPasoNuevos(u));
         pasoAlMandar = await mandar();
       }
-      // Lo que contestó authentik lo dice la etapa que sirve después del código: otra, entró; la del código
-      // otra vez, no entró, y se dice en seguida. Sin plazo para un servidor lento: el de abajo solo corta
-      // un cuelgue. Si no entró, se dice en qué etapa del flujo se quedó (etapaDelFlujo), qué contestó al
+      // Lo que contestó authentik lo dice lo que pasa después del código: otra etapa, o la página fuera del
+      // flujo, entró; la etapa del código otra vez, no entró, y se dice en seguida. El plazo de abajo (36 s
+      // tardó el servidor lento del 29/12) solo corta un cuelgue, por debajo del tope de la prueba. Si no entró, se dice en qué etapa del flujo se quedó (etapaDelFlujo), qué contestó al
       // código, cuántas veces se mandó y en qué paso TOTP se hizo y se mandó (sin el código).
-      const g2 = plazo(180_000, "authentik no sirvió ninguna etapa tras el código en 180 s");
+      const g2 = plazo(
+        60_000,
+        "tras el código, ni otra etapa ni la página fuera del flujo en 60 s",
+      );
       let veredicto: Verdict;
       try {
         veredicto = await Promise.race([espera.verdict(), g2.promesa]);

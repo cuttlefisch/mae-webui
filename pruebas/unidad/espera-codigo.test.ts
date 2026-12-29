@@ -66,6 +66,31 @@ describe("CodeWait: qué contestó authentik", () => {
     expect(await w.verdict()).toBe("repeated");
   });
 
+  it("la página fuera del flujo tras el código: entró, aunque el cuerpo de la etapa siguiente no se leyera (Chromium, 29/12)", async () => {
+    const w = new CodeWait();
+    w.postStarted(CHALLENGE);
+    w.postFinished(CHALLENGE);
+    const v = w.verdict();
+    w.postStarted(CODE);
+    expect(await settled(v)).toBe(false);
+    w.pageLeftFlow();
+    expect(await v).toBe("accepted");
+  });
+
+  it("dejar la página antes de mandar el código no decide nada", async () => {
+    const w = new CodeWait();
+    w.pageLeftFlow();
+    expect(await settled(w.verdict())).toBe(false);
+  });
+
+  it("la etapa del código otra vez gana a una navegación posterior", async () => {
+    const w = new CodeWait();
+    w.postStarted(CODE);
+    w.stageServed(CODE_STAGE);
+    w.pageLeftFlow();
+    expect(await w.verdict()).toBe("repeated");
+  });
+
   it("una etapa servida antes de mandar el código no decide nada", async () => {
     const w = new CodeWait();
     w.stageServed(CODE_STAGE);
