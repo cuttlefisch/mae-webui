@@ -57,7 +57,11 @@ test.beforeAll(async () => {
   );
   asc = ficheroPrueba(
     "mi-clave.asc",
-    "-----BEGIN PGP " + "PRIVATE " + "KEY BLOCK-----\n\nlQWGBGd...\n-----END PGP " + "PRIVATE " + "KEY BLOCK-----\n",
+    "-----BEGIN PGP " +
+      "PRIVATE " +
+      "KEY BLOCK-----\n\nlQWGBGd...\n-----END PGP " +
+      "PRIVATE " +
+      "KEY BLOCK-----\n",
   );
   entorno = await montarEntornoServidor({
     origen: ORIGEN,

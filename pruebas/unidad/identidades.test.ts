@@ -86,7 +86,9 @@ describe("identidades del entorno de desarrollo", () => {
     ]);
     for (const e of ["editor-a", "editor-b", "editor-c", "lector"]) {
       expect(statSync(join(ids, `${e}.key`)).mode & 0o777, e).toBe(0o600);
-      expect(readFileSync(join(ids, `${e}.key`), "utf8")).toMatch(new RegExp("^-----BEGIN " + "PRIVATE " + "KEY-----"));
+      expect(readFileSync(join(ids, `${e}.key`), "utf8")).toMatch(
+        new RegExp("^-----BEGIN " + "PRIVATE " + "KEY-----"),
+      );
       expect(lineas).toContain(readFileSync(join(ids, `${e}.linea`), "utf8").trim());
     }
   });
