@@ -44,7 +44,7 @@
   "dependencies": {
     "@awesome.me/webawesome": "3.15.0",
     "@codemirror/collab": "6.1.1",
-    "@codemirror/commands": "6.11.1",
+    "@codemirror/commands": "6.11.2",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.15",
     "yjs": "13.6.32"
