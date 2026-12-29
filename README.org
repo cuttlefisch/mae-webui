@@ -3,7 +3,7 @@
 
 [[https://github.com/cuttlefisch/mae-webui/actions/workflows/ci.yml][https://github.com/cuttlefisch/mae-webui/actions/workflows/ci.yml/badge.svg?branch=main]] [[file:LICENSE][https://img.shields.io/badge/licencia-GPL--3.0-blue.svg]]
 
-mae-webui (antes, mae-web) es el editor y lector web, de código abierto, para bases de conocimiento (KB) de MAE: bases de
+mae-webui es el editor y lector web, de código abierto, para bases de conocimiento (KB) de MAE: bases de
 conocimiento personales que se leen y se editan en el navegador. La KB es *nativa* de MAE: la verdad
 es el CRDT de =mae-daemon=, no un directorio de ficheros =.org=. Varias personas o varias pestañas
 pueden editar a la vez; el historial, la papelera y la vuelta atrás son los de MAE.
@@ -16,7 +16,7 @@ navegador y de entorno ([[file:docs/contribuir.org][contribuir]]).
 
 * In English
 
-mae-webui (formerly mae-web) is the open-source web reader and editor for MAE knowledge bases: personal knowledge bases you read and
+mae-webui is the open-source web reader and editor for MAE knowledge bases: personal knowledge bases you read and
 edit in the browser, live, with history, a bin and signed edits, on top of =mae-daemon=. The documentation is in
 Spanish; issues and pull requests are welcome in English or Spanish. Environment variables keep the
 =MAE_WEB_= prefix. See [[file:CONTRIBUTING.md][CONTRIBUTING.md]]
