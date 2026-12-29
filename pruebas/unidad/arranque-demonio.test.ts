@@ -120,8 +120,13 @@ done < /prueba/casos.txt
 `;
 
 function correr(casos: string[]): { sh: string; resultados: Resultado[] } {
+  // El contenedor corre sin capacidades (--cap-drop ALL): con Docker sin raíz, su root es el dueño de
+  // estos ficheros; con Docker con raíz (el de la CI), no, y sin CAP_DAC_OVERRIDE no leería una carpeta
+  // 0700 ni escribiría en ella. La de los resultados, abierta; la de arriba sigue 0700 (TEMPORALES).
+  chmodSync(dir, 0o755);
   mkdirSync(join(dir, "bin"), { recursive: true });
   mkdirSync(join(dir, "r"), { recursive: true });
+  chmodSync(join(dir, "r"), 0o777);
   copyFileSync(new URL("demonio/arrancar.sh", desarrollo), join(dir, "arrancar.sh"));
   writeFileSync(join(dir, "daemon.toml"), CONFIGURACION);
   writeFileSync(join(dir, "autorizadas.txt"), "");

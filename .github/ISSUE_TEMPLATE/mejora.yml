@@ -1,0 +1,19 @@
+name: Mejora
+description: Una función nueva o un cambio de una que ya existe.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qué problema resuelve
+      description: Para quién, y qué no puede hacer hoy.
+    validations:
+      required: true
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Qué propones
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas que has considerado
