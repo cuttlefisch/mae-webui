@@ -58,6 +58,25 @@
   display: none;
 }
 
+/* Las bases de color del grafo (#11). El paquete (vendor/quartz-chord-graph/styles.css) resuelve
+   --chord-ink|accent|neighbour|visited|edge desde una base --chord-*-light/-dark que él NO define;
+   sin ella, var(--chord-edge) queda vacío y las aristas se pintan del color del fondo (invisibles),
+   aunque la KB esté densamente enlazada. Se mapean a la paleta de MAE (estilos.css), que ya es
+   consciente del tema (--ui-*): por eso claro y oscuro apuntan al mismo token y el contraste lo da
+   la capa de abajo. */
+.chord-graph {
+  --chord-ink-light: var(--dark);
+  --chord-ink-dark: var(--dark);
+  --chord-accent-light: var(--tertiary);
+  --chord-accent-dark: var(--tertiary);
+  --chord-neighbour-light: var(--secondary);
+  --chord-neighbour-dark: var(--secondary);
+  --chord-visited-light: var(--gray);
+  --chord-visited-dark: var(--gray);
+  --chord-edge-light: var(--gray);
+  --chord-edge-dark: var(--gray);
+}
+
 /* Lo oscuro del grafo: el CSS del paquete lo pone con el atributo de Quartz (:root[saved-theme=dark]);
    aquí el modo oscuro es el nuestro (data-mode, o el del sistema sin elegir). Sin esto, en oscuro, «You
    are here» y las etiquetas quedaban con la tinta del claro sobre el fondo oscuro (1,44:1). */
