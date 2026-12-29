@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Notificar una vulnerabilidad
-    url: https://github.com/cuttlefisch/mae-web/security/advisories/new
+    url: https://github.com/cuttlefisch/mae-webui/security/advisories/new
     about: En privado, nunca en una incidencia pública.
   - name: Un fallo de MAE (mae-daemon)
     url: https://github.com/cuttlefisch/mae/issues
