@@ -1,19 +1,19 @@
-name: Mejora
-description: Una función nueva o un cambio de una que ya existe.
+name: Enhancement
+description: A new feature or a change to one that already exists.
 labels: [enhancement]
 body:
   - type: textarea
     id: problema
     attributes:
-      label: Qué problema resuelve
-      description: Para quién, y qué no puede hacer hoy.
+      label: What problem it solves
+      description: For whom, and what they can't do today.
     validations:
       required: true
   - type: textarea
     id: propuesta
     attributes:
-      label: Qué propones
+      label: What you propose
   - type: textarea
     id: alternativas
     attributes:
-      label: Alternativas que has considerado
+      label: Alternatives you considered

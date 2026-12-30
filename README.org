@@ -1,62 +1,60 @@
 #+title: mae-webui
-#+ESTADO: 2026-12-29 — lector y editor construidos y probados con MAE 0.14.346.
+#+ESTADO: 2026-12-29 — reader and editor built and tested with MAE 0.14.346.
 
-[[https://github.com/cuttlefisch/mae-webui/actions/workflows/ci.yml][https://github.com/cuttlefisch/mae-webui/actions/workflows/ci.yml/badge.svg?branch=main]] [[file:LICENSE][https://img.shields.io/badge/licencia-GPL--3.0-blue.svg]]
+[[https://github.com/cuttlefisch/mae-webui/actions/workflows/ci.yml][https://github.com/cuttlefisch/mae-webui/actions/workflows/ci.yml/badge.svg?branch=main]] [[file:LICENSE][https://img.shields.io/badge/license-GPL--3.0-blue.svg]]
 
-mae-webui es el editor y lector web, de código abierto, para bases de conocimiento (KB) de MAE: bases de
-conocimiento personales que se leen y se editan en el navegador. La KB es *nativa* de MAE: la verdad
-es el CRDT de =mae-daemon=, no un directorio de ficheros =.org=. Varias personas o varias pestañas
-pueden editar a la vez; el historial, la papelera y la vuelta atrás son los de MAE.
+mae-webui is the open-source web reader and editor for MAE knowledge bases (KBs): personal knowledge bases
+read and edited in the browser. A KB is *native* to MAE: the truth is =mae-daemon='s CRDT, not a directory of
+=.org= files. Several people, or several tabs, can edit at once; history, the bin and undo are MAE's own.
 
-Estado: el de la línea =#+ESTADO= de arriba, con su fecha (una prueba de CI falla si se queda más de siete días
-por detrás del último commit). Están el lector y el editor: la vista de solo lectura, el editor CodeMirror con el
-resaltado de mae-org sobre el demonio de verdad (su WebSocket, el transporte C), varias pestañas y editores a la
-vez, las ediciones firmadas, la revisión de documentos, el historial y la papelera, con sus pruebas unitarias, de
-navegador y de entorno ([[file:docs/contribuir.org][contribuir]]).
+Status: the =#+ESTADO= line above, with its date (a CI test fails if it falls more than seven days behind the
+latest commit). Both the reader and the editor are here: the read-only view, the CodeMirror editor with
+mae-org highlighting over the real daemon (its WebSocket, transport C), several tabs and editors at once,
+signed edits, document review, history and the bin, with their unit, browser and environment tests
+([[file:docs/contribuir.org][contribuir]]).
 
-* In English
+* Language
 
-mae-webui is the open-source web reader and editor for MAE knowledge bases: personal knowledge bases you read and
-edit in the browser, live, with history, a bin and signed edits, on top of =mae-daemon=. The documentation is in
-Spanish; issues and pull requests are welcome in English or Spanish. Environment variables keep the
-=MAE_WEB_= prefix. See [[file:CONTRIBUTING.md][CONTRIBUTING.md]]
-and [[file:SECURITY.md][SECURITY.md]].
+Code, comments, documentation and ADRs are in English. The UI ships both languages, with English as the
+default and Spanish chosen per person. Issues and pull requests are welcome in English or Spanish.
+Environment variables keep the =MAE_WEB_= prefix. See [[file:CONTRIBUTING.md][CONTRIBUTING.md]] and
+[[file:SECURITY.md][SECURITY.md]].
 
-* Documentación
+* Documentation
 
-| Documento | Para qué |
+| Document | For what |
 |---+---|
-| [[file:docs/arquitectura.org][docs/arquitectura.org]] | Componentes, patrones y seguridad |
-| [[file:docs/contribuir.org][docs/contribuir.org]] | Cómo construir, probar y contribuir |
-| [[file:CONTRIBUTING.md][CONTRIBUTING.md]] | Lo que se pide a cada pull request |
-| [[file:SECURITY.md][SECURITY.md]] | Cómo informar de una vulnerabilidad |
-| [[file:CODE_OF_CONDUCT.md][CODE_OF_CONDUCT.md]] | El código de conducta |
-| [[file:adrs/README.org][adrs/]] | Decisiones de arquitectura |
+| [[file:docs/arquitectura.org][docs/arquitectura.org]] | Components, patterns and security |
+| [[file:docs/contribuir.org][docs/contribuir.org]] | How to build, test and contribute |
+| [[file:CONTRIBUTING.md][CONTRIBUTING.md]] | What each pull request is asked for |
+| [[file:SECURITY.md][SECURITY.md]] | How to report a vulnerability |
+| [[file:CODE_OF_CONDUCT.md][CODE_OF_CONDUCT.md]] | The code of conduct |
+| [[file:adrs/README.org][adrs/]] | Architecture decisions |
 
-* Construir y probar
+* Build and test
 
-Hace falta Node (la versión de =package.json=) y, para las pruebas contra el demonio, Docker.
-
-#+begin_src sh
-npm ci --ignore-scripts                    # dependencias, sin ejecutar scripts de instalación
-npx playwright install chromium firefox    # los navegadores de Playwright (una vez)
-npm run check                              # tipos, linter, formato y pruebas unitarias
-npm run test:navegador                     # pruebas en Chromium y Firefox, sin pantalla
-python3 -m unittest discover -s pruebas    # pruebas de los guiones en Python
-python3 scripts/comprobar-enlaces.py       # los enlaces de los documentos .org
-#+end_src
-
-Para probarlo a mano en local hace falta la imagen del demonio, que se compila desde la fuente de
-MAE (=scripts/entorno.sh construir=, con =MAE_FUENTE_URL=; ver [[file:docs/contribuir.org][contribuir]]):
+You need Node (the version in =package.json=) and, for the tests against the daemon, Docker.
 
 #+begin_src sh
-scripts/entorno.sh demo    # demonio, Vite y almacén de lectura; dice qué abrir; Ctrl-C lo para todo
+npm ci --ignore-scripts                    # dependencies, without running install scripts
+npx playwright install chromium firefox    # Playwright's browsers (once)
+npm run check                              # types, linter, format and unit tests
+npm run test:navegador                     # tests in Chromium and Firefox, headless
+python3 -m unittest discover -s pruebas    # tests of the Python scripts
+python3 scripts/comprobar-enlaces.py       # the links in the .org documents
 #+end_src
 
-El código no lleva configuración de despliegue, y las pruebas usan datos sintéticos.
+To try it by hand locally you need the daemon image, built from MAE's source
+(=scripts/entorno.sh construir=, with =MAE_FUENTE_URL=; see [[file:docs/contribuir.org][contribuir]]):
 
-* Licencia
+#+begin_src sh
+scripts/entorno.sh demo    # daemon, Vite and the read store; prints what to open; Ctrl-C stops everything
+#+end_src
 
-GPL-3.0-or-later (ver [[file:LICENSE][LICENSE]]), la misma que mae-org, el analizador de MAE que
-mae-web carga ([[file:vendor/mae-org/PROCEDENCIA.org][procedencia]]), y que mae-crypto, su
-criptografía para el navegador ([[file:vendor/mae-crypto/PROCEDENCIA.org][procedencia]]).
+The code carries no deployment configuration, and the tests use synthetic data.
+
+* License
+
+GPL-3.0-or-later (see [[file:LICENSE][LICENSE]]), the same as mae-org, the MAE parser that
+mae-web loads ([[file:vendor/mae-org/PROCEDENCIA.org][provenance]]), and as mae-crypto, its
+cryptography for the browser ([[file:vendor/mae-crypto/PROCEDENCIA.org][provenance]]).

@@ -1,16 +1,16 @@
-## Qué cambia y por qué
+## What changes and why
 
-<!-- La incidencia que cierra, si la hay: «Cierra #NN». -->
+<!-- The issue it closes, if any: "Closes #NN". -->
 
-## Cómo se ha probado
+## How it was tested
 
-- [ ] Una prueba que falla sin este cambio y pasa con él (o por qué no hace falta).
-- [ ] `npm run check` en verde.
-- [ ] `python3 -m unittest discover -s pruebas` en verde, si toca `scripts/` o `pruebas/*.py`.
-- [ ] Las pruebas de navegador o de entorno que toca, si las hay: cuáles.
+- [ ] A test that fails without this change and passes with it (or why one isn't needed).
+- [ ] `npm run check` green.
+- [ ] `python3 -m unittest discover -s pruebas` green, if it touches `scripts/` or `pruebas/*.py`.
+- [ ] The browser or environment tests it touches, if any: which ones.
 
-## Comprobaciones
+## Checks
 
-- [ ] Commits firmados por tu propia identidad, verificables en GitHub (si los hizo un agente de IA: su identidad «(agente)» y su clave, sin líneas de atribución; ver CONTRIBUTING.md).
-- [ ] Sin secretos, datos de personas ni detalles de una instalación concreta.
-- [ ] Si cambia una decisión de arquitectura: su ADR o su enmienda.
+- [ ] Commits signed by your own identity, verifiable on GitHub (if an AI agent made them: its "(agente)" identity and its key, with no attribution trailers; see CONTRIBUTING.md).
+- [ ] No secrets, personal data or details of a specific installation.
+- [ ] If it changes an architecture decision: its ADR or its amendment.
