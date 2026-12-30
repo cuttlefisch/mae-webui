@@ -169,14 +169,19 @@ probarFlujo<null>({
         if (combinacion.ancho <= 1499) {
           await expect(page.locator("#menu-revision")).toHaveText(H.review);
           await expect(page.locator("#menu-revision")).toBeVisible();
+          // Plantas, no: ninguna de sus KB tiene mapa (ni la página ni uno que MAE derive; #12).
+          await expect(page.locator("html")).toHaveAttribute("data-plantas", "no");
           await expect(page.locator("#menu-plantas")).toHaveText(H.floors);
-          await expect(page.locator("#menu-plantas")).toBeVisible();
+          await expect(page.locator("#menu-plantas")).toBeHidden();
           await expect(page.locator("#menu-clave")).toHaveText(H.yourKey);
           await expect(page.locator("#menu-clave")).toBeVisible();
         } else {
           await expect(page.locator("#menu-kb .enlaces-menu-kb")).toBeHidden();
           await expect(page.locator("#a-revision")).toBeVisible();
           await expect(page.locator("#a-clave")).toBeVisible();
+          // Plantas, no: ninguna de sus KB tiene mapa (#12).
+          await expect(page.locator("html")).toHaveAttribute("data-plantas", "no");
+          await expect(page.locator("#a-plantas")).toBeHidden();
         }
       },
     },

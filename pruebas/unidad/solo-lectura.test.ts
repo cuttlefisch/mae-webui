@@ -29,7 +29,7 @@ import { consultaPermitida, lecturaDeTrabajo } from "../../src/servicio/bff/pasa
 
 type Obj = Record<string, unknown>;
 const KB = "kb-publicacion";
-const NADA = { soloLectura: false, portada: null };
+const NADA = { soloLectura: false, portada: null, floorMap: null };
 /** El resultado de kb/query.get de MAE (v0.14.296), tal cual: su PROCEDENCIA. */
 const GET = JSON.parse(
   readFileSync(
@@ -328,10 +328,7 @@ describe("la portada que declara el operador (home_node, MAE ADR-119 enmienda 2 
   });
   it("de otra KB, una negativa o un home_node que no es un id: ninguna", () => {
     const home = "8d25f512-a46f-4fa8-9cbc-5f4c1e724a90";
-    expect(leerCapacidades(con({ home_node: home }, "otra"), KB)).toEqual({
-      soloLectura: false,
-      portada: null,
-    });
+    expect(leerCapacidades(con({ home_node: home }, "otra"), KB)).toEqual(NADA);
     expect(
       leerCapacidades({ jsonrpc: "2.0", id: 1, error: { code: -32603, message: "x" } }, KB).portada,
     ).toBeNull();
@@ -341,6 +338,16 @@ describe("la portada que declara el operador (home_node, MAE ADR-119 enmienda 2 
   it("read_only, solo el booleano true", () => {
     expect(leerCapacidades(con({ read_only: true }), KB).soloLectura).toBe(true);
     expect(leerCapacidades(con({ read_only: "true" }), KB).soloLectura).toBe(false);
+  });
+  it("floor_map (#12): true o false tal cual; si falta o es otra cosa, null (no se sabe)", () => {
+    expect(leerCapacidades(con({ floor_map: true }), KB).floorMap).toBe(true);
+    expect(leerCapacidades(con({ floor_map: false }), KB).floorMap).toBe(false);
+    // El ejemplo de MAE lo trae (false): sin él, un demonio que aún no lo dice.
+    expect(leerCapacidades(con({}), KB).floorMap).toBe(false);
+    expect(leerCapacidades(con({ floor_map: undefined }), KB).floorMap).toBeNull();
+    for (const v of ["true", 1, null, {}])
+      expect(leerCapacidades(con({ floor_map: v }), KB).floorMap, JSON.stringify(v)).toBeNull();
+    expect(leerCapacidades(con({ floor_map: true }, "otra"), KB).floorMap).toBeNull();
   });
 });
 
