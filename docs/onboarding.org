@@ -1,0 +1,113 @@
+#+title: Onboarding: the local demo (browser + daemon)
+#+ESTADO: 2026-12-30 — written and verified on Linux/x86 with MAE 0.14.346; macOS/arm64 steps flagged.
+
+This is how to run mae-webui on your own machine and open a seeded knowledge base in the browser. It is a
+*local* demo: a real =mae-daemon= built from MAE's source, disposable per-editor identities, and a synthetic
+KB. Nothing here touches a real deployment or a KB whose attribution matters.
+
+Written for macOS (the common case for a new contributor or designer); the same steps work on Linux. Steps
+that only matter on one platform are flagged.
+
+* What you get
+
+- A browser *reader* and *editor* for a MAE knowledge base, served at =http://127.0.0.1:5179/=.
+- A seeded KB named =demo= (12 nodes) with three disposable identities: two editors (=editor-a=,
+  =editor-b=) and one viewer (=lector=).
+- The real editing stack: live edits over the daemon's WebSocket, several tabs/editors at once, signed
+  edits, document review, history and the bin.
+
+Everything runs on =127.0.0.1=. The browser talks plain HTTP to the Vite server on port 5179; the TLS to the
+daemon (its =/ws= listener on 9475) is handled inside the dev gateway with a pinned self-signed certificate,
+so *there is no macOS keychain / certificate-trust step for the demo*.
+
+* Prerequisites
+
+1. *Docker.*
+   - macOS: Docker Desktop (it provides the Linux VM the daemon image runs in). Give it enough memory: the
+     one-time build compiles the daemon in a container capped at 6 GB (=MAE_DAEMON_MEMORIA=), so Docker
+     Desktop needs at least that in Settings → Resources.
+   - Linux: rootless Docker is expected (the container runs without capabilities and writes under your home).
+2. *Node 22.18 or newer* (the dev tooling is TypeScript that Node runs directly). On macOS: =brew install node=
+   or a version manager; check with =node --version=.
+3. *Git 2.42 or newer.* This repository uses Git's *SHA-256* object format; 2.42 is where that stopped being
+   experimental. A fresh clone picks the format up on its own. Check with =git --version=, and after cloning
+   with =git rev-parse --show-object-format= (it should say =sha256=).
+4. *MAE's source URL*, as =MAE_FUENTE_URL= — the daemon is always compiled from MAE's source at a pinned
+   commit, never from a prebuilt binary. For the public repo that is
+   =https://github.com/cuttlefisch/mae= .
+
+* One-time setup
+
+#+begin_src sh
+git clone https://github.com/cuttlefisch/mae-webui.git
+cd mae-webui
+npm ci --ignore-scripts                      # dev tooling dependencies
+
+# Build the daemon image from MAE's source at the pinned commit. First run only;
+# it clones MAE and compiles the daemon, so it takes a few minutes.
+export MAE_FUENTE_URL=https://github.com/cuttlefisch/mae
+scripts/entorno.sh construir
+#+end_src
+
+The image tag carries MAE's commit plus a hash of the daemon config, so a second =construir= is a no-op once
+the image exists (=MAE_WEB_RECONSTRUIR=1= forces a rebuild).
+
+- *Apple silicon (arm64):* nothing special — =construir= compiles the daemon natively inside an arm64 Rust
+  container and the image runs natively. The build is reasonably quick (single-digit minutes on a recent Mac).
+- *x86 with Docker's containerd image store:* if a previous arm64 experiment left the pinned Rust image
+  cached as arm64, a bare build can silently produce an arm64 daemon that then fails to start under emulation
+  (=qemu-aarch64-static: Could not open '/lib/ld-linux-aarch64.so.1'=). Force the host arch:
+  =DOCKER_DEFAULT_PLATFORM=linux/amd64 scripts/entorno.sh construir=. This does not affect Apple-silicon Macs.
+
+* Run the demo
+
+#+begin_src sh
+scripts/entorno.sh demo
+#+end_src
+
+One command: it generates the identities, starts the daemon on =127.0.0.1=, seeds the =demo= KB, then starts
+the Vite server and the read store. When both are ready it prints what to open — something like:
+
+#+begin_example
+KB demo sembrada: 12 nodos
+  VITE v8.3.8  ready in 231 ms
+  ➜  Local:   http://127.0.0.1:5179/
+
+  como editor-a: http://127.0.0.1:5179/_/editor/demo/?editor=editor-a
+  como editor-b: http://127.0.0.1:5179/_/editor/demo/?editor=editor-b   (en otro navegador o en una ventana privada)
+Ctrl-C para todo. El demonio sigue en marcha: scripts/entorno.sh parar.
+#+end_example
+
+* Try it
+
+1. Open =http://127.0.0.1:5179/_/editor/demo/?editor=editor-a= — the =demo= KB opens in the editor.
+2. Read a node, edit its text, create a new node, delete one (the bin keeps it). Changes persist in the daemon.
+3. To see live multi-editor sync, open the =editor-b= URL in a second browser or a private window and edit the
+   same node in both.
+4. The =lector= identity is a read-only viewer, for checking the reader surface.
+
+* Stop and reset
+
+- =Ctrl-C= in the =demo= terminal stops Vite and the read store; the daemon keeps running.
+- =scripts/entorno.sh parar= stops the daemon; the KB data is kept.
+- =scripts/entorno.sh borrar= stops the daemon and deletes its data (the KB); the identities are kept.
+- =scripts/entorno.sh estado= shows the containers and config hashes.
+
+* Troubleshooting
+
+- *"primero scripts/entorno.sh construir"* — =demo= needs the image built first. Run =construir= (see above).
+- *Port already in use* — another environment holds =9473= (daemon), =9475= (its =/ws= listener) or =5179=
+  (Vite). Stop it, or set =MAE_WEB_PUERTO_DEMONIO= / =MAE_WEB_PUERTO_WS= / =MAE_WEB_PUERTO=.
+- *The daemon container exits immediately* — read its log (=demo= prints it). The =qemu-aarch64= case is the
+  x86 arch mismatch above.
+- *Build runs out of memory* — raise Docker Desktop's memory, or set =MAE_DAEMON_MEMORIA= higher.
+
+* Still to verify on a Mac
+
+This runbook was written and verified on Linux/x86. The following are expected to work from the code and the
+cross-platform scripts but have not been run end-to-end on Apple silicon:
+
+- the native arm64 =construir= build time and that the resulting image starts cleanly under Docker Desktop;
+- Docker Desktop's default memory being enough for the 6 GB build cap.
+
+If anything here diverges on a Mac, it is a bug in this document — please open an issue.

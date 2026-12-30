@@ -24,6 +24,7 @@ Environment variables keep the =MAE_WEB_= prefix. See [[file:CONTRIBUTING.md][CO
 
 | Document | For what |
 |---+---|
+| [[file:docs/onboarding.org][docs/onboarding.org]] | Run the local demo in the browser (start here) |
 | [[file:docs/arquitectura.org][docs/arquitectura.org]] | Components, patterns and security |
 | [[file:docs/contribuir.org][docs/contribuir.org]] | How to build, test and contribute |
 | [[file:CONTRIBUTING.md][CONTRIBUTING.md]] | What each pull request is asked for |
