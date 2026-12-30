@@ -502,6 +502,10 @@ const es: RevisionText = {
       manifest_mismatch: "Un fichero no coincide con su línea del manifiesto.",
       http_401: "No hay sesión: vuelve a entrar.",
       http_403: "El servidor no deja hacerlo desde aquí.",
+      // La ruta no está: la página se sirve sin el servidor de mae-web (#13, la demostración local).
+      no_route:
+        "La revisión de documentos necesita el servidor de mae-web, y esta página se sirve sin él " +
+        "(por ejemplo, la demostración local).",
       http_429: "Demasiadas peticiones: espera un momento.",
       http_502: "El demonio no contestó bien.",
     },
@@ -884,6 +888,10 @@ const en: RevisionText = {
       manifest_mismatch: "A file does not match its line in the manifest.",
       http_401: "You are not signed in: sign in again.",
       http_403: "The server doesn't allow this from here.",
+      // The route isn't there: the page is served without mae-web's server (#13, the local demo).
+      no_route:
+        "Document review needs mae-web's server, and this page is served without it " +
+        "(for example, the local demo).",
       http_429: "Too many requests: wait a moment.",
       http_502: "The daemon did not answer properly.",
     },

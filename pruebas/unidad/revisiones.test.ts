@@ -8,6 +8,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  NO_ROUTE,
   ErrorRevision,
   FormaInvalida,
   METODOS_REVISION,
@@ -533,6 +534,11 @@ describe("llamarRevision: por el servidor", () => {
       [new Response(null, { status: 401 }), "http_401"],
       [new Response(null, { status: 403 }), "http_403"],
       [new Response("<html>", { status: 502 }), "http_502"],
+      // Una 404 sin kind: la ruta no está (la página se sirve sin el servidor de mae-web, #13).
+      [new Response(null, { status: 404 }), NO_ROUTE],
+      [new Response("<html>", { status: 404 }), NO_ROUTE],
+      // Con un kind, el suyo: la ruta está y algo dijo que no.
+      [Response.json({ kind: "unknown_request" }, { status: 404 }), "unknown_request"],
       [
         Response.json({ error: "invalid_token", kind: "token_expired" }, { status: 401 }),
         "token_expired",
@@ -850,6 +856,7 @@ describe("la lectura de una revisión (kb/query.get con revision)", () => {
       [Response.json(n?.response), "unknown_revision", null],
       [new Response(null, { status: 403 }), "http_403", 403],
       [new Response("<html>", { status: 502 }), "http_502", 502],
+      [new Response(null, { status: 404 }), NO_ROUTE, 404],
     ];
     for (const [r, kind, estado] of casos) {
       const err = await llamarConsultaRevision(p.kb_id, p.node_id, p.revision, con(r)).catch(

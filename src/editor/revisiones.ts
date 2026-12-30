@@ -19,6 +19,12 @@ export const RUTA_REVISION_SERVIDOR = "/_/kb/review";
 export const rutaBlobs = (kb: string): string => `/_/kb/${encodeURIComponent(kb)}/blobs`;
 /** Por dónde va kb/query.get (la lectura de una revisión): la ruta de kb/query.* del servidor. */
 export const RUTA_CONSULTA_REVISION = "/_/kb/query";
+/**
+ * El kind de una 404 sin kind en una de esas rutas: la ruta no está, porque la página se sirve sin el
+ * servidor de mae-web (la demostración local, #13). La subida de un PDF no lo usa: allí la 404 puede
+ * ser del demonio.
+ */
+export const NO_ROUTE = "no_route";
 
 /** Los siete estados de una revisión (ADR-113). */
 export const ESTADOS = [
@@ -1506,7 +1512,11 @@ export async function postRpc(
   const k = esObjeto(cuerpo) ? cuerpo["kind"] : undefined;
   throw new ErrorRevision(
     contexto,
-    typeof k === "string" && esIdentificadorMae(k) ? k : `http_${String(r.status)}`,
+    typeof k === "string" && esIdentificadorMae(k)
+      ? k
+      : r.status === 404
+        ? NO_ROUTE
+        : `http_${String(r.status)}`,
     { estado: r.status },
   );
 }

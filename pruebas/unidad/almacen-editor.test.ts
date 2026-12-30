@@ -40,6 +40,7 @@ import {
 } from "../../src/editor/almacen.ts";
 import { requestRefusal } from "../../src/editor/fila-revision.ts";
 import {
+  NO_ROUTE,
   condicionDe,
   ErrorRevision,
   errorDe,
@@ -542,7 +543,8 @@ describe("los textos de los errores", () => {
   it("cada kind de TIPOS_ERROR tiene su texto, y no hay textos de kinds que no estén", () => {
     for (const lang of ["es", "en"] as const) {
       const textos = REVISION_TEXT[lang].page.errors;
-      const kinds = Object.keys(textos).filter((k) => !k.startsWith("http_"));
+      // Los nuestros (http_<estado>, NO_ROUTE) no son kinds de MAE.
+      const kinds = Object.keys(textos).filter((k) => !k.startsWith("http_") && k !== NO_ROUTE);
       expect([...TIPOS_ERROR].filter((k) => !kinds.includes(k))).toEqual([]);
       expect(kinds.filter((k) => !TIPOS_ERROR.has(k))).toEqual([]);
       for (const t of Object.values(textos)) expect(t.trim()).not.toBe("");
@@ -611,7 +613,8 @@ describe("los textos de los errores", () => {
   });
 
   it("las negativas del servidor, la forma inválida y un fallo de la red", () => {
-    for (const k of ["http_401", "http_403", "http_429", "http_502"])
+    // NO_ROUTE: la ruta no está (#13: la demostración local sirve el editor sin el servidor de mae-web).
+    for (const k of ["http_401", "http_403", NO_ROUTE, "http_429", "http_502"])
       expect(textoDeError(new ErrorRevision("m", k, { estado: 401 }), T)).toEqual({
         texto: T.page.errors[k],
         codigo: k,
