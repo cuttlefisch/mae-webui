@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Optional KB-view nav links (src/editor/optional-nav.ts): shown only once the view is confirmed
-// available, so a click never dead-ends on an http_404 (issue #12, Floors on a KB with no floor data).
+// available, so a click never dead-ends on an http_404 (issue #12 Floors, issue #13 Review).
 import { describe, expect, it } from "vitest";
-import { applyOptionalNav, kbOffersView, optionalNavShown } from "../../src/editor/optional-nav.ts";
+import {
+  applyOptionalNav,
+  kbOffersView,
+  optionalNavShown,
+  reviewEnabled,
+} from "../../src/editor/optional-nav.ts";
 
 describe("optionalNavShown", () => {
   it("shown only when confirmed available; hidden while unknown or absent (never a 404)", () => {
@@ -19,6 +24,22 @@ describe("kbOffersView", () => {
   it("any refusal means it does not (the dev demo and a floorless KB both reject)", async () => {
     expect(await kbOffersView(() => Promise.reject(new Error("http_404")))).toBe(false);
     expect(await kbOffersView(() => Promise.reject(new Error("invalid_params")))).toBe(false);
+  });
+});
+
+describe("reviewEnabled", () => {
+  it("available only when the policy read resolves and review is on", async () => {
+    expect(await reviewEnabled(() => Promise.resolve({ policy: { review_enabled: true } }))).toBe(
+      true,
+    );
+  });
+  it("review off means not available (nav hidden even though the read resolved)", async () => {
+    expect(await reviewEnabled(() => Promise.resolve({ policy: { review_enabled: false } }))).toBe(
+      false,
+    );
+  });
+  it("a refusal means not available (the dev demo has no person-session surface to reach)", async () => {
+    expect(await reviewEnabled(() => Promise.reject(new Error("http_404")))).toBe(false);
   });
 });
 

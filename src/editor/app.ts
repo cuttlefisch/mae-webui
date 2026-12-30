@@ -55,7 +55,8 @@ import {
 } from "./vista-solo-lectura.ts";
 import { FLOOR_MODEL_NODE, mountFloorsView, requestDerivedModel } from "./vista-plantas.ts";
 import { otherKbsFor, type ReaderKb } from "./plantas-otra-kb.ts";
-import { applyOptionalNav, kbOffersView } from "./optional-nav.ts";
+import { applyOptionalNav, kbOffersView, reviewEnabled } from "./optional-nav.ts";
+import { llamarRevision } from "./revisiones.ts";
 import { storageOrNone } from "./almacen-navegador.ts";
 import { usableKbTitle } from "./titulo-kb.ts";
 import { SessionGate } from "./sesion-lista.ts";
@@ -191,6 +192,14 @@ const showFloorsNav = (available: boolean) => {
   applyOptionalNav(document, ["a-plantas", "menu-plantas"], available);
 };
 void kbOffersView(() => requestDerivedModel(kb)).then(showFloorsNav);
+// Review is the same kind of optional view: its nav link stays hidden until the KB is confirmed to
+// have review turned on (kb/review.policy -> review_enabled). On the dev-token demo the review query
+// has no person-session surface to reach, so it never confirms and the link stays hidden instead of
+// dead-ending on an http_404; in a deployment it appears only for a KB with review enabled.
+const showReviewNav = (available: boolean) => {
+  applyOptionalNav(document, ["a-revision", "menu-revision"], available);
+};
+void reviewEnabled(() => llamarRevision("kb/review.policy", { kb_id: kb })).then(showReviewNav);
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
 /**

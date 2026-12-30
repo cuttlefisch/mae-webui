@@ -30,6 +30,23 @@ export async function kbOffersView(probe: () => Promise<unknown>): Promise<boole
 }
 
 /**
+ * Whether the Review view is available to offer: the `kb/review.policy` read resolves AND the KB has
+ * review turned on (`policy.review_enabled`). Any refusal (no person-session surface on the dev demo,
+ * http_404, not a member) or review off means not available, so the nav never leads to a 404. Never
+ * throws. Takes the call so it is testable without the daemon.
+ */
+export async function reviewEnabled(
+  call: () => Promise<{ policy: { review_enabled: boolean } }>,
+): Promise<boolean> {
+  try {
+    const r = await call();
+    return r.policy.review_enabled;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Shows or hides each nav element in `ids` according to `available` (optionalNavShown). An id with no
  * element is skipped, so it is safe to name a link that only exists in some modes (e.g. `menu-plantas`,
  * only with the server session). Takes just the `getElementById` it needs, so it is testable without a
