@@ -1,29 +1,23 @@
-# Seguridad
+# Security
 
-## Cómo informar de una vulnerabilidad
+## How to report a vulnerability
 
-**No abras una incidencia pública.** Usa la notificación privada de GitHub: pestaña *Security* del repositorio,
-*Report a vulnerability*. Solo quienes mantienen el proyecto la ven.
+**Do not open a public issue.** Use GitHub's private reporting: the repository's *Security* tab,
+*Report a vulnerability*. Only the project's maintainers see it.
 
-Di, si puedes:
-- qué parte (el editor del navegador, el servidor, la sesión, la pasarela al demonio…) y qué versión o commit;
-- cómo reproducirlo, y qué consigue quien lo aprovecha;
-- si ya es público en algún sitio.
+Say, if you can:
+- which part (the browser editor, the server, the session, the gateway to the daemon…) and which version or commit;
+- how to reproduce it, and what someone who exploits it gains;
+- whether it is already public somewhere.
 
-Respondemos en cuanto podamos, decimos si lo confirmamos y acordamos contigo cuándo se publica el arreglo.
+We respond as soon as we can, say whether we confirm it, and agree with you on when the fix is published.
 
-## Lo que no es de este repositorio
+## What is not part of this repository
 
-mae-web habla con [MAE](https://github.com/cuttlefisch/mae) (`mae-daemon`), que guarda las bases de conocimiento,
-aplica los permisos y firma la historia. Una vulnerabilidad del demonio se notifica, también en privado, en el
-repositorio de MAE.
+mae-web talks to [MAE](https://github.com/cuttlefisch/mae) (`mae-daemon`), which stores the knowledge bases,
+enforces permissions and signs history. A vulnerability in the daemon is reported, privately too, in the MAE
+repository.
 
-## Versiones
+## Versions
 
-Se mantiene la rama `main`. Las correcciones de seguridad salen en `main`; no hay ramas de versiones anteriores.
-
----
-
-**In English:** do not open a public issue. Report vulnerabilities privately through GitHub's *Security* tab
-(*Report a vulnerability*). Vulnerabilities in the MAE daemon go to the MAE repository, privately too. Only
-`main` is maintained.
+The `main` branch is maintained. Security fixes land on `main`; there are no branches for earlier versions.

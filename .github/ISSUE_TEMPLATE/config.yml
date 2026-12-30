@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Notificar una vulnerabilidad
+  - name: Report a vulnerability
     url: https://github.com/cuttlefisch/mae-webui/security/advisories/new
-    about: En privado, nunca en una incidencia pública.
-  - name: Un fallo de MAE (mae-daemon)
+    about: Privately, never in a public issue.
+  - name: A MAE bug (mae-daemon)
     url: https://github.com/cuttlefisch/mae/issues
-    about: Lo que es del demonio va al repositorio de MAE.
+    about: Anything that belongs to the daemon goes to the MAE repository.
