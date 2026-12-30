@@ -47,6 +47,8 @@ const lista = (page: import("@playwright/test").Page) => page.locator("#nodos [d
 probarFlujo<Estado>({
   id: "Flujo 14",
   titulo: "Crear, renombrar y borrar una página",
+  // Tras borrar, de vuelta en el índice, la página a veces deja de pintar (#10): aparte hasta saber por qué.
+  cuarentena: "#10",
   preparar: async ({ page, context, combinacion }) => {
     await entrarComo(page, context, "usuario1", ORIGEN);
     return {

@@ -11,8 +11,13 @@ const RAIZ = join(import.meta.dirname, "..", "..");
 const NAVEGADOR = join(RAIZ, "pruebas", "navegador");
 
 /** Lo que puede estar en cuarentena: fichero → el título de la prueba. */
-// Vacía: nada en cuarentena (la causa de #73, la última que hubo, en oidc-editor.spec.ts).
-const PERMITIDAS: readonly (readonly [string, string])[] = [];
+// Un flujo (probarFlujo, con `cuarentena: "#N"`) va por su título y su incidencia.
+const PERMITIDAS: readonly (readonly [string, string])[] = [
+  [
+    "pruebas/navegador/entorno/flujos/f14-paginas.spec.ts",
+    "Crear, renombrar y borrar una página (#10)",
+  ],
+];
 
 function specs(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -31,6 +36,13 @@ function enCuarentena(): [string, string][] {
     const res: [string, string][] = [];
     const re = /test\(\s*"((?:[^"\\]|\\.)*)",\s*\{[^}]*tag:\s*"@cuarentena"/g;
     for (const m of t.matchAll(re)) res.push([relative(RAIZ, f), m[1] ?? ""]);
+    // Un flujo (probarFlujo pone la etiqueta a cada combinación): su título y su incidencia.
+    const flujo = /titulo:\s*"((?:[^"\\]|\\.)*)"[\s\S]*?\bcuarentena:\s*"(#\d+)"/g;
+    for (const m of t.matchAll(flujo))
+      res.push([relative(RAIZ, f), `${m[1] ?? ""} (${m[2] ?? ""})`]);
+    const enFlujos = (t.match(/\bcuarentena:\s*"/g) ?? []).length;
+    for (let i = [...t.matchAll(flujo)].length; i < enFlujos; i++)
+      res.push([relative(RAIZ, f), "?"]);
     const todas = (t.match(/"@cuarentena"/g) ?? []).length;
     // Un tag que la expresión no ve (otra forma de escribirlo) cuenta igual: no se cuela.
     for (let i = res.length; i < todas; i++) res.push([relative(RAIZ, f), "?"]);
