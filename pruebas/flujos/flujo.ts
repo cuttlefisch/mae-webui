@@ -87,6 +87,12 @@ export interface Flujo<E> {
    * contraste.ts, sinResolver). Cualquier otro texto sin decidir sigue fallando.
    */
   contrasteSinResolver?: Readonly<Record<string, string>>;
+  /**
+   * En cuarentena, con su incidencia («#10»): cada combinación lleva la etiqueta «@cuarentena», que
+   * test:flujos deja fuera y test:flujos:cuarentena corre aparte (docs/contribuir.org). Solo con su
+   * entrada en pruebas/unidad/cuarentena-lista.test.ts.
+   */
+  cuarentena?: `#${number}`;
 }
 
 /** Dónde quedan las capturas y el manifiesto de la galería. */
@@ -304,7 +310,8 @@ export function probarFlujo<E>(f: Flujo<E>): void {
       (c) => !contrastPass || CONTRAST_WIDTHS.has(c.ancho),
     );
     for (const combinacion of combinaciones) {
-      test(nombreCombinacion(combinacion), async ({ page, context }, info) => {
+      const etiqueta = f.cuarentena === undefined ? {} : { tag: "@cuarentena" };
+      test(nombreCombinacion(combinacion), etiqueta, async ({ page, context }, info) => {
         test.skip(contrastPass && info.project.name !== "chromium", "el contraste, en Chromium");
         test.setTimeout(f.plazo ?? 180_000);
         await page.emulateMedia({ colorScheme: combinacion.modo === "oscuro" ? "dark" : "light" });

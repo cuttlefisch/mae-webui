@@ -142,7 +142,9 @@ descripción dice qué se ejecutó y pega la última línea de cada resultado.
   Mientras no se sabe la causa, el mismo día va en cuarentena: la etiqueta =@cuarentena= en la prueba
   (=test("…", { tag: "@cuarentena" }, …)=), con su incidencia. La pasada que decide la corre con
   =--grep-invert @cuarentena=; las de la cuarentena corren aparte y su resultado se dice, pero no decide.
-  La etiqueta se quita con el arreglo.
+  Un flujo de uso (=probarFlujo=) no se etiqueta a mano: lleva =cuarentena: "#N"=, y =test:flujos= lo deja
+  fuera; aparte, =npm run test:flujos:cuarentena=. Cada una, también en
+  =pruebas/unidad/cuarentena-lista.test.ts=. La etiqueta se quita con el arreglo.
 - Lo que en la integración continua correría en una imagen se corre en esa misma imagen (por
   ejemplo, =npm run check= en la imagen Node fijada en la CI).
 
