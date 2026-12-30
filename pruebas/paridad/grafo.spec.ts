@@ -172,7 +172,7 @@ test("P-61, P-62: la vista ampliada cubre la página sin pantalla completa ni hi
           if (e) hits.push(e);
         }
       if (hits.length < 25) return false;
-      let comun: Element | null = hits[0] ?? null;
+      let comun = hits[0] ?? null;
       while (comun && !hits.every((h) => comun?.contains(h))) comun = comun.parentElement;
       if (!comun || comun === document.body || comun === document.documentElement) return false;
       // Por encima de la página, no alrededor: lo que cubre no contiene su h1.

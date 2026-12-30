@@ -655,7 +655,7 @@ describe("la vista publicada: kb/query.get y kb/query.list con view «published�
       MY_KBS,
       { method: "kb/query.get", params: { kb_id: "k", node_id: "n", revision: "rv-1" } },
     ])
-      expect(respuestaPermitida(cuerpo as Record<string, unknown>, cualquiera)).toBe(true);
+      expect(respuestaPermitida(cuerpo, cualquiera)).toBe(true);
   });
 
   it("la vista de trabajo (sin view, «working» u otra) no pasa: ni el texto vivo ni la lista; 403 sin preguntar al demonio", async () => {

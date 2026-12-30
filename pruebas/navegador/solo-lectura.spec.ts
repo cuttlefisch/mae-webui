@@ -108,7 +108,7 @@ test("una página: el cuerpo del demonio, byte a byte, con su título y su «Act
 });
 
 test("una página que no está se dice; una cortada no se enseña", async ({ page }) => {
-  let respuesta: Obj = negativa("node_not_in_kb");
+  let respuesta = negativa("node_not_in_kb");
   await demonio(page, (p) => (p.method === "kb/query.list" ? LISTA : respuesta));
   await abrir(page, "no-esta");
   await expect(page.locator("#solo-lectura-no-esta h1")).toHaveText(T.page.notFoundHeading);

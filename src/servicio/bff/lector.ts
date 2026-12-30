@@ -22,7 +22,6 @@ import { cabecerasFijadas, DE_HOJA, DE_PAGINA } from "./cabeceras.ts";
 import {
   dichoDemonio,
   SIN_RESPUESTA,
-  type DichoDemonio,
   type PaginaLeida,
   type Registro,
   type Resultado,
@@ -495,7 +494,7 @@ async function deLaPersona(
     return;
   }
   /** Lo que contestó el demonio (su id de sesión): hasta que conteste, que no contestó. */
-  let dicho: DichoDemonio = SIN_RESPUESTA;
+  let dicho = SIN_RESPUESTA;
   /** Al registro: lo que se pidió con el token de la persona, y cómo acabó. */
   const anotar = (resultado: Resultado, estado: number) => {
     o.registro?.anotar({
