@@ -55,6 +55,7 @@ import {
 } from "./vista-solo-lectura.ts";
 import { FLOOR_MODEL_NODE, mountFloorsView, requestDerivedModel } from "./vista-plantas.ts";
 import { otherKbsFor, type ReaderKb } from "./plantas-otra-kb.ts";
+import { applyOptionalNav, kbOffersView } from "./optional-nav.ts";
 import { storageOrNone } from "./almacen-navegador.ts";
 import { usableKbTitle } from "./titulo-kb.ts";
 import { SessionGate } from "./sesion-lista.ts";
@@ -182,6 +183,14 @@ let contactoAcceso: string | undefined;
 const contacto = () => contactoAcceso;
 (porId("a-revision") as HTMLAnchorElement).href = enlace(parametros, { vista: "revisiones" });
 (porId("a-plantas") as HTMLAnchorElement).href = enlace(parametros, { vista: "plantas" });
+// Floors is an optional view: its nav link stays hidden (app.html, `hidden`) until the KB is confirmed
+// to have a floors map, so a click never dead-ends on an http_404 (optional-nav.ts). On the dev-token
+// demo the derived-model probe has no person-session surface to reach, so it never confirms and the
+// link stays hidden; in a deployment it appears only for a KB that actually has a map.
+const showFloorsNav = (available: boolean) => {
+  applyOptionalNav(document, ["a-plantas", "menu-plantas"], available);
+};
+void kbOffersView(() => requestDerivedModel(kb)).then(showFloorsNav);
 const aClave = porId("a-clave") as HTMLAnchorElement;
 aClave.href = enlace(parametros, { vista: "clave" });
 /**
