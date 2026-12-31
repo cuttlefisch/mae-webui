@@ -24,7 +24,7 @@ import {
   urlTicket,
   avisandoAlAcabar,
 } from "../../src/editor/transporte-c.ts";
-import { CerradaAntesDelSaludo } from "../../src/editor/conexion.ts";
+import { CerradaAntesDelSaludo, TicketThrottled } from "../../src/editor/conexion.ts";
 import { Proveedor } from "../comun/proveedor-oidc.ts";
 import { tokenDePrueba } from "../comun/token-de-prueba.ts";
 
@@ -725,6 +725,20 @@ describe("C con la sesión del servidor (ticketsDelServidor)", () => {
     const c = await caido.tickets.ticket().catch((x: unknown) => x);
     expect(c).not.toBeInstanceOf(SesionRechazada);
     expect((c as Error).message).toBe("/ws/ticket: 502");
+  });
+
+  it("429 al pedir el ticket (el tope por persona): TicketThrottled, que se reintenta; otro estado, no (#28)", async () => {
+    const lleno = servidor({ status: 429, cuerpo: '{"error":"rate_limited"}' });
+    const e = await lleno.tickets.ticket().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TicketThrottled);
+    expect(e).not.toBeInstanceOf(SesionRechazada);
+    expect((e as Error).message).toBe("/ws/ticket: 429 rate_limited");
+    for (const status of [401, 403, 502, 503]) {
+      const otro = servidor({ status, cuerpo: "" });
+      expect(await otro.tickets.ticket().catch((x: unknown) => x)).not.toBeInstanceOf(
+        TicketThrottled,
+      );
+    }
   });
 
   it("session/renew_needed: session/renew con un ticket nuevo del servidor, nunca un token", async () => {

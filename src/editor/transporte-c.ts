@@ -22,6 +22,7 @@ import {
   comprobarTrama,
   conexionWebSocket,
   SesionRechazada,
+  TicketThrottled,
   type WebSocketMinimo,
 } from "./conexion.ts";
 import type { Conexion, LimitesSesion } from "./proveedor.ts";
@@ -277,6 +278,8 @@ async function pedirTicket(
     }
     // Del servidor, un 401 es que no hay sesión (o su token ya no vale): se reconecta, y entrará.
     if (token === null && r.status === 401) throw new SinSesionDelServidor(MENSAJE_SIN_SESION);
+    // Demasiados tickets de esta persona en poco tiempo: el servidor está, y pide esperar (#28).
+    if (r.status === 429) throw new TicketThrottled(`/ws/ticket: 429${que}`);
     throw new Error(`/ws/ticket: ${String(r.status)}${que}`);
   }
   const ticket = o["ticket"];

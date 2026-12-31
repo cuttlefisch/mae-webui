@@ -24,7 +24,7 @@ import {
   unidadesParaTrama,
 } from "../../src/editor/proveedor.ts";
 import { DemonioFalso, type OpcionesConexionFalsa } from "../comun/demonio-falso.ts";
-import { SesionRechazada } from "../../src/editor/conexion.ts";
+import { SesionRechazada, TicketThrottled } from "../../src/editor/conexion.ts";
 import { PUBLISHED_VIEW_ONLY_TEXT } from "../../src/editor/published-view.ts";
 import { NO_ACCESS_TEXT } from "../../src/editor/no-access.ts";
 import { KB_WITHDRAWN_TEXT } from "../../src/editor/retirada.ts";
@@ -94,6 +94,36 @@ describe("el proveedor con lo de C", () => {
 
   const metodos = (d: DemonioFalso, huella: string) =>
     d.peticiones.filter((x) => x.huella === huella).map((x) => x.metodo);
+
+  // #28: el servidor limita los tickets por persona (429). Que pida esperar no es estar sin conexión: quien
+  // espera a la sesión (SessionGate: las plantas) no la da por perdida antes de haberla tenido.
+  it("un ticket limitado (429) en la primera conexión: sigue «conectando» y reintenta, nunca «sin conexión»", async () => {
+    const d = demonio();
+    let limitados = 0;
+    const { p, estados } = montar(d, HB, {}, () =>
+      ++limitados <= 2 ? Promise.reject(new TicketThrottled("/ws/ticket: 429")) : Promise.resolve(),
+    );
+    await p.abrirNodo("n1");
+    expect(p.estado).toBe("en-linea");
+    expect(limitados).toBe(3);
+    expect(estados.map((x) => x.e)).not.toContain("sin-conexion");
+  });
+
+  it("con la sesión ya tenida, un ticket limitado al reconectar: sigue «sin conexión» (el corte), y vuelve", async () => {
+    const d = demonio();
+    let limitar = false;
+    const { p, estados } = montar(d, HB, {}, () => {
+      if (!limitar) return Promise.resolve();
+      limitar = false;
+      return Promise.reject(new TicketThrottled("/ws/ticket: 429"));
+    });
+    await p.abrirNodo("n1");
+    limitar = true;
+    d.cortar(HB);
+    await hasta(() => p.estado === "en-linea" && d.conexiones === 2);
+    expect(limitar).toBe(false);
+    expect(estados.map((x) => x.e)).toContain("sin-conexion");
+  });
 
   it("el identificador sale del principal de session/hello: el primer mensaje es kb/join", async () => {
     const d = demonio();
