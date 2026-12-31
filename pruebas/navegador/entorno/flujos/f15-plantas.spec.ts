@@ -22,6 +22,7 @@ import { rutaDe } from "../../../../src/editor/rutas.ts";
 import { FLOOR_MODEL_NODE, cameraKey } from "../../../../src/editor/vista-plantas.ts";
 import { FLOORS_TEXT } from "../../../../src/editor/textos-plantas.ts";
 import { FLOORS_KB_KEY } from "../../../../src/editor/plantas-otra-kb.ts";
+import { NO_FLOORS_KEY } from "../../../../src/editor/plantas-enlace.ts";
 import { ANCHOS, asentar, probarFlujo, type Combinacion } from "../../../flujos/flujo.ts";
 import { esquinasSePisan, penetracion, type Punto } from "../../../flujos/geometria.ts";
 import { montarEntornoServidor, type EntornoServidor } from "../entorno-servidor.ts";
@@ -568,6 +569,10 @@ probarFlujo<Estado>({
         await expect(page.locator("#plantas h1")).toHaveText(T.title);
         // La página del mapa, en el explorador, lleva a las plantas (no a su fuente en JSON).
         await expect(page.locator('#paginas a[href*="/plantas"]')).toHaveCount(1);
+        // «Plantas» se enseña: esta KB tiene la página del mapa, aunque MAE no derive uno (#12).
+        await expect(page.locator("html")).toHaveAttribute("data-plantas", "si", {
+          timeout: 30_000,
+        });
         // Ni lista de plantas ni cambio de disposición: ningún grupo de radios, en ningún ancho.
         await expect(
           page.locator("#plantas wa-radio-group, #plantas wa-radio, #plantas [role='radiogroup']"),
@@ -1102,6 +1107,28 @@ probarFlujo<Estado>({
         await una.click(CLIC);
         await expect(una).toHaveAttribute("aria-pressed", "false");
         await expect(boton(page, "dev:cab-1")).toHaveAttribute("data-highlighted", "false");
+      },
+    },
+    {
+      // El enlace «Plantas» (#12): en una KB sin mapa se enseña porque otra de quien lee lo tiene. Lo dice
+      // floor_map de kb/query.capabilities, KB a KB; la que lo tiene (KB_MAPA) queda recordada.
+      nombre:
+        "«Plantas» en el índice de una KB sin mapa: está, porque otra KB de quien lee lo tiene",
+      hacer: async ({ page }) => {
+        await page.evaluate(
+          ([k, n]) => {
+            localStorage.removeItem(k);
+            sessionStorage.removeItem(n);
+          },
+          [FLOORS_KB_KEY, NO_FLOORS_KEY] as const,
+        );
+        await page.goto(`${ORIGEN}/_/editor/${KB_SIN_MAPA}/`);
+      },
+      esperar: async ({ page }) => {
+        await expect(page.locator("html")).toHaveAttribute("data-plantas", "si", {
+          timeout: 30_000,
+        });
+        expect(await page.evaluate((k) => localStorage.getItem(k), FLOORS_KB_KEY)).toBe(KB_MAPA);
       },
     },
     {

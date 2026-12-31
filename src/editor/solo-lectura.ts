@@ -130,6 +130,11 @@ export interface Capacidades {
   soloLectura: boolean;
   /** La portada que declara el operador, si quien pide la puede leer (si no, MAE no la nombra). */
   portada: string | null;
+  /**
+   * `floor_map`: si kb/query.floor_model le serviría a quien pide un modelo de la KB (plantas-enlace.ts).
+   * null si no se sabe (una negativa, otra KB, un demonio que no lo dice).
+   */
+  floorMap: boolean | null;
 }
 
 /**
@@ -139,13 +144,18 @@ export interface Capacidades {
  * otra cosa, sin portada (la de siempre).
  */
 export function leerCapacidades(respuesta: unknown, kb_id: string): Capacidades {
-  const nada = { soloLectura: false, portada: null };
+  const nada = { soloLectura: false, portada: null, floorMap: null };
   const response = readRpcResponse(respuesta);
   if (response.status !== "result") return nada;
   const r = response.result;
   if (!esObj(r) || r["kb_id"] !== kb_id) return nada;
   const home = r["home_node"];
-  return { soloLectura: r["read_only"] === true, portada: esIdNodo(home) ? home : null };
+  const floorMap = r["floor_map"];
+  return {
+    soloLectura: r["read_only"] === true,
+    portada: esIdNodo(home) ? home : null,
+    floorMap: typeof floorMap === "boolean" ? floorMap : null,
+  };
 }
 
 /**
@@ -191,12 +201,13 @@ export async function llamarCapacidades(
   kb_id: string,
   pedir: Pedir = (u, i) => fetch(u, i),
 ): Promise<Capacidades> {
-  if (!esKbId(kb_id)) return { soloLectura: false, portada: null };
+  const nada = { soloLectura: false, portada: null, floorMap: null };
+  if (!esKbId(kb_id)) return nada;
   try {
     const r = await postRpc(RUTA_CONSULTA_REVISION, CAPS, rpcRequest(CAPS, { kb_id }), pedir);
     return leerCapacidades(r, kb_id);
   } catch {
-    return { soloLectura: false, portada: null };
+    return nada;
   }
 }
 

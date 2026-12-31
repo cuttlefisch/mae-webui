@@ -33,13 +33,14 @@ import {
   leerParametros,
   type Parametros,
 } from "./parametros.ts";
-import { ClientePestana } from "./pestana.ts";
+import { ClientePestana, ErrorDeLectura } from "./pestana.ts";
 import { abrirTrabajador } from "./trabajador-pestana.ts";
 import { setPreviewRead } from "./vista-enlace.ts";
 import { montarHistoria, montarListaMaestra, montarRevision } from "./revision-vista.ts";
 import { montarPolitica } from "./politica-vista.ts";
 import { listaDe, montarIndicePublicado, montarPaginaPublicada } from "./vista-publicada.ts";
 import { capabilitiesForAutoKey, llamarCapacidades, queRepintar } from "./solo-lectura.ts";
+import { floorsLinkShown } from "./plantas-enlace.ts";
 import { signsInKb } from "./sesion-servidor.ts";
 import {
   readsPublishedOnly,
@@ -53,7 +54,12 @@ import {
   montarIndiceSoloLectura,
   montarPaginaSoloLectura,
 } from "./vista-solo-lectura.ts";
-import { FLOOR_MODEL_NODE, mountFloorsView, requestDerivedModel } from "./vista-plantas.ts";
+import {
+  FLOOR_MODEL_NODE,
+  mountFloorsView,
+  NO_PAGE,
+  requestDerivedModel,
+} from "./vista-plantas.ts";
 import { otherKbsFor, type ReaderKb } from "./plantas-otra-kb.ts";
 import { storageOrNone } from "./almacen-navegador.ts";
 import { usableKbTitle } from "./titulo-kb.ts";
@@ -1214,12 +1220,60 @@ const claveDe = (r: Ruta) => (r.vista === "nodo" ? `nodo/${r.nodo}` : r.vista);
 
 pintar(inicial);
 pintarAvisos();
+// «Plantas» (la cabecera y el menú de la KB), solo si lleva a un mapa: aquí o en otra KB de quien lee
+// (plantas-enlace.ts, #12). Con la sesión del servidor, escondido hasta saberlo, para que aparezca y no
+// desaparezca bajo el puntero; sin ella (desarrollo), como siempre.
+// data-plantas: «pendiente» y «no», escondido (estilos.css); «si», a la vista.
+const showFloorsLink = (si: boolean) => {
+  document.documentElement.dataset["plantas"] = si ? "si" : "no";
+};
+if (sesionServidor) document.documentElement.dataset["plantas"] = "pendiente";
 // ¿Es una KB de solo lectura, y cuál es su portada? Lo dice el demonio a quien pide (por la pasarela,
 // con la sesión). Hasta que contesta, la app es la de siempre; si es de solo lectura, el índice y las
 // páginas pasan a leerse de la copia de trabajo, y se deja de enseñar lo que escribe. Con otra portada
 // (home_node), lo que sale de ella se vuelve a leer. Un fallo, o cualquier otra respuesta: nada cambia.
 if (sesionServidor)
   void llamarCapacidades(kb).then((c) => {
+    if (c.floorMap !== false) showFloorsLink(true);
+    else {
+      // Con la primera lista de KB, una vez.
+      let asked = false;
+      let soltar: (() => unknown) | undefined = undefined;
+      soltar = conMisKbs((kbs) => {
+        if (asked) return;
+        asked = true;
+        // Después: conMisKbs puede llamar antes de devolver cómo soltarlo.
+        queueMicrotask(() => soltar?.());
+        void floorsLinkShown({
+          current: kb,
+          here: c.floorMap,
+          // La página del mapa, como la lee la vista: por /ws, solo con sesión con MAE.
+          mapPage: () =>
+            new Promise<boolean | null>((resolve) => {
+              sesion.settled((conSesion) => {
+                if (!conSesion) {
+                  resolve(false);
+                  return;
+                }
+                cliente.leer("kb/query.get", { node_id: FLOOR_MODEL_NODE }).then(
+                  () => {
+                    resolve(true);
+                  },
+                  (e: unknown) => {
+                    resolve(e instanceof ErrorDeLectura && e.kind === NO_PAGE ? false : null);
+                  },
+                );
+              });
+            }),
+          others: otherKbsFor(kbs, kb),
+          floorMap: (otra) => llamarCapacidades(otra).then((o) => o.floorMap),
+          local: storageOrNone(() => localStorage),
+          session: storageOrNone(() => sessionStorage),
+        }).then((si) => {
+          if (si !== undefined) showFloorsLink(si);
+        });
+      });
+    }
     const otraPortada = c.portada !== null && c.portada !== portadaId;
     const aSoloLectura = c.soloLectura && !soloLectura;
     const repintar = queRepintar({ otraPortada, aSoloLectura, vistaDeLectura: vistaPublicada });

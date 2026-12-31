@@ -1700,6 +1700,12 @@ html.panel-izquierdo-oculto .marco[data-sin-derecha] {
 .estado-conexion:is([data-estado="sin-conexion"], [data-estado="bloqueado"]) {
   color: var(--aviso-failure);
 }
+/* «Plantas», solo si lleva a un mapa (app.ts, plantas-enlace.ts; #12). */
+:root:is([data-plantas="no"], [data-plantas="pendiente"]) #a-plantas,
+:root:is([data-plantas="no"], [data-plantas="pendiente"]) #menu-plantas {
+  display: none;
+}
+
 .enlaces-kb {
   display: flex;
   gap: 1rem;
