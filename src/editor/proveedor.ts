@@ -48,7 +48,7 @@ import { idClienteKb } from "../demonio/kb.ts";
 import { type HeldState, holdsConfirmed } from "./confirmed-state.ts";
 import { clasificar, type Decision } from "./clasificar-error.ts";
 import { codificarAwareness, descodificarAwareness } from "./awareness-yjs.ts";
-import { CerradaAntesDelSaludo, TramaDemasiadoGrande } from "./conexion.ts";
+import { CerradaAntesDelSaludo, TicketThrottled, TramaDemasiadoGrande } from "./conexion.ts";
 import {
   type Motivo,
   MENSAJE_REINTENTANDO,
@@ -1033,6 +1033,13 @@ export class ProveedorMae {
       }
       // El demonio no admite esta sesión (sin vincular, fuera del grupo…): reconectar no lo arregla.
       if (this.terminarSi(clasificar(e, "connect"))) return;
+      // El servidor está y pide esperar (su tope de tickets por persona, 429): otro intento, sin cambiar el
+      // estado. Antes de la primera sesión sigue «conectando»: con «sin conexión», quien espera a la sesión
+      // (SessionGate, las plantas) la daría por perdida y leería sin ella (#28). Tras un corte, ya lo es.
+      if (e instanceof TicketThrottled) {
+        this.programarReintento();
+        return;
+      }
       this.perdida(undefined, e instanceof Error ? e.message : String(e));
       return;
     }
@@ -1285,6 +1292,11 @@ export class ProveedorMae {
     // Tras cerrar() o terminar() la conexión ya se soltó (no llega aquí); si llega, conectar() no hace
     // nada.
     this.ponerEstado("sin-conexion", motivo);
+    this.programarReintento();
+  }
+
+  /** Otro intento de conectar, tras la espera de este intento. */
+  private programarReintento(): void {
     this.intentos++;
     // Con azar («full jitter»: entre 0 y la espera del intento), solo aquí: tras reiniciarse el demonio,
     // los navegadores no vuelven todos en el mismo instante. abrirNodo y traerOtraVez se rinden a los seis
